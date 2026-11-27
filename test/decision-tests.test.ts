@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawnSync } from "node:child_process"
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { createServer as createRawServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
@@ -299,6 +299,23 @@ test("provider errors, incomplete answers and ties never pass or retry", { timeo
   assert.equal(attempts, 1)
 })
 
+for (const field of ["input_tokens", "output_tokens"] as const) {
+  test(`provider validates ${field} independently`, { timeout: 1000 }, async t => {
+    const { run } = fixture(t)
+    let count: unknown
+    const network = await fakeNetwork(t, res => {
+      res.end(JSON.stringify({ answers: [valid], usage: { input_tokens: 123, output_tokens: 17, [field]: count } }))
+    })
+    for (count of [-1, 0.5, "7", Number.MAX_SAFE_INTEGER + 1]) {
+      assert.deepEqual(await run([presence], network), { exit: 1, answers: [invalid] }, String(count))
+    }
+    count = 0
+    const zeroUsage = field === "input_tokens" ? { input: 0, output: 17 } : safeUsage
+    assert.deepEqual(await run([presence], network), { exit: 0, answers: [{ ...satisfied, usage: zeroUsage }] })
+    assert.equal(network.calls(), 5)
+  })
+}
+
 test("all questions run even if a later choice is negative or tied", { timeout: 1000 }, async t => {
   const { run } = fixture(t)
   const names = ["rule", "second", "third"]
@@ -401,26 +418,56 @@ test("the command reports safe exit codes and separates output streams", { timeo
   assert.match(grammar.stderr, /^verification: refused to start — Usage:/)
 })
 
-test("the command refuses Node diagnostics before making a request", { timeout: 5000 }, async t => {
-  const { root, put } = fixture(t)
-  put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
-  const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
-  put("models.json", JSON.stringify(configuration(network.url)()))
-  for (const [flag, diagnostic, value] of [
-    [[], "NODE_DEBUG", "net"],
-    [[], "NODE_DEBUG_NATIVE", "*"],
-    [[], "NODE_OPTIONS", "--trace-event-categories=node.http"],
-    [["--trace-event-categories=node.http"], "Node diagnostic flags"],
-  ] as const) {
-    const result = await command([...flag, entry, join(root, "requirements.json")],
-      { PI_CODING_AGENT_DIR: root, ...(value ? { [diagnostic]: value } : {}) }, root)
+const nodeConfig = "--experimental-config-file=trace-config.json"
+const debugRefusal = "Node debug logging must be disabled"
+const traceRefusal = "Node trace events must be disabled"
+const startupCases: {
+  name: string
+  flags?: string[]
+  env?: NodeJS.ProcessEnv
+  refusal?: string
+}[] = [
+  { name: "NODE_DEBUG", env: { NODE_DEBUG: "net" }, refusal: debugRefusal },
+  { name: "NODE_DEBUG without an enabled section", env: { NODE_DEBUG: "fixture" }, refusal: debugRefusal },
+  { name: "enabled debug logging after NODE_DEBUG is cleared", env: { NODE_DEBUG: "net" },
+    flags: ["--import=data:text/javascript,delete%20process.env.NODE_DEBUG"], refusal: debugRefusal },
+  { name: "NODE_DEBUG_NATIVE", env: { NODE_DEBUG_NATIVE: "*" }, refusal: "Node native debug logging must be disabled" },
+  { name: "trace flag", flags: ["--trace-event-categories", "node.http"], refusal: traceRefusal },
+  { name: "trace environment option", env: { NODE_OPTIONS: "--trace-event-categories=node.http" }, refusal: traceRefusal },
+  { name: "trace configuration file", flags: [nodeConfig], refusal: traceRefusal },
+  { name: "listening inspector", flags: ["--inspect=0"], refusal: "The Node inspector must not be listening" },
+  { name: "source maps", env: { NODE_OPTIONS: "--enable-source-maps" } },
+  { name: "heap size", env: { NODE_OPTIONS: "--max-old-space-size=4096" } },
+]
+
+for (const { name, flags = [], env, refusal } of startupCases) {
+  test(`the command handles Node startup: ${name}`, { timeout: 5000 }, async t => {
+    const { root, put } = fixture(t)
+    put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
+    if (flags.includes(nodeConfig)) put("trace-config.json", JSON.stringify({ nodeOptions: { "trace-event-categories": "node.http" } }))
+    const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
+    put("models.json", JSON.stringify(configuration(network.url)()))
+    const result = await command([...flags, entry, join(root, "requirements.json")],
+      { PI_CODING_AGENT_DIR: root, ...env }, root)
     assertPrivateOutput(result.stdout, result.stderr)
-    assert.equal(result.code, 2)
-    assert.equal(result.stdout, "")
-    assert.equal(result.stderr, `verification: refused to start — ${diagnostic} must be ${value ? "unset or empty" : "disabled"}\n`)
-  }
-  assert.equal(network.calls(), 0)
-})
+    for (const path of readdirSync(root).filter(name => /^node_trace\..*\.log$/.test(name))) {
+      assertPrivateOutput(readFileSync(join(root, path), "utf8"), "")
+    }
+    if (flags.includes(nodeConfig) && result.code === 9 && /bad option: --experimental-config-file=/.test(result.stderr)) {
+      assert.equal(network.calls(), 0)
+      return t.skip(`Node ${process.version} rejects --experimental-config-file`)
+    }
+    if (refusal) {
+      assert.equal(result.code, 2)
+      assert.equal(result.stdout, "")
+      assert.equal(result.stderr.trimEnd().split("\n").at(-1), `verification: refused to start — ${refusal}`)
+      assert.equal(network.calls(), 0)
+    } else {
+      assert.deepEqual(result, { code: 0, stdout: JSON.stringify({ exit: 0, answers: [satisfied] }) + "\n", stderr: "" })
+      assert.equal(network.calls(), 1)
+    }
+  })
+}
 
 test("a raised transport error cannot print the key or route", { timeout: 5000 }, async t => {
   const { root, put } = fixture(t)

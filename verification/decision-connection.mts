@@ -1,7 +1,10 @@
 import { request as httpRequest, type IncomingMessage } from "node:http"
 import { request as httpsRequest } from "node:https"
+import { url as inspectorUrl } from "node:inspector"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { getEnabledCategories } from "node:trace_events"
+import { debuglog } from "node:util"
 import { readText } from "./decision-file.mts"
 
 export const MODEL = "gpt-6-luna"
@@ -66,12 +69,13 @@ function decode(body: unknown, name: string): Answer {
 }
 
 function diagnosticRefusal(): string | undefined {
-  for (const setting of ["NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_OPTIONS"]) {
-    if (process.env[setting]) return setting + " must be unset or empty"
+  // This check does not cover other instrumentation or diagnostics enabled later.
+  if (process.env.NODE_DEBUG || ["http", "https", "net", "tls"].some(section => debuglog(section).enabled)) {
+    return "Node debug logging must be disabled"
   }
-  // Node can record the request path in an event trace.
-  const diagnosticFlag = /^--(?:trace[-_]tls|tls[-_]keylog|trace[-_]events[-_]enabled|trace[-_]event[-_]categories|inspect(?:[-_](?:brk|wait))?|experimental[-_]network[-_]inspection|report[-_](?:on[-_](?:signal|fatalerror)|uncaught[-_]exception))(?:=|$)/
-  return process.execArgv.some(arg => diagnosticFlag.test(arg)) ? "Node diagnostic flags must be disabled" : undefined
+  if (process.env.NODE_DEBUG_NATIVE) return "Node native debug logging must be disabled"
+  if (getEnabledCategories()) return "Node trace events must be disabled"
+  if (inspectorUrl() !== undefined) return "The Node inspector must not be listening"
 }
 
 export function connect(inputs: ConnectionInputs):
