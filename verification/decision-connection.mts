@@ -9,8 +9,9 @@ export const SATISFIED = "satisfied"
 export const NOT_SATISFIED = "not satisfied"
 export const RESPONSE_BYTES = 64 * 1024
 
-type Verdict = typeof SATISFIED | typeof NOT_SATISFIED | "tie" | "invalid evidence"
-export type Answer = { verdict: Verdict, usage?: { input: number, output: number } }
+type Verdict = typeof SATISFIED | typeof NOT_SATISFIED | "tie"
+type Usage = { input: number, output: number }
+export type Answer = { verdict: Verdict, usage: Usage } | { verdict: "invalid evidence", usage?: Usage }
 export type ConnectionInputs = {
   configuration?: () => unknown
   env?: NodeJS.ProcessEnv
@@ -46,9 +47,8 @@ const tokens = (value: unknown): value is number =>
 function decode(body: unknown, name: string): Answer {
   const reply = record(body)
   const usage = record(reply?.usage)
-  const safeUsage = tokens(usage?.input_tokens) && tokens(usage?.output_tokens)
-    ? { usage: { input: usage.input_tokens, output: usage.output_tokens } }
-    : {}
+  if (!tokens(usage?.input_tokens) || !tokens(usage?.output_tokens)) return { verdict: "invalid evidence" }
+  const safeUsage = { usage: { input: usage.input_tokens, output: usage.output_tokens } }
   const invalid: Answer = { verdict: "invalid evidence", ...safeUsage }
   const rows = reply?.answers
   if (reply?.error != null || !Array.isArray(rows) || rows.length !== 1) return invalid
@@ -65,8 +65,19 @@ function decode(body: unknown, name: string): Answer {
   return choice === winner ? { verdict: winner, ...safeUsage } : invalid
 }
 
+function diagnosticRefusal(): string | undefined {
+  for (const setting of ["NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_OPTIONS"]) {
+    if (process.env[setting]) return setting + " must be unset or empty"
+  }
+  // Node can record the request path in an event trace.
+  const diagnosticFlag = /^--(?:trace[-_]tls|tls[-_]keylog|trace[-_]events[-_]enabled|trace[-_]event[-_]categories|inspect(?:[-_](?:brk|wait))?|experimental[-_]network[-_]inspection|report[-_](?:on[-_](?:signal|fatalerror)|uncaught[-_]exception))(?:=|$)/
+  return process.execArgv.some(arg => diagnosticFlag.test(arg)) ? "Node diagnostic flags must be disabled" : undefined
+}
+
 export function connect(inputs: ConnectionInputs):
   { refusal: string } | { ask: (name: string, body: string, signal: AbortSignal) => Promise<Answer> } {
+  const refusal = diagnosticRefusal()
+  if (refusal) return { refusal }
   try {
     const env = inputs.env ?? process.env
     const config = inputs.configuration ? inputs.configuration() : loadConfiguration(env)
@@ -93,6 +104,10 @@ export function connect(inputs: ConnectionInputs):
                 "content-length": Buffer.byteLength(body) },
             }, resolve)
             req.on("error", reject)
+            req.once("upgrade", (_response, socket) => {
+              socket.destroy()
+              reject(new Error("Unexpected protocol upgrade"))
+            })
             req.end(body)
           })
           if (response.statusCode !== 200) {
