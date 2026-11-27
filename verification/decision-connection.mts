@@ -68,9 +68,18 @@ function decode(body: unknown, name: string): Answer {
   return choice === winner ? { verdict: winner, ...safeUsage } : invalid
 }
 
+// JavaScript debug sections from Node 22.23.1, 24.18.0 and 24.22.3.
+const debugSections = [
+  "async_loader_worker", "child_process", "esm", "fetch", "http", "http2", "https",
+  "inspect", "inspect_probe", "module", "module_hooks", "net", "quic", "repl",
+  "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
+  "undici", "undici:socks5", "undici:socks5-proxy", "websocket", "worker",
+]
+
 function diagnosticRefusal(): string | undefined {
-  // This check does not cover other instrumentation or diagnostics enabled later.
-  if (process.env.NODE_DEBUG || ["http", "https", "net", "tls"].some(section => debuglog(section).enabled)) {
+  // Only the listed sections are detectable after Node's debug environment variables are cleared.
+  // The check does not cover other instrumentation or diagnostics enabled after startup.
+  if (process.env.NODE_DEBUG || debugSections.some(section => debuglog(section).enabled)) {
     return "Node debug logging must be disabled"
   }
   if (process.env.NODE_DEBUG_NATIVE) return "Node native debug logging must be disabled"

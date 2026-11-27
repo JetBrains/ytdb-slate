@@ -469,6 +469,54 @@ for (const { name, flags = [], env, refusal } of startupCases) {
   })
 }
 
+const expectedDebugSections = [
+  "async_loader_worker", "child_process", "esm", "fetch", "http", "http2", "https",
+  "inspect", "inspect_probe", "module", "module_hooks", "net", "quic", "repl",
+  "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
+  "undici", "undici:socks5", "undici:socks5-proxy", "websocket", "worker",
+]
+
+for (const section of [...expectedDebugSections, "*"]) {
+  test(`the command refuses active debug logging after deletion: ${section}`, { timeout: 5000 }, async t => {
+    const { root, put } = fixture(t)
+    put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
+    put("clear-debug.mjs", "delete process.env.NODE_DEBUG\n")
+    const responseMarker = "FAKE_RESPONSE_BODY"
+    const network = await fakeNetwork(t, res => {
+      res.end(JSON.stringify({ extra: responseMarker, answers: [valid], usage }))
+    })
+    put("models.json", JSON.stringify(configuration(network.url)()))
+    const result = await command(["--import", join(root, "clear-debug.mjs"), entry, join(root, "requirements.json")],
+      { PI_CODING_AGENT_DIR: root, NODE_DEBUG: section }, root)
+
+    assert.equal(network.calls(), 0)
+    assertPrivateOutput(result.stdout, result.stderr)
+    for (const output of [result.stdout, result.stderr]) {
+      assert(!output.includes(responseMarker), "Output contains the fake response")
+      const hex = Buffer.from(responseMarker).toString("hex")
+      assert(!output.replace(/\s/g, "").includes(hex), "Output contains the fake response as hexadecimal bytes")
+    }
+    assert.equal(result.code, 2)
+    assert.equal(result.stdout, "")
+    assert.equal(result.stderr.trimEnd().split("\n").at(-1), `verification: refused to start — ${debugRefusal}`)
+  })
+}
+
+test("the command checks diagnostics before reading provider configuration", { timeout: 5000 }, async t => {
+  const { root, put } = fixture(t)
+  put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
+  const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
+  const env = { PI_CODING_AGENT_DIR: root }
+  const args = [entry, join(root, "requirements.json")]
+  const control = await command(args, env, root)
+  assert.equal(control.code, 2)
+  assert.equal(control.stdout, "")
+  assert.match(control.stderr, /^verification: refused to start — cannot read local Pi models.json/)
+  const result = await command(args, { ...env, NODE_DEBUG: "stream" }, root)
+  assert.deepEqual(result, { code: 2, stdout: "", stderr: `verification: refused to start — ${debugRefusal}\n` })
+  assert.equal(network.calls(), 0)
+})
+
 test("a raised transport error cannot print the key or route", { timeout: 5000 }, async t => {
   const { root, put } = fixture(t)
   put("requirements.json", JSON.stringify([presence]))
