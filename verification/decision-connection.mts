@@ -76,6 +76,7 @@ function diagnosticRefusal(): string | undefined {
   if (process.env.NODE_DEBUG_NATIVE) return "Node native debug logging must be disabled"
   if (getEnabledCategories()) return "Node trace events must be disabled"
   if (inspectorUrl() !== undefined) return "The Node inspector must not be listening"
+  return undefined
 }
 
 export function connect(inputs: ConnectionInputs):
