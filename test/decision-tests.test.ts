@@ -471,8 +471,8 @@ for (const { name, flags = [], env, refusal } of startupCases) {
 
 const expectedDebugSections = [
   "async_loader_worker", "child_process", "esm", "fetch", "http", "http2", "https",
-  "inspect", "inspect_probe", "module", "module_hooks", "net", "quic", "repl",
-  "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
+  "inspect", "inspect_probe", "module", "module_hooks", "module_timer", "net", "quic",
+  "repl", "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
   "undici", "undici:socks5", "undici:socks5-proxy", "websocket", "worker",
 ]
 

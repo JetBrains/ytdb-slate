@@ -68,11 +68,12 @@ function decode(body: unknown, name: string): Answer {
   return choice === winner ? { verdict: winner, ...safeUsage } : invalid
 }
 
-// JavaScript debug sections from Node 22.23.1, 24.18.0 and 24.22.3.
+// JavaScript debug sections measured on Node 22.23.1, 24.18.0 and 24.22.3.
+// Rebuild this list from Node's embedded JavaScript source when a pinned Node version changes.
 const debugSections = [
   "async_loader_worker", "child_process", "esm", "fetch", "http", "http2", "https",
-  "inspect", "inspect_probe", "module", "module_hooks", "net", "quic", "repl",
-  "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
+  "inspect", "inspect_probe", "module", "module_hooks", "module_timer", "net", "quic",
+  "repl", "source_map", "stream", "stream_socket", "test_runner", "timer", "tls",
   "undici", "undici:socks5", "undici:socks5-proxy", "websocket", "worker",
 ]
 
