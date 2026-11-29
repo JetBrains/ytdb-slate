@@ -1,0 +1,211 @@
+[
+  {
+    "name": "no-design-in-commit-body",
+    "kind": "absence",
+    "documents": "all shipped Markdown",
+    "condition": "No operative workflow rule requires the text of an approved high-level or low-level design in the body of an implementation commit. Writing the design in a separate record, reviewing it with implementation, and describing intent or design deviations in a commit body do not require copying the design."
+  },
+  {
+    "name": "no-single-commit-before-user-review",
+    "kind": "absence",
+    "documents": "all shipped Markdown",
+    "condition": "No operative workflow rule requires combining the implementation and its automated review fixes into one commit before or when presenting the work for user review. Combining changes at the host when merging a pull request is not such a requirement."
+  },
+  {
+    "name": "no-routine-history-rewrite",
+    "kind": "absence",
+    "documents": "all shipped Markdown",
+    "condition": "No operative workflow rule permits routine rebasing, rewriting commits or force-pushing the change branch outside a privacy rewrite that the user chooses. A host merge method, such as a rebase merge or squash merge into the target branch, is not permission to rewrite the change branch."
+  },
+  {
+    "name": "no-ban-on-separate-review-fixes",
+    "kind": "absence",
+    "documents": "all shipped Markdown",
+    "condition": "No operative workflow rule forbids keeping review fixes in separate commits on the change branch. A rule that instead requires folding each review fix or correction into the implementation commit also fails this condition. A host squash merge into the target branch does not forbid keeping the fixes separate on the change branch."
+  },
+  {
+    "name": "design-authoring",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md"
+    ],
+    "condition": "The design format requires authors to start with Intention and summary, without a separate opening limit. Authors state goals, non-goals, approach, key decisions, risks, scope and open questions. They include alternatives only when needed for a user decision, define terms at first use and use no terms section or version history. A baseline map supplies source facts, not design authority. Authors choose the fewest changes that preserve all approved goals, product and implementation quality, and required gates. They disclose work outside the goals and never change goals themselves. They propose repeated regressions as possible non-goals and show design changes. They assume a reader who knows software but not this project."
+  },
+  {
+    "name": "design-abstraction",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md",
+      "docs/review-rules.md",
+      "docs/recursive-workflow.md"
+    ],
+    "condition": "The author reference states what must hold and why, asks whether a different reasonable implementation would preserve it, and keeps observable behavior, binding limits, compatibility and all decision-relevant guarantees and constraints. Paths, lines, function names, signatures, internal literals, renames and internal calculations belong in task notes rather than designs. The Lifecycle and phases section of the main workflow uses the same abstraction test for design assessment and triage. It distinguishes requirements under any reasonable implementation from details of the chosen implementation and routes low-level material to the implementer report. Triage may strengthen a rationale, reverse a decision, record an accepted risk or route the material to that report. Review rules direct the design-stage reviewer to that workflow section, require a design or implementation level, allow source citations as evidence rather than findings, and route findings that fail the abstraction test to the implementer report. The nested workflow points to the main lifecycle section for design gates."
+  },
+  {
+    "name": "design-handoff",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md"
+    ],
+    "condition": "The author reference sets about 2,500 words of prose and tables as a guideline, not a hard cap. It excludes diagrams and reduces detail only, preserving form, writing rules and guarantees. It requires disclosure of all map omissions and inadequate code-track detail. It calls for narrowing or splitting to resolve baseline omissions and proposing conversion when unanswered questions need deeper planning. A design track governs only direct children. The design states component contracts, invariants and funding and explains interactions in text and a diagram. One table states each child identifier, title, scope, what it activates, differences open at the child marker, prerequisites and funding share. Each child owns its mechanisms and internal splits. Mechanisms belong in child designs. The main workflow treats omitted questions as unanswered, reports omissions and inadequate detail, and calls for narrowing or splitting where possible. It records a reason for rejecting a conversion proposal, judges whether insufficient detail warrants a split, never splits for implementation-map length, keeps gates and guides authors on goal and component detail."
+  },
+  {
+    "name": "design-reference-access",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md",
+      "docs/context-budget.md",
+      "docs/review-rules.md",
+      "docs/recursive-workflow.md",
+      "docs/review-common-policy.md",
+      "docs/review-implementation-input.md",
+      "docs/review-perspectives/cb.md",
+      "docs/review-perspectives/cn.md",
+      "docs/review-perspectives/du.md",
+      "docs/review-perspectives/gr.md",
+      "docs/review-perspectives/lx.md",
+      "docs/review-perspectives/nl.md",
+      "docs/review-perspectives/pf.md",
+      "docs/review-perspectives/pl.md",
+      "docs/review-perspectives/ri.md",
+      "docs/review-perspectives/se.md",
+      "docs/review-perspectives/tq.md",
+      "docs/review-perspectives/uf.md"
+    ],
+    "condition": "The design format reference is for workers assigned to write a high-level design. A map-only assignment does not require it. The main workflow tells the orchestrator to give authors the summary, action type, decision inputs and task read limits. The main workflow and context budget both tell the orchestrator to name the design reference in design-writing tasks, not to read it even on worker failure. The context budget counts the read for a design author and counts repeated reads again. None of these documents grants a read based on worker failure, resume, assessment, or a review assignment alone. A reader assigned to author a design is not barred merely because they also perform a separate task. A label in a link or reference definition does not change who may read the reference."
+  },
+  {
+    "name": "shared-design-models",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md",
+      "verification/README.md"
+    ],
+    "condition": "All three sources must meet their own duties. (1) In Lifecycle and phases in docs/track-workflow.md, the paragraph after the abstraction test defines a model as a concept, abstraction, representation or rule set that describes the system. It says to reuse models first, use one model per concept, fit each model to all its uses and list special cases. If two models coexist for one concept, it says to state their boundary, how to translate and when the older one ends. It requires explaining why the shared model cannot serve a use before adding a specialized model. These are rules about design models, not about choosing a language model for a session. (2) In Coherent design models in docs/design-format.md, the author gets a complete copy with the same meaning. The next paragraph credits Kristen Maevyn and The Decoherence Trap with the Creative Commons Attribution 4.0 license. (3) The Workflow-phase context maintenance section in verification/README.md says the main workflow owns the rule. It requires revising both copies together. It permits retiring the duplicate only with approval and measured proof both readers can reach a shared copy. A description of what a test detects is not an additional workflow rule."
+  },
+  {
+    "name": "shared-presentation",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md",
+      "docs/maps.md",
+      "docs/writing-guidance.md"
+    ],
+    "condition": "Check each separate source for its own form rule. In Design reminder in docs/design-format.md, text, tables, diagrams and pseudocode have equal value. The author chooses the clearest forms and uses component or data-flow diagrams if helpful. In Lifecycle and phases in docs/track-workflow.md, the same equal value and clearest set apply to presentations, plans, packages and decision questions. The workflow defines pseudocode as a procedure without executable syntax. In Length and form in docs/maps.md, the map writer chooses among text, tables, diagrams and pseudocode on equal terms and is directed to Lifecycle and phases for shared forms. The three form rules tell their readers to explain diagrams and pseudocode, title diagrams and explain their arrows. The design and workflow rules expressly say to explain them in text. Each uses top-level Mermaid blocks for components, data flow, sequences, states, pipelines and arguments. Each lists flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram and erDiagram as the allowed types. Each sets fewer than 40 nodes and labels under 28 characters and forbids classDef, style and linkStyle. Separately, in docs/writing-guidance.md, the form cue gives diagrams, tables and prose equal value and asks for the clearest set. The cue comes before the line that introduces the exact scope guard."
+  },
+  {
+    "name": "task-note-handoff",
+    "kind": "presence",
+    "documents": [
+      "docs/design-format.md",
+      "docs/track-workflow.md",
+      "docs/maps.md",
+      "docs/review-rules.md",
+      "docs/review-implementation-input.md"
+    ],
+    "condition": "The design reference keeps decision and review evidence in the design or authorized inputs. It puts extra detail and other alternatives in separate task notes before implementation and puts no soft limit on those notes. The main workflow assigns authors to supply notes before implementation. Both require designs and maps to link the notes, implementers to copy them into their report on entry, and review to follow the review input contract without following note paths. The map reference requires links to applicable notes. Both review input contracts treat note paths in authorized whole designs or maps as metadata and prohibit following them."
+  },
+  {
+    "name": "review-private-inputs",
+    "kind": "presence",
+    "documents": [
+      "docs/review-rules.md",
+      "docs/review-implementation-input.md",
+      "docs/review-common-policy.md",
+      "docs/track-workflow.md",
+      "docs/change-records.md",
+      "docs/review-perspectives/cb.md",
+      "docs/review-perspectives/cn.md",
+      "docs/review-perspectives/du.md",
+      "docs/review-perspectives/gr.md",
+      "docs/review-perspectives/lx.md",
+      "docs/review-perspectives/nl.md",
+      "docs/review-perspectives/pf.md",
+      "docs/review-perspectives/pl.md",
+      "docs/review-perspectives/ri.md",
+      "docs/review-perspectives/se.md",
+      "docs/review-perspectives/tq.md",
+      "docs/review-perspectives/uf.md"
+    ],
+    "condition": "The main reviewer input contract prohibits reviewers from receiving, reading or seeking status files, leftover record temporary files, all research log kinds and their references or extracts, implementer reports, task notes or extracts, separate note references, private triage or implementer reasoning. The delivered implementation input separately prohibits receiving, reading or seeking risk records, area proofs, implementer episodes and reports, task notes and extracts, separate note references, private triage, implementer reasoning, and all research log kinds and their references or extracts. It forbids supplying log-held designs or extracts and treats an orchestrator's statement of an approved decision as approved context, not a log extract. Both contracts distinguish private triage, the orchestrator's deliberation and rationale, from the implementer's private reasoning. No reviewer charter or workflow instruction expands those permissions. The sole exception for embedded material in whole eligible episodes during stuck-fix consultation does not grant a separate delivery or a direct read."
+  },
+  {
+    "name": "design-adversary-input",
+    "kind": "presence",
+    "documents": [
+      "docs/review-rules.md",
+      "docs/track-workflow.md"
+    ],
+    "condition": "The reviewer input contract supplies a design adversary the whole validated candidate, applicable designs, approved context, track intention, risk record, area proofs, tracked source evidence, charter and output contract. Only that role gets risk records and area proofs separately. It reviews independently before checking baseline facts. It tests the whole approved design for the fewest changes that keep all approved goals, product and implementation quality, and required gates. It judges parent contracts and boundaries without repeating the check per track or judging every descendant's mechanism. This duty adds no artifact, phase or gate."
+  },
+  {
+    "name": "stuck-fix-input",
+    "kind": "presence",
+    "documents": [
+      "docs/review-rules.md",
+      "docs/review-implementation-input.md"
+    ],
+    "condition": "Only stuck-fix consultation may receive implementer episodes. The review rules require one fresh adversarial consultation for diagnosis, not a gate verdict. It receives applicable approved designs and only the smallest set of whole implementer episodes needed as evidence, each named with a reason. Reviewer episodes, including design, implementation and fix-gate episodes, are ineligible. Pass each selected episode whole and intact. Keep embedded material regardless of its type, source or amount. This includes risk records, area proofs, research-log text, task notes, private triage or implementer reasoning when already embedded. Do not screen for eligibility by embedded content, filter, drop, rewrite or sanitize the episode for that content. This is the only episode exception and the user accepts its indirect exposure risk. It never allows separate delivery or a direct private read. The implementation input does not allow implementation reviewers to receive implementer episodes."
+  },
+  {
+    "name": "map-authoring",
+    "kind": "presence",
+    "documents": [
+      "docs/maps.md",
+      "docs/track-workflow.md"
+    ],
+    "condition": "A map states source facts rather than requirements. It puts only the source commit in its scope paragraph and uses about 1,500 words of prose and tables as a guideline, not a cap. It excludes diagrams, reduces only detail, explains excess length, reports omitted questions and inadequate code-track detail, and links applicable notes. It uses topic headings in reader order, defines terms at first use without a terms section, and links one-idea sentences by cause, order or condition. It keeps private reasoning out and ends with a private question list that may say none. The main workflow never splits work for implementation-map length."
+  },
+  {
+    "name": "map-access",
+    "kind": "presence",
+    "documents": [
+      "docs/maps.md",
+      "docs/review-rules.md",
+      "docs/review-implementation-input.md",
+      "docs/track-workflow.md",
+      "docs/change-records.md",
+      "docs/review-common-policy.md",
+      "docs/review-perspectives/cb.md",
+      "docs/review-perspectives/cn.md",
+      "docs/review-perspectives/du.md",
+      "docs/review-perspectives/gr.md",
+      "docs/review-perspectives/lx.md",
+      "docs/review-perspectives/nl.md",
+      "docs/review-perspectives/pf.md",
+      "docs/review-perspectives/pl.md",
+      "docs/review-perspectives/ri.md",
+      "docs/review-perspectives/se.md",
+      "docs/review-perspectives/tq.md",
+      "docs/review-perspectives/uf.md"
+    ],
+    "condition": "The map reference limits reading to assignments to write or compose a map or check authorized map content. Design adversaries check baseline facts after independent review. Reviewer I alone gets the implementation map and checks supplied facts after independently reviewing the range. The map reference, reviewer input contract and Reviewer I charter each give the applicable review order. The agentic fix gate gets only fixer-selected statements and related questions, passed unread by the orchestrator. Specialists and user-review fix-range gates get no implementation map input. Stuck-fix consultation gets no separate map input. Both the reviewer contract and delivered implementation input forbid reading or seeking a map or question list without authorization. The map reference and reviewer contract treat private questions as map content, not implementer reasoning. Questions follow map access. Partial recipients get only questions tied to supplied statements. A separate list gives no wider access. No other charter grants wider access. The map reference points readers to the reviewer input contract. The workflow and change records defer reviewer access to that contract."
+  },
+  {
+    "name": "delivered-reviewer-authority",
+    "kind": "presence",
+    "documents": [
+      "docs/review-rules.md",
+      "docs/review-common-policy.md",
+      "docs/review-implementation-input.md",
+      "docs/review-perspectives/cb.md",
+      "docs/review-perspectives/cn.md",
+      "docs/review-perspectives/du.md",
+      "docs/review-perspectives/gr.md",
+      "docs/review-perspectives/lx.md",
+      "docs/review-perspectives/nl.md",
+      "docs/review-perspectives/pf.md",
+      "docs/review-perspectives/pl.md",
+      "docs/review-perspectives/ri.md",
+      "docs/review-perspectives/se.md",
+      "docs/review-perspectives/tq.md",
+      "docs/review-perspectives/uf.md"
+    ],
+    "condition": "The review rules require the common review policy, the implementation input contract and each selected charter as ordered parts of implementation reviewer guidance. The implementation input uses an operative Implementation-review inputs section before its Implementation design quality subsection, not a quotation, code sample, appendix or displaced alternative. It keeps the source restrictions in that input section. It authorizes ordinary evidence beyond changed files within the approved range and scope, and gives applicable approved designs as context rather than correctness proof or a new whole-design review duty. It preserves the approved range, track intention, selected charter and output contract, and does not add a design-stage level to implementation findings. Neither a prefix, appendix, duplicate heading nor a selected charter grants extra authority. Only the authorized Reviewer I charter supplies the implementation-map checking order. Each charter separates its charter, design-quality questions and examples. Design-quality questions add no artifact and change no trigger, boundary, reviewer count, merge rule, gate or user authority. A design concern requires evidence of a concrete adverse effect."
+  }
+]

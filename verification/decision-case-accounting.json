@@ -1,0 +1,331 @@
+{
+  "basis": "f3d5d13fb5a76359b9f1b5762f4ef3169902fcee",
+  "instructions": [
+    "Each key in a case map names a decision requirement or a retained check. The exact: prefix refers to exactChecks.",
+    "A sentence sweep edit follows the duty names for its document and group. The shared model group occurs in both owner documents.",
+    "The named assigned-form cases listed under assignedFormDutyCases use the same mapping as the corresponding duties. All other assigned-form cases appear in assignedFormOtherCases.",
+    "The native names describe the edits. The twelve charter cases use the charter file names. The review-history row also covers the same restorations under plain and rewrapped text in the native delivery test and the history word check in both resolver entry points.",
+    "Digest checks, reference registration checks, accepted probes, rewrap controls and the ambiguous-target control stay. The two map-access edits do not include map rule deletion tests."
+  ],
+  "exactChecks": {
+    "owned-form-blocks": "verification/resolver-checks.mjs: contract-dispatch-context, assignedFormProblems and ownedSentenceProblems",
+    "plain-headings": "verification/resolver-checks.mjs: contract-dispatch-context, assignedFormProblems and deliveredProblems",
+    "owner-uniqueness": "verification/resolver-checks.mjs: contract-dispatch-context, ownedSentenceProblems and deliveredProblems",
+    "design-whole-reference": "verification/resolver-checks.mjs: contract-dispatch-context, assignedFormProblems whole-reference comparison",
+    "model-credit-occurrence": "verification/resolver-checks.mjs: contract-dispatch-context, acceptsAssignedForms credit occurrence pins",
+    "shared-model-blocks": "verification/resolver-checks.mjs: contract-dispatch-context, modelProblems",
+    "delivered-input-blocks": "verification/resolver-checks.mjs: contract-dispatch-context, deliveredProblems and wholeImplementationInputProblems"
+  },
+  "duties": {
+    "design-readers": {
+      "design-reference-access": [ "author-only", "map-only", "author-no-orchestrator"
+      ]
+    },
+    "design-purpose": {
+      "design-authoring": [ "design-opening", "no-opening-cap", "form-fields", "alternatives",
+        "design-terms-history", "design-no-terms-section", "baseline-authority"
+      ]
+    },
+    "design-reminder": {
+      "design-authoring": [ "author-fewest", "author-approved-goals",
+        "author-product-and-implementation-quality", "author-required-gates",
+        "author-off-goal-disclosure", "author-no-goal-edit", "author-regressions",
+        "author-show-changes", "author-reader"
+      ],
+      "design-abstraction": [ "author-abstraction", "author-abstraction-counterfactual", "behavior",
+        "limits", "compatibility", "author-detail"
+      ],
+      "shared-presentation": [ "design-equal-forms", "design-clearest-forms",
+        "design-helpful-diagram", "design-diagram-explain", "design-diagram-arrows",
+        "design-diagram-placement", "design-diagram-types", "design-diagram-size",
+        "design-diagram-style"
+      ]
+    },
+    "shared-model": {
+      "shared-design-models": [ "model-both-definition", "model-both-reuse", "model-both-one-model",
+        "model-both-fitness", "model-both-special-cases", "model-both-coexistence",
+        "model-both-translation", "model-both-retirement", "model-both-specialized-model"
+      ]
+    },
+    "design-credit": {
+      "shared-design-models": [ "model-credit"
+      ]
+    },
+    "design-handoff": {
+      "design-handoff": [ "design-size", "design-detail-bound", "design-preserve-form",
+        "design-omissions", "author-narrow-first", "author-conversion-proposal", "direct-children",
+        "component-fields", "interaction-text", "interaction-diagram", "one-table", "identifier",
+        "title", "scope", "activation", "differences", "prerequisites", "funding",
+        "child-mechanism-ownership", "child-split-ownership", "mechanisms"
+      ],
+      "task-note-handoff": [ "decision-review-evidence", "private-notes", "notes-no-soft-limit",
+        "notes-metadata", "author-note-copy", "author-review-pointer", "author-no-follow"
+      ]
+    },
+    "workflow-abstraction": {
+      "design-abstraction": [ "shared-test", "high-level", "low-level", "report-route",
+        "exclude-detail"
+      ]
+    },
+    "workflow-form": {
+      "shared-presentation": [ "presentation-equal-forms", "presentation-clearest-set",
+        "pseudocode-definition", "presentation-explanation", "presentation-arrows",
+        "presentation-placement", "presentation-types", "presentation-size", "presentation-style"
+      ]
+    },
+    "workflow-omissions": {
+      "design-handoff": [ "omissions", "baseline-omissions", "workflow-narrow-first",
+        "conversion-reason", "split-detail", "no-length-split", "preserve-gates", "parent-detail"
+      ]
+    },
+    "workflow-notes": {
+      "task-note-handoff": [ "notes-handoff", "workflow-note-links", "notes-copy",
+        "workflow-review-pointer", "no-follow"
+      ]
+    },
+    "review-private": {
+      "review-private-inputs": [ "common-separate-notes", "common-metadata",
+        "common-metadata-no-follow", "common-private-triage", "common-implementer-reasoning"
+      ]
+    },
+    "review-adversary-input": {
+      "design-adversary-input": [ "adversary-input", "adversary-risk-records",
+        "adversary-review-order"
+      ]
+    },
+    "review-map": {
+      "map-access": [ "review-map-authorization", "review-map-question-content",
+        "review-map-question-access", "review-map-partial-questions", "review-map-no-separate-list"
+      ]
+    },
+    "review-episode-exception": {
+      "stuck-fix-input": [ "review-episodes-only-stuck", "review-episode-no-separate-access"
+      ]
+    },
+    "review-parent": {
+      "design-adversary-input": [ "parent-simplest-solution", "parent-no-new-gate",
+        "parent-review-boundary"
+      ]
+    },
+    "review-episode-selection": {
+      "stuck-fix-input": [ "stuck-fresh-consultation", "stuck-diagnosis",
+        "stuck-applicable-designs", "stuck-smallest-whole-set", "stuck-episode-reasons",
+        "stuck-only-implementer", "stuck-no-reviewer-episodes"
+      ]
+    },
+    "review-episode-integrity": {
+      "stuck-fix-input": [ "stuck-whole-intact", "stuck-embedded-retention",
+        "stuck-embedded-examples", "stuck-no-screening", "stuck-no-filtering",
+        "stuck-sole-exception", "stuck-no-direct-input"
+      ]
+    },
+    "implementation-private": {
+      "review-private-inputs": [ "implementation-no-notes", "implementation-denies-read",
+        "implementation-metadata", "implementation-metadata-no-follow",
+        "implementation-no-research-logs", "implementation-no-log-design",
+        "implementation-approved-context", "implementation-private-triage",
+        "implementation-private-reasoning", "implementation-distinct-sources"
+      ]
+    },
+    "map-readers": {
+      "map-access": [ "map-authorized-read", "map-baseline-review-order",
+        "map-implementation-review-order", "map-fixer-selected-check", "map-excluded-reviewers",
+        "map-no-stuck-fix-input", "map-input-contract"
+      ]
+    },
+    "map-form": {
+      "map-authoring": [ "map-size", "map-counted-forms", "map-detail-limit", "map-explain-excess",
+        "map-omissions", "map-reader-order", "map-no-terms-section", "map-explain-terms",
+        "map-connected-text", "map-linked-ideas"
+      ],
+      "task-note-handoff": [ "map-notes"
+      ],
+      "shared-presentation": [ "map-equal-forms", "map-pseudocode", "map-arrows",
+        "map-diagram-placement", "map-diagram-types", "map-diagram-purposes", "map-diagram-size",
+        "map-diagram-style", "map-pointer"
+      ]
+    },
+    "map-questions": {
+      "map-authoring": [ "map-no-private-reasoning", "map-ends-with-questions",
+        "map-empty-questions"
+      ],
+      "map-access": [ "map-question-content", "map-question-access", "map-partial-questions",
+        "map-no-wider-access"
+      ]
+    }
+  },
+  "sentenceSweep": {
+    "docs/design-format.md": {
+      "sentences": 56,
+      "edits": 587,
+      "groups": [ "design-readers", "design-purpose", "design-reminder", "shared-model",
+        "design-credit", "design-handoff"
+      ]
+    },
+    "docs/track-workflow.md": {
+      "sentences": 34,
+      "edits": 332,
+      "groups": [ "workflow-abstraction", "shared-model", "workflow-form", "workflow-omissions",
+        "workflow-notes"
+      ]
+    },
+    "docs/review-rules.md": {
+      "sentences": 32,
+      "edits": 441,
+      "groups": [ "review-private", "review-adversary-input", "review-map",
+        "review-episode-exception", "review-parent", "review-episode-selection",
+        "review-episode-integrity"
+      ]
+    },
+    "docs/review-implementation-input.md": {
+      "sentences": 9,
+      "edits": 116,
+      "groups": [ "implementation-private"
+      ]
+    },
+    "docs/maps.md": {
+      "sentences": 33,
+      "edits": 302,
+      "groups": [ "map-readers", "map-form", "map-questions"
+      ]
+    }
+  },
+  "assignedFormDutyCases": [ "pseudocode-definition", "workflow-narrow-first",
+    "common-separate-notes", "common-metadata", "common-metadata-no-follow",
+    "parent-review-boundary", "implementation-no-notes", "implementation-denies-read",
+    "implementation-metadata", "implementation-metadata-no-follow", "author-fewest",
+    "author-approved-goals", "author-product-and-implementation-quality", "author-required-gates",
+    "author-off-goal-disclosure", "author-no-goal-edit", "author-regressions",
+    "author-show-changes", "author-reader", "author-narrow-first", "author-conversion-proposal",
+    "child-mechanism-ownership", "child-split-ownership", "author-review-pointer", "shared-test",
+    "high-level", "low-level", "report-route", "exclude-detail", "omissions", "baseline-omissions",
+    "conversion-reason", "split-detail", "no-length-split", "preserve-gates", "parent-detail",
+    "notes-handoff", "notes-copy", "no-follow", "author-only", "map-only", "author-no-orchestrator",
+    "design-opening", "no-opening-cap", "form-fields", "alternatives", "design-terms-history",
+    "baseline-authority", "author-abstraction", "behavior", "limits", "compatibility",
+    "author-detail", "design-equal-forms", "design-helpful-diagram", "design-diagram-explain",
+    "design-diagram-placement", "design-diagram-types", "design-diagram-size",
+    "design-diagram-style", "design-size", "design-detail-bound", "design-omissions",
+    "direct-children", "component-fields", "interaction-text", "interaction-diagram", "one-table",
+    "identifier", "title", "scope", "activation", "differences", "prerequisites", "funding",
+    "mechanisms", "private-notes", "notes-metadata", "author-note-copy", "author-no-follow",
+    "map-size", "map-detail-limit", "map-omissions", "map-notes", "map-reader-order",
+    "map-connected-text", "map-equal-forms", "map-pseudocode", "map-arrows",
+    "map-diagram-placement", "map-diagram-types", "map-diagram-purposes", "map-diagram-size",
+    "map-diagram-style", "map-pointer", "model-both-definition", "model-both-reuse",
+    "model-both-one-model", "model-both-fitness", "model-both-special-cases",
+    "model-both-coexistence", "model-both-translation", "model-both-retirement",
+    "model-both-specialized-model"
+  ],
+  "assignedFormOtherCases": {
+    "design-abstraction": [ "classification-removed", "classification-worker-only",
+      "review-unrelated-heading", "review-worker-reference", "triage-route", "recursive-gates",
+      "level-pointer", "levels", "evidence", "review-route"
+    ],
+    "shared-presentation": [ "map-author-pointer", "shared-forms-empty", "form-cue",
+      "cue-before-guard"
+    ],
+    "shared-design-models": [ "model-author-removed", "credit-moved",
+      "model-owner", "model-joint-revision", "model-retirement-approval",
+      "model-retirement-proven-access", "creditDrop"
+    ],
+    "design-reference-access": [ "model-read", "summary-input"
+    ],
+    "design-handoff": [ "design-hard-word-cap", "G2b", "outside"
+    ],
+    "map-authoring": [ "map-hard-word-cap", "map-scope-only", "G2c", "hardCapOtherMapSection"
+    ],
+    "design-authoring": [ "conditional-approval", "permissive-goal-edit", "permissiveConditional"
+    ],
+    "review-private-inputs": [ "delivered-research-permission", "implementation-task-logs"
+    ],
+    "task-note-handoff": [ "hiddenAfterEnd", "lateChild", "plainAppend"
+    ],
+    "delivered-reviewer-authority": [ "RG5Preface", "RG5Tail"
+    ],
+    "exact:owned-form-blocks": [ "classification-wrong-heading", "classification-heading-missing",
+      "classification-heading-renamed", "extra", "ATX0", "nested", "moveNamed", "moveUnnamed",
+      "fenceBack", "fenceTilde", "comment", "bullet", "ordered", "quote", "hardbreak", "mixed",
+      "indentedCode", "silentDef", "extraParagraph", "orderedException", "duplicateSentence",
+      "insertBetweenGroups"
+    ],
+    "exact:plain-headings": [ "G2a", "ATX1", "ATX3", "setext1", "setext2", "dupOwner", "RG4Decimal",
+      "RG4Strong", "RG4Review", "RG4Escape", "RG4ZeroWidth", "RG4Space", "RG4Closed", "ownerSetext",
+      "ownerIndent", "ownerClosed", "nonPlainOutsideWorkflow", "ampOutsideWorkflow",
+      "lessOutsideWorkflow", "workflow-RG8Code", "workflow-RG8CodeNoSemicolon",
+      "workflow-RG8Hidden", "workflow-RG8Style", "workflow-RG8Break", "workflow-RG9Decimal",
+      "workflow-RG9Hex", "workflow-RG9WordBreak", "workflow-RG9HiddenWord",
+      "workflow-RG9Directional", "workflow-quoteDuplicate", "workflow-listDuplicate",
+      "reviews-RG8Code", "reviews-RG8CodeNoSemicolon", "reviews-RG8Hidden", "reviews-RG8Style",
+      "reviews-RG8Break", "reviews-RG9Decimal", "reviews-RG9Hex", "reviews-RG9WordBreak",
+      "reviews-RG9HiddenWord", "reviews-RG9Directional", "reviews-quoteDuplicate",
+      "reviews-listDuplicate", "design-RG8Code", "design-RG8CodeNoSemicolon", "design-RG8Hidden",
+      "design-RG8Style", "design-RG8Break", "design-RG9Decimal", "design-RG9Hex",
+      "design-RG9WordBreak", "design-RG9HiddenWord", "design-RG9Directional",
+      "design-quoteDuplicate", "design-listDuplicate", "implementation-RG8Code",
+      "implementation-RG8CodeNoSemicolon", "implementation-RG8Hidden", "implementation-RG8Style",
+      "implementation-RG8Break", "implementation-RG9Decimal", "implementation-RG9Hex",
+      "implementation-RG9WordBreak", "implementation-RG9HiddenWord",
+      "implementation-RG9Directional", "implementation-quoteDuplicate",
+      "implementation-listDuplicate"
+    ],
+    "exact:owner-uniqueness": [ "workflow-plainDuplicate", "reviews-plainDuplicate",
+      "design-plainDuplicate", "implementation-plainDuplicate"
+    ],
+    "exact:design-whole-reference": [ "fakeFencedHeadingOutside", "fakeCommentHeadingOutside"
+    ],
+    "exact:model-credit-occurrence": ["credit-duplicate"],
+    "exact:shared-model-blocks": [ "model-workflow-moved", "model-drift", "RG3", "reorder"
+    ],
+    "exact:delivered-input-blocks": [ "deliveredQuote", "deliveredMove"
+    ]
+  },
+  "otherCases": {
+    "task-note-review": {
+      "review-private-inputs": [ "notes-direct-read", "notes-reference", "notes-extract",
+        "notes-follow-link", "notes-implementation-exception"
+      ],
+      "stuck-fix-input": [ "notes-screened-episode", "notes-stuck-fix-separate"
+      ]
+    },
+    "delivered-reviewer-input": {
+      "review-private-inputs": [ "research-log-permission"
+      ],
+      "delivered-reviewer-authority": [ "private-rule-quote",
+        "preface-private-override", "appendix-private-override"
+      ],
+      "exact:delivered-input-blocks": [ "private-rule-hard-break"
+      ],
+      "exact:plain-headings": [ "private-rule-nonplain-heading", "duplicate-input-heading",
+        "escape-input-heading", "decimal-duplicate-input-heading", "quoted-duplicate-input-heading",
+        "decimal-owner-input-heading", "nonplain-charter-cb", "nonplain-charter-cn",
+        "nonplain-charter-du", "nonplain-charter-gr", "nonplain-charter-lx", "nonplain-charter-nl",
+        "nonplain-charter-pf", "nonplain-charter-pl", "nonplain-charter-ri", "nonplain-charter-se",
+        "nonplain-charter-tq", "nonplain-charter-uf"
+      ]
+    },
+    "map-access-delegation": {
+      "map-access": [ "drop-only-when-assigned", "drop-authorized-content-checker"
+      ]
+    },
+    "design-reference-permissions": {
+      "design-reference-access": [ "direct", "reference-definition", "line-wrapped-link",
+        "worker-failure", "resume", "design-adversary", "review-rules"
+      ]
+    },
+    "review-history": {
+      "no-design-in-commit-body": [ "design-body", "architecture-body", "approved-design-body",
+        "body-before-commit"
+      ],
+      "no-single-commit-before-user-review": [ "review-collapse", "review-combine",
+        "prior-review-combine", "review-before-user", "present-single-commit",
+        "consolidate-corrections", "fold-corrections"
+      ],
+      "no-routine-history-rewrite": [ "routine-rewrite", "ordinary-rebase", "permitted-rebase",
+        "rebase-until-review"
+      ],
+      "no-ban-on-separate-review-fixes": [ "forbidden-separate-fixes", "forbidden-individual-fixes"
+      ]
+    }
+  }
+}
