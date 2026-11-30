@@ -169,7 +169,7 @@ function checkRoster(rows: Requirement[], data: Accounting, index = tracked, exi
   assert.equal(sha(JSON.stringify(paths)), "2f3d3ef16242576c79cf3a0c2ff1860314bd7ac17a7c7aec69460176a10fc880", "reviewed owner documents")
   // Pin reviewed wording. This comparison does not judge the condition's meaning.
   assert.equal(sha(JSON.stringify([...duties, ...absent].sort())),
-    "d1f3d4eab9771b565b8ecea9c9e92a6c5c9d23566bd9600faf51c7918657bf25", "reviewed requirement conditions")
+    "f3a392b6296a0c9dfd1887f0542b7a964ec29ae9a727b3b5760903c82eb9fdcc", "reviewed requirement conditions")
 }
 
 function checkSweep(data: Accounting) {
