@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { test } from "node:test"
 import * as form from "../verification/assigned-form-duties.ts"
-import { REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, type Requirement } from "../verification/run-decision-tests.mts"
+import {
+  allowedDocument, REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, trackedInputs, workingText, type Requirement,
+} from "../verification/run-decision-tests.mts"
 
 type Binding = [owner: string, duty: string, target: string]
 type Accounting = {
@@ -325,7 +327,7 @@ test("bounded batches send whole current documents to a local test server", { ti
       const evidence: { path: string, text: string }[] = JSON.parse(input)
       sameMembers(evidence.map(({ path }) => path), row.kind === "absence" ? shipped : row.documents, name)
       for (const { path, text } of evidence) {
-        if (!documents.has(path)) documents.set(path, read(path))
+        assert.ok(documents.has(path), path)
         assert.equal(text, documents.get(path), path)
       }
       assert.ok(body.length <= REQUEST_BYTES, name)
@@ -350,11 +352,22 @@ test("bounded batches send whole current documents to a local test server", { ti
       cwd: directory, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
       timeout: 5000, stdio: "pipe",
     })
-    git("init", "-q")
-    for (const path of new Set([...shipped, ...roster.flatMap(row => row.kind === "presence" ? row.documents : [])])) {
+    const checkout = realpathSync(root)
+    const trackedFiles = trackedInputs(checkout, "verification/decision-requirements.json")
+    const sources = new Set([...shipped, ...roster.flatMap(row => row.kind === "presence" ? row.documents : [])])
+    const copies = [...sources].map(path => {
+      assert.ok(typeof path === "string" && allowedDocument(path) && trackedFiles.get(path) === true,
+        "Expected a permitted tracked file")
+      const text = workingText(checkout, path)
       const destination = join(directory, path)
+      assert.equal(relative(directory, destination).split(sep).join("/"), path)
+      documents.set(path, text)
+      return { destination, text }
+    })
+    git("init", "-q")
+    for (const { destination, text } of copies) {
       mkdirSync(dirname(destination), { recursive: true })
-      writeFileSync(destination, read(path))
+      writeFileSync(destination, text, { flag: "wx" })
     }
     writeFileSync(batchFile, "[]")
     git("add", "--", ".")

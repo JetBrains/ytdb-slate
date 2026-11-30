@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSyn
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { createServer as createRawServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { test, type TestContext } from "node:test"
 import { NETWORK_MS, REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests } from "../verification/run-decision-tests.mts"
 import { RESPONSE_BYTES } from "../verification/decision-connection.mts"
@@ -215,6 +215,45 @@ test("a roster must be tracked and must not be a link", { timeout: 1000 }, async
   assert.equal(network.calls(), 1)
 })
 
+test("a supplied roster path does not select a different file through a parent component", {
+  timeout: 3000, skip: process.platform === "win32",
+}, async t => {
+  const { root, put } = fixture(t)
+  const outside = mkdtempSync(join(tmpdir(), "slate-decisions-outside-"))
+  t.after(() => rmSync(outside, { recursive: true, force: true }))
+  mkdirSync(join(outside, "nested"))
+  symlinkSync(join(outside, "nested"), join(root, "link"), "dir")
+  const name = "requirements.json"
+  const other = JSON.stringify([{ ...presence, condition: "Outside untracked condition" }])
+  writeFileSync(join(outside, name), other)
+  put(name, JSON.stringify([presence]))
+  const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
+  const supplied = join(root, "link") + sep + ".." + sep + name
+  assert.equal(readFileSync(supplied, "utf8"), other)
+  assert.equal((await runDecisionTests(root, supplied, network)).exit, 2)
+  assert.equal(network.calls(), 0)
+  assert.deepEqual(await runDecisionTests(root, join(root, name), network), { exit: 0, answers: [satisfied] })
+  assert.equal(network.calls(), 1)
+})
+
+test("a Git submodule entry does not authorize roster or document text", { timeout: 3000 }, async t => {
+  const { run, put, git } = fixture(t)
+  const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
+  const commit = git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+    "commit-tree", git("write-tree").toString().trim(), "-m", "fixture").toString().trim()
+  for (const path of ["requirements.json", "docs/rule.md"]) {
+    git("update-index", "--cacheinfo", "160000", commit, path)
+    assert.match(git("ls-files", "--stage", "--", path).toString(), /^160000 /)
+    assert.equal((await run([presence], network)).exit, 2)
+    if (path.startsWith("docs/")) assert.equal((await run([absence], network)).exit, 2)
+    assert.equal(network.calls(), 0)
+    git("add", "--", path)
+  }
+  put("docs/rule.md", "Admitted current text")
+  assert.deepEqual(await run([presence], network), { exit: 0, answers: [satisfied] })
+  assert.equal(network.calls(), 1)
+})
+
 test("question count and serialized byte limits accept equality and refuse one over", { timeout: 5000 }, async t => {
   const { run, put } = fixture(t)
   const roster = (count: number) => Array.from({ length: count }, (_, i) => ({ ...presence, name: `rule-${i}` }))
@@ -303,6 +342,7 @@ test("provider errors, incomplete answers and ties never pass or retry", { timeo
     [200, "x".repeat(RESPONSE_BYTES + 1), invalid],
     [200, padded + " ", invalid],
     [200, padded, satisfied],
+    [200, '{"answers":[],' + JSON.stringify(goodReply).slice(1), invalid],
     [200, { answers: [], usage }, decodedInvalid],
     [200, { answers: [valid, valid], usage }, decodedInvalid],
     [200, { answers: [{ ...valid, name: marked }], usage }, decodedInvalid],

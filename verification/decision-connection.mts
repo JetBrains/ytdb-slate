@@ -29,14 +29,10 @@ export type ConnectionInputs = {
   request?: typeof httpRequest
 }
 
-const ambiguousConfiguration = Symbol()
+const duplicateMember = Symbol()
 
-function loadConfiguration(env: NodeJS.ProcessEnv): unknown {
-  const home = homedir()
-  const configured = env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent")
-  const dir = configured === "~" ? home : configured.startsWith("~/") ? join(home, configured.slice(2)) : configured
-  const text = readText(join(dir, "models.json"), 1024 * 1024)
-  const config: unknown = JSON.parse(text)
+function parseUniqueJson(text: string): unknown {
+  const value: unknown = JSON.parse(text)
   // Check names in valid JSON text before accepting values that JSON.parse could overwrite.
   const objects: Set<string>[] = []
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:|"(?:[^"\\]|\\.)*"|[{}]/g)) {
@@ -45,18 +41,25 @@ function loadConfiguration(env: NodeJS.ProcessEnv): unknown {
     else if (token.endsWith(":")) {
       const name: string = JSON.parse(token.slice(0, -1))
       const names = objects.at(-1)!
-      if (names.has(name)) throw ambiguousConfiguration
+      if (names.has(name)) throw duplicateMember
       names.add(name)
     }
   }
-  return config
+  return value
+}
+
+function loadConfiguration(env: NodeJS.ProcessEnv): unknown {
+  const home = homedir()
+  const configured = env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent")
+  const dir = configured === "~" ? home : configured.startsWith("~/") ? join(home, configured.slice(2)) : configured
+  return parseUniqueJson(readText(join(dir, "models.json"), 1024 * 1024))
 }
 
 export function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-function endpoint(base: unknown, destination: "decisions" | "messages"): URL | undefined {
+function endpoint(base: unknown, destination: "decisions" | "v1/messages"): URL | undefined {
   if (typeof base !== "string" || !/^https?:\/\//i.test(base) || /[\s\\?#]/u.test(base)) return
   const url = URL.parse(base)
   if (!url || url.username || url.password) return
@@ -139,7 +142,7 @@ function diagnosticRefusal(): string | undefined {
 }
 
 function connectService(
-  inputs: ConnectionInputs, service: "openai" | "anthropic", destination: "decisions" | "messages",
+  inputs: ConnectionInputs, service: "openai" | "anthropic", destination: "decisions" | "v1/messages",
 ): Refusal | { send: <T>(body: string, signal: AbortSignal, decode: (reply: unknown) => T) => Promise<T | Invalid> } {
   const refusal = diagnosticRefusal()
   if (refusal) return { refusal }
@@ -192,14 +195,14 @@ function connectService(
           }
           signal.throwIfAborted()
           const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))
-          return decode(JSON.parse(text))
+          return decode(parseUniqueJson(text))
         } catch {
           return invalid()
         }
       },
     }
   } catch (error) {
-    if (error === ambiguousConfiguration) return { refusal: "ambiguous entries in local Pi models.json" }
+    if (error === duplicateMember) return { refusal: "ambiguous entries in local Pi models.json" }
     return { refusal: "cannot read local Pi models.json for " + setting + " and " + address }
   }
 }
@@ -216,7 +219,7 @@ type ChatQuestion = { instructions: string, evidence: readonly { path: string, t
 export function connectChat(inputs: ConnectionInputs, effort: ChatEffort):
   Refusal | { ask: (question: ChatQuestion, signal: AbortSignal) => Promise<ChatAnswer> } {
   if (effort !== "medium" && effort !== "high") return { refusal: "chat reasoning effort must be medium or high" }
-  const connection = connectService(inputs, "anthropic", "messages")
+  const connection = connectService(inputs, "anthropic", "v1/messages")
   if ("refusal" in connection) return connection
   return {
     async ask(question, signal) {

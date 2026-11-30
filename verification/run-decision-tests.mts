@@ -18,10 +18,10 @@ type Run = { exit: 2, diagnostic: string } | { exit: 0 | 1, answers: Answer[] }
 
 // The package file list permits Markdown at these paths.
 const shipped = (path: string) => path === "README.md" || path === "CHANGELOG.md" || /^docs\/.+\.md$/s.test(path)
-const allowed = (path: string) => shipped(path) || path === "AGENTS.md" || path === "verification/README.md"
+export const allowedDocument = (path: string) => shipped(path) || path === "AGENTS.md" || path === "verification/README.md"
 const refuse = (detail: string): Run => ({ exit: 2, diagnostic: "verification: refused to start — " + detail })
 
-function workingText(root: string, path: string, limit = REQUEST_BYTES): string {
+export function workingText(root: string, path: string, limit = REQUEST_BYTES): string {
   const parts = path.split("/")
   if (/[\\:\u0000]/u.test(path) || parts.some(part => !part || part === "." || part === "..")) {
     throw new Error("Invalid document path")
@@ -31,19 +31,26 @@ function workingText(root: string, path: string, limit = REQUEST_BYTES): string 
   return readText(file, limit, true)
 }
 
-function trackedInputs(root: string, requirements: string): Set<string> {
-  const index = execFileSync("git", ["--literal-pathspecs", "ls-files", "--cached", "--deduplicate", "-z", "--",
+export function trackedInputs(root: string, requirements: string): Map<string, boolean> {
+  const index = execFileSync("git", ["--literal-pathspecs", "ls-files", "--cached", "--stage", "-z", "--",
     "README.md", "CHANGELOG.md", "docs/", "AGENTS.md", "verification/README.md", requirements], {
     cwd: root, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
     timeout: 5000, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024,
   })
-  return new Set(new TextDecoder("utf-8", { fatal: true }).decode(index).split("\0").filter(Boolean))
+  const tracked = new Map<string, boolean>()
+  for (const entry of new TextDecoder("utf-8", { fatal: true }).decode(index).split("\0")) {
+    if (!entry) continue
+    const tab = entry.indexOf("\t")
+    if (tab < 0) throw new Error("Invalid index entry")
+    tracked.set(entry.slice(tab + 1), /^100(?:644|755) [0-9a-f]+ 0$/.test(entry.slice(0, tab)))
+  }
+  return tracked
 }
 
-function prepare(root: string, roster: unknown, tracked: Set<string>) {
+function prepare(root: string, roster: unknown, tracked: Map<string, boolean>) {
   if (!Array.isArray(roster) || !roster.length || roster.length > RUN_QUESTIONS) return
   const names = new Set<string>()
-  const allShipped = [...tracked].filter(shipped)
+  const allShipped = [...tracked.keys()].filter(shipped)
   let total = 0
   const bodies: { name: string, body: string }[] = []
   const texts = new Map<string, string>()
@@ -58,7 +65,7 @@ function prepare(root: string, roster: unknown, tracked: Set<string>) {
     const evidence = []
     let bytes = 0
     for (const path of paths) {
-      if (typeof path !== "string" || !allowed(path) || !tracked.has(path)) return
+      if (typeof path !== "string" || !allowedDocument(path) || tracked.get(path) !== true) return
       const text = texts.get(path) ?? workingText(root, path)
       bytes += Buffer.byteLength(text)
       if (bytes > REQUEST_BYTES) return
@@ -89,10 +96,15 @@ export async function runDecisionTests(root: string, requirementFile: string,
   let questions
   try {
     root = realpathSync(root)
-    const path = relative(root, resolve(requirementFile)).split(sep).join("/")
+    const absolute = resolve(requirementFile)
+    const path = relative(root, absolute).split(sep).join("/")
     if (!path || path === ".." || path.startsWith("../")) return refuse("requirement file must be tracked")
+    // Compare the supplied path before using its normalized spelling.
+    if (realpathSync.native(requirementFile) !== absolute || !lstatSync(requirementFile).isFile()) {
+      return refuse("requirement file must be tracked")
+    }
     const tracked = trackedInputs(root, path)
-    if (!tracked.has(path)) return refuse("requirement file must be tracked")
+    if (tracked.get(path) !== true) return refuse("requirement file must be tracked")
     questions = prepare(root, JSON.parse(workingText(root, path, 128 * 1024)), tracked)
   } catch {
     return refuse("cannot read requirements or tracked documents")

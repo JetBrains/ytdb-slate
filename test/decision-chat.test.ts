@@ -3,6 +3,7 @@ import { execFile } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, request, type IncomingMessage, type RequestOptions, type ServerResponse } from "node:http"
 import type { RequestOptions as SecureRequestOptions } from "node:https"
+import { createServer as createRawServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
@@ -49,7 +50,13 @@ async function network(t: TestContext, respond: (res: ServerResponse, req: Incom
 
 test("chat keeps the question separate from evidence and sends either admitted effort", { timeout: 3000 }, async t => {
   const requests: unknown[] = []
+  const otherHandlers: boolean[] = []
   const fixture = await network(t, (res, req, body) => {
+    if (req.url !== `/${route}/v1/messages`) {
+      otherHandlers.push(req.headers["x-api-key"] === key)
+      res.writeHead(404).end()
+      return
+    }
     requests.push({ path: req.url, method: req.method, key: req.headers["x-api-key"],
       version: req.headers["anthropic-version"], authorization: req.headers.authorization, body: JSON.parse(body) })
     res.end(JSON.stringify({ ...reply, metadata: secret, content: [
@@ -64,13 +71,14 @@ test("chat keeps the question separate from evidence and sends either admitted e
     assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1000)), { verdict: "not satisfied", usage: counts })
   }
   assert.deepEqual(requests, ["medium", "high"].map(effort => ({
-    path: `/${route}/messages`, method: "POST", key, version: "2023-06-01", authorization: undefined,
+    path: `/${route}/v1/messages`, method: "POST", key, version: "2023-06-01", authorization: undefined,
     body: {
       model: "claude-haiku-5-5", max_tokens: 8192, thinking: { type: "adaptive" }, output_config: { effort },
       system: question.instructions + "\nReply with exactly one label: satisfied or not satisfied.",
       messages: [{ role: "user", content: JSON.stringify(question.evidence) }],
     },
   })))
+  assert.deepEqual(otherHandlers, [])
 })
 
 test("chat refuses invalid settings without a fallback, command or request", () => {
@@ -96,7 +104,7 @@ test("chat refuses invalid settings without a fallback, command or request", () 
   assert.equal(reads, 0)
 })
 
-test("chat accepts an encrypted destination without changing it", async () => {
+test("chat verifies certificates and uses the configured destination", async () => {
   const base = `https://fake.invalid/${route}`
   const observed: unknown[] = []
   const raise = (url: URL, options: SecureRequestOptions): never => {
@@ -106,7 +114,32 @@ test("chat accepts an encrypted destination without changing it", async () => {
   const connection = connectChat({ configuration: configuration(base), request: raise as typeof request }, "medium")
   assert.ok("ask" in connection)
   assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1000)), invalid)
-  assert.deepEqual(observed, [{ address: base + "/messages", verifyCertificate: true, agent: false }])
+  assert.deepEqual(observed, [{ address: base + "/v1/messages", verifyCertificate: true, agent: false }])
+})
+
+test("chat starts an encrypted exchange with the default transport", { timeout: 3000 }, async t => {
+  let received: Buffer | undefined
+  const server = createRawServer(socket => {
+    socket.once("error", () => socket.destroy())
+    socket.setTimeout(1000, () => socket.destroy())
+    socket.once("data", bytes => {
+      received = bytes
+      socket.destroy()
+    })
+  })
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject).listen(0, "127.0.0.1", resolve)
+  })
+  const address = server.address()
+  assert(address && typeof address !== "string")
+  const connection = connectChat({ configuration: configuration(`https://127.0.0.1:${address.port}/${route}`) }, "medium")
+  assert.ok("ask" in connection)
+  assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1500)), invalid)
+  assert.equal(received?.[0], 22, "Expected a Transport Layer Security handshake record")
+  for (const marker of [key, route, question.instructions, question.evidence[0]!.text]) {
+    assert.equal(received?.includes(marker), false, "Handshake contains a clear-text marker")
+  }
 })
 
 test("both connections refuse duplicate provider entries in the local file", t => {
@@ -172,6 +205,18 @@ test("chat rejects incomplete, oversized and non-answer replies without exposing
   assert.equal(redirects, 0)
 })
 
+test("chat rejects repeated reply member names before decoding", { timeout: 3000 }, async t => {
+  let body = JSON.stringify(reply)
+  const fixture = await network(t, res => res.end(body))
+  const connection = connectChat(fixture, "medium")
+  assert.ok("ask" in connection)
+  for (const member of ['"stop_reason":"max_tokens"', '"content":[{"type":"tool_use"}]']) {
+    body = "{" + member + "," + JSON.stringify(reply).slice(1)
+    assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1000)), invalid)
+  }
+  assert.equal(fixture.calls(), 2)
+})
+
 test("chat never returns a late reply and cancellation closes a held request", { timeout: 3000 }, async t => {
   const cancel = new AbortController()
   let release!: () => void
@@ -202,7 +247,8 @@ test("chat never returns a late reply and cancellation closes a held request", {
 })
 
 test("chat child exits with safe output and refuses diagnostics before reading configuration", { timeout: 5000 }, async t => {
-  const fixture = await network(t, res => res.end(JSON.stringify({ ...reply, extra: secret })))
+  let returnedError: string | undefined
+  const fixture = await network(t, res => res.end(JSON.stringify({ ...reply, extra: secret, error: returnedError })))
   const module = new URL("../verification/decision-connection.mts", import.meta.url).href
   const program = `
     const { connectChat } = await import(process.argv[1])
@@ -233,7 +279,11 @@ test("chat child exits with safe output and refuses diagnostics before reading c
     })
   assert.deepEqual(await child("normal"), { code: 0, stdout: '{"verdict":"satisfied","usage":{"input":15,"output":20}}\n', stderr: "" })
   assert.deepEqual(await child("throw"), { code: 1, stdout: '{"verdict":"invalid evidence"}\n', stderr: "" })
+  returnedError = secret
+  assert.deepEqual(await child("normal"), {
+    code: 1, stdout: '{"verdict":"invalid evidence","usage":{"input":15,"output":20}}\n', stderr: "",
+  })
   assert.deepEqual(await child("normal", ["--import=data:text/javascript,delete%20process.env.NODE_DEBUG"], { NODE_DEBUG: "http" }),
     { code: 2, stdout: "", stderr: "Node debug logging must be disabled\n" })
-  assert.equal(fixture.calls(), 1)
+  assert.equal(fixture.calls(), 2)
 })
