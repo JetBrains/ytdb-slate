@@ -65,7 +65,12 @@ function endpoint(base: unknown, destination: "decisions" | "v1/messages"): URL 
   if (!url || url.username || url.password) return
   const loopback = /^127\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname === "[::1]"
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return
-  url.pathname = url.pathname.replace(/\/+$/, "") + "/" + destination
+  if (destination === "v1/messages") {
+    if (/[\x00-\x1f\x7f]/u.test(base)) return
+    // Pi joins the beta Messages suffix to the raw base before parsing the address.
+    return URL.parse(base + (base.endsWith("/") ? "" : "/") + "v1/messages?beta=true") ?? undefined
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/decisions"
   return url
 }
 

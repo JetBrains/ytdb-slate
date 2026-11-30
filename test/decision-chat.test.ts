@@ -52,7 +52,7 @@ test("chat keeps the question separate from evidence and sends either admitted e
   const requests: unknown[] = []
   const otherHandlers: boolean[] = []
   const fixture = await network(t, (res, req, body) => {
-    if (req.url !== `/${route}/v1/messages`) {
+    if (req.url !== `/${route}/v1/messages?beta=true`) {
       otherHandlers.push(req.headers["x-api-key"] === key)
       res.writeHead(404).end()
       return
@@ -71,7 +71,7 @@ test("chat keeps the question separate from evidence and sends either admitted e
     assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1000)), { verdict: "not satisfied", usage: counts })
   }
   assert.deepEqual(requests, ["medium", "high"].map(effort => ({
-    path: `/${route}/v1/messages`, method: "POST", key, version: "2023-06-01", authorization: undefined,
+    path: `/${route}/v1/messages?beta=true`, method: "POST", key, version: "2023-06-01", authorization: undefined,
     body: {
       model: "claude-haiku-5-5", max_tokens: 8192, thinking: { type: "adaptive" }, output_config: { effort },
       system: question.instructions + "\nReply with exactly one label: satisfied or not satisfied.",
@@ -79,6 +79,51 @@ test("chat keeps the question separate from evidence and sends either admitted e
     },
   })))
   assert.deepEqual(otherHandlers, [])
+})
+
+test("chat sends authentication only to the pinned request target", { timeout: 5000 }, async t => {
+  const requests: { path: string | undefined, key: string | string[] | undefined }[] = []
+  let expected: string | undefined
+  const fixture = await network(t, (res, req) => {
+    requests.push({ path: req.url, key: req.headers["x-api-key"] })
+    if (expected === undefined || req.url !== expected) res.writeHead(404).end()
+    else res.end(JSON.stringify(reply))
+  })
+  const { host, origin } = new URL(fixture.base)
+  for (const [base, path] of [
+    [origin, "/v1/messages?beta=true"],
+    [origin + "/", "/v1/messages?beta=true"],
+    [fixture.base, "/FAKE_CHAT_ROUTE/v1/messages?beta=true"],
+    [fixture.base + "/", "/FAKE_CHAT_ROUTE/v1/messages?beta=true"],
+    [fixture.base + "//", "/FAKE_CHAT_ROUTE//v1/messages?beta=true"],
+    [fixture.base + "///", "/FAKE_CHAT_ROUTE///v1/messages?beta=true"],
+    [fixture.base + "/FAKE_SEGMENT", "/FAKE_CHAT_ROUTE/FAKE_SEGMENT/v1/messages?beta=true"],
+    ["http://@" + host + "/FAKE_CHAT_ROUTE", "/FAKE_CHAT_ROUTE/v1/messages?beta=true"],
+    [origin + "/FAKE%2fROUTE/%23%3F", "/FAKE%2fROUTE/%23%3F/v1/messages?beta=true"],
+    [fixture.base + "/%2e%2e", "/v1/messages?beta=true"],
+    [fixture.base + "/v1", "/FAKE_CHAT_ROUTE/v1/v1/messages?beta=true"],
+    [fixture.base + "/v1/", "/FAKE_CHAT_ROUTE/v1/v1/messages?beta=true"],
+    [fixture.base + "/\u00e9", "/FAKE_CHAT_ROUTE/%C3%A9/v1/messages?beta=true"],
+    ["http:///" + host + "/FAKE_CHAT_ROUTE", "/FAKE_CHAT_ROUTE/v1/messages?beta=true"],
+  ] as const) {
+    expected = path
+    const connection = connectChat({ configuration: configuration(base) }, "medium")
+    assert.ok("ask" in connection)
+    const answer = await connection.ask(question, AbortSignal.timeout(1000))
+    assert.deepEqual(requests.splice(0), [{ path, key }])
+    assert.deepEqual(answer, { verdict: "satisfied", usage: counts })
+  }
+  expected = undefined
+  for (const base of [
+    fixture.base + "?fake=value", fixture.base + "#fake", "http://fake:fake@" + host + "/FAKE_CHAT_ROUTE",
+    fixture.base + "\\", fixture.base + " ", fixture.base + "\u0000",
+  ]) {
+    const before = fixture.calls()
+    assert.deepEqual(connectChat({ configuration: configuration(base) }, "medium"),
+      { refusal: "providers.anthropic.baseUrl must use encrypted HTTP or a literal loopback address" })
+    assert.equal(fixture.calls(), before)
+    assert.deepEqual(requests, [])
+  }
 })
 
 test("chat refuses invalid settings without a fallback, command or request", () => {
@@ -114,7 +159,7 @@ test("chat verifies certificates and uses the configured destination", async () 
   const connection = connectChat({ configuration: configuration(base), request: raise as typeof request }, "medium")
   assert.ok("ask" in connection)
   assert.deepEqual(await connection.ask(question, AbortSignal.timeout(1000)), invalid)
-  assert.deepEqual(observed, [{ address: base + "/v1/messages", verifyCertificate: true, agent: false }])
+  assert.deepEqual(observed, [{ address: base + "/v1/messages?beta=true", verifyCertificate: true, agent: false }])
 })
 
 test("chat starts an encrypted exchange with the default transport", { timeout: 3000 }, async t => {
