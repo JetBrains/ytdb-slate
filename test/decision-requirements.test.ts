@@ -67,6 +67,9 @@ const source = sourcePaths.map(read)
 
 // Recognize the declaration forms used by the retained checks. Ignore text
 // in comments and literals. This scan does not resolve aliases or type flow.
+// The scan recognizes selected source spellings: text inside a nested template literal can count as a declaration,
+// text in a comment can count as a call, and a real call need not affect the result, but deleting or renaming a
+// predicate or removing a call still fails when the required spelling is absent.
 const declarationLines = (sourceText: string) => sourceText.replace(
   /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<=[(=,:!?])[ \t]*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[dgimsuvy]*|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g,
   token => token.replace(/[^\n]/g, " "),
@@ -166,13 +169,13 @@ function checkRoster(rows: Requirement[], data: Accounting, index = tracked, exi
   assert.equal(sha(JSON.stringify(paths)), "2f3d3ef16242576c79cf3a0c2ff1860314bd7ac17a7c7aec69460176a10fc880", "reviewed owner documents")
   // Pin reviewed wording. This comparison does not judge the condition's meaning.
   assert.equal(sha(JSON.stringify([...duties, ...absent].sort())),
-    "32e810cfd64986338d8dfa83d3cb1e528850b8023e43e6c3654b2977a48a152b", "reviewed requirement conditions")
+    "d1f3d4eab9771b565b8ecea9c9e92a6c5c9d23566bd9600faf51c7918657bf25", "reviewed requirement conditions")
 }
 
 function checkSweep(data: Accounting) {
   sameMembers(Object.keys(data.sentenceSweep), Object.keys(sweep), "sentence sweep owners")
   assert.equal(sha(JSON.stringify(Object.entries(data.extraSentenceDuties).sort())),
-    "96e1b794af3f7d8962c54e6a6071d82f2b3bbe6ded4e95aeaee4a8b1b08372fc", "reviewed extra sweep duties")
+    "60e788466a0ff82c4956579f562c6c82cc13104d10f3864f1cfb2c5cedcbfb8d", "reviewed extra sweep duties")
   const groupNames: string[] = []
   for (const [owner, [sentences, edits, groups]] of Object.entries(sweep)) {
     const row = data.sentenceSweep[owner]!
@@ -215,7 +218,7 @@ function checkCases(data: Accounting) {
       bindings.push([family, id, targets])
     }
   }
-  assert.equal(sha(JSON.stringify(bindings.sort())), "ddc48d888e661f27786745a619378581e1a7ff04aae7381e0805f59aafafc164",
+  assert.equal(sha(JSON.stringify(bindings.sort())), "6944131ab0ea13c088fac8123620b867b4d8af017bdfb67940e255a76fbcbd4a",
     "reviewed case and duty bindings")
 }
 

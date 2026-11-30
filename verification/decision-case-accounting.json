@@ -51,7 +51,7 @@
       "design-note-links", "author-note-copy", "author-review-pointer", "author-no-follow"
     ],
     "workflow": [
-      "shared-test", "high-level", "high-level-reason", "low-level", "report-route", "exclude-detail",
+      "shared-test", "high-level", "high-level-reason", "low-level", "report-route", "report-retention", "exclude-detail",
       "model-both-definition", "model-both-reuse", "model-both-one-model", "model-both-fitness",
       "model-both-special-cases", "model-both-coexistence", "model-both-translation", "model-both-retirement",
       "model-both-specialized-model", "presentation-equal-forms", "presentation-clearest-set",
@@ -92,8 +92,8 @@
       "implementation-metadata", "implementation-metadata-no-follow", "implementation-no-research-logs",
       "implementation-no-log-design", "implementation-approved-context", "implementation-private-triage",
       "implementation-private-reasoning", "implementation-distinct-sources", "charter-within-scope",
-      "charter-no-scope-change", "ordinary-evidence", "whole-approved-designs", "review-map-authorization",
-      "operative-private-rule"
+      "charter-no-scope-change", "ordinary-evidence", "whole-approved-designs", "design-not-correctness-proof",
+      "no-repeat-design-review", "review-map-authorization", "operative-private-rule"
     ],
     "map": [
       "map-authorized-read", "map-content-checker", "map-baseline-review-order", "map-implementation-review-order",
@@ -200,6 +200,7 @@
     "presentation-size": ["presentation-diagram-labels"],
     "presentation-types": ["presentation-flowchart-direction"],
     "private-notes": ["private-note-alternatives"],
+    "report-route": ["report-retention"],
     "stuck-episode-reasons": ["stuck-episode-identifiers"],
     "stuck-sole-exception": ["stuck-accepted-risk"]
   },
@@ -481,7 +482,7 @@
     },
     "delivered-reviewer-input": {
       "research-log-permission": [["implementation", "implementation-no-research-logs", "implementation-no-research-logs-implementation"]],
-      "private-rule-quote": [["implementation", "delivered-input-blocks", "exact:delivered-input-blocks"]],
+      "private-rule-quote": [["implementation", "delivered-input-blocks", "exact:delivered-input-blocks"], ["implementation", "operative-private-rule", "operative-private-rule-implementation"]],
       "preface-private-override": [["implementation", "delivered-input-blocks", "exact:delivered-input-blocks"]],
       "appendix-private-override": [["implementation", "implementation-no-notes", "implementation-no-notes-implementation"]],
       "private-rule-hard-break": [["implementation", "delivered-input-blocks", "exact:delivered-input-blocks"]],
