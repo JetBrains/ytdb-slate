@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 import * as form from "../verification/assigned-form-duties.ts"
 import { REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, type Requirement } from "../verification/run-decision-tests.mts"
@@ -346,6 +346,18 @@ test("bounded batches send whole current documents to a local test server", { ti
   })
   const batches = []
   try {
+    const git = (...args: string[]) => execFileSync("git", args, {
+      cwd: directory, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
+      timeout: 5000, stdio: "pipe",
+    })
+    git("init", "-q")
+    for (const path of new Set([...shipped, ...roster.flatMap(row => row.kind === "presence" ? row.documents : [])])) {
+      const destination = join(directory, path)
+      mkdirSync(dirname(destination), { recursive: true })
+      writeFileSync(destination, read(path))
+    }
+    writeFileSync(batchFile, "[]")
+    git("add", "--", ".")
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
     const address = server.address()
     assert.ok(address && typeof address === "object")
@@ -353,7 +365,7 @@ test("bounded batches send whole current documents to a local test server", { ti
       const batch = roster.slice(start, start + RUN_QUESTIONS)
       batchBytes = 0
       writeFileSync(batchFile, JSON.stringify(batch))
-      const result = await runDecisionTests(root, batchFile, {
+      const result = await runDecisionTests(directory, batchFile, {
         configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
       }, AbortSignal.timeout(4000))
       if (requestError) throw requestError

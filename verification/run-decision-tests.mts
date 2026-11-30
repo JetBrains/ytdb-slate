@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { lstatSync, realpathSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 import { connect, MODEL, NOT_SATISFIED, record, SATISFIED, type Answer, type ConnectionInputs } from "./decision-connection.mts"
 import { readText } from "./decision-file.mts"
 
@@ -21,25 +21,28 @@ const shipped = (path: string) => path === "README.md" || path === "CHANGELOG.md
 const allowed = (path: string) => shipped(path) || path === "AGENTS.md" || path === "verification/README.md"
 const refuse = (detail: string): Run => ({ exit: 2, diagnostic: "verification: refused to start — " + detail })
 
-function workingText(root: string, path: string): string {
+function workingText(root: string, path: string, limit = REQUEST_BYTES): string {
   const parts = path.split("/")
   if (/[\\:\u0000]/u.test(path) || parts.some(part => !part || part === "." || part === "..")) {
     throw new Error("Invalid document path")
   }
   const file = join(root, path)
   if (!lstatSync(file).isFile() || realpathSync(file) !== file) throw new Error("Unsafe document path")
-  return readText(file, REQUEST_BYTES, true)
+  return readText(file, limit, true)
 }
 
-function prepare(root: string, roster: unknown) {
-  if (!Array.isArray(roster) || !roster.length || roster.length > RUN_QUESTIONS) return
-  const names = new Set<string>()
-  const index = execFileSync("git", ["ls-files", "--cached", "--deduplicate", "-z", "--",
-    "README.md", "CHANGELOG.md", "docs/", "AGENTS.md", "verification/README.md"], {
+function trackedInputs(root: string, requirements: string): Set<string> {
+  const index = execFileSync("git", ["--literal-pathspecs", "ls-files", "--cached", "--deduplicate", "-z", "--",
+    "README.md", "CHANGELOG.md", "docs/", "AGENTS.md", "verification/README.md", requirements], {
     cwd: root, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
     timeout: 5000, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024,
   })
-  const tracked = new Set(new TextDecoder("utf-8", { fatal: true }).decode(index).split("\0").filter(allowed))
+  return new Set(new TextDecoder("utf-8", { fatal: true }).decode(index).split("\0").filter(Boolean))
+}
+
+function prepare(root: string, roster: unknown, tracked: Set<string>) {
+  if (!Array.isArray(roster) || !roster.length || roster.length > RUN_QUESTIONS) return
+  const names = new Set<string>()
   const allShipped = [...tracked].filter(shipped)
   let total = 0
   const bodies: { name: string, body: string }[] = []
@@ -55,7 +58,7 @@ function prepare(root: string, roster: unknown) {
     const evidence = []
     let bytes = 0
     for (const path of paths) {
-      if (typeof path !== "string" || !tracked.has(path)) return
+      if (typeof path !== "string" || !allowed(path) || !tracked.has(path)) return
       const text = texts.get(path) ?? workingText(root, path)
       bytes += Buffer.byteLength(text)
       if (bytes > REQUEST_BYTES) return
@@ -85,7 +88,12 @@ export async function runDecisionTests(root: string, requirementFile: string,
   inputs: ConnectionInputs = {}, cancellation?: AbortSignal): Promise<Run> {
   let questions
   try {
-    questions = prepare(realpathSync(root), JSON.parse(readText(requirementFile, 128 * 1024)))
+    root = realpathSync(root)
+    const path = relative(root, resolve(requirementFile)).split(sep).join("/")
+    if (!path || path === ".." || path.startsWith("../")) return refuse("requirement file must be tracked")
+    const tracked = trackedInputs(root, path)
+    if (!tracked.has(path)) return refuse("requirement file must be tracked")
+    questions = prepare(root, JSON.parse(workingText(root, path, 128 * 1024)), tracked)
   } catch {
     return refuse("cannot read requirements or tracked documents")
   }

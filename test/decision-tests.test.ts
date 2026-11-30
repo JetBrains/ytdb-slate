@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawnSync } from "node:child_process"
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { createServer as createRawServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
@@ -25,7 +25,7 @@ const tie = { ...valid, probabilities: valid.probabilities.map(row => ({ ...row,
 const safeUsage = { input: 123, output: 0 }
 const invalid = { verdict: "invalid evidence" }
 const satisfied = { verdict: "satisfied", usage: safeUsage }
-const entry = join(import.meta.dirname, "../verification/run-decision-tests.mts")
+const source = join(import.meta.dirname, "../verification")
 const minimalEnv = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT }
 
 function command(args: string[], env: NodeJS.ProcessEnv = {}, cwd?: string) {
@@ -54,16 +54,24 @@ function fixture(t: TestContext) {
   mkdirSync(join(root, "docs/nested"), { recursive: true })
   for (const path of ["docs/rule.md", "docs/nested/appendix.md", "README.md", "CHANGELOG.md", "AGENTS.md"]) put(path, path)
   git("add", "--", "docs", "README.md", "CHANGELOG.md", "AGENTS.md")
+  for (const path of ["requirements.json", "command-requirements.json"]) put(path, "[]")
+  git("add", "--", "requirements.json", "command-requirements.json")
+  mkdirSync(join(root, "verification"))
+  for (const path of ["run-decision-tests.mts", "decision-connection.mts", "decision-file.mts"]) {
+    copyFileSync(join(source, path), join(root, "verification", path))
+  }
+  const entry = join(root, "verification/run-decision-tests.mts")
   const roster = "requirements.json"
   const run = (requirements: unknown, inputs = {}, signal?: AbortSignal) => {
     put(roster, JSON.stringify(requirements))
     return runDecisionTests(root, join(root, roster), inputs, signal)
   }
-  return { root, run, put, git }
+  return { root, run, put, git, entry }
 }
 
 function configuration(baseUrl: string, apiKey = key) {
-  return () => ({ providers: { openai: { baseUrl, apiKey } } })
+  return () => ({ providers: { openai: { baseUrl, apiKey,
+    models: [{ id: "gpt-6-luna", baseUrl: "https://wrong.invalid", apiKey: "wrong" }] } } })
 }
 
 async function listen(server: Server) {
@@ -183,6 +191,30 @@ test("invalid local inputs refuse before any request", { timeout: 1000 }, async 
   assert.equal(sent, 0)
 })
 
+test("a roster must be tracked and must not be a link", { timeout: 1000 }, async t => {
+  const { root, put, git } = fixture(t)
+  const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
+  const bytes = JSON.stringify([presence])
+  const diagnostic = { exit: 2, diagnostic: "verification: refused to start — requirement file must be tracked" }
+  put("untracked.json", bytes)
+  assert.deepEqual(await runDecisionTests(root, join(root, "untracked.json"), network), diagnostic)
+  assert.deepEqual(await runDecisionTests(join(root, "docs"), join(root, "untracked.json"), network), diagnostic)
+  assert.equal(network.calls(), 0)
+
+  put("roster-copy.json", "[]")
+  git("add", "--", "roster-copy.json")
+  put("roster-copy.json", bytes)
+  assert.deepEqual(await runDecisionTests(root, join(root, "roster-copy.json"), network),
+    { exit: 0, answers: [satisfied] })
+  rmSync(join(root, "roster-copy.json"))
+  symlinkSync("untracked.json", join(root, "roster-copy.json"))
+  assert.equal((await runDecisionTests(root, join(root, "roster-copy.json"), network)).exit, 2)
+  rmSync(join(root, "roster-copy.json"))
+  linkSync(join(root, "untracked.json"), join(root, "roster-copy.json"))
+  assert.equal((await runDecisionTests(root, join(root, "roster-copy.json"), network)).exit, 2)
+  assert.equal(network.calls(), 1)
+})
+
 test("question count and serialized byte limits accept equality and refuse one over", { timeout: 5000 }, async t => {
   const { run, put } = fixture(t)
   const roster = (count: number) => Array.from({ length: count }, (_, i) => ({ ...presence, name: `rule-${i}` }))
@@ -234,7 +266,8 @@ test("configuration refusals are fixed and send nothing", { timeout: 1000 }, asy
     [configuration(address, ""), /missing providers.openai.apiKey/],
     [configuration(address, "$MISSING"), /missing providers.openai.apiKey/],
     [configuration(address, "prefix-$MISSING"), /invalid providers.openai.apiKey/],
-    [() => ({ providers: { openai: { apiKey: key } } }), /baseUrl must use encrypted HTTP or a literal loopback address/],
+    [() => ({ providers: { openai: { apiKey: key, models: [{ id: "gpt-6-luna", baseUrl: address }] } } }),
+      /baseUrl must use encrypted HTTP or a literal loopback address/],
     ...["http://remote.invalid/", "https://user@remote.invalid/", "file:///"].map(base =>
       [configuration(base + route), /baseUrl must use encrypted HTTP or a literal loopback address/] as const),
     [() => { throw new Error(marked) }, /cannot read local Pi models.json/],
@@ -352,7 +385,7 @@ test("a later missing answer fails and the network phase uses one deadline", { t
 })
 
 test("a raw connection settles on upgrade, close, deadline and caller cancellation", { timeout: 5000 }, async t => {
-  const { root, put, run } = fixture(t)
+  const { root, put, run, entry } = fixture(t)
   const sockets = new Set<Socket>()
   const cancel = new AbortController()
   let mode = "upgrade"
@@ -393,7 +426,7 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
 })
 
 test("the command reports safe exit codes and separates output streams", { timeout: 5000 }, async t => {
-  const { root, put } = fixture(t)
+  const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
   let accepted = false
   const network = await fakeNetwork(t, res => {
@@ -442,7 +475,7 @@ const startupCases: {
 
 for (const { name, flags = [], env, refusal } of startupCases) {
   test(`the command handles Node startup: ${name}`, { timeout: 5000 }, async t => {
-    const { root, put } = fixture(t)
+    const { root, put, entry } = fixture(t)
     put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
     if (flags.includes(nodeConfig)) put("trace-config.json", JSON.stringify({ nodeOptions: { "trace-event-categories": "node.http" } }))
     const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
@@ -478,7 +511,7 @@ const expectedDebugSections = [
 
 for (const section of [...expectedDebugSections, "*"]) {
   test(`the command refuses active debug logging after deletion: ${section}`, { timeout: 5000 }, async t => {
-    const { root, put } = fixture(t)
+    const { root, put, entry } = fixture(t)
     put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
     put("clear-debug.mjs", "delete process.env.NODE_DEBUG\n")
     const responseMarker = "FAKE_RESPONSE_BODY"
@@ -503,7 +536,7 @@ for (const section of [...expectedDebugSections, "*"]) {
 }
 
 test("the command checks diagnostics before reading provider configuration", { timeout: 5000 }, async t => {
-  const { root, put } = fixture(t)
+  const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
   const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
   const env = { PI_CODING_AGENT_DIR: root }
@@ -518,7 +551,7 @@ test("the command checks diagnostics before reading provider configuration", { t
 })
 
 test("a raised transport error cannot print the key or route", { timeout: 5000 }, async t => {
-  const { root, put } = fixture(t)
+  const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([presence]))
   const script = `
     const { runDecisionTests } = await import(process.argv[1])
