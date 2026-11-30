@@ -1,178 +1,320 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { assignedDutyGroups } from "../verification/assigned-form-duties.ts"
-import { RESPONSE_BYTES } from "../verification/decision-connection.mts"
-import { REQUEST_BYTES, RUN_BYTES, runDecisionTests } from "../verification/run-decision-tests.mts"
+import { REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, type Requirement } from "../verification/run-decision-tests.mts"
 
-type Targets = Record<string, string[]>
+type Binding = [owner: string, duty: string, target: string]
 type Accounting = {
-  exactChecks: Record<string, string>
-  duties: Record<string, Targets>
-  sentenceSweep: Record<string, { sentences: number, edits: number, groups: string[] }>
-  assignedFormDutyCases: string[]
-  assignedFormOtherCases: Targets
-  otherCases: Record<string, Targets>
+  owners: Record<string, string>
+  duties: Record<string, string[]>
+  extraSentenceDuties: Record<string, string[]>
+  exactChecks: Record<string, string[]>
+  sentenceSweep: Record<string, { sentences: number, edits: number, exact: string, groups: string[] }>
+  cases: Record<string, Record<string, Binding[]>>
 }
 
 const root = join(import.meta.dirname, "..")
-const file = join(root, "verification/decision-requirements.json")
-const accounting: Accounting = JSON.parse(readFileSync(join(root, "verification/decision-case-accounting.json"), "utf8"))
+const read = (path: string) => readFileSync(join(root, path), "utf8")
+const rosterText = read("verification/decision-requirements.json")
+const roster: Requirement[] = JSON.parse(rosterText)
+const accounting: Accounting = JSON.parse(read("verification/decision-case-accounting.json"))
+const tracked = new Set(execFileSync("git", ["ls-files", "--cached", "--deduplicate", "-z"], {
+  cwd: root, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
+  timeout: 5000, maxBuffer: 1024 * 1024,
+}).toString("utf8").split("\0").filter(Boolean))
+const shipped = [...tracked].filter(path => /^(?:README\.md|CHANGELOG\.md|docs\/.+\.md)$/s.test(path))
+const absences = [
+  "no-design-in-commit-body", "no-single-commit-before-user-review",
+  "no-routine-history-rewrite", "no-ban-on-separate-review-fixes",
+]
+const requirement = (owner: string, duty: string) => owner === "shipped" ? duty : `${duty}-${owner}`
+const sameMembers = (actual: string[], expected: string[], label: string) =>
+  assert.deepEqual(actual.toSorted(), expected.toSorted(), label)
+const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 
-const charters = "cb cn du gr lx nl pf pl ri se tq uf".split(" ").map(id => `docs/review-perspectives/${id}.md`)
-const documents: Record<string, string[]> = {
-  "no-design-in-commit-body": [],
-  "no-single-commit-before-user-review": [],
-  "no-routine-history-rewrite": [],
-  "no-ban-on-separate-review-fixes": [],
-  "design-authoring": ["docs/design-format.md"],
-  "design-abstraction": ["docs/design-format.md", "docs/track-workflow.md", "docs/review-rules.md", "docs/recursive-workflow.md"],
-  "design-handoff": ["docs/design-format.md", "docs/track-workflow.md"],
-  "design-reference-access": ["docs/design-format.md", "docs/track-workflow.md", "docs/context-budget.md", "docs/review-rules.md", "docs/recursive-workflow.md", "docs/review-common-policy.md", "docs/review-implementation-input.md", ...charters],
-  "shared-design-models": ["docs/design-format.md", "docs/track-workflow.md", "verification/README.md"],
-  "shared-presentation": ["docs/design-format.md", "docs/track-workflow.md", "docs/maps.md", "docs/writing-guidance.md"],
-  "task-note-handoff": ["docs/design-format.md", "docs/track-workflow.md", "docs/maps.md", "docs/review-rules.md", "docs/review-implementation-input.md"],
-  "review-private-inputs": ["docs/review-rules.md", "docs/review-implementation-input.md", "docs/review-common-policy.md", "docs/track-workflow.md", "docs/change-records.md", ...charters],
-  "design-adversary-input": ["docs/review-rules.md", "docs/track-workflow.md"],
-  "stuck-fix-input": ["docs/review-rules.md", "docs/review-implementation-input.md"],
-  "map-authoring": ["docs/maps.md", "docs/track-workflow.md"],
-  "map-access": ["docs/maps.md", "docs/review-rules.md", "docs/review-implementation-input.md", "docs/track-workflow.md", "docs/change-records.md", "docs/review-common-policy.md", ...charters],
-  "delivered-reviewer-authority": ["docs/review-rules.md", "docs/review-common-policy.md", "docs/review-implementation-input.md", ...charters],
+const caseInventory = {
+  "assigned-forms": [246, "ee82d91d82699892cdbc048fccc8bb1a4ba94b97f8e38e08a79c2bce2c06adc1"],
+  "task-note-review": [7, "92081b618c2e5a1a125d57b2682f6cd18d93e9d171633be4667ea6334c4ecdf3"],
+  "delivered-reviewer-input": [23, "dfbfbb23c2c6cfb04f4de8a6e51aca01b15aeea71d5c142e7d0807fa4bcb6059"],
+  "map-access-delegation": [2, "4aa0ae69e0f9a4d03c0781e654f2e1bee628ef341fb36a1526cb7f1139eefddf"],
+  "design-reference-permissions": [7, "4dab027ba2a774717ce14c64f4055af49d75ecbd45b91829f85b17b3b35ddaae"],
+  "review-history": [17, "e350bdd6df70b945994487a21047444827b4edb6187a5bad48a15c8c6e4e4f53"],
+  "history-word-check": [1, "f73026a87510bff9701b530971839cf35e9a5ccf4bca8b9a5a31ac6a2786aeaa"],
+} as const
+
+const retained = {
+  "owned-form-blocks": ["assignedFormProblems", "ownedSentenceProblems", "ownedFormProblems"],
+  "plain-headings": ["hasNonPlainHeading", "implementationInputProblems"],
+  "owner-uniqueness": ["formSection", "implementationInputProblems"],
+  "design-whole-reference": ["assignedFormProblems", "workerFormReferences", "sameBlocks"],
+  "model-credit-occurrence": ["acceptsAssignedForms", "hasOnce"],
+  "shared-model-blocks": ["modelProblems", "sameBlocks"],
+  "delivered-input-blocks": ["deliveredProblems", "implementationInputProblems", "wholeImplementationInputProblems"],
+  "charter-content": ["approvedContentDigests", "hash"],
+  "design-reference-registration": ["onlyDesign", "scan", "references"],
 }
 
-const familyDigests: Record<string, string> = {
-  "assigned-forms": "ee82d91d82699892cdbc048fccc8bb1a4ba94b97f8e38e08a79c2bce2c06adc1",
-  "task-note-review": "92081b618c2e5a1a125d57b2682f6cd18d93e9d171633be4667ea6334c4ecdf3",
-  "review-history": "e350bdd6df70b945994487a21047444827b4edb6187a5bad48a15c8c6e4e4f53",
-}
+const sourcePaths = [
+  "verification/resolver-checks.mjs", "verification/assigned-form-duties.ts", "test/workflow-context-budget.test.ts",
+]
+const source = sourcePaths.map(read)
 
-const sweepCounts = {
-  "docs/design-format.md": [56, 587],
-  "docs/track-workflow.md": [34, 332],
-  "docs/review-rules.md": [32, 441],
-  "docs/review-implementation-input.md": [9, 116],
-  "docs/maps.md": [33, 302],
-}
-const nativeCases = {
-  "delivered-reviewer-input": [
-    "research-log-permission", "private-rule-quote", "private-rule-hard-break",
-    "private-rule-nonplain-heading", "duplicate-input-heading", "preface-private-override", "appendix-private-override",
-    "escape-input-heading", "decimal-duplicate-input-heading", "quoted-duplicate-input-heading",
-    "decimal-owner-input-heading",
-    ...charters.map(path => "nonplain-charter-" + path.split("/").at(-1)!.replace(".md", "")),
-  ],
-  "map-access-delegation": ["drop-only-when-assigned", "drop-authorized-content-checker"],
-  "design-reference-permissions": [
-    "direct", "reference-definition", "line-wrapped-link", "worker-failure", "resume", "design-adversary", "review-rules",
-  ],
-}
-
-const ids = (targets: Targets) => Object.values(targets).flat()
-const matches = (actual: string[], expected: string[]) => assert.deepEqual(actual.toSorted(), expected.toSorted())
-const checkTargets = (targets: Targets) => {
-  for (const [target, cases] of Object.entries(targets)) {
-    assert.ok(cases.length, target)
-    const exact = target.startsWith("exact:")
-    assert.ok(exact ? accounting.exactChecks[target.slice(6)]?.includes("contract-dispatch-context")
-      : Object.hasOwn(documents, target), target)
+function checkExact(checks: Accounting["exactChecks"], sources: string[]) {
+  assert.deepEqual(checks, retained, "retained exact predicate names")
+  for (const predicate of new Set(Object.values(checks).flat())) {
+    const definition = new RegExp(`\\b(?:(?:function|const) ${predicate}\\b|${predicate} = )`)
+    assert.ok(sources.some(text => definition.test(text)), `missing exact predicate ${predicate}`)
   }
-}
-
-test("every assigned duty and sentence sweep owner has a named target", () => {
-  matches(Object.keys(accounting.duties), Object.keys(assignedDutyGroups))
-  for (const [group, rows] of Object.entries(assignedDutyGroups)) {
-    const targets = accounting.duties[group]!
-    checkTargets(targets)
-    matches(ids(targets), rows.flatMap(([names]) => names.split(" ")))
-  }
-  matches(Object.keys(accounting.sentenceSweep), Object.keys(sweepCounts))
-  const groups = Object.entries(assignedDutyGroups)
-  const owners = Object.values(accounting.sentenceSweep).flatMap(row => row.groups)
-  matches(owners, [...groups.map(([group]) => group), "shared-model"])
-  for (const [path, [sentences, edits]] of Object.entries(sweepCounts)) {
-    const row = accounting.sentenceSweep[path]!
-    assert.deepEqual([row.sentences, row.edits], [sentences, edits], path)
-    const count = row.groups.reduce((n, group) => n + groups.find(([name]) => name === group)![1].length, 0)
-    assert.equal(count, sentences, path)
-  }
-})
-
-test("every agreed removal identity is accounted without reading removed cases", () => {
-  const allDuties = new Set(Object.values(accounting.duties).flatMap(ids))
-  for (const id of accounting.assignedFormDutyCases) assert.ok(allDuties.has(id), id)
-  checkTargets(accounting.assignedFormOtherCases)
-  const assigned = [...accounting.assignedFormDutyCases, ...ids(accounting.assignedFormOtherCases)]
-  matches(Object.keys(accounting.otherCases), ["task-note-review", "review-history", ...Object.keys(nativeCases)])
-  for (const targets of Object.values(accounting.otherCases)) checkTargets(targets)
-  for (const [family, cases] of Object.entries(nativeCases)) matches(ids(accounting.otherCases[family]!), cases)
-  for (const [family, cases, count] of [
-    ["assigned-forms", assigned, 246],
-    ["task-note-review", ids(accounting.otherCases["task-note-review"]!), 7],
-    ["review-history", ids(accounting.otherCases["review-history"]!), 17],
+  const [resolver, helpers, references] = sources as [string, string, string]
+  for (const [text, anchors] of [
+    [resolver, [
+      'checkAll("contract-dispatch-context",',
+      "acceptsAssignedForms(formDocs)",
+      "problems = assignedFormProblems(docs)",
+      "ownedSentenceProblems(file, heading, groups, docs[file])",
+      "ownedFormProblems(source, heading, formSection(sectionFixtures[file], heading), groups)",
+      "hasNonPlainHeading(docs[file])",
+      "Object.entries(workerFormReferences).flatMap",
+      "sameBlocks(formBlocks(docs[file]), formBlocks(expected))",
+      "hasOnce(sectionText(docs.design, modelHeading), formCredit)",
+      'hasOnce(normalizeText(Object.values(docs).join("\\n")), formCredit)',
+      "...modelProblems(docs)",
+      "sameBlocks(workflowModel, designModel)",
+      "implementationInputProblems(delivered)",
+      "wholeImplementationInputProblems(delivered.slice(",
+      'hash(roleFiles[id] ?? "") === expected',
+    ]],
+    [helpers, [
+      'if (headings.get(owner) !== 1) return null',
+      'return form(source) === "plain-heading"',
+      "return ownedFormProblems(delivered, implementationOwner",
+      'return sameBlocks(formBlocks(input), expected) ? [] : ["implementation-whole-input"]',
+    ]],
+    [references, [
+      "onlyDesign(inputs)",
+      'keys(scan(inputs).filter((r) => r.target === "design-format.md")), keys(authorized)',
+      "Object.entries(sources).flatMap",
+    ]],
   ] as const) {
-    assert.equal(cases.length, count, family)
-    assert.equal(new Set(cases).size, count, family)
-    assert.equal(createHash("sha256").update(cases.toSorted().join("\n")).digest("hex"), familyDigests[family], family)
+    for (const anchor of anchors) assert.ok(text.includes(anchor), `missing exact check use: ${anchor}`)
   }
+}
+
+const sweep = {
+  design: [56, 587, ["design-readers", "design-purpose", "design-reminder", "shared-model", "design-credit", "design-handoff"]],
+  workflow: [34, 332, ["workflow-abstraction", "shared-model", "workflow-form", "workflow-omissions", "workflow-notes"]],
+  reviews: [32, 441, ["review-private", "review-adversary-input", "review-map", "review-episode-exception", "review-parent",
+    "review-episode-selection", "review-episode-integrity"]],
+  implementation: [9, 116, ["implementation-private"]],
+  map: [33, 302, ["map-readers", "map-form", "map-questions"]],
+} as const
+
+const isFile = (path: string) => lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true
+
+function checkRoster(rows: Requirement[], data: Accounting, index = tracked, exists = isFile) {
+  assert.ok(index.has("verification/decision-requirements.json"), "untracked roster")
+  const byName = new Map<string, Requirement>()
+  for (const row of rows) {
+    sameMembers(Object.keys(row), ["name", "kind", "documents", "condition"], row.name)
+    assert.match(row.name, /^[a-z][a-z0-9-]{0,63}$/)
+    assert.ok(!byName.has(row.name), `duplicate requirement ${row.name}`)
+    assert.ok(typeof row.condition === "string" && row.condition.trim(), `empty condition ${row.name}`)
+    byName.set(row.name, row)
+    if (row.kind === "absence") {
+      assert.equal(row.documents, "all shipped Markdown", row.name)
+    } else {
+      assert.equal(row.kind, "presence", row.name)
+      assert.ok(Array.isArray(row.documents) && row.documents.length === 1, `one owner document: ${row.name}`)
+      const [path] = row.documents as [string]
+      assert.ok(index.has(path), `untracked document ${path}`)
+      assert.ok(exists(path), `missing or nonregular document ${path}`)
+    }
+  }
+  sameMembers(rows.filter(row => row.kind === "absence").map(row => row.name), absences, "absence requirements")
+  sameMembers(Object.keys(data.owners), Object.keys(data.duties), "owner paths")
+  for (const [owner, duties] of Object.entries(data.duties)) {
+    const path = data.owners[owner]
+    for (const duty of duties) {
+      const name = requirement(owner, duty)
+      const row = byName.get(name)
+      assert.ok(row?.kind === "presence", `missing duty requirement ${name}`)
+      assert.deepEqual(row.documents, [path], name)
+      byName.delete(name)
+    }
+  }
+  sameMembers([...byName.keys()], absences, "requirements without a duty")
+  const owners = Object.entries(data.duties).flatMap(([owner, duties]) => duties.map(duty => [owner, duty]))
+  const paths = Object.entries(data.owners).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  assert.equal(sha(JSON.stringify(paths)), "2f3d3ef16242576c79cf3a0c2ff1860314bd7ac17a7c7aec69460176a10fc880", "reviewed owner documents")
+  assert.equal(sha(JSON.stringify(owners.sort())), "7303725a27090df963d824e4ab53b2bf6cfe86660b091af92dc9210983c13e88",
+    "reviewed duty and owner pairs")
+}
+
+function checkSweep(data: Accounting) {
+  sameMembers(Object.keys(data.sentenceSweep), Object.keys(sweep), "sentence sweep owners")
+  const groupNames: string[] = []
+  for (const [owner, [sentences, edits, groups]] of Object.entries(sweep)) {
+    const row = data.sentenceSweep[owner]!
+    assert.deepEqual(row, { sentences, edits, groups, exact: owner === "implementation" ? "delivered-input-blocks" : "owned-form-blocks" }, owner)
+    const sourceRows = groups.flatMap(group => assignedDutyGroups[group].map(([ids]) => ids))
+    assert.equal(sourceRows.length, sentences, owner)
+    for (const duty of sourceRows.flatMap(ids => ids.split(" "))) {
+      for (const id of [duty, ...(data.extraSentenceDuties[duty] ?? [])]) {
+        assert.ok(data.duties[owner]?.includes(id), `missing sweep duty ${id} in ${owner}`)
+      }
+    }
+    groupNames.push(...groups)
+  }
+  sameMembers(groupNames, [...Object.keys(assignedDutyGroups), "shared-model"], "sweep groups")
+}
+
+function checkCases(data: Accounting) {
+  sameMembers(Object.keys(data.cases), Object.keys(caseInventory), "case families")
+  const bindings = []
+  for (const [family, [count, digest]] of Object.entries(caseInventory)) {
+    const cases = data.cases[family]!
+    const ids = Object.keys(cases).sort()
+    assert.equal(ids.length, count, `case count for ${family}`)
+    assert.equal(sha(ids.join("\n")), digest, `case identities for ${family}`)
+    for (const id of ids) {
+      const targets = cases[id]!
+      assert.ok(Array.isArray(targets) && targets.length > 0, `case without target: ${id}`)
+      for (const [owner, duty, target] of targets) {
+        if (owner === "shipped") {
+          assert.ok(absences.includes(duty), id)
+          assert.equal(target, duty, `wrong duty target: ${id}`)
+        } else if (target.startsWith("exact:")) {
+          assert.ok(Object.hasOwn(data.owners, owner) && Object.hasOwn(retained, duty), id)
+          assert.equal(target, "exact:" + duty, id)
+        } else {
+          assert.ok(data.duties[owner]?.includes(duty), id)
+          assert.equal(target, requirement(owner, duty), `wrong duty target: ${id}`)
+        }
+      }
+      bindings.push([family, id, targets])
+    }
+  }
+  assert.equal(sha(JSON.stringify(bindings.sort())), "080b2947cea826c076c3a705b6f1e38fa9c768e24084ab9d5bfd072cb18fc747",
+    "reviewed case and duty bindings")
+}
+
+test("every duty, owner copy and agreed removal case has a target", () => {
+  checkRoster(roster, accounting)
+  checkSweep(accounting)
+  checkCases(accounting)
+  checkExact(accounting.exactChecks, source)
+  assert.ok(Buffer.byteLength(rosterText) <= 128 * 1024, "roster file limit")
 })
 
-test("the full roster sends the required tracked documents and stays within the runner limits", { timeout: 10000 }, async () => {
-  const shipped = execFileSync("git", ["ls-files", "-z", "--", "README.md", "CHANGELOG.md", "docs/"], { cwd: root })
-    .toString("utf8").split("\0").filter(path => path.endsWith(".md"))
-  const rows: { name: string, kind: string, documents: unknown }[] = JSON.parse(readFileSync(file, "utf8"))
-  matches(rows.map(row => row.name), Object.keys(documents))
-  const seen: { name: string, paths: string[], current: boolean, size: number }[] = []
-  let replyBytes = 0
+test("accounting rejects a missing duty, missing copy, absent target, or swapped valid target", () => {
+  const without = (name: string) => roster.filter(row => row.name !== name)
+  for (const name of ["author-off-goal-disclosure-design", "direct-children-recursive"]) {
+    assert.throws(() => checkRoster(without(name), accounting), new RegExp(`missing duty requirement ${name}`))
+  }
+  const changed = structuredClone(accounting)
+  const cases = changed.cases["review-history"]!
+  const fold = cases["fold-corrections"]!
+  cases["fold-corrections"] = []
+  assert.throws(() => checkCases(changed), /case without target: fold-corrections/)
+  cases["fold-corrections"] = [[fold[0]![0], fold[0]![1], "no-single-commit-before-user-review"]]
+  assert.throws(() => checkCases(changed), /wrong duty target: fold-corrections/)
+  cases["fold-corrections"] = [["shipped", "no-single-commit-before-user-review", "no-single-commit-before-user-review"]]
+  assert.throws(() => checkCases(changed), /reviewed case and duty bindings/)
+})
+
+test("exact check labels cannot substitute for source predicates", () => {
+  const changed = structuredClone(accounting.exactChecks)
+  changed["plain-headings"] = ["nonexistentFunction", "contract-dispatch-context"]
+  assert.throws(() => checkExact(changed, source), /retained exact predicate names/)
+  const withoutPredicate = source.map(text => text.replace("function hasNonPlainHeading", "function renamedPredicate"))
+  assert.throws(() => checkExact(accounting.exactChecks, withoutPredicate), /missing exact predicate hasNonPlainHeading/)
+})
+
+test("presence requires one existing tracked owner document", () => {
+  const rows = structuredClone(roster)
+  const row = rows.find(row => row.kind === "presence")!
+  assert.equal(row.kind, "presence")
+  const [path] = row.documents as [string]
+  row.documents.push("docs/maps.md")
+  assert.throws(() => checkRoster(rows, accounting), /one owner document/)
+  row.documents.pop()
+  assert.throws(() => checkRoster(rows, accounting, tracked, candidate => candidate !== path && isFile(candidate)),
+    /missing or nonregular document/)
+  assert.throws(() => checkRoster(rows, accounting, new Set([...tracked].filter(candidate => candidate !== path))),
+    /untracked document/)
+})
+
+test("bounded batches send whole current documents to a local test server", { timeout: 30000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "slate-decision-requirements-"))
+  const batchFile = join(directory, "requirements.json")
+  const expected = new Map(roster.map(row => [row.name, row]))
+  const seen = new Set<string>()
+  const documents = new Map<string, string>()
+  let totalBytes = 0
+  let batchBytes = 0
+  let maxPresenceBytes = 0
+  let maxAbsenceBytes = 0
+  let requestError: unknown
   const server = createServer(async (request, response) => {
-    const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
-    const body = Buffer.concat(chunks)
-    const { input, questions: [{ name }] } = JSON.parse(body.toString("utf8"))
-    const evidence: { path: string, text: string }[] = JSON.parse(input)
-    const paths = evidence.map(({ path }) => path)
-    seen.push({ name, paths, size: body.length, current: evidence.every(({ path, text }) => readFileSync(join(root, path), "utf8") === text) })
-    const reply = JSON.stringify({
-      usage: { input_tokens: 0, output_tokens: 0 },
-      answers: [{ name, type: "choice", choice: "satisfied", confidence: 1,
-        probabilities: [{ value: "satisfied", probability: 1 }, { value: "not satisfied", probability: 0 }] }],
-    })
-    replyBytes = Math.max(replyBytes, Buffer.byteLength(reply))
-    response.end(reply)
+    try {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const body = Buffer.concat(chunks)
+      const { input, questions: [{ name, instructions }] } = JSON.parse(body.toString("utf8"))
+      const row = expected.get(name)
+      assert.ok(row && !seen.has(name), name)
+      assert.ok(instructions.endsWith("\n\n" + row.condition), name)
+      const evidence: { path: string, text: string }[] = JSON.parse(input)
+      sameMembers(evidence.map(({ path }) => path), row.kind === "absence" ? shipped : row.documents, name)
+      for (const { path, text } of evidence) {
+        if (!documents.has(path)) documents.set(path, read(path))
+        assert.equal(text, documents.get(path), path)
+      }
+      assert.ok(body.length <= REQUEST_BYTES, name)
+      seen.add(name)
+      totalBytes += body.length
+      batchBytes += body.length
+      if (row.kind === "presence") maxPresenceBytes = Math.max(maxPresenceBytes, body.length)
+      else maxAbsenceBytes = Math.max(maxAbsenceBytes, body.length)
+      response.end(JSON.stringify({
+        usage: { input_tokens: 0, output_tokens: 0 },
+        answers: [{ name, type: "choice", choice: "satisfied", confidence: 1,
+          probabilities: [{ value: "satisfied", probability: 1 }, { value: "not satisfied", probability: 0 }] }],
+      }))
+    } catch (error) {
+      requestError = error
+      response.writeHead(500).end()
+    }
   })
+  const batches = []
   try {
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
     const address = server.address()
     assert.ok(address && typeof address === "object")
-    const result = await runDecisionTests(root, file, {
-      configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
-    }, AbortSignal.timeout(4000))
-    assert.equal(result.exit, 0)
-    matches(seen.map(request => request.name), Object.keys(documents))
-    for (const { name, kind, documents: declared } of rows) {
-      const expected = documents[name]!
-      const request = seen.find(item => item.name === name)!
-      if (expected.length === 0) {
-        assert.equal(kind, "absence", name)
-        assert.equal(declared, "all shipped Markdown", name)
-        matches(request.paths, shipped)
-      } else {
-        assert.equal(kind, "presence", name)
-        assert.deepEqual(declared, expected, name)
-        assert.deepEqual(request.paths, expected, name)
-      }
-      assert.ok(request.current, name)
-      assert.ok(request.size <= REQUEST_BYTES, name)
+    for (let start = 0; start < roster.length; start += RUN_QUESTIONS) {
+      const batch = roster.slice(start, start + RUN_QUESTIONS)
+      batchBytes = 0
+      writeFileSync(batchFile, JSON.stringify(batch))
+      const result = await runDecisionTests(root, batchFile, {
+        configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
+      }, AbortSignal.timeout(4000))
+      if (requestError) throw requestError
+      assert.equal(result.exit, 0, JSON.stringify(result))
+      assert.ok(batchBytes <= RUN_BYTES)
+      batches.push(batchBytes)
     }
-    assert.ok(replyBytes <= RESPONSE_BYTES)
-    assert.ok(seen.reduce((n, request) => n + request.size, 0) <= RUN_BYTES)
-    console.log(JSON.stringify({ questions: seen.length, requestBytes: seen.map(({ size }) => size),
-      totalRequestBytes: seen.reduce((n, request) => n + request.size, 0), maxFixtureResponseBytes: replyBytes }))
+    sameMembers([...seen], [...expected.keys()], "sent questions")
+    console.log(JSON.stringify({ questions: seen.size, shippedDocuments: shipped.length, rosterBytes: Buffer.byteLength(rosterText),
+      maxPresenceBytes, maxAbsenceBytes, totalBytes, batches }))
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
+    rmSync(directory, { recursive: true, force: true })
   }
 })
