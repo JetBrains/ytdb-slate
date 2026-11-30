@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { assignedDutyGroups } from "../verification/assigned-form-duties.ts"
+import * as form from "../verification/assigned-form-duties.ts"
 import { REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, type Requirement } from "../verification/run-decision-tests.mts"
 
 type Binding = [owner: string, duty: string, target: string]
@@ -56,7 +56,7 @@ const retained = {
   "model-credit-occurrence": ["acceptsAssignedForms", "hasOnce"],
   "shared-model-blocks": ["modelProblems", "sameBlocks"],
   "delivered-input-blocks": ["deliveredProblems", "implementationInputProblems", "wholeImplementationInputProblems"],
-  "charter-content": ["approvedContentDigests", "hash"],
+  "map-whole-reference": ["assignedFormProblems", "workerFormReferences", "sameBlocks"],
   "design-reference-registration": ["onlyDesign", "scan", "references"],
 }
 
@@ -65,13 +65,23 @@ const sourcePaths = [
 ]
 const source = sourcePaths.map(read)
 
+// Recognize the declaration forms used by the retained checks. Ignore text
+// in comments and literals. This scan does not resolve aliases or type flow.
+const declarationLines = (sourceText: string) => sourceText.replace(
+  /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<=[(=,:!?])[ \t]*\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[dgimsuvy]*|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g,
+  token => token.replace(/[^\n]/g, " "),
+)
+
 function checkExact(checks: Accounting["exactChecks"], sources: string[]) {
   assert.deepEqual(checks, retained, "retained exact predicate names")
-  for (const predicate of new Set(Object.values(checks).flat())) {
-    const definition = new RegExp(`\\b(?:(?:function|const) ${predicate}\\b|${predicate} = )`)
-    assert.ok(sources.some(text => definition.test(text)), `missing exact predicate ${predicate}`)
-  }
   const [resolver, helpers, references] = sources as [string, string, string]
+  const declared = sources.map(declarationLines)
+  for (const predicate of new Set(Object.values(checks).flat())) {
+    const definition = new RegExp(`^[\\t ]*(?:export )?(?:function ${predicate}\\(|const ${predicate} =)`, "m")
+    assert.ok(declared.some(text => definition.test(text)), `missing exact predicate ${predicate}`)
+  }
+  assert.equal(form.hasNonPlainHeading("## Plain heading"), false)
+  assert.equal(form.hasNonPlainHeading("## **Nonplain heading**"), true)
   for (const [text, anchors] of [
     [resolver, [
       'checkAll("contract-dispatch-context",',
@@ -88,7 +98,6 @@ function checkExact(checks: Accounting["exactChecks"], sources: string[]) {
       "sameBlocks(workflowModel, designModel)",
       "implementationInputProblems(delivered)",
       "wholeImplementationInputProblems(delivered.slice(",
-      'hash(roleFiles[id] ?? "") === expected',
     ]],
     [helpers, [
       'if (headings.get(owner) !== 1) return null',
@@ -149,20 +158,26 @@ function checkRoster(rows: Requirement[], data: Accounting, index = tracked, exi
     }
   }
   sameMembers([...byName.keys()], absences, "requirements without a duty")
-  const owners = Object.entries(data.duties).flatMap(([owner, duties]) => duties.map(duty => [owner, duty]))
+  const conditions = new Map(rows.map(row => [row.name, row.condition]))
+  const duties = Object.entries(data.duties).flatMap(([owner, names]) => names.map(duty =>
+    [owner, duty, data.owners[owner], conditions.get(requirement(owner, duty))]))
+  const absent = absences.map(name => ["shipped", name, "all shipped Markdown", conditions.get(name)])
   const paths = Object.entries(data.owners).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   assert.equal(sha(JSON.stringify(paths)), "2f3d3ef16242576c79cf3a0c2ff1860314bd7ac17a7c7aec69460176a10fc880", "reviewed owner documents")
-  assert.equal(sha(JSON.stringify(owners.sort())), "7303725a27090df963d824e4ab53b2bf6cfe86660b091af92dc9210983c13e88",
-    "reviewed duty and owner pairs")
+  // Pin reviewed wording. This comparison does not judge the condition's meaning.
+  assert.equal(sha(JSON.stringify([...duties, ...absent].sort())),
+    "32e810cfd64986338d8dfa83d3cb1e528850b8023e43e6c3654b2977a48a152b", "reviewed requirement conditions")
 }
 
 function checkSweep(data: Accounting) {
   sameMembers(Object.keys(data.sentenceSweep), Object.keys(sweep), "sentence sweep owners")
+  assert.equal(sha(JSON.stringify(Object.entries(data.extraSentenceDuties).sort())),
+    "96e1b794af3f7d8962c54e6a6071d82f2b3bbe6ded4e95aeaee4a8b1b08372fc", "reviewed extra sweep duties")
   const groupNames: string[] = []
   for (const [owner, [sentences, edits, groups]] of Object.entries(sweep)) {
     const row = data.sentenceSweep[owner]!
     assert.deepEqual(row, { sentences, edits, groups, exact: owner === "implementation" ? "delivered-input-blocks" : "owned-form-blocks" }, owner)
-    const sourceRows = groups.flatMap(group => assignedDutyGroups[group].map(([ids]) => ids))
+    const sourceRows = groups.flatMap(group => form.assignedDutyGroups[group].map(([ids]) => ids))
     assert.equal(sourceRows.length, sentences, owner)
     for (const duty of sourceRows.flatMap(ids => ids.split(" "))) {
       for (const id of [duty, ...(data.extraSentenceDuties[duty] ?? [])]) {
@@ -171,7 +186,7 @@ function checkSweep(data: Accounting) {
     }
     groupNames.push(...groups)
   }
-  sameMembers(groupNames, [...Object.keys(assignedDutyGroups), "shared-model"], "sweep groups")
+  sameMembers(groupNames, [...Object.keys(form.assignedDutyGroups), "shared-model"], "sweep groups")
 }
 
 function checkCases(data: Accounting) {
@@ -200,7 +215,7 @@ function checkCases(data: Accounting) {
       bindings.push([family, id, targets])
     }
   }
-  assert.equal(sha(JSON.stringify(bindings.sort())), "080b2947cea826c076c3a705b6f1e38fa9c768e24084ab9d5bfd072cb18fc747",
+  assert.equal(sha(JSON.stringify(bindings.sort())), "ddc48d888e661f27786745a619378581e1a7ff04aae7381e0805f59aafafc164",
     "reviewed case and duty bindings")
 }
 
@@ -232,8 +247,42 @@ test("exact check labels cannot substitute for source predicates", () => {
   const changed = structuredClone(accounting.exactChecks)
   changed["plain-headings"] = ["nonexistentFunction", "contract-dispatch-context"]
   assert.throws(() => checkExact(changed, source), /retained exact predicate names/)
-  const withoutPredicate = source.map(text => text.replace("function hasNonPlainHeading", "function renamedPredicate"))
-  assert.throws(() => checkExact(accounting.exactChecks, withoutPredicate), /missing exact predicate hasNonPlainHeading/)
+  for (const decoy of [
+    "",
+    "// function hasNonPlainHeading\n",
+    "/*\nexport function hasNonPlainHeading(source: string) {\n*/\n",
+    'const text = "function hasNonPlainHeading(source: string) {"\n',
+    "const text = `\nexport function hasNonPlainHeading(source: string) {\n`\n",
+  ]) {
+    const withoutPredicate = source.map(text => text.replace(
+      "export function hasNonPlainHeading", decoy + "export function renamedPredicate",
+    ))
+    assert.throws(() => checkExact(accounting.exactChecks, withoutPredicate), /missing exact predicate hasNonPlainHeading/)
+  }
+})
+
+test("reviewed wording rejects a copied, swapped or reversed condition", () => {
+  const rejects = (change: (conditions: Map<string, Requirement>) => void) => {
+    const rows = structuredClone(roster)
+    change(new Map(rows.map(row => [row.name, row])))
+    assert.throws(() => checkRoster(rows, accounting), /reviewed requirement conditions/)
+  }
+  rejects(rows => {
+    const path = rows.get("common-metadata-reviews")!
+    const follow = rows.get("common-metadata-no-follow-reviews")!
+    path.condition = follow.condition
+  })
+  rejects(rows => {
+    const notes = rows.get("implementation-no-notes-implementation")!
+    const logs = rows.get("implementation-no-research-logs-implementation")!
+    const original = notes.condition
+    notes.condition = logs.condition
+    logs.condition = original
+  })
+  rejects(rows => {
+    const readDesign = rows.get("author-only-design")!
+    readDesign.condition = readDesign.condition.replace("must read", "must not read")
+  })
 })
 
 test("presence requires one existing tracked owner document", () => {
