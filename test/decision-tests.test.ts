@@ -468,8 +468,18 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
   const config = configuration(url)
   put("models.json", JSON.stringify(config()))
   put("command-requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
-  assert.deepEqual(await command([entry, join(root, "command-requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root }),
-    expectedCommand(1, invalid, "README.md"))
+  const script = `
+    const [entry, root, roster, methods] = process.argv.slice(1)
+    const { runDecisionTests } = await import(entry)
+    const result = await runDecisionTests(root, roster, { methods: JSON.parse(methods) })
+    console.log(JSON.stringify(result))
+    process.exitCode = result.exit
+  `
+  const startedAt = performance.now()
+  const result = await command(["--input-type=module", "-e", script, entry, root,
+    join(root, "command-requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root })
+  t.diagnostic(`The child that received the upgrade closed after ${(performance.now() - startedAt).toFixed(1)} ms.`)
+  assert.deepEqual(result, expectedCommand(1, invalid, "README.md"))
 
   const failed = { exit: 1, answers: [invalid] }
   mode = "close"
@@ -515,7 +525,8 @@ test("the command writes complete help to standard output and exits zero", { tim
 
 const lookupHoldMs = 1400
 const lookupHost = "held-lookup.invalid"
-const heldLookup = "--import=data:text/javascript," + encodeURIComponent(`
+const lookupReturned = "The hostname lookup returned before the child exited"
+const heldLookup = (reportReturn = false) => "--import=data:text/javascript," + encodeURIComponent(`
   import assert from "node:assert/strict"
   import dns from "node:dns"
   const timer = globalThis.setTimeout
@@ -526,7 +537,10 @@ const heldLookup = "--import=data:text/javascript," + encodeURIComponent(`
   }
   dns.lookup = (host, options, callback) => {
     assert.equal(host, ${JSON.stringify(lookupHost)})
-    timer(() => callback(new Error("Lookup failed")), ${lookupHoldMs})
+    timer(() => {
+      if (${reportReturn}) console.error(${JSON.stringify(lookupReturned)})
+      callback(new Error("Lookup failed"))
+    }, ${lookupHoldMs})
     if (expire) {
       queueMicrotask(expire)
       expire = undefined
@@ -542,7 +556,7 @@ test("the command exits after its deadline report while a hostname lookup is sti
   const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([presence]))
   put("models.json", heldLookupConfig())
-  const child = spawn(process.execPath, [heldLookup, entry, join(root, "requirements.json"), methodArgument], {
+  const child = spawn(process.execPath, [heldLookup(true), entry, join(root, "requirements.json"), methodArgument], {
     env: { ...minimalEnv, PI_CODING_AGENT_DIR: root }, stdio: ["ignore", "pipe", "pipe"], timeout: 3000,
   })
   let stdout = ""
@@ -556,11 +570,12 @@ test("the command exits after its deadline report while a hostname lookup is sti
   const [code, signal] = await once(child, "close")
   const endedAt = performance.now()
   assert.equal(signal, null)
-  assert.deepEqual({ code, stdout: stableRun(stdout), stderr }, expectedCommand(1, invalid, presence.documents[0]!))
-  assertPrivateOutput(stdout, stderr)
   assert(reportedAt !== undefined)
   const elapsed = endedAt - reportedAt
   t.diagnostic(`Hostname lookup held for ${lookupHoldMs} ms. Child closed ${elapsed.toFixed(1)} ms after its report.`)
+  assert(!stderr.includes(lookupReturned), lookupReturned)
+  assert.deepEqual({ code, stdout: stableRun(stdout), stderr }, expectedCommand(1, invalid, presence.documents[0]!))
+  assertPrivateOutput(stdout, stderr)
   assert(elapsed < lookupHoldMs / 2, "The child stayed alive after reporting while the lookup was pending")
 })
 
@@ -573,7 +588,7 @@ test("the command writes a complete large deadline report through a pipe", { tim
   const rules = Array.from({ length: 450 }, (_, i) => ({ ...absence, name: `absence-in-shipped-documents-${i}` }))
   put("requirements.json", JSON.stringify(rules))
   put("models.json", heldLookupConfig())
-  const result = await command([heldLookup, entry, join(root, "requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root })
+  const result = await command([heldLookup(), entry, join(root, "requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root })
   assert.equal(result.code, 1)
   assert.equal(result.stderr, "")
   assert(Buffer.byteLength(result.stdout) > 512 * 1024, "Expected more than 512 KiB through the pipe")
