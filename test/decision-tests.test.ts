@@ -468,10 +468,33 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
   const config = configuration(url)
   put("models.json", JSON.stringify(config()))
   put("command-requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
+  assert.deepEqual(await command([entry, join(root, "command-requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root }),
+    expectedCommand(1, invalid, "README.md"))
+
   const script = `
+    import assert from "node:assert/strict"
+    import http from "node:http"
+    import https from "node:https"
+    import { syncBuiltinESMExports } from "node:module"
+
+    const sockets = new Set()
+    for (const transport of [http, https]) {
+      const request = transport.request
+      transport.request = (...args) => {
+        const outgoing = request(...args)
+        outgoing.once("socket", socket => sockets.add(socket))
+        return outgoing
+      }
+    }
+    syncBuiltinESMExports()
+
     const [entry, root, roster, methods] = process.argv.slice(1)
     const { runDecisionTests } = await import(entry)
     const result = await runDecisionTests(root, roster, { methods: JSON.parse(methods) })
+    assert.equal(sockets.size, 1, "The runner must open one client socket")
+    for (const socket of sockets) {
+      assert.equal(socket.destroyed, true, "The runner left a client socket open")
+    }
     console.log(JSON.stringify(result))
     process.exitCode = result.exit
   `
@@ -488,7 +511,7 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
   assert.deepEqual(await run([presence], { configuration: config }, cancel.signal), failed)
   mode = "stall"
   assert.deepEqual(await run([presence], { configuration: config, deadlineMs: 500 }), failed)
-  assert.equal(calls, 4)
+  assert.equal(calls, 5)
 })
 
 test("the command reports safe exit codes and separates output streams", { timeout: 5000 }, async t => {
