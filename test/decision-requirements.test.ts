@@ -8,7 +8,7 @@ import { dirname, join, relative, sep } from "node:path"
 import { test } from "node:test"
 import * as form from "../verification/assigned-form-duties.ts"
 import {
-  allowedDocument, REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests, trackedInputs, workingText, type Requirement,
+  allowedDocument, REQUEST_BYTES, RUN_BYTES, RUN_REQUESTS, runDecisionTests, trackedInputs, workingText, type Requirement,
 } from "../verification/run-decision-tests.mts"
 
 type Binding = [owner: string, duty: string, target: string]
@@ -307,7 +307,9 @@ test("presence requires one existing tracked owner document", () => {
 test("bounded batches send whole current documents to a local test server", { timeout: 30000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "slate-decision-requirements-"))
   const batchFile = join(directory, "requirements.json")
-  const expected = new Map(roster.map(row => [row.name, row]))
+  const byName = new Map(roster.map(row => [row.name, row]))
+  const expected = roster.flatMap(row =>
+    (row.kind === "presence" ? row.documents : shipped).map(path => JSON.stringify([row.name, path])))
   const seen = new Set<string>()
   const documents = new Map<string, string>()
   let totalBytes = 0
@@ -321,17 +323,18 @@ test("bounded batches send whole current documents to a local test server", { ti
       for await (const chunk of request) chunks.push(chunk)
       const body = Buffer.concat(chunks)
       const { input, questions: [{ name, instructions }] } = JSON.parse(body.toString("utf8"))
-      const row = expected.get(name)
-      assert.ok(row && !seen.has(name), name)
+      const row = byName.get(name)
+      assert.ok(row, name)
       assert.ok(instructions.endsWith("\n\n" + row.condition), name)
       const evidence: { path: string, text: string }[] = JSON.parse(input)
-      sameMembers(evidence.map(({ path }) => path), row.kind === "absence" ? shipped : row.documents, name)
-      for (const { path, text } of evidence) {
-        assert.ok(documents.has(path), path)
-        assert.equal(text, documents.get(path), path)
-      }
+      const path = evidence[0]?.path
+      assert.ok(path && (row.kind === "presence" ? row.documents : shipped).includes(path), name)
+      assert.ok(documents.has(path), path)
+      assert.deepEqual(evidence, [{ path, text: documents.get(path) }], name)
       assert.ok(body.length <= REQUEST_BYTES, name)
-      seen.add(name)
+      const identity = JSON.stringify([name, path])
+      assert.ok(!seen.has(identity), `repeated question ${identity}`)
+      seen.add(identity)
       totalBytes += body.length
       batchBytes += body.length
       if (row.kind === "presence") maxPresenceBytes = Math.max(maxPresenceBytes, body.length)
@@ -374,8 +377,15 @@ test("bounded batches send whole current documents to a local test server", { ti
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
     const address = server.address()
     assert.ok(address && typeof address === "object")
-    for (let start = 0; start < roster.length; start += RUN_QUESTIONS) {
-      const batch = roster.slice(start, start + RUN_QUESTIONS)
+    const presence = roster.filter(row => row.kind === "presence")
+    const batchesToRun: Requirement[][] = roster.filter(row => row.kind === "absence").map(row => [row])
+    for (let start = 0; start < presence.length; start += RUN_REQUESTS) {
+      batchesToRun.push(presence.slice(start, start + RUN_REQUESTS))
+    }
+    for (const batch of batchesToRun) {
+      const planned = batch.reduce((count, row) => count + (row.kind === "absence" ? shipped.length : 1), 0)
+      assert.ok(planned <= RUN_REQUESTS)
+      const before = seen.size
       batchBytes = 0
       writeFileSync(batchFile, JSON.stringify(batch))
       const result = await runDecisionTests(directory, batchFile, {
@@ -385,10 +395,11 @@ test("bounded batches send whole current documents to a local test server", { ti
       }, AbortSignal.timeout(4000))
       if (requestError) throw requestError
       assert.equal(result.exit, 0, JSON.stringify(result))
+      assert.equal(seen.size - before, planned)
       assert.ok(batchBytes <= RUN_BYTES)
       batches.push(batchBytes)
     }
-    sameMembers([...seen], [...expected.keys()], "sent questions")
+    sameMembers([...seen], expected, "sent questions")
     console.log(JSON.stringify({ questions: seen.size, shippedDocuments: shipped.length, rosterBytes: Buffer.byteLength(rosterText),
       maxPresenceBytes, maxAbsenceBytes, totalBytes, batches }))
   } finally {
