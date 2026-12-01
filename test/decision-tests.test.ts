@@ -6,8 +6,8 @@ import { createServer as createRawServer, type Server, type Socket } from "node:
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { test, type TestContext } from "node:test"
-import { NETWORK_MS, REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests } from "../verification/run-decision-tests.mts"
-import { RESPONSE_BYTES } from "../verification/decision-connection.mts"
+import { NETWORK_MS, REQUEST_BYTES, RUN_BYTES, RUN_QUESTIONS, runDecisionTests as runMethods } from "../verification/run-decision-tests.mts"
+import { CHAT_MODEL, MODEL, RESPONSE_BYTES } from "../verification/decision-connection.mts"
 
 const key = "FAKE_AUTH_MARKER"
 const route = "FAKE_ROUTE_MARKER"
@@ -27,11 +27,33 @@ const invalid = { verdict: "invalid evidence" }
 const satisfied = { verdict: "satisfied", usage: safeUsage }
 const source = join(import.meta.dirname, "../verification")
 const minimalEnv = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT }
+const defaultMethods = { methods: { single: { kind: "single", votes: { [MODEL]: 1 } } },
+  defaults: { presence: "single", absence: "single" } }
+const methodArgument = JSON.stringify(defaultMethods)
+
+async function runDecisionTests(root: string, path: string, inputs: Parameters<typeof runMethods>[2], signal?: AbortSignal) {
+  const result = await runMethods(root, path, { methods: defaultMethods, ...inputs }, signal)
+  if (result.exit === 2) return result
+  return { exit: result.exit, answers: result.answers.map(({ verdict, usage }) => ({ verdict, ...(usage && { usage }) })) }
+}
+
+function stableRun(stdout: string) {
+  return stdout.replace(/("run":")[0-9a-f-]{36}(")/g, '$1run$2')
+}
+
+function expectedCommand(exit: number, answer: typeof invalid | typeof satisfied, document: string, model: string = MODEL, method = "single") {
+  const identity = { run: "run", method, question: "rule", documents: [document] }
+  return { code: exit, stderr: "", stdout: JSON.stringify({
+    exit, answers: [{ ...identity, model, vote: 1, ...answer }],
+    questions: [{ ...identity, verdict: exit === 0 ? "satisfied" : "incomplete evidence" }],
+  }) + "\n" }
+}
+
 
 function command(args: string[], env: NodeJS.ProcessEnv = {}, cwd?: string) {
   return new Promise<{ code: number | string | null, stdout: string, stderr: string }>(resolve => {
     execFile(process.execPath, args, { env: { ...minimalEnv, ...env }, cwd, timeout: 3000 },
-      (error, stdout, stderr) => resolve({ code: error ? error.code ?? null : 0, stdout, stderr }))
+      (error, stdout, stderr) => resolve({ code: error ? error.code ?? null : 0, stdout: stableRun(stdout), stderr }))
   })
 }
 
@@ -57,7 +79,7 @@ function fixture(t: TestContext) {
   for (const path of ["requirements.json", "command-requirements.json"]) put(path, "[]")
   git("add", "--", "requirements.json", "command-requirements.json")
   mkdirSync(join(root, "verification"))
-  for (const path of ["run-decision-tests.mts", "decision-connection.mts", "decision-file.mts"]) {
+  for (const path of ["run-decision-tests.mts", "decision-connection.mts", "decision-file.mts", "decision-methods.mts"]) {
     copyFileSync(join(source, path), join(root, "verification", path))
   }
   const entry = join(root, "verification/run-decision-tests.mts")
@@ -66,7 +88,11 @@ function fixture(t: TestContext) {
     put(roster, JSON.stringify(requirements))
     return runDecisionTests(root, join(root, roster), inputs, signal)
   }
-  return { root, run, put, git, entry }
+  const planned = (requirements: unknown, inputs: Parameters<typeof runMethods>[2]) => {
+    put(roster, JSON.stringify(requirements))
+    return runMethods(root, join(root, roster), inputs)
+  }
+  return { root, run, planned, put, git, entry }
 }
 
 function configuration(baseUrl: string, apiKey = key) {
@@ -450,8 +476,8 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
   const config = configuration(url)
   put("models.json", JSON.stringify(config()))
   put("command-requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
-  assert.deepEqual(await command([entry, join(root, "command-requirements.json")], { PI_CODING_AGENT_DIR: root }),
-    { code: 1, stdout: '{"exit":1,"answers":[{"verdict":"invalid evidence"}]}\n', stderr: "" })
+  assert.deepEqual(await command([entry, join(root, "command-requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root }),
+    expectedCommand(1, invalid, "README.md"))
 
   const failed = { exit: 1, answers: [invalid] }
   mode = "close"
@@ -473,7 +499,7 @@ test("the command reports safe exit codes and separates output streams", { timeo
     if (accepted) res.end(JSON.stringify({ answers: [valid], usage }))
     else res.writeHead(503).end(marked)
   })
-  const run = () => command([entry, join(root, "requirements.json")], { PI_CODING_AGENT_DIR: root })
+  const run = () => command([entry, join(root, "requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root })
   const missing = await run()
   assert.equal(missing.code, 2)
   assert.equal(missing.stdout, "")
@@ -482,9 +508,9 @@ test("the command reports safe exit codes and separates output streams", { timeo
   assert.deepEqual(await run(), { code: 2, stdout: "", stderr: "verification: refused to start — providers.openai.apiKey cannot run a command\n" })
   assert.equal(network.calls(), 0)
   put("models.json", JSON.stringify(configuration(network.url)()))
-  assert.deepEqual(await run(), { code: 1, stdout: '{"exit":1,"answers":[{"verdict":"invalid evidence"}]}\n', stderr: "" })
+  assert.deepEqual(await run(), expectedCommand(1, invalid, "README.md"))
   accepted = true
-  assert.deepEqual(await run(), { code: 0, stdout: '{"exit":0,"answers":[{"verdict":"satisfied","usage":{"input":123,"output":0}}]}\n', stderr: "" })
+  assert.deepEqual(await run(), expectedCommand(0, satisfied, "README.md"))
   const grammar = spawnSync(process.execPath, [entry], { env: minimalEnv, encoding: "utf8", timeout: 1000 })
   assert.equal(grammar.status, 2)
   assert.equal(grammar.stdout, "")
@@ -520,7 +546,7 @@ for (const { name, flags = [], env, refusal } of startupCases) {
     if (flags.includes(nodeConfig)) put("trace-config.json", JSON.stringify({ nodeOptions: { "trace-event-categories": "node.http" } }))
     const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
     put("models.json", JSON.stringify(configuration(network.url)()))
-    const result = await command([...flags, entry, join(root, "requirements.json")],
+    const result = await command([...flags, entry, join(root, "requirements.json"), methodArgument],
       { PI_CODING_AGENT_DIR: root, ...env }, root)
     assertPrivateOutput(result.stdout, result.stderr)
     for (const path of readdirSync(root).filter(name => /^node_trace\..*\.log$/.test(name))) {
@@ -536,7 +562,7 @@ for (const { name, flags = [], env, refusal } of startupCases) {
       assert.equal(result.stderr.trimEnd().split("\n").at(-1), `verification: refused to start — ${refusal}`)
       assert.equal(network.calls(), 0)
     } else {
-      assert.deepEqual(result, { code: 0, stdout: JSON.stringify({ exit: 0, answers: [satisfied] }) + "\n", stderr: "" })
+      assert.deepEqual(result, expectedCommand(0, satisfied, "README.md"))
       assert.equal(network.calls(), 1)
     }
   })
@@ -559,7 +585,7 @@ for (const section of [...expectedDebugSections, "*"]) {
       res.end(JSON.stringify({ extra: responseMarker, answers: [valid], usage }))
     })
     put("models.json", JSON.stringify(configuration(network.url)()))
-    const result = await command(["--import", join(root, "clear-debug.mjs"), entry, join(root, "requirements.json")],
+    const result = await command(["--import", join(root, "clear-debug.mjs"), entry, join(root, "requirements.json"), methodArgument],
       { PI_CODING_AGENT_DIR: root, NODE_DEBUG: section }, root)
 
     assert.equal(network.calls(), 0)
@@ -580,7 +606,7 @@ test("the command checks diagnostics before reading provider configuration", { t
   put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))
   const network = await fakeNetwork(t, res => res.end(JSON.stringify({ answers: [valid], usage })))
   const env = { PI_CODING_AGENT_DIR: root }
-  const args = [entry, join(root, "requirements.json")]
+  const args = [entry, join(root, "requirements.json"), methodArgument]
   const control = await command(args, env, root)
   assert.equal(control.code, 2)
   assert.equal(control.stdout, "")
@@ -590,20 +616,156 @@ test("the command checks diagnostics before reading provider configuration", { t
   assert.equal(network.calls(), 0)
 })
 
-test("a raised transport error cannot print the key or route", { timeout: 5000 }, async t => {
+const methodInput = (kind: string, luna: number, chat: number, effort = "medium") => ({
+  defaults: defaultMethods.defaults,
+  methods: { single: { kind, votes: { ...(luna && { [MODEL]: luna }), ...(chat && { [CHAT_MODEL]: chat }) },
+    ...(chat && { effort }) } },
+})
+
+test("invalid method inputs and overrides refuse before configuration or network", { timeout: 5000 }, async t => {
+  const { planned, root, put, entry } = fixture(t)
+  let reads = 0
+  let attempts = 0
+  const controls = { configuration: () => { reads++; throw new Error(marked) },
+    request: () => { attempts++; throw new Error(marked) } }
+  const single = defaultMethods.methods.single
+  for (const methods of [undefined, null, {}, { ...defaultMethods, address: marked },
+    { ...defaultMethods, defaults: { ...defaultMethods.defaults, presence: "unknown" } },
+    ...["address", "key", "service", "model"].map(field => ({
+      ...defaultMethods, methods: { single, unused: { ...single, [field]: marked } },
+    })),
+    { ...defaultMethods, methods: { single: { ...single, votes: { other: 1 } } } },
+    methodInput("single", 1.5, 0), methodInput("single", 1, -1),
+    methodInput("majority", 0, 7), methodInput("both", 1, 1, "low"),
+  ]) assert.deepEqual(await planned([presence], { ...controls, methods }),
+    { exit: 2, diagnostic: "verification: refused to start — invalid method input" })
+
+  for (const method of ["unknown", null, { address: marked }]) {
+    assert.equal((await planned([presence, { ...presence, name: "second", method }],
+      { ...controls, methods: defaultMethods })).exit, 2)
+  }
+  put("requirements.json", JSON.stringify([presence]))
+  for (const input of [[], ["{"], [methodArgument.replace('"kind":"single"', '"kind":"wrong","kind":"single"')]]) {
+    assert.deepEqual(await command([entry, join(root, "requirements.json"), ...input], { PI_CODING_AGENT_DIR: root }),
+      { code: 2, stdout: "", stderr: "verification: refused to start — invalid method input\n" })
+  }
+  assert.deepEqual([reads, attempts], [0, 0])
+})
+
+test("four methods route sequential votes at both efforts and keep exact identities", { timeout: 5000 }, async t => {
+  const { planned } = fixture(t)
+  let inFlight = false
+  let overlaps = 0
+  const calls: { model: string, target?: string, auth?: string, effort?: string }[] = []
+  let replies: string[] = []
+  const service = async (model: string) => fakeNetwork(t, (res, req, body) => {
+    if (inFlight) overlaps++
+    inFlight = true
+    const payload = JSON.parse(body)
+    const chat = model === CHAT_MODEL
+    const auth = chat ? req.headers["x-api-key"] : req.headers.authorization
+    calls.push({ model: payload.model, target: req.url, auth: String(auth), effort: payload.output_config?.effort })
+    const label = replies.shift()
+    const choice = label === "tie" ? tie : label === "not satisfied" ? negative : valid
+    const result = chat ? { type: "message", role: "assistant", stop_reason: "end_turn", usage,
+      content: [{ type: "thinking", thinking: marked }, { type: "text", text: label }] }
+      : { answers: [{ ...choice, name: payload.questions[0].name }], usage, extra: marked }
+    setTimeout(() => { inFlight = false; res.end(JSON.stringify(result)) }, 2)
+  })
+  const luna = await service(MODEL)
+  const chat = await service(CHAT_MODEL)
+  const config = () => ({ providers: { ...luna.configuration().providers,
+    anthropic: { baseUrl: chat.url, apiKey: key + "_CHAT" } } })
+  const yes = "satisfied"
+  const no = "not satisfied"
+  const bad = "invalid evidence"
+  const cases = [
+    ["single", 0, 1, [yes], yes],
+    ["majority", 0, 3, [bad, yes, yes], yes],
+    ["majority", 0, 3, [yes, bad, no], "incomplete evidence"],
+    ["majority", 0, 5, [bad, bad, bad], "incomplete evidence"],
+    ["both", 1, 1, [yes, yes], yes],
+    ["both", 1, 1, ["tie"], no],
+    ["combined", 1, 1, [yes, no], no],
+    ["combined", 1, 2, [yes, yes], yes],
+  ] as const
+  const runs = new Set<string>()
+  for (const effort of ["medium", "high"]) {
+    for (const [kind, lunaCount, chatCount, labels, verdict] of cases) {
+      replies = [...labels]
+      calls.length = 0
+      const result = await planned([presence], { methods: methodInput(kind, lunaCount, chatCount, effort), configuration: config })
+      assert.notEqual(result.exit, 2)
+      if (result.exit === 2) assert.fail(result.diagnostic)
+      const run = result.questions[0]?.run
+      assert.match(run ?? "", /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+      assert(!runs.has(run!))
+      runs.add(run!)
+      const identity = { run, method: "single", question: "rule", documents: ["docs/rule.md"] }
+      const models = labels.map((_, i) => i < lunaCount ? MODEL : CHAT_MODEL)
+      assert.deepEqual(result, { exit: verdict === yes ? 0 : 1, questions: [{ ...identity, verdict }],
+        answers: labels.map((label, i) => ({ ...identity, model: models[i], vote: i + 1, verdict: label, usage: safeUsage })) })
+      assert.deepEqual(calls, models.map(model => model === MODEL
+        ? { model, target: "/" + route + "/decisions", auth: "Bearer " + key, effort: undefined }
+        : { model, target: "/" + route + "/v1/messages?beta=true", auth: key + "_CHAT", effort }))
+      assert.equal(replies.length, 0)
+    }
+  }
+  assert.equal(overlaps, 0)
+  const methods = { ...defaultMethods, methods: {
+    ...defaultMethods.methods, chat: methodInput("single", 0, 1).methods.single,
+  } }
+  for (const label of [no, bad]) {
+    calls.length = 0
+    replies = [yes, label, yes]
+    const result = await planned([presence, { ...presence, name: "second", method: "chat" },
+      { ...presence, name: "third" }], { methods, configuration: config })
+    if (result.exit === 2) assert.fail(result.diagnostic)
+    assert.equal(result.exit, 1)
+    assert.deepEqual(result.questions.map(({ question, method, verdict }) => [question, method, verdict]),
+      [["rule", "single", yes], ["second", "chat", label === bad ? "incomplete evidence" : no],
+        ...(label === bad ? [] : [["third", "single", yes]])])
+    assert.deepEqual(calls.map(call => call.model), label === bad ? [MODEL, CHAT_MODEL] : [MODEL, CHAT_MODEL, MODEL])
+  }
+})
+
+test("all possible votes count toward the byte bound before any connection opens", { timeout: 5000 }, async t => {
+  const { planned, put } = fixture(t)
+  put("docs/rule.md", "x".repeat(650_000))
+  const rules = Array.from({ length: 3 }, (_, index) => ({ ...presence, name: "rule-" + index }))
+  let reads = 0
+  const result = await planned(rules, { methods: methodInput("majority", 0, 5),
+    configuration: () => { reads++; throw new Error(marked) } })
+  assert.deepEqual(result, { exit: 2, diagnostic: "verification: refused to start — invalid requirements, document selection or input size" })
+  assert.equal(reads, 0)
+})
+
+test("returned and raised errors from both services produce exact safe child output", { timeout: 5000 }, async t => {
   const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([presence]))
+  const network = await fakeNetwork(t, res => res.writeHead(503).end(marked))
+  const provider = { apiKey: key, baseUrl: network.url }
+  put("models.json", JSON.stringify({ providers: { openai: provider, anthropic: provider } }))
   const script = `
     const { runDecisionTests } = await import(process.argv[1])
-    const [root, file, key, route] = process.argv.slice(2)
+    const [root, file, key, route, methods] = process.argv.slice(2)
     const result = await runDecisionTests(root, file, {
-      configuration: () => ({ providers: { openai: { apiKey: key, baseUrl: "https://fake.invalid/" + route } } }),
+      methods: JSON.parse(methods),
       request: () => { throw new Error(key, { cause: new Error(route) }) },
     })
     console.log(JSON.stringify(result))
     process.exitCode = result.exit
   `
-  const result = await command(["--input-type=module", "-e", script, entry, root, join(root, "requirements.json"), key, route])
-  assertPrivateOutput(result.stdout, result.stderr)
-  assert.deepEqual(result, { code: 1, stdout: '{"exit":1,"answers":[{"verdict":"invalid evidence"}]}\n', stderr: "" })
+  for (const [model, methods] of [[MODEL, defaultMethods], [CHAT_MODEL, methodInput("single", 0, 1)]] as const) {
+    const roster = join(root, "requirements.json")
+    const input = JSON.stringify(methods)
+    const env = { PI_CODING_AGENT_DIR: root }
+    for (const args of [[entry, roster, input],
+      ["--input-type=module", "-e", script, entry, root, roster, key, route, input]]) {
+      const result = await command(args, env)
+      assertPrivateOutput(result.stdout, result.stderr)
+      assert.deepEqual(result, expectedCommand(1, invalid, "docs/rule.md", model))
+    }
+  }
+  assert.equal(network.calls(), 2)
 })

@@ -379,6 +379,8 @@ test("bounded batches send whole current documents to a local test server", { ti
       batchBytes = 0
       writeFileSync(batchFile, JSON.stringify(batch))
       const result = await runDecisionTests(directory, batchFile, {
+        methods: { methods: { single: { kind: "single", votes: { "gpt-6-luna": 1 } } },
+          defaults: { presence: "single", absence: "single" } },
         configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
       }, AbortSignal.timeout(4000))
       if (requestError) throw requestError

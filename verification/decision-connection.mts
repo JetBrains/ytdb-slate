@@ -31,7 +31,7 @@ export type ConnectionInputs = {
 
 const duplicateMember = Symbol()
 
-function parseUniqueJson(text: string): unknown {
+export function parseUniqueJson(text: string): unknown {
   const value: unknown = JSON.parse(text)
   // Check names in valid JSON text before accepting values that JSON.parse could overwrite.
   const objects: Set<string>[] = []
@@ -221,6 +221,17 @@ export function connect(inputs: ConnectionInputs):
 
 type ChatQuestion = { instructions: string, evidence: readonly { path: string, text: string }[] }
 
+export function encodeChat(question: ChatQuestion, effort: ChatEffort): string {
+  return JSON.stringify({
+    model: CHAT_MODEL,
+    max_tokens: CHAT_OUTPUT_TOKENS,
+    thinking: { type: "adaptive" },
+    output_config: { effort },
+    system: question.instructions + "\nReply with exactly one label: " + SATISFIED + " or " + NOT_SATISFIED + ".",
+    messages: [{ role: "user", content: JSON.stringify(question.evidence) }],
+  })
+}
+
 export function connectChat(inputs: ConnectionInputs, effort: ChatEffort):
   Refusal | { ask: (question: ChatQuestion, signal: AbortSignal) => Promise<ChatAnswer> } {
   if (effort !== "medium" && effort !== "high") return { refusal: "chat reasoning effort must be medium or high" }
@@ -229,15 +240,7 @@ export function connectChat(inputs: ConnectionInputs, effort: ChatEffort):
   return {
     async ask(question, signal) {
       try {
-        const body = JSON.stringify({
-          model: CHAT_MODEL,
-          max_tokens: CHAT_OUTPUT_TOKENS,
-          thinking: { type: "adaptive" },
-          output_config: { effort },
-          system: question.instructions + "\nReply with exactly one label: " + SATISFIED + " or " + NOT_SATISFIED + ".",
-          messages: [{ role: "user", content: JSON.stringify(question.evidence) }],
-        })
-        return await connection.send(body, signal, decodeChat)
+        return await connection.send(encodeChat(question, effort), signal, decodeChat)
       } catch {
         return invalid()
       }
