@@ -158,8 +158,14 @@ async function schedule(questions: Question[],
   const stop = new AbortController()
   const waitSignal = AbortSignal.any([signal, stop.signal])
 
+  function timeStopped() {
+    if (!expired()) return false
+    if (!stop.signal.aborted) bounded = true
+    return true
+  }
+
   function attempt(question: Question, model: Model) {
-    if (expired() || stop.signal.aborted) return
+    if (timeStopped() || stop.signal.aborted) return
     const size = question.sizes[model]
     const reservation = question.reservations[model]
     if (attempts >= bounds.requests || bytes + size > bounds.bytes || exposure + reservation > budget) {
@@ -178,7 +184,7 @@ async function schedule(questions: Question[],
     })
   }
 
-  async function vote(first: Promise<Reply>, question: Question, model: Model): Promise<Answer> {
+  async function vote(first: Promise<Reply>, state: (typeof states)[number], model: Model): Promise<Answer> {
     const reply = await first
     if (!("outcome" in reply)) return reply
     // The resend uses the same slot as the first attempt.
@@ -187,14 +193,15 @@ async function schedule(questions: Question[],
     } catch {
       return invalid
     }
-    const retry = await attempt(question, model)
+    if (state.verdict) return invalid
+    const retry = await attempt(state.question, model)
     return retry && !("outcome" in retry) ? retry : invalid
   }
 
   await new Promise<void>(done => {
     function fill() {
       for (const state of states) {
-        if (stop.signal.aborted || expired()) break
+        if (stop.signal.aborted || timeStopped()) break
         // Wait for the whole first group before asking for any further vote.
         if (state.pending || state.verdict) continue
         const { question } = state
@@ -208,8 +215,8 @@ async function schedule(questions: Question[],
           state.started++
           active++
           state.pending++
-          void vote(first, question, model).then(answer => {
-            state.answers[index] = expired() ? invalid : answer
+          void vote(first, state, model).then(answer => {
+            state.answers[index] = timeStopped() ? invalid : answer
             state.pending--
             active--
             state.verdict = combine(question.method, state.answers.filter(Boolean).map(row => row.verdict))
