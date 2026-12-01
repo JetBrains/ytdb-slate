@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFile, execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { EventEmitter, once } from "node:events"
 import { createServer, request, type IncomingMessage, type RequestOptions, type ServerResponse } from "node:http"
@@ -505,6 +505,85 @@ test("the command reports safe exit codes and separates output streams", { timeo
   assert.equal(grammar.status, 2)
   assert.equal(grammar.stdout, "")
   assert.match(grammar.stderr, /^verification: refused to start — Usage:/)
+})
+
+test("the command writes complete help to standard output and exits zero", { timeout: 5000 }, async t => {
+  const { entry } = fixture(t)
+  assert.deepEqual(await command([entry, "--help"]), { code: 0, stderr: "",
+    stdout: "Usage: node verification/run-decision-tests.mts <requirement-file.json> <methods-json>\n" })
+})
+
+const lookupHoldMs = 1400
+const lookupHost = "held-lookup.invalid"
+const heldLookup = "--import=data:text/javascript," + encodeURIComponent(`
+  import assert from "node:assert/strict"
+  import dns from "node:dns"
+  const timer = globalThis.setTimeout
+  let expire
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    if (delay > ${NETWORK_MS - 10_000} && delay <= ${NETWORK_MS}) expire = callback
+    return timer(callback, delay, ...args)
+  }
+  dns.lookup = (host, options, callback) => {
+    assert.equal(host, ${JSON.stringify(lookupHost)})
+    timer(() => callback(new Error("Lookup failed")), ${lookupHoldMs})
+    if (expire) {
+      queueMicrotask(expire)
+      expire = undefined
+    }
+  }
+`)
+
+function heldLookupConfig() {
+  return JSON.stringify(configuration(`https://${lookupHost}/${route}`)())
+}
+
+test("the command exits after its deadline report while a hostname lookup is still pending", { timeout: 5000 }, async t => {
+  const { root, put, entry } = fixture(t)
+  put("requirements.json", JSON.stringify([presence]))
+  put("models.json", heldLookupConfig())
+  const child = spawn(process.execPath, [heldLookup, entry, join(root, "requirements.json"), methodArgument], {
+    env: { ...minimalEnv, PI_CODING_AGENT_DIR: root }, stdio: ["ignore", "pipe", "pipe"], timeout: 3000,
+  })
+  let stdout = ""
+  let stderr = ""
+  let reportedAt: number | undefined
+  child.stdout.setEncoding("utf8").on("data", chunk => {
+    stdout += chunk
+    if (stdout.endsWith("\n")) reportedAt = performance.now()
+  })
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk })
+  const [code, signal] = await once(child, "close")
+  const endedAt = performance.now()
+  assert.equal(signal, null)
+  assert.deepEqual({ code, stdout: stableRun(stdout), stderr }, expectedCommand(1, invalid, presence.documents[0]!))
+  assertPrivateOutput(stdout, stderr)
+  assert(reportedAt !== undefined)
+  const elapsed = endedAt - reportedAt
+  t.diagnostic(`Hostname lookup held for ${lookupHoldMs} ms. Child closed ${elapsed.toFixed(1)} ms after its report.`)
+  assert(elapsed < lookupHoldMs / 2, "The child stayed alive after reporting while the lookup was pending")
+})
+
+test("the command writes a complete large deadline report through a pipe", { timeout: 5000 }, async t => {
+  const { root, put, git, entry } = fixture(t)
+  const extraPaths = Array.from({ length: 6 }, (_, i) => `docs/${"evidence-".repeat(6)}${i}.md`)
+  for (const path of extraPaths) put(path, "Evidence.")
+  git("add", "--", ...extraPaths)
+  const paths = [...shippedPaths, ...extraPaths].sort()
+  const rules = Array.from({ length: 450 }, (_, i) => ({ ...absence, name: `absence-in-shipped-documents-${i}` }))
+  put("requirements.json", JSON.stringify(rules))
+  put("models.json", heldLookupConfig())
+  const result = await command([heldLookup, entry, join(root, "requirements.json"), methodArgument], { PI_CODING_AGENT_DIR: root })
+  assert.equal(result.code, 1)
+  assert.equal(result.stderr, "")
+  assert(Buffer.byteLength(result.stdout) > 512 * 1024, "Expected more than 512 KiB through the pipe")
+  const identities = rules.flatMap(({ name }) => paths.map(path =>
+    ({ run: "run", method: "single", question: name, documents: [path] })))
+  assert.equal(result.stdout, JSON.stringify({ exit: 1,
+    answers: identities.slice(0, 8).map(identity => ({ ...identity, model: MODEL, vote: 1, ...invalid })),
+    questions: identities.map(identity => ({ ...identity, verdict: "incomplete evidence" })),
+    absences: rules.map(({ name }) => ({ run: "run", method: "single", requirement: name, verdict: "incomplete evidence" })),
+  }) + "\n")
 })
 
 const nodeConfig = "--experimental-config-file=trace-config.json"
@@ -1386,8 +1465,10 @@ for (const order of ["before refusal", "during wait", "during wait with ten atte
       }
       if (order === "before refusal") await settleNegative()
       chat.fail(429)
-      await wait.delay
-      if (order !== "before refusal") await settleNegative()
+      if (order !== "before refusal") {
+        await wait.delay
+        await settleNegative()
+      }
       service.setAutoReply(true)
       wait.release()
       // Keep the other slots occupied until the first pair has made its admission decision.

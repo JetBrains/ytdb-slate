@@ -323,7 +323,10 @@ export async function runDecisionTests(root: string, requirementFile: string,
 if (import.meta.main) {
   const [path, methodInput, ...extra] = process.argv.slice(2)
   const usage = "Usage: node verification/run-decision-tests.mts <requirement-file.json> <methods-json>"
-  if (path === "--help" && !methodInput && !extra.length) console.log(usage)
+  const finish = (stream: NodeJS.WriteStream, message: string, exit: Run["exit"]) => {
+    stream.write(message + "\n", () => process.exit(exit))
+  }
+  if (path === "--help" && !methodInput && !extra.length) finish(process.stdout, usage, 0)
   else {
     let methods: unknown
     try {
@@ -334,8 +337,7 @@ if (import.meta.main) {
     const result = path && !extra.length
       ? await runDecisionTests(resolve(import.meta.dirname, ".."), path, { methods })
       : refuse(usage)
-    if (result.exit === 2) console.error(result.diagnostic)
-    else console.log(JSON.stringify(result))
-    process.exitCode = result.exit
+    if (result.exit === 2) finish(process.stderr, result.diagnostic, result.exit)
+    else finish(process.stdout, JSON.stringify(result), result.exit)
   }
 }
