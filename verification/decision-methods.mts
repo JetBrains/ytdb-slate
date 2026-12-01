@@ -17,12 +17,14 @@ export function validateMethods(input: unknown) {
     const votes = record(method?.votes)
     if (!ruleName.test(name) || !method || !votes ||
       Object.keys(method).some(key => !["kind", "votes", "effort"].includes(key))) return
+    let luna = 0
+    let chat = 0
     for (const [model, count] of Object.entries(votes)) {
       if ((model !== MODEL && model !== CHAT_MODEL) || typeof count !== "number" ||
         !Number.isInteger(count) || count < 1 || count > 5) return
+      if (model === MODEL) luna = count
+      else chat = count
     }
-    const luna = (votes[MODEL] as number | undefined) ?? 0
-    const chat = (votes[CHAT_MODEL] as number | undefined) ?? 0
     const effort = method.effort
     if (chat ? effort !== "medium" && effort !== "high" : Object.hasOwn(method, "effort")) return
     const kind = method.kind

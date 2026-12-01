@@ -7,6 +7,11 @@ type Vote = Answer["verdict"]
 const labels: Vote[] = ["satisfied", "not satisfied", "invalid evidence"]
 const defaults = { presence: "rule", absence: "rule" }
 
+test("a non-enumerable Boolean count cannot supply a vote", () => {
+  const votes = Object.defineProperty({}, MODEL, { value: true })
+  assert.equal(validateMethods({ defaults, methods: { rule: { kind: "single", votes } } }), undefined)
+})
+
 test("all admitted vote shapes stop only at the full verdict in every order", () => {
   for (const kind of ["single", "majority", "both", "combined"]) {
     for (let luna = 0; luna <= 5; luna++) {

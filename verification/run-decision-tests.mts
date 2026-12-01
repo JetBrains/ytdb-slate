@@ -138,7 +138,7 @@ export async function runDecisionTests(root: string, requirementFile: string,
     }
     const tracked = trackedInputs(root, path)
     if (tracked.get(path) !== true) return refuse("requirement file must be tracked")
-    questions = prepare(root, JSON.parse(workingText(root, path, 128 * 1024)), tracked, selection)
+    questions = prepare(root, parseUniqueJson(workingText(root, path, 128 * 1024)), tracked, selection)
   } catch {
     return refuse("cannot read requirements or tracked documents")
   }
