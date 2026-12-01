@@ -304,16 +304,20 @@ test("presence requires one existing tracked owner document", () => {
     /untracked document/)
 })
 
-test("bounded batches send whole current documents to a local test server", { timeout: 30000 }, async () => {
+test("one run sends every whole current document to a local test server", { timeout: 30000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "slate-decision-requirements-"))
-  const batchFile = join(directory, "requirements.json")
+  const rosterFile = join(directory, "requirements.json")
   const byName = new Map(roster.map(row => [row.name, row]))
   const expected = roster.flatMap(row =>
     (row.kind === "presence" ? row.documents : shipped).map(path => JSON.stringify([row.name, path])))
   const seen = new Set<string>()
+  const chatVotes = new Map<string, number>()
+  const byCondition = new Map(roster.flatMap(row => (row.kind === "presence" ? row.documents : shipped)
+    .map(path => [JSON.stringify([row.condition, path]), row] as const)))
+  assert.equal(byCondition.size, expected.length)
   const documents = new Map<string, string>()
   let totalBytes = 0
-  let batchBytes = 0
+  let chatBytes = 0
   let maxPresenceBytes = 0
   let maxAbsenceBytes = 0
   let requestError: unknown
@@ -322,21 +326,38 @@ test("bounded batches send whole current documents to a local test server", { ti
       const chunks = []
       for await (const chunk of request) chunks.push(chunk)
       const body = Buffer.concat(chunks)
-      const { input, questions: [{ name, instructions }] } = JSON.parse(body.toString("utf8"))
-      const row = byName.get(name)
-      assert.ok(row, name)
-      assert.ok(instructions.endsWith("\n\n" + row.condition), name)
-      const evidence: { path: string, text: string }[] = JSON.parse(input)
+      const payload = JSON.parse(body.toString("utf8"))
+      const chat = payload.model === "claude-haiku-5-5"
+      const evidence: { path: string, text: string }[] = JSON.parse(chat ? payload.messages[0].content : payload.input)
       const path = evidence[0]?.path
+      const suffix = "\nReply with exactly one label: satisfied or not satisfied."
+      const instructions: string = chat ? payload.system.slice(0, -suffix.length) : payload.questions[0].instructions
+      const row = chat ? byCondition.get(JSON.stringify([instructions.slice(instructions.indexOf("\n\n") + 2), path]))
+        : byName.get(payload.questions[0].name)
+      assert.ok(row)
+      const { name } = row
+      assert.ok(instructions.endsWith("\n\n" + row.condition), name)
+      if (chat) assert.ok(payload.system.endsWith(suffix), name)
       assert.ok(path && (row.kind === "presence" ? row.documents : shipped).includes(path), name)
       assert.ok(documents.has(path), path)
       assert.deepEqual(evidence, [{ path, text: documents.get(path) }], name)
       assert.ok(body.length <= REQUEST_BYTES, name)
       const identity = JSON.stringify([name, path])
+      if (chat) {
+        chatBytes += body.length
+        const vote = (chatVotes.get(identity) ?? 0) + 1
+        chatVotes.set(identity, vote)
+        assert.ok(vote <= 5)
+        response.end(JSON.stringify({
+          type: "message", role: "assistant", stop_reason: "end_turn",
+          usage: { input_tokens: Math.floor(body.length / 4), output_tokens: 221 },
+          content: [{ type: "text", text: vote === 3 || vote === 4 ? "not satisfied" : "satisfied" }],
+        }))
+        return
+      }
       assert.ok(!seen.has(identity), `repeated question ${identity}`)
       seen.add(identity)
       totalBytes += body.length
-      batchBytes += body.length
       if (row.kind === "presence") maxPresenceBytes = Math.max(maxPresenceBytes, body.length)
       else maxAbsenceBytes = Math.max(maxAbsenceBytes, body.length)
       response.end(JSON.stringify({
@@ -349,7 +370,6 @@ test("bounded batches send whole current documents to a local test server", { ti
       response.writeHead(500).end()
     }
   })
-  const batches = []
   try {
     const git = (...args: string[]) => execFileSync("git", args, {
       cwd: directory, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
@@ -372,36 +392,33 @@ test("bounded batches send whole current documents to a local test server", { ti
       mkdirSync(dirname(destination), { recursive: true })
       writeFileSync(destination, text, { flag: "wx" })
     }
-    writeFileSync(batchFile, "[]")
+    writeFileSync(rosterFile, rosterText)
     git("add", "--", ".")
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
     const address = server.address()
     assert.ok(address && typeof address === "object")
-    const presence = roster.filter(row => row.kind === "presence")
-    const batchesToRun: Requirement[][] = roster.filter(row => row.kind === "absence").map(row => [row])
-    for (let start = 0; start < presence.length; start += RUN_REQUESTS) {
-      batchesToRun.push(presence.slice(start, start + RUN_REQUESTS))
-    }
-    for (const batch of batchesToRun) {
-      const planned = batch.reduce((count, row) => count + (row.kind === "absence" ? shipped.length : 1), 0)
-      assert.ok(planned <= RUN_REQUESTS)
-      const before = seen.size
-      batchBytes = 0
-      writeFileSync(batchFile, JSON.stringify(batch))
-      const result = await runDecisionTests(directory, batchFile, {
-        methods: { methods: { single: { kind: "single", votes: { "gpt-6-luna": 1 } } },
-          defaults: { presence: "single", absence: "single" } },
-        configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
-      }, AbortSignal.timeout(4000))
-      if (requestError) throw requestError
-      assert.equal(result.exit, 0, JSON.stringify(result))
-      assert.equal(seen.size - before, planned)
-      assert.ok(batchBytes <= RUN_BYTES)
-      batches.push(batchBytes)
-    }
+    const result = await runDecisionTests(directory, rosterFile, {
+      methods: { methods: { single: { kind: "single", votes: { "gpt-6-luna": 1 } } },
+        defaults: { presence: "single", absence: "single" } },
+      configuration: () => ({ providers: { openai: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
+    }, AbortSignal.timeout(15000))
+    if (requestError) throw requestError
+    assert.equal(result.exit, 0)
     sameMembers([...seen], expected, "sent questions")
+    const largest = await runDecisionTests(directory, rosterFile, {
+      methods: { methods: { five: { kind: "majority", votes: { "claude-haiku-5-5": 5 }, effort: "medium" } },
+        defaults: { presence: "five", absence: "five" } },
+      configuration: () => ({ providers: { anthropic: { apiKey: "fixture", baseUrl: `http://127.0.0.1:${address.port}` } } }),
+    }, AbortSignal.timeout(15000))
+    if (requestError) throw requestError
+    assert.equal(largest.exit, 0)
+    sameMembers([...chatVotes.keys()], expected, "sent five-vote questions")
+    assert.ok([...chatVotes.values()].every(votes => votes === 5))
+    assert.equal(largest.answers.length, seen.size * 5)
+    assert.ok(largest.answers.length <= RUN_REQUESTS && chatBytes <= RUN_BYTES)
+    assert.ok(totalBytes <= RUN_BYTES)
     console.log(JSON.stringify({ questions: seen.size, shippedDocuments: shipped.length, rosterBytes: Buffer.byteLength(rosterText),
-      maxPresenceBytes, maxAbsenceBytes, totalBytes, batches }))
+      maxPresenceBytes, maxAbsenceBytes, totalBytes, chatBytes, chatRequests: largest.answers.length }))
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))

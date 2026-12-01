@@ -22,6 +22,7 @@ type Usage = { input: number, output: number }
 type Invalid = { verdict: "invalid evidence", usage?: Usage }
 export type Answer = { verdict: Verdict, usage: Usage } | Invalid
 type ChatAnswer = { verdict: Exclude<Verdict, "tie">, usage: Usage } | Invalid
+type RateLimited = { outcome: "rate limited" }
 type Refusal = { refusal: string }
 const invalid = (): Invalid => ({ verdict: "invalid evidence" })
 export type ConnectionInputs = {
@@ -149,7 +150,7 @@ function diagnosticRefusal(): string | undefined {
 
 function connectService(
   inputs: ConnectionInputs, service: "openai" | "anthropic", destination: "decisions" | "v1/messages",
-): Refusal | { send: <T>(body: string, signal: AbortSignal, decode: (reply: unknown) => T) => Promise<T | Invalid> } {
+): Refusal | { send: <T>(body: string, signal: AbortSignal, decode: (reply: unknown) => T) => Promise<T | Invalid | RateLimited> } {
   const refusal = diagnosticRefusal()
   if (refusal) return { refusal }
   const prefix = "providers." + service
@@ -198,7 +199,7 @@ function connectService(
           })
           if (response.statusCode !== 200) {
             response.destroy()
-            return invalid()
+            return response.statusCode === 429 ? { outcome: "rate limited" } : invalid()
           }
           const chunks: Buffer[] = []
           let size = 0
@@ -226,7 +227,7 @@ function connectService(
 }
 
 export function connect(inputs: ConnectionInputs):
-  Refusal | { ask: (name: string, body: string, signal: AbortSignal) => Promise<Answer> } {
+  Refusal | { ask: (name: string, body: string, signal: AbortSignal) => Promise<Answer | RateLimited> } {
   const connection = connectService(inputs, "openai", "decisions")
   if ("refusal" in connection) return connection
   return { ask: (name, body, signal) => connection.send(body, signal, reply => decodeLuna(reply, name)) }
@@ -246,7 +247,7 @@ export function encodeChat(question: ChatQuestion, effort: ChatEffort): string {
 }
 
 export function connectChat(inputs: ConnectionInputs, effort: ChatEffort):
-  Refusal | { ask: (question: ChatQuestion, signal: AbortSignal) => Promise<ChatAnswer> } {
+  Refusal | { ask: (question: ChatQuestion, signal: AbortSignal) => Promise<ChatAnswer | RateLimited> } {
   if (effort !== "medium" && effort !== "high") return { refusal: "chat reasoning effort must be medium or high" }
   const connection = connectService(inputs, "anthropic", "v1/messages")
   if ("refusal" in connection) return connection

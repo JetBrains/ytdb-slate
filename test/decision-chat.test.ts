@@ -220,7 +220,7 @@ test("chat rejects incomplete, oversized and non-answer replies without exposing
   assert.ok("ask" in connection)
   const padded = JSON.stringify(reply).padEnd(RESPONSE_BYTES)
   const cases: [number, unknown, unknown][] = [
-    [429, secret, invalid], [503, secret, invalid], [302, reply, invalid], [200, secret, invalid],
+    [429, secret, { outcome: "rate limited" }], [503, secret, invalid], [302, reply, invalid], [200, secret, invalid],
     [200, Buffer.from([0xff]), invalid], [200, padded + " ", invalid],
     [200, padded, { verdict: "satisfied", usage: counts }],
     [200, { ...reply, usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: null } },
