@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { CHAT_MODEL, MODEL, type Answer } from "../verification/decision-connection.mts"
-import { combine, validateMethods } from "../verification/decision-methods.mts"
+import { combine, firstGroupSize, validateMethods } from "../verification/decision-methods.mts"
 
 type Vote = Answer["verdict"]
 const labels: Vote[] = ["satisfied", "not satisfied", "invalid evidence"]
@@ -27,6 +27,9 @@ test("all admitted vote shapes stop only at the full verdict in every order", ()
           if (!selection) continue
           const method = selection.methods.get("rule")!
           assert.deepEqual(method.models, [...Array(luna).fill(MODEL), ...Array(chat).fill(CHAT_MODEL)])
+          const firstSatisfied = Array.from({ length: count }, (_, i) => i + 1)
+            .find(size => combine(method, Array<Vote>(size).fill("satisfied")) === "satisfied")
+          assert.equal(firstGroupSize(method), firstSatisfied)
           const orders = new Map<string, string>()
           function visit(prefix: Vote[]) {
             if (prefix.length < count) {

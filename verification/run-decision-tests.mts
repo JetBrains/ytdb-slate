@@ -5,7 +5,7 @@ import { join, relative, resolve, sep } from "node:path"
 import { CHAT_MODEL, connect, connectChat, encodeChat, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED,
   type Answer, type ChatEffort, type ConnectionInputs } from "./decision-connection.mts"
 import { readText } from "./decision-file.mts"
-import { combine, ruleName, validateMethods, type Model, type Verdict } from "./decision-methods.mts"
+import { combine, firstGroupSize, ruleName, validateMethods, type Model, type Verdict } from "./decision-methods.mts"
 
 export const REQUEST_BYTES = 768 * 1024
 export const RUN_BYTES = 8 * 1024 * 1024
@@ -26,7 +26,7 @@ type Run = { exit: 2, diagnostic: string } | {
   questions: (Identity & { verdict: Verdict })[]
   absences?: AbsenceResult[]
 }
-type Inputs = ConnectionInputs & { methods?: unknown }
+type Inputs = ConnectionInputs & { methods?: unknown, deadlineMs?: number }
 
 // The package file list permits Markdown at these paths.
 const shipped = (path: string) => path === "README.md" || path === "CHANGELOG.md" || /^docs\/.+\.md$/s.test(path)
@@ -117,8 +117,51 @@ function prepare(root: string, roster: unknown, tracked: Map<string, boolean>,
   return questions
 }
 
+const RUN_CONCURRENCY = 8
+type Question = NonNullable<ReturnType<typeof prepare>>[number]
+
+async function schedule(questions: Question[],
+  ask: (question: Question, model: Model) => Promise<Answer>, expired: () => boolean) {
+  const states = questions.map(question => ({
+    question, started: 0, pending: 0, answers: [] as Answer[], verdict: undefined as Verdict | undefined,
+  }))
+  let active = 0
+  let stopped = false
+  await new Promise<void>(done => {
+    function fill() {
+      for (const state of states) {
+        if (stopped || expired()) break
+        // Wait for the whole first group before asking for any further vote.
+        if (state.pending || state.verdict) continue
+        const { question } = state
+        const size = state.started === 0 ? firstGroupSize(question.method) : 1
+        if (active + size > RUN_CONCURRENCY) continue
+        for (let i = 0; i < size; i++) {
+          if (expired()) break
+          const index = state.started++
+          const model = question.method.models[index]!
+          active++
+          state.pending++
+          void ask(question, model).then(answer => {
+            state.answers[index] = expired() ? { verdict: "invalid evidence" } : answer
+            state.pending--
+            active--
+            state.verdict = combine(question.method, state.answers.filter(Boolean).map(row => row.verdict))
+            if (state.verdict === "incomplete evidence") stopped = true
+            fill()
+          })
+        }
+      }
+      if (active === 0) done()
+    }
+    fill()
+  })
+  return states
+}
+
 export async function runDecisionTests(root: string, requirementFile: string,
   inputs: Inputs = {}, cancellation?: AbortSignal): Promise<Run> {
+  const end = performance.now() + (inputs.deadlineMs ?? NETWORK_MS)
   let selection
   try {
     selection = validateMethods(inputs.methods)
@@ -153,31 +196,40 @@ export async function runDecisionTests(root: string, requirementFile: string,
     chats.set(effort, chat)
   }
 
-  const deadline = AbortSignal.timeout(NETWORK_MS)
-  const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline
+  const deadline = new AbortController()
+  const signal = cancellation ? AbortSignal.any([deadline.signal, cancellation]) : deadline.signal
+  const expired = () => {
+    if (!signal.aborted && performance.now() >= end) deadline.abort()
+    return signal.aborted
+  }
+  const timer = setTimeout(() => deadline.abort(), Math.max(0, Math.ceil(end - performance.now())))
+  let states
+  try {
+    states = await schedule(questions, ({ name, body, method, chatQuestion }, model) =>
+      model === MODEL ? luna!.ask(name, body, signal) : chats.get(method.effort!)!.ask(chatQuestion, signal), expired)
+  } finally {
+    clearTimeout(timer)
+  }
+
   const run = randomUUID()
   const answers: Extract<Run, { answers: unknown }>["answers"] = []
   const results: Extract<Run, { questions: unknown }>["questions"] = []
   const absences = new Map<string, AbsenceResult>()
-  for (const { name, absence, methodName, method, body, chatQuestion } of questions) {
+  for (const [position, state] of states.entries()) {
+    const { name, absence, methodName, method, chatQuestion } = state.question
     const identity = { run, method: methodName, question: name, documents: chatQuestion.evidence.map(({ path }) => path) }
-    const votes: Answer["verdict"][] = []
-    let verdict: Verdict | undefined
-    for (const [index, model] of method.models.entries()) {
-      if (signal.aborted) break
-      const answer = model === MODEL ? await luna!.ask(name, body, signal)
-        : await chats.get(method.effort!)!.ask(chatQuestion, signal)
-      answers.push({ ...identity, model, vote: index + 1, ...answer })
-      votes.push(answer.verdict)
-      verdict = combine(method, votes)
-      if (verdict) break
+    const verdict = state.verdict ?? "incomplete evidence"
+    if (state.started || position === 0) {
+      for (const [index, answer] of state.answers.entries()) {
+        answers.push({ ...identity, model: method.models[index]!, vote: index + 1, ...answer })
+      }
+      results.push({ ...identity, verdict })
     }
-    verdict ??= "incomplete evidence"
-    results.push({ ...identity, verdict })
-    if (absence && absences.get(name)?.verdict !== NOT_SATISFIED) {
+    const prior = absences.get(name)?.verdict
+    if (absence && (state.started || position === 0 || prior) && prior !== NOT_SATISFIED &&
+      (prior !== "incomplete evidence" || verdict === NOT_SATISFIED)) {
       absences.set(name, { run, method: methodName, requirement: name, verdict })
     }
-    if (verdict === "incomplete evidence") break
   }
   const complete = results.length === questions.length && results.every(result => result.verdict === SATISFIED)
   return { exit: complete ? 0 : 1, answers, questions: results,

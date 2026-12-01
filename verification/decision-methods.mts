@@ -41,13 +41,17 @@ export function validateMethods(input: unknown) {
   return { methods, defaults: { presence, absence } }
 }
 
+export function firstGroupSize(method: Method): number {
+  const count = method.models.length
+  return method.kind === "both" ? count : Math.floor(count / 2) + 1
+}
+
 export function combine(method: Method, answers: readonly Answer["verdict"][]): Verdict | undefined {
   const count = method.models.length
-  const majority = Math.floor(count / 2) + 1
   const yes = answers.filter(answer => answer === SATISFIED).length
   const no = answers.filter(answer => answer === NOT_SATISFIED || answer === "tie").length
-  const yesNeeded = method.kind === "both" ? count : majority
-  const noNeeded = method.kind === "both" ? 1 : method.kind === "combined" ? Math.ceil(count / 2) : majority
+  const yesNeeded = firstGroupSize(method)
+  const noNeeded = method.kind === "both" ? 1 : method.kind === "combined" ? Math.ceil(count / 2) : yesNeeded
   if (yes >= yesNeeded) return SATISFIED
   if (no >= noNeeded) return NOT_SATISFIED
   const remaining = count - answers.length

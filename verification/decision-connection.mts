@@ -1,4 +1,5 @@
-import { request as httpRequest, type IncomingMessage } from "node:http"
+import { addAbortListener } from "node:events"
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http"
 import { request as httpsRequest } from "node:https"
 import { url as inspectorUrl } from "node:inspector"
 import { homedir } from "node:os"
@@ -172,20 +173,28 @@ function connectService(
       : { authorization: "Bearer " + key }
     return {
       async send(body, signal, decode) {
+        let req: ClientRequest | undefined
+        let closed: Promise<void> | undefined
+        let abort: ReturnType<typeof addAbortListener> | undefined
         try {
           signal.throwIfAborted()
           const response = await new Promise<IncomingMessage>((resolve, reject) => {
-            const req = request(url, {
-              method: "POST", agent: false, rejectUnauthorized: true, signal,
+            const outgoing = req = request(url, {
+              method: "POST", agent: false, rejectUnauthorized: true,
               headers: { ...auth, "content-type": "application/json",
                 "content-length": Buffer.byteLength(body) },
             }, resolve)
-            req.on("error", reject)
-            req.once("upgrade", (_response, socket) => {
+            outgoing.on("error", reject)
+            closed = new Promise<void>(done => outgoing.once("close", () => {
+              reject(new Error("Request closed"))
+              done()
+            }))
+            abort = addAbortListener(signal, () => outgoing.destroy())
+            outgoing.once("upgrade", (_response, socket) => {
               socket.destroy()
               reject(new Error("Unexpected protocol upgrade"))
             })
-            req.end(body)
+            outgoing.end(body)
           })
           if (response.statusCode !== 200) {
             response.destroy()
@@ -203,6 +212,10 @@ function connectService(
           return decode(parseUniqueJson(text))
         } catch {
           return invalid()
+        } finally {
+          req?.destroy()
+          await closed
+          abort?.[Symbol.dispose]()
         }
       },
     }
