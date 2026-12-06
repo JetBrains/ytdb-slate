@@ -378,6 +378,49 @@ test("three full runs keep eight request slots and do not overlap", { timeout: 8
   assert.equal(new Set(result.runs.map(run => run.questions[0]?.run)).size, 3)
 })
 
+test("changing a presence document stops the next runner run", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, (body, _evidence, index) => {
+    if (index === 3) writeFileSync(join(f.root, "CHANGELOG.md"), "changed " + text)
+    return reply(body, positive)
+  })
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(result.exit, 1)
+  assert.equal(result.stop, "changed input")
+  assert.equal(s.seen.length, 4)
+  assert.deepEqual(result.runs.map(run => [run.attempted, run.measures.accuracy.denominator, run.measures.incomplete]),
+    [[true, 4, 0], [false, 0, 4], [false, 0, 4]])
+})
+
+test("changing the example file stops the next runner run with a fixed diagnostic", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, (body, _evidence, index) => {
+    if (index === 3) f.put("examples.json", defaultExamples.map(row => ({ ...row, reason: raw })))
+    return reply(body, positive)
+  })
+  const result = await command(f.root, "full", `const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }`)
+  assert.equal(result.code, 1)
+  assert.equal(result.stderr, "verification: benchmark stopped — input changed\n")
+  assert.equal(s.seen.length, 4)
+  const payload = JSON.parse(result.stdout)
+  assert.equal(payload.stop, "changed input")
+  assert.deepEqual(payload.runs.map((run: { measures: { incomplete: number } }) => run.measures.incomplete), [0, 4, 4])
+  assert.ok(!result.stdout.includes(raw))
+})
+
+test("changing an input during the last runner run preserves all verdicts", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, (body, _evidence, index) => {
+    if (index === 11) writeFileSync(join(f.root, "groups.json"), "\uFEFF" + readFileSync(join(f.root, "groups.json"), "utf8"))
+    return reply(body, positive)
+  })
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(result.exit, 1)
+  assert.equal(result.stop, "changed input")
+  assert.equal(s.seen.length, 12)
+  assert.deepEqual(result.runs.map(run => run.measures.accuracy.denominator), [4, 4, 4])
+})
+
 test("a bound stop counts untouched examples and sends nothing for later runs", { timeout: 8000 }, async t => {
   const f = fixture(t)
   const s = await service(t, () => 429)

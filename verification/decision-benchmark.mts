@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
-import { resolve } from "node:path"
+import { lstatSync, realpathSync } from "node:fs"
+import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
 import { ruleName } from "./decision-methods.mts"
 import { addSamples, candidates, kinds, measure, price, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
-  RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedInputs, trackedText,
+  REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedInputs, trackedText,
   type Inputs, type Requirement, type Stop } from "./run-decision-tests.mts"
 
 const repeats = 3
@@ -16,6 +16,8 @@ const known = (name: unknown): name is string => typeof name === "string" && can
 const refused = (detail: string) => ({ exit: 2 as const, diagnostic: `verification: refused to start — ${detail}` })
 const invalid = (detail: string): never => { throw new InputRefusal(detail) }
 class InputRefusal extends Error {}
+const changedInput = "changed input"
+const changedDiagnostic = "verification: benchmark stopped — input changed"
 
 export type Options = {
   mode: "estimate-development" | "development" | "estimate-full" | "full" | "methods"
@@ -30,8 +32,8 @@ function choice(value: unknown): Choice {
   return { method: row.method, reason: row.reason }
 }
 
-function selectionInput(root: string, file: string, rules: Map<string, Requirement>) {
-  const data = record(read(root, file, "selection"))
+function selectionInput(input: unknown, rules: Map<string, Requirement>) {
+  const data = record(input)
   const defaults = record(data?.defaults)
   const overrides = record(data?.overrides)
   if (!data || Object.keys(data).length !== 2 || !defaults || Object.keys(defaults).length !== 2 || !overrides) {
@@ -46,16 +48,14 @@ function selectionInput(root: string, file: string, rules: Map<string, Requireme
   return { selected, assignments }
 }
 
-function read(root: string, file: string, label: string, limit = 128 * 1024): unknown {
-  try {
-    return parseUniqueJson(trackedText(root, file, limit))
-  } catch {
-    return invalid(`cannot read tracked ${label} file`)
-  }
+function inputText(root: string, file: string, limit: number, hash: ReturnType<typeof createHash>) {
+  const content = trackedText(root, file, limit)
+  // Byte length also detects a UTF-8 byte order mark that the decoder omits.
+  hash.update(JSON.stringify([relative(root, resolve(file)), lstatSync(file).size, content]))
+  return content
 }
 
-function loadRoster(root: string, file: string) {
-  const roster = read(root, file, "roster")
+function loadRoster(roster: unknown) {
   if (!Array.isArray(roster) || !roster.length) return invalid("invalid requirement roster")
   const rules = new Map<string, Requirement>()
   for (const raw of roster) {
@@ -126,8 +126,21 @@ export function batches(rows: readonly Planned[], assignments: readonly Assignme
 }
 
 function prepare(root: string, options: Options) {
-  const { roster, rules } = loadRoster(root, options.roster)
-  const groups = record(read(root, options.groups, "rule group"))
+  const hash = createHash("sha256")
+  const files: [string, number][] = []
+  const include = (file: string, limit: number) => {
+    files.push([file, limit])
+    return inputText(root, file, limit, hash)
+  }
+  const read = (file: string, label: string) => {
+    try {
+      return parseUniqueJson(include(file, 128 * 1024))
+    } catch {
+      return invalid(`cannot read tracked ${label} file`)
+    }
+  }
+  const { roster, rules } = loadRoster(read(options.roster, "roster"))
+  const groups = record(read(options.groups, "rule group"))
   if (!groups || Object.keys(groups).length !== rules.size || [...rules.keys()].some(name =>
     !Object.hasOwn(groups, name) || typeof groups[name] !== "string" || !ruleName.test(groups[name]))) {
     return invalid("invalid rule group table")
@@ -135,7 +148,7 @@ function prepare(root: string, options: Options) {
   let exampleText
   let data
   try {
-    exampleText = trackedText(root, options.examples, EXAMPLE_BYTES)
+    exampleText = include(options.examples, EXAMPLE_BYTES)
     data = parseUniqueJson(exampleText)
   } catch {
     return invalid("cannot read tracked examples file")
@@ -143,7 +156,7 @@ function prepare(root: string, options: Options) {
   const examples = loadExamples(data, groups, rules)
   const full = ["full", "estimate-full", "methods"].includes(options.mode)
   if (full !== (options.selection !== undefined)) return invalid("selection is required only for full or methods modes")
-  const selection = options.selection ? selectionInput(root, options.selection, rules) : undefined
+  const selection = options.selection ? selectionInput(read(options.selection, "selection"), rules) : undefined
   if (options.mode === "methods" && [...rules.values()].some(rule => rule.method !== selection?.assignments.get(rule.name))) {
     return invalid("roster methods must match the selection overrides")
   }
@@ -161,6 +174,10 @@ function prepare(root: string, options: Options) {
     return invalid("missing development examples")
   }
   if (full && !examples.some(row => row.part === "reserved")) return invalid("missing reserved examples")
+  const documents = new Set(rows.flatMap(row => {
+    const rule = rules.get(row.requirement)!
+    return rule.kind === "presence" ? rule.documents : [row.document]
+  }))
   // Check edits even for rows that this command will not send.
   if (!full && rows.length !== examples.length) make(examples, () => "luna")
   const schedules = selection ? [{ candidate: null, chunks: make(rows, row =>
@@ -169,7 +186,19 @@ function prepare(root: string, options: Options) {
   const plans = schedules.flatMap(schedule => Array.from({ length: repeats }, (_, index) => ({
     ...schedule, repeat: index + 1,
   })))
-  return { rows, plans, selection, localQuestions, requirements: [...rules.keys()], exampleRevision: createHash("sha256").update(exampleText).digest("hex") }
+  for (const path of documents) include(resolve(root, path), REQUEST_BYTES)
+  const digest = hash.digest("hex")
+  const unchanged = () => {
+    try {
+      const current = createHash("sha256")
+      for (const [file, limit] of files) inputText(root, file, limit, current)
+      return current.digest("hex") === digest
+    } catch {
+      return false
+    }
+  }
+  return { rows, plans, selection, localQuestions, unchanged, requirements: [...rules.keys()],
+    exampleRevision: createHash("sha256").update(exampleText).digest("hex") }
 }
 
 const by = <T,>(rows: readonly T[], key: (row: T) => string) => {
@@ -218,7 +247,7 @@ type RunOptions = Pick<Inputs, "configuration" | "request" | "env" | "bounds" | 
 async function evaluate(root: string, options: Options, ready: Ready, inputs: RunOptions, cancellation?: AbortSignal) {
   const examples = new Map(ready.rows.map(row => [row.name, row]))
   const runs: Trial[] = []
-  let stop: Stop | "runner refusal" | undefined
+  let stop: Stop | "runner refusal" | typeof changedInput | undefined
   let started = false
   for (const { candidate, repeat, chunks } of ready.plans) {
     const begin = performance.now()
@@ -228,10 +257,12 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
     const answers: Completed["answers"] = []
     const results: Result[] = []
     const runnerStops = []
-    const attempted = !stop
+    let attempted = false
     for (const { examples: assignments } of chunks) {
       const verdicts = new Map<string, Result["verdict"]>()
+      if (!stop && !ready.unchanged()) stop = changedInput
       if (!stop) {
+        attempted = true
         const run = await runDecisionTests(root, options.roster, { ...inputs, methods: methodConfig(),
           replacedEvidence: { file: options.examples, examples: assignments }, continueIncomplete: true, measureAttempts: true }, cancellation)
         if (run.exit === 2) {
@@ -266,6 +297,7 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
         Math.round(performance.now() - begin), ready.selection?.assignments) })
   }
 
+  if (!ready.unchanged()) stop = changedInput
   const selection = !ready.selection && !stop ? Object.fromEntries(kinds.map(kind => {
     if (!ready.localQuestions[kind]) return [kind, null]
     const scores = [...by(runs, run => run.candidate!).entries()].map(([method, trials]) => {
@@ -337,7 +369,11 @@ export async function benchmarkCommand(args: string[], root: string, inputs?: Ru
     ? await runBenchmark(root, { mode: selected, roster, examples, groups, selection }, inputs) : refused(usage)
   if (result.exit === 2) return finish(process.stderr, result.diagnostic, 2)
   const payload = "methodsArgument" in result ? result.methodsArgument : result
-  finish(process.stdout, JSON.stringify(payload), result.exit)
+  const output = () => finish(process.stdout, JSON.stringify(payload), result.exit)
+  if ("stop" in result && result.stop === changedInput) {
+    return process.stderr.write(changedDiagnostic + "\n", output)
+  }
+  output()
 }
 
 if (import.meta.main) await benchmarkCommand(process.argv.slice(2), resolve(import.meta.dirname, ".."))
