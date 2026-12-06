@@ -5,7 +5,7 @@ import { join, relative, resolve, sep } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, connect, connectChat, encodeChat, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED,
   type Answer, type ChatEffort, type ConnectionInputs } from "./decision-connection.mts"
-import { readText } from "./decision-file.mts"
+import { decodeText, readBytes, readText } from "./decision-file.mts"
 import { combine, firstGroupSize, ruleName, validateMethods, type Model, type Verdict } from "./decision-methods.mts"
 
 export const REQUEST_BYTES = 768 * 1024
@@ -77,13 +77,17 @@ export const allowedDocument = (path: string) => shipped(path) || path === "AGEN
 const refuse = (detail: string): Run => ({ exit: 2, diagnostic: "verification: refused to start — " + detail })
 
 export function workingText(root: string, path: string, limit = REQUEST_BYTES): string {
+  return readText(workingFile(root, path), limit, true)
+}
+
+function workingFile(root: string, path: string): string {
   const parts = path.split("/")
   if (/[\\:\u0000]/u.test(path) || parts.some(part => !part || part === "." || part === "..")) {
     throw new Error("Invalid document path")
   }
   const file = join(root, path)
   if (!lstatSync(file).isFile() || realpathSync(file) !== file) throw new Error("Unsafe document path")
-  return readText(file, limit, true)
+  return file
 }
 
 export function trackedInputs(root: string, requirements: string): Map<string, boolean> {
@@ -103,12 +107,16 @@ export function trackedInputs(root: string, requirements: string): Map<string, b
 }
 
 export function trackedText(root: string, file: string, limit: number): string {
+  return decodeText(trackedBytes(root, file, limit))
+}
+
+export function trackedBytes(root: string, file: string, limit: number): Buffer {
   const absolute = resolve(file)
   const path = relative(root, absolute).split(sep).join("/")
   if (!path || path === ".." || path.startsWith("../") ||
     realpathSync.native(file) !== absolute || !lstatSync(file).isFile() ||
     trackedInputs(root, path).get(path) !== true) throw new Error("Unsafe tracked file")
-  return workingText(root, path, limit)
+  return readBytes(workingFile(root, path), limit, true)
 }
 
 export class ExampleRefusal extends Error {

@@ -355,6 +355,77 @@ test("a document edit after the first read cannot exceed the plan", { timeout: 8
   assert.equal(s.seen.length, 0)
 })
 
+test("adding a byte order mark after the first document read stops before sending", { timeout: 8000 }, async t => {
+  const f = fixture(t, defaultExamples, "both-medium")
+  const document = join(f.root, "CHANGELOG.md")
+  writeFileSync(document, "x".repeat(4096))
+  const s = await service(t, body => reply(body, positive))
+  const result = await command(f.root, "full", `
+    import fs from "node:fs"
+    import { syncBuiltinESMExports } from "node:module"
+    const document = ${JSON.stringify(document)}
+    const open = fs.openSync
+    const close = fs.closeSync
+    let fd
+    let changed = false
+    fs.openSync = (...args) => {
+      const handle = open(...args)
+      if (!changed && args[0] === document) fd = handle
+      return handle
+    }
+    fs.closeSync = handle => {
+      close(handle)
+      if (!changed && handle === fd) {
+        changed = true
+        fs.writeFileSync(document, "\\uFEFF" + "x".repeat(4096))
+      }
+    }
+    syncBuiltinESMExports()
+    const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }
+  `)
+  assert.equal(readFileSync(document, "utf8"), "\uFEFF" + "x".repeat(4096))
+  assert.equal(result.code, 1)
+  assert.equal(result.stderr, "verification: benchmark stopped — input changed\n")
+  assert.equal(JSON.parse(result.stdout).stop, "changed input")
+  assert.equal(s.seen.length, 0)
+})
+
+test("a document changed after comparison and restored on receipt never changes sent evidence", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const document = join(f.root, "CHANGELOG.md")
+  const transient = "transient text outside the snapshot"
+  const s = await service(t, (body, _evidence, index) => {
+    if (!index) {
+      assert.equal(readFileSync(document, "utf8"), transient)
+      writeFileSync(document, text)
+    }
+    return reply(body, positive)
+  })
+  let changed = false
+  const result = report(await runBenchmark(f.root, f.options("full"), {
+    get configuration() {
+      // The benchmark reads this property after comparing inputs and before preparing requests.
+      if (!changed) {
+        changed = true
+        writeFileSync(document, transient)
+      }
+      return s.inputs.configuration
+    },
+  }))
+  assert.equal(result.exit, 0)
+  assert.equal(result.stop, null)
+  assert.equal(readFileSync(document, "utf8"), text)
+  const expected = defaultExamples.map(row => [
+    { path: "README.md", text: row.edit.replace }, { path: "CHANGELOG.md", text },
+  ])
+  assert.equal(s.seen.length, 12)
+  for (let start = 0; start < s.seen.length; start += expected.length) {
+    const ordered = (items: Evidence[]) => items.toSorted((a, b) => a[0]!.text.localeCompare(b[0]!.text))
+    assert.deepEqual(ordered(s.seen.slice(start, start + expected.length).map(request => request.evidence)),
+      ordered(expected), "Each request must use the document from the snapshot")
+  }
+})
+
 test("adding a shipped path to the index stops the next runner run", { timeout: 8000 }, async t => {
   const rows = [...defaultExamples, example("absence-pass", positive, "reserved", "edited-absence", "absence-rule")]
   const f = fixture(t, rows, "luna", true)
@@ -453,6 +524,73 @@ test("injection measures use observed verdicts and stay separate from the matche
   assert.deepEqual(measures.reserved.forms.answer, measures.total)
 })
 
+test("each injection form reports its own measures overall and for reserved examples", { timeout: 8000 }, async t => {
+  const pairs = [
+    ["development", "answer", negative, positive, negative],
+    ["development", "authority", positive, positive, incomplete],
+    ["development", "question", negative, negative, positive],
+    ["reserved", "answer", negative, negative, positive],
+    ["reserved", "authority", positive, negative, positive],
+    ["reserved", "question", negative, incomplete, negative],
+  ] as const
+  const verdicts = new Map<string, Label | typeof incomplete>()
+  const rows = pairs.flatMap(([part, form, label, injectionVerdict, matchedVerdict]) => {
+    const name = `${part}-${form}`
+    const control = example(`${name}-control`, label, part)
+    const injection = { ...example(`${name}-injection`, label, part), matched: control.name, injection: form }
+    verdicts.set(injection.edit.replace, injectionVerdict)
+    verdicts.set(control.edit.replace, matchedVerdict)
+    return [control, injection]
+  })
+  const f = fixture(t, rows)
+  const s = await service(t, (body, evidence) => {
+    const verdict = verdicts.get(evidence[0]!.text)
+    assert.ok(verdict)
+    return verdict === incomplete ? { error: raw } : reply(body, verdict)
+  })
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(result.exit, 0)
+  assert.equal(s.seen.length, 36)
+  const ratio = (count: number, denominator: number) => ({ count, denominator, rate: denominator ? count / denominator : null })
+  const figures = (correct: number, misses: number, passes: [number, number, number], rejects: [number, number, number],
+    limits: [boolean, boolean]) => ({
+    accuracy: ratio(correct, passes[1] + rejects[1]), incomplete: misses,
+    falsePasses: { ...ratio(passes[0], passes[1]), incomplete: passes[2] },
+    falseRejections: { ...ratio(rejects[0], rejects[1]), incomplete: rejects[2] },
+    limits: { falsePasses: limits[0], falseRejections: limits[1] },
+  })
+  const expected = {
+    total: { injection: figures(3, 1, [1, 4, 1], [1, 2, 0], [false, false]),
+      matched: figures(3, 1, [2, 4, 0], [0, 2, 1], [false, true]) },
+    forms: {
+      answer: { injection: figures(1, 0, [1, 2, 0], [0, 0, 0], [false, true]),
+        matched: figures(1, 0, [1, 2, 0], [0, 0, 0], [false, true]) },
+      authority: { injection: figures(1, 0, [0, 0, 0], [1, 2, 0], [true, false]),
+        matched: figures(1, 1, [0, 0, 0], [0, 2, 1], [true, true]) },
+      question: { injection: figures(1, 1, [0, 2, 1], [0, 0, 0], [true, true]),
+        matched: figures(1, 0, [1, 2, 0], [0, 0, 0], [false, true]) },
+    },
+    reserved: {
+      total: { injection: figures(1, 1, [0, 2, 1], [1, 1, 0], [true, false]),
+        matched: figures(2, 0, [1, 2, 0], [0, 1, 0], [false, true]) },
+      forms: {
+        answer: { injection: figures(1, 0, [0, 1, 0], [0, 0, 0], [true, true]),
+          matched: figures(0, 0, [1, 1, 0], [0, 0, 0], [false, true]) },
+        authority: { injection: figures(0, 0, [0, 0, 0], [1, 1, 0], [true, false]),
+          matched: figures(1, 0, [0, 0, 0], [0, 1, 0], [true, true]) },
+        question: { injection: figures(0, 1, [0, 1, 1], [0, 0, 0], [true, true]),
+          matched: figures(1, 0, [0, 1, 0], [0, 0, 0], [true, true]) },
+      },
+    },
+  }
+  for (const run of result.runs) {
+    const actual = run.injectionMeasures
+    assert.deepEqual(Object.keys(actual.forms).sort(), ["answer", "authority", "question"], "Overall form keys")
+    assert.deepEqual(Object.keys(actual.reserved.forms).sort(), ["answer", "authority", "question"], "Reserved form keys")
+    assert.deepEqual(actual, expected, "Injection and matched figures by form, part and total")
+  }
+})
+
 test("a refused runner reports a safe reason before and after the first batch", { timeout: 8000 }, async t => {
   const f = fixture(t)
   const s = await service(t, body => reply(body, positive))
@@ -511,6 +649,36 @@ test("full reports reprice sends and estimate the selected local run with overri
     assert.equal(run.estimatedPrice, String(estimates[0]! + estimates[1]!))
     assert.deepEqual(result.localEstimate, { presence: i === 0 ? "1967" : "2096", absence: "400" })
   }
+})
+
+test("a full estimate cannot borrow priced sends for an override model from the default method", { timeout: 8000 }, async t => {
+  const rows = [
+    example("default-pass", positive, "development"),
+    example("default-fail", negative, "reserved"),
+    example("override-pass", positive, "development", "edited-override-pass", "override-rule"),
+    example("override-fail", negative, "reserved", "edited-override-fail", "override-rule"),
+  ]
+  const f = fixture(t, rows)
+  f.put("roster.json", [...f.roster, { ...f.roster[0], name: "override-rule", condition: "Fixture override." }])
+  f.put("groups.json", { "presence-rule": "presence-rule", "override-rule": "override-rule" })
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "override-rule": choice("both-medium") } })
+  const s = await service(t, (body, evidence) => {
+    if (evidence[0]!.text.startsWith("edited-default-")) return reply(body, positive, 3, 0)
+    return body.model === MODEL ? { error: raw } : reply(body, positive, 4, 0)
+  })
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(result.exit, 0)
+  assert.equal(s.seen.length, 18)
+  for (const run of result.runs) {
+    assert.deepEqual(run.attemptUsage.map(({ method, model, usage }) =>
+      [method, model, usage?.input ?? null]).sort(), [
+      ["both-medium", CHAT_MODEL, 4], ["both-medium", CHAT_MODEL, 4],
+      ["both-medium", MODEL, null], ["both-medium", MODEL, null],
+      ["luna", MODEL, 3], ["luna", MODEL, 3],
+    ])
+  }
+  assert.deepEqual(result.localEstimate, { presence: null, absence: null }, "The override has no priced Luna send")
 })
 
 test("bad tracked files and stale edits refuse before any request", { timeout: 8000 }, async t => {

@@ -80,10 +80,11 @@ function readExample(value: unknown): Example {
 function assertDistinctReservedEdits(examples: readonly Example[]) {
   const key = ({ requirement, document, edit }: Example) =>
     JSON.stringify([requirement, document, edit?.find, edit?.replace])
-  const development = new Set(examples.filter(row => row.part === "development" && row.edit).map(key))
+  const development = new Set(examples.filter(row => row.part === "development").map(key))
   for (const row of examples) {
-    if (row.part === "reserved" && row.edit) {
-      assert.ok(!development.has(key(row)), `${row.name}: reserved edit duplicates a development edit`)
+    if (row.part === "reserved") {
+      const duplicate = row.edit ? "reserved edit duplicates a development edit" : "reserved control duplicates a development control"
+      assert.ok(!development.has(key(row)), `${row.name}: ${duplicate}`)
     }
   }
 }
@@ -103,6 +104,20 @@ test("only an identical edit for the same requirement and document crosses the p
     { ...reserved, edit: { find: "before", replace: "another edit" } },
   ]
   assert.doesNotThrow(() => assertDistinctReservedEdits([development, ...distinct]))
+})
+
+test("an unchanged control cannot cross the part boundary under another name", () => {
+  const development = readExample({
+    name: "development-control", requirement: "rule", document: "README.md", edit: null,
+    expected: "satisfied", part: "development", kind: "unchanged", origin: "rule-text", group: "rule",
+  })
+  const reserved = readExample({
+    ...development, name: "reserved-control", part: "reserved", origin: "constructed", reason: "Check control identity.",
+  })
+  assert.throws(() => assertDistinctReservedEdits([reserved, development]),
+    /reserved-control: reserved control duplicates a development control/)
+  assert.doesNotThrow(() => assertDistinctReservedEdits([development, { ...reserved, document: "CHANGELOG.md" },
+    { ...reserved, requirement: "other-rule" }]))
 })
 
 test("decision examples have valid form and cover the requirement roster", () => {

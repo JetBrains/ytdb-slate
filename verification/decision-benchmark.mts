@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto"
-import { lstatSync, realpathSync } from "node:fs"
+import { realpathSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
+import { decodeText } from "./decision-file.mts"
 import { ruleName } from "./decision-methods.mts"
 import { addSamples, candidates, injectionForms, kinds, measure, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
-  REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedInputs, trackedText,
+  REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedBytes, trackedInputs,
   type EvidenceSnapshot, type Inputs, type Requirement, type Stop } from "./run-decision-tests.mts"
 
 const repeats = 3
@@ -54,10 +55,9 @@ function selectionInput(input: unknown, rules: Map<string, Requirement>, example
 }
 
 function inputText(root: string, file: string, limit: number, hash: ReturnType<typeof createHash>) {
-  const content = trackedText(root, file, limit)
-  // Byte length also detects a UTF-8 byte order mark that the decoder omits.
-  hash.update(JSON.stringify([relative(root, resolve(file)), lstatSync(file).size, content]))
-  return content
+  const bytes = trackedBytes(root, file, limit)
+  hash.update(JSON.stringify([relative(root, resolve(file)), bytes.length])).update(bytes)
+  return decodeText(bytes)
 }
 
 function loadRoster(roster: unknown) {

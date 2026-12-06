@@ -1,6 +1,14 @@
 import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs"
 
+export function decodeText(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+}
+
 export function readText(path: string, limit: number, singleLink = false): string {
+  return decodeText(readBytes(path, limit, singleLink))
+}
+
+export function readBytes(path: string, limit: number, singleLink = false): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = fstatSync(fd)
@@ -15,7 +23,7 @@ export function readText(path: string, limit: number, singleLink = false): strin
       length += count
     }
     if (length !== stat.size) throw new Error("Input size changed")
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))
+    return bytes.subarray(0, length)
   } finally {
     closeSync(fd)
   }
