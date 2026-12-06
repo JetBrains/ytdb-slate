@@ -163,6 +163,8 @@ test("selection applies all steps before falling back and uses prices from actua
   assert.equal(selectMethod([...missed, score("eligible", 10n, absent)]).method, "eligible")
   assert.equal(selectMethod([score("more-loss", 0n, absent), score("less-loss", null)]).method, "less-loss")
   assert.equal(selectMethod([score("expensive", 2n), score("unknown", null), score("cheap", 1n), score("tie", 1n)]).method, "cheap")
+  assert.equal(selectMethod([score("known", 1n), score("unknown", null)]).method, "known")
+  assert.equal(selectMethod([score("unknown", null), score("known", 1n)]).method, "known")
   const fallback = selectMethod([score("two-passes", 0n, fail, fail), score("more-loss", 1n, fail, absent),
     score("expensive", 3n, fail), score("cheap", 2n, fail)])
   assert.equal(fallback.method, "cheap")
@@ -237,7 +239,6 @@ test("only a valid tracked selection can start reserved requests", { timeout: 80
   assert.equal((await runBenchmark(f.root, options, s.inputs)).exit, 2)
   f.git("add", "selection.json")
   for (const file of [
-    { defaults: { presence: choice("unknown"), absence: choice("luna") }, overrides: {} },
     { defaults: { presence: choice("luna"), absence: { method: "luna", reason: " " } }, overrides: {} },
     { defaults: { presence: choice("luna"), absence: choice("luna") }, overrides: { unknown: choice("luna") } },
     { defaults: { presence: choice("luna"), absence: choice("luna") }, overrides: {}, extra: true },
@@ -245,6 +246,9 @@ test("only a valid tracked selection can start reserved requests", { timeout: 80
     f.put("selection.json", file)
     assert.equal((await runBenchmark(f.root, options, s.inputs)).exit, 2)
   }
+  f.put("selection.json", { defaults: { presence: choice("unknown"), absence: choice("luna") }, overrides: {} })
+  assert.deepEqual(await runBenchmark(f.root, options, s.inputs),
+    { exit: 2, diagnostic: "verification: refused to start — invalid selection choice" })
   assert.equal(s.seen.length, 0)
   const result = report(await runBenchmark(f.root, f.options("development"), s.inputs))
   assert.equal(result.exit, 0)
