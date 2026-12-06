@@ -137,6 +137,186 @@ async function fakeNetwork(t: TestContext,
   return { url, configuration: configuration(url), calls: () => calls }
 }
 
+test("the local command ignores benchmark fields and keeps its stop rule", { timeout: 5000 }, async t => {
+  const { root, put, git, entry } = fixture(t)
+  const rows = Array.from({ length: 9 }, (_, i) => ({ ...presence, name: i ? `rule-${i}` : "rule",
+    continueIncomplete: true, replacedEvidence: { file: "examples.json" } }))
+  put("requirements.json", JSON.stringify(rows))
+  put("examples.json", JSON.stringify([{ name: "example", requirement: "rule", document: presence.documents[0],
+    edit: { find: "docs/rule.md", replace: "replacement" } }]))
+  git("add", "--", "examples.json")
+  const texts: string[] = []
+  const network = await fakeNetwork(t, (res, _req, body) => {
+    texts.push(JSON.parse(JSON.parse(body).input)[0].text)
+    res.end("invalid")
+  })
+  put("models.json", JSON.stringify(network.configuration()))
+  const args = [entry, join(root, "requirements.json"), methodArgument]
+  const env = { PI_CODING_AGENT_DIR: root, SLATE_DECISION_CONTINUE_INCOMPLETE: "1", SLATE_DECISION_EXAMPLES: "examples.json" }
+  const extra = await command([...args, "examples.json"], env)
+  assert.equal(extra.code, 2)
+  const methodFields = JSON.stringify({ ...defaultMethods, continueIncomplete: true, replacedEvidence: {} })
+  assert.equal((await command([...args.slice(0, 2), methodFields], env)).code, 2)
+  assert.equal(network.calls(), 0)
+  const normal = await command(args, env)
+  assert.equal(normal.code, 1)
+  assert.equal(normal.stderr, "")
+  const { questions } = JSON.parse(normal.stdout)
+  assert.equal(questions.length, 8)
+  assert(questions.every((row: Record<string, unknown>) => row.verdict === "incomplete evidence" && !Object.hasOwn(row, "example")))
+  assert.deepEqual(texts, Array(8).fill("docs/rule.md"))
+})
+
+function trackedExamples(setup: ReturnType<typeof fixture>, count: number, kind = "presence") {
+  const examples = Array.from({ length: count }, (_, i) => ({
+    name: `example-${i}`, requirement: "rule", document: presence.documents[0],
+    edit: { find: "docs/rule.md", replace: `edited evidence ${i}` },
+  }))
+  const file = join(setup.root, "examples.json")
+  setup.put("examples.json", JSON.stringify(examples))
+  setup.git("add", "--", "examples.json")
+  return { roster: [kind === "presence" ? presence : absence], examples,
+    replacedEvidence: { file, examples: examples.map(({ name }) => ({ name, method: "single" })) } }
+}
+
+test("tracked replacements keep separate identities and leave each document unchanged", { timeout: 5000 }, async t => {
+  const setup = fixture(t)
+  const before = readFileSync(join(setup.root, presence.documents[0]!), "utf8")
+  for (const kind of ["presence", "absence"]) {
+    const { roster, examples, replacedEvidence } = trackedExamples(setup, 2, kind)
+    const seen: unknown[] = []
+    const network = await fakeNetwork(t, (res, _req, body) => {
+      const request = JSON.parse(body)
+      seen.push(JSON.parse(request.input))
+      assert.equal(request.questions[0].name, "rule")
+      assert(request.questions[0].instructions.endsWith(presence.condition))
+      res.end(JSON.stringify({ answers: [valid], usage }))
+    })
+    const result = await setup.planned(roster, { methods: defaultMethods, replacedEvidence, configuration: network.configuration })
+    assert.notEqual(result.exit, 2)
+    if (result.exit === 2) return
+    assert.equal(result.exit, 0)
+    assert.equal(result.absences, undefined)
+    assert.deepEqual(result.questions.map(({ example, question, documents }) => ({ example, question, documents })),
+      examples.map(({ name }) => ({ example: name, question: "rule", documents: presence.documents })))
+    assert.deepEqual(result.answers.map(({ example, vote }) => [example, vote]), examples.map(({ name }) => [name, 1]))
+    assert.deepEqual(seen, examples.map(({ document, edit }) => [{ path: document, text: edit.replace }]))
+    assert.equal(readFileSync(join(setup.root, presence.documents[0]!), "utf8"), before)
+  }
+})
+
+test("replacement evidence refuses stale edits and unsafe example files before setup", { timeout: 5000 }, async t => {
+  const setup = fixture(t)
+  const { roster, examples, replacedEvidence } = trackedExamples(setup, 1)
+  let configured = 0
+  const inputs = { methods: defaultMethods, replacedEvidence, configuration: () => { configured++; return {} } }
+  for (const find of ["not present", "."]) {
+    setup.put("examples.json", JSON.stringify([{ ...examples[0], edit: { find, replace: "changed" } }]))
+    if (find === ".") setup.put(presence.documents[0]!, "...")
+    assert.deepEqual(await setup.planned(roster, inputs), { exit: 2,
+      diagnostic: "verification: refused to start — stale example: example-0" })
+  }
+  setup.put(presence.documents[0]!, "docs/rule.md")
+  setup.put("examples.json", JSON.stringify(examples))
+  const file = replacedEvidence.file
+  copyFileSync(file, join(setup.root, "untracked.json"))
+  assert.equal((await setup.planned(roster, { ...inputs,
+    replacedEvidence: { ...replacedEvidence, file: join(setup.root, "untracked.json") } })).exit, 2)
+  linkSync(file, join(setup.root, "hard-link.json"))
+  assert.equal((await setup.planned(roster, inputs)).exit, 2)
+  rmSync(file)
+  symlinkSync(join(setup.root, "untracked.json"), file)
+  assert.equal((await setup.planned(roster, inputs)).exit, 2)
+  assert.equal(configured, 0)
+})
+
+test("continuation admits later examples while other votes wait and resends only the refused vote", { timeout: 5000 }, async t => {
+  const setup = fixture(t)
+  const { roster, replacedEvidence } = trackedExamples(setup, 10)
+  const held: ServerResponse[] = []
+  const seen = new Map<number, number>()
+  const network = await fakeNetwork(t, (res, _req, body) => {
+    const text = JSON.parse(JSON.parse(body).input)[0].text
+    const index = Number(text.split(" ").at(-1))
+    const prior = seen.get(index) ?? 0
+    seen.set(index, prior + 1)
+    const reply = JSON.stringify({ answers: [valid], usage })
+    if (index === 0) res.end("invalid")
+    else if (index === 1 && !prior) res.writeHead(429).end()
+    else if (index >= 2 && index < 8 && !seen.has(8)) held.push(res)
+    else {
+      res.end(reply)
+      if (index === 8) for (const pending of held) pending.end(reply)
+    }
+  })
+  const result = await setup.planned(roster, { methods: defaultMethods, replacedEvidence, continueIncomplete: true,
+    deadlineMs: 2000, resendMs: 10, configuration: network.configuration })
+  assert.notEqual(result.exit, 2)
+  if (result.exit === 2) return
+  assert.equal(result.stop, undefined)
+  assert.deepEqual(result.questions.map(({ verdict }) => verdict), ["incomplete evidence", ...Array(9).fill("satisfied")])
+  assert.deepEqual(result.answers.map(({ vote }) => vote), Array(10).fill(1))
+  assert.equal(seen.get(1), 2)
+  assert.equal(network.calls(), 11)
+})
+
+test("continuation fills a free slot without advancing a pending first group", { timeout: 5000 }, async t => {
+  const setup = fixture(t)
+  const { roster, replacedEvidence } = trackedExamples(setup, 8)
+  const pending: ServerResponse[] = []
+  const calls = new Map<number, number>()
+  let invalidReply: ServerResponse | undefined
+  let heldCountAtAdmission = 0
+  const network = await fakeNetwork(t, (res, _req, body) => {
+    const [doc] = JSON.parse(JSON.parse(body).input)
+    const i = Number(doc.text.split(" ").at(-1))
+    calls.set(i, (calls.get(i) ?? 0) + 1)
+    const reply = JSON.stringify({ answers: [valid], usage })
+    if (i === 0) invalidReply = res
+    else if (i < 7) pending.push(res)
+    else {
+      heldCountAtAdmission = pending.length
+      for (const held of pending.splice(0)) held.end(reply)
+      res.end(reply)
+    }
+    if (pending.length === 7 && invalidReply) {
+      invalidReply.end("invalid")
+      invalidReply = undefined
+    }
+  })
+  const methods = { ...defaultMethods, methods: { ...defaultMethods.methods,
+    mixed: { kind: "combined", effort: "medium", votes: { [MODEL]: 2, [CHAT_MODEL]: 1 } } } }
+  const examples = replacedEvidence.examples.map((row, index) => index === 1 ? { ...row, method: "mixed" } : row)
+  const result = await setup.planned(roster, { methods, replacedEvidence: { ...replacedEvidence, examples },
+    continueIncomplete: true, deadlineMs: 2000, configuration: () => ({ providers: {
+      ...network.configuration().providers, anthropic: { baseUrl: network.url, apiKey: key },
+    } }) })
+  assert.notEqual(result.exit, 2)
+  if (result.exit === 2) return
+  assert.equal(heldCountAtAdmission, 7)
+  assert.equal(calls.get(1), 2)
+  assert.equal(result.stop, undefined)
+  assert.deepEqual(result.questions.map(row => row.verdict), ["incomplete evidence", ...Array(7).fill("satisfied")])
+})
+
+test("the time bound during continuation reports even examples that never started", { timeout: 5000 }, async t => {
+  const setup = fixture(t)
+  const { roster, replacedEvidence } = trackedExamples(setup, 12)
+  const network = await fakeNetwork(t, (res, _req, body) => {
+    const text = JSON.parse(JSON.parse(body).input)[0].text
+    if (text.endsWith(" 0")) res.end("invalid")
+  })
+  const result = await setup.planned(roster, { methods: defaultMethods, replacedEvidence, continueIncomplete: true,
+    deadlineMs: 500, configuration: network.configuration })
+  assert.notEqual(result.exit, 2)
+  if (result.exit === 2) return
+  assert.equal(network.calls(), 9)
+  assert.equal(result.stop, "time or cancellation")
+  assert.deepEqual(result.questions.map(({ example, verdict }) => [example, verdict]),
+    replacedEvidence.examples.map(({ name }) => [name, "incomplete evidence"]))
+  assert.equal(result.answers.length, 9)
+})
+
 test("fixture Git ignores an alternate index from the parent", t => {
   const scratch = mkdtempSync(join(tmpdir(), "slate-decisions-index-"))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
