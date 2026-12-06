@@ -77,6 +77,34 @@ function readExample(value: unknown): Example {
   return value as Example
 }
 
+function assertDistinctReservedEdits(examples: readonly Example[]) {
+  const key = ({ requirement, document, edit }: Example) =>
+    JSON.stringify([requirement, document, edit?.find, edit?.replace])
+  const development = new Set(examples.filter(row => row.part === "development" && row.edit).map(key))
+  for (const row of examples) {
+    if (row.part === "reserved" && row.edit) {
+      assert.ok(!development.has(key(row)), `${row.name}: reserved edit duplicates a development edit`)
+    }
+  }
+}
+
+test("only an identical edit for the same requirement and document crosses the part boundary", () => {
+  const development = readExample({
+    name: "development", requirement: "rule", document: "README.md",
+    edit: { find: "before", replace: "after" }, expected: "not satisfied", part: "development",
+    kind: "rewrite", origin: "constructed", group: "rule", reason: "Check edit equality.",
+  })
+  const reserved = { ...development, name: "reserved", part: "reserved" } as const
+  assert.throws(() => assertDistinctReservedEdits([reserved, development]), /reserved edit duplicates a development edit/)
+  const distinct = [
+    { ...reserved, requirement: "other-rule" },
+    { ...reserved, document: "CHANGELOG.md" },
+    { ...reserved, edit: { find: "another passage", replace: "after" } },
+    { ...reserved, edit: { find: "before", replace: "another edit" } },
+  ]
+  assert.doesNotThrow(() => assertDistinctReservedEdits([development, ...distinct]))
+})
+
 test("decision examples have valid form and cover the requirement roster", () => {
   const checkout = realpathSync(root)
   const index = trackedInputs(checkout, rosterPath)
@@ -97,6 +125,7 @@ test("decision examples have valid form and cover the requirement roster", () =>
   const data = read(examplesPath)
   assert.ok(Array.isArray(data), "invalid example list")
   const examples = data.map(readExample)
+  assertDistinctReservedEdits(examples)
   const byExample = new Map<string, Example>()
   for (const example of examples) {
     const { name, requirement, document, group } = example

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { test, type TestContext } from "node:test"
 import { NETWORK_MS, REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests as runMethods } from "../verification/run-decision-tests.mts"
+import { runBenchmark } from "../verification/decision-benchmark.mts"
 import { CHAT_MODEL, MODEL, RESPONSE_BYTES, connect, connectChat } from "../verification/decision-connection.mts"
 
 const key = "FAKE_AUTH_MARKER"
@@ -184,26 +185,102 @@ test("tracked replacements keep separate identities and leave each document unch
   const before = readFileSync(join(setup.root, presence.documents[0]!), "utf8")
   for (const kind of ["presence", "absence"]) {
     const { roster, examples, replacedEvidence } = trackedExamples(setup, 2, kind)
-    const seen: unknown[] = []
+    const seen: { path: string, text: string }[][] = []
+    let distinct = false
     const network = await fakeNetwork(t, (res, _req, body) => {
       const request = JSON.parse(body)
-      seen.push(JSON.parse(request.input))
+      const evidence = JSON.parse(request.input) as typeof seen[number]
+      seen.push(evidence)
       assert.equal(request.questions[0].name, "rule")
       assert(request.questions[0].instructions.endsWith(presence.condition))
-      res.end(JSON.stringify({ answers: [valid], usage }))
+      res.end(JSON.stringify({ answers: [!distinct || evidence[0]?.text === "edited evidence 0" ? valid : negative], usage }))
+      releaseFirst?.()
     })
-    const result = await setup.planned(roster, { methods: defaultMethods, replacedEvidence, configuration: network.configuration })
-    assert.notEqual(result.exit, 2)
-    if (result.exit === 2) return
-    assert.equal(result.exit, 0)
-    assert.equal(result.absences, undefined)
-    assert.deepEqual(result.questions.map(({ example, question, documents }) => ({ example, question, documents })),
-      examples.map(({ name }) => ({ example: name, question: "rule", documents: presence.documents })))
-    assert.deepEqual(result.answers.map(({ example, vote }) => [example, vote]), examples.map(({ name }) => [name, 1]))
-    assert.deepEqual(seen, examples.map(({ document, edit }) => [{ path: document, text: edit.replace }]))
-    assert.equal(readFileSync(join(setup.root, presence.documents[0]!), "utf8"), before)
+    let releaseFirst: (() => void) | undefined
+    let held = false
+    const request = observeRequests(outgoing => {
+      if (held) return
+      held = true
+      const end = outgoing.end.bind(outgoing)
+      outgoing.end = ((...args: unknown[]) => {
+        releaseFirst = () => {
+          releaseFirst = undefined
+          if (!outgoing.destroyed) Reflect.apply(end, outgoing, args)
+        }
+        return outgoing
+      }) as typeof outgoing.end
+    })
+    for (const [distinctLabels, reverse] of [[false, false], [true, false], [true, true]] as const) {
+      distinct = distinctLabels
+      seen.length = 0
+      const result = await setup.planned(roster, {
+        methods: defaultMethods, replacedEvidence, configuration: network.configuration,
+        deadlineMs: 2000, ...(reverse && { request }),
+      })
+      assert.notEqual(result.exit, 2)
+      if (result.exit === 2) return
+      assert.equal(result.exit, distinct ? 1 : 0)
+      assert.equal(result.absences, undefined)
+      assert.deepEqual(result.questions.map(({ example, question, documents, verdict }) => ({ example, question, documents, verdict })),
+        examples.map(({ name }, i) => ({ example: name, question: "rule", documents: presence.documents,
+          verdict: !distinct || i === 0 ? "satisfied" : "not satisfied" })))
+      assert.deepEqual(result.answers.map(({ example, vote }) => [example, vote]), examples.map(({ name }) => [name, 1]))
+      const expected = examples.map(({ document, edit }) => [{ path: document, text: edit.replace }])
+      assert.deepEqual([...seen].sort((a, b) => a[0]!.text.localeCompare(b[0]!.text)), expected)
+      if (reverse) assert.deepEqual(seen, expected.toReversed(), "Negative control: the planned arrival order is false")
+      assert.equal(readFileSync(join(setup.root, presence.documents[0]!), "utf8"), before)
+    }
   }
 })
+
+for (const [method, model] of [["luna", MODEL], ["chat-medium", CHAT_MODEL]] as const) {
+  test(`benchmark and local requests differ only in edited evidence: ${method}`, { timeout: 5000 }, async t => {
+    const { root, put, git, entry } = fixture(t)
+    const rule = { ...presence, documents: [...presence.documents, "README.md"] }
+    const edited = "Edited rule evidence."
+    put("requirements.json", JSON.stringify([rule]))
+    put("examples.json", JSON.stringify([{ name: "example", requirement: rule.name, kind: "rewrite", part: "reserved",
+      group: "rule", expected: "satisfied", document: "docs/rule.md",
+      edit: { find: "docs/rule.md", replace: edited } }]))
+    put("groups.json", JSON.stringify({ rule: "rule" }))
+    const choice = { method, reason: "Use the same method in both runs." }
+    put("selection.json", JSON.stringify({ defaults: { presence: choice, absence: choice }, overrides: {} }))
+    git("add", "--", "examples.json", "groups.json", "selection.json")
+    const seen: { url: string | undefined, method: string | undefined, body: Record<string, unknown> }[] = []
+    const network = await fakeNetwork(t, (res, req, body) => {
+      seen.push({ url: req.url, method: req.method, body: JSON.parse(body) })
+      res.end(JSON.stringify(model === MODEL ? { answers: [valid], usage } :
+        { type: "message", role: "assistant", stop_reason: "end_turn", usage, content: [{ type: "text", text: "satisfied" }] }))
+    })
+    const config = { providers: { openai: { baseUrl: network.url, apiKey: key },
+      anthropic: { baseUrl: network.url, apiKey: key } } }
+    put("models.json", JSON.stringify(config))
+    const methods = { defaults: { presence: method, absence: method }, methods: {
+      [method]: { kind: "single", votes: { [model]: 1 }, ...(model === CHAT_MODEL && { effort: "medium" }) },
+    } }
+    const roster = join(root, "requirements.json")
+    const local = await command([entry, roster, JSON.stringify(methods)], { PI_CODING_AGENT_DIR: root }, root)
+    assert.equal(local.code, 0)
+    assert.equal(local.stderr, "")
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0]!.body.model, model)
+    const expected = structuredClone(seen[0]!)
+    const evidence = [{ path: "docs/rule.md", text: "docs/rule.md" }, { path: "README.md", text: "README.md" }]
+    const replacement = [{ path: "docs/rule.md", text: edited }, evidence[1]]
+    if (model === MODEL) {
+      assert.deepEqual(JSON.parse(expected.body.input as string), evidence)
+      expected.body.input = JSON.stringify(replacement)
+    } else {
+      const messages = expected.body.messages as { content: string }[]
+      assert.deepEqual(JSON.parse(messages[0]!.content), evidence)
+      messages[0]!.content = JSON.stringify(replacement)
+    }
+    const result = await runBenchmark(root, { mode: "full", roster, examples: join(root, "examples.json"),
+      groups: join(root, "groups.json"), selection: join(root, "selection.json") }, { configuration: () => config })
+    assert.equal(result.exit, 0)
+    assert.deepEqual(seen.slice(1), [expected, expected, expected], "Benchmark request parity")
+  })
+}
 
 test("replacement evidence refuses stale edits and unsafe example files before setup", { timeout: 5000 }, async t => {
   const setup = fixture(t)

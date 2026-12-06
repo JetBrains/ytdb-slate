@@ -185,6 +185,35 @@ test("selection applies all steps before falling back and uses prices from actua
   assert.equal(price(samples, 5, 3), 2500n)
 })
 
+test("the candidate table fixes every method, vote count and effort", () => {
+  assert.deepEqual([...candidates].map(([name, { kind, votes, effort }]) =>
+    [name, kind, votes[MODEL] ?? 0, votes[CHAT_MODEL] ?? 0, effort ?? null]), [
+    ["luna", "single", 1, 0, null],
+    ["chat-medium", "single", 0, 1, "medium"],
+    ["chat-high", "single", 0, 1, "high"],
+    ["chat-three-medium", "majority", 0, 3, "medium"],
+    ["chat-three-high", "majority", 0, 3, "high"],
+    ["chat-five-medium", "majority", 0, 5, "medium"],
+    ["chat-five-high", "majority", 0, 5, "high"],
+    ["both-medium", "both", 1, 1, "medium"],
+    ["both-high", "both", 1, 1, "high"],
+    ["two-and-two-medium", "combined", 2, 2, "medium"],
+    ["two-and-two-high", "combined", 2, 2, "high"],
+    ["one-and-two-medium", "combined", 1, 2, "medium"],
+    ["one-and-two-high", "combined", 1, 2, "high"],
+  ])
+})
+
+test("both-model candidates send one request per model at each fixed effort", { timeout: 8000 }, async t => {
+  for (const effort of ["medium", "high"]) {
+    const f = fixture(t, defaultExamples.slice(-1), `both-${effort}`)
+    const s = await service(t, body => reply(body, positive))
+    assert.equal((await runBenchmark(f.root, f.options("full"), s.inputs)).exit, 0)
+    assert.deepEqual(s.seen.map(({ body }) => [body.model, body.output_config?.effort ?? "none"].join(":")).sort(),
+      [...Array<string>(3).fill(`claude-haiku-5-5:${effort}`), ...Array<string>(3).fill("gpt-6-luna:none")])
+  }
+})
+
 test("planning splits on each total bound and refuses an example that cannot fit alone", () => {
   for (const item of [{ votes: Math.floor(RUN_REQUESTS / 2), bytes: 0, cost: 0n },
     { votes: 1, bytes: RUN_BYTES / 2, cost: 0n }, { votes: 1, bytes: 0, cost: BigInt(RUN_COST / 2) }]) {
@@ -342,6 +371,16 @@ test("adding a shipped path to the index stops the next runner run", { timeout: 
   assert.deepEqual(JSON.parse(result.stdout).localQuestions, { presence: 1, absence: 2 })
 })
 
+test("coverage reports unequal counts per requirement and part", { timeout: 8000 }, async t => {
+  const rows = [...defaultExamples, example("extra", negative, "reserved"),
+    example("absence", positive, "development", "edited-absence", "absence-rule")]
+  const f = fixture(t, rows, "luna", true)
+  const result = await runBenchmark(f.root, f.options("estimate-full"))
+  assert.ok("coverage" in result)
+  assert.deepEqual(result.coverage, { "presence-rule": { development: 2, reserved: 3 },
+    "absence-rule": { development: 1, reserved: 0 } })
+})
+
 test("selection determines the full method and the local argument uses matching roster overrides", { timeout: 8000 }, async t => {
   const rows = [...defaultExamples, { ...example("reserved-injection", negative, "reserved"), matched: "reserved-fail", injection: "answer" }]
   const f = fixture(t, rows)
@@ -361,6 +400,9 @@ test("selection determines the full method and the local argument uses matching 
   assert.equal(result.runs[0]?.overrides[0]?.reserved.falseRejections.rate, 1)
   assert.equal(result.runs[0]?.overrides[0]?.zeroFalsePasses, true)
   assert.equal(result.runs[0]?.injections[0]?.matched.name, "reserved-fail")
+  assert.deepEqual(result.runs.map(run => run.injections.map(pair =>
+    [pair.injection.name, pair.injection.verdict, pair.matched.name, pair.matched.verdict])),
+    Array(3).fill([["reserved-injection", negative, "reserved-fail", negative]]))
 })
 
 test("an override must change the default and have an expected failure", { timeout: 8000 }, async t => {
