@@ -41,8 +41,15 @@ type Identity = { run: string, method: string, question: string, documents: stri
 export const exampleName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 export const EXAMPLE_BYTES = 4 * 1024 * 1024
 
-type ReplacedEvidence = { file: string, examples: readonly { name: string, method: string }[] }
-type Attempt = { example: string, model: Model, usage: Answer["usage"] }
+type Assignments = readonly { name: string, method: string }[]
+type ReplacedEvidence = { file: string, examples: Assignments }
+export type EvidenceSnapshot = {
+  roster: unknown
+  examples: unknown
+  tracked: ReadonlyMap<string, boolean>
+  document: (path: string) => string
+}
+type Attempt = { run: string, method: string, example: string, model: Model, vote: number, usage: Answer["usage"] | null }
 export type Stop = "time or cancellation" | "attempt, byte or cost bound"
 type AbsenceResult = { run: string, method: string, requirement: string, verdict: Verdict }
 type Run = { exit: 2, diagnostic: string } | {
@@ -59,6 +66,7 @@ export type Inputs = ConnectionInputs & {
   bounds?: Partial<typeof defaultBounds>
   resendMs?: number
   replacedEvidence?: ReplacedEvidence
+  snapshot?: { evidence: EvidenceSnapshot, examples: Assignments }
   continueIncomplete?: boolean
   measureAttempts?: boolean
 }
@@ -109,8 +117,7 @@ export class ExampleRefusal extends Error {
   }
 }
 
-function evidenceRows(root: string, input: ReplacedEvidence) {
-  const data = parseUniqueJson(trackedText(root, input.file, EXAMPLE_BYTES))
+function evidenceRows(data: unknown, assignments: Assignments) {
   if (!Array.isArray(data)) throw new Error("Invalid example file")
   const rows = new Map<string, Record<string, unknown>>()
   for (const raw of data) {
@@ -121,7 +128,7 @@ function evidenceRows(root: string, input: ReplacedEvidence) {
     rows.set(row.name, row)
   }
   const names = new Set<string>()
-  return input.examples.map(({ name, method }) => {
+  return assignments.map(({ name, method }) => {
     if (typeof name !== "string" || name.length > 120 || !exampleName.test(name)) throw new Error("Invalid example identity")
     const row = rows.get(name)
     if (!row || names.has(name)) throw new ExampleRefusal(name, "invalid example")
@@ -138,29 +145,43 @@ function evidenceRows(root: string, input: ReplacedEvidence) {
 }
 
 type PlannedQuestion = { example: string, votes: number, bytes: number, cost: bigint }
-function prepare(root: string, roster: unknown, tracked: Map<string, boolean>,
+function prepare(document: EvidenceSnapshot["document"], roster: unknown, tracked: ReadonlyMap<string, boolean>,
   selection: NonNullable<ReturnType<typeof validateMethods>>, bounds: typeof defaultBounds,
   replacements?: ReturnType<typeof evidenceRows>, planned?: PlannedQuestion[]) {
   if (!Array.isArray(roster) || !roster.length || (!replacements && roster.length > bounds.requests)) return
-  const rules = new Map<string, Record<string, unknown> & { name: string, kind: Requirement["kind"], condition: string }>()
+  const names = new Set<string>()
   const allShipped = [...tracked.keys()].filter(shipped)
   let total = 0
   let requests = 0
   const budget = BigInt(bounds.cost)
   const questions = []
   const texts = new Map<string, string>()
-  for (const raw of roster) {
+  type Rule = Record<string, unknown> & { name: string, kind: Requirement["kind"], condition: string }
+  const parseRule = (raw: unknown): Rule | undefined => {
     const rule = record(raw)
-    if (!rule || typeof rule.name !== "string" || !ruleName.test(rule.name) || rules.has(rule.name) ||
+    if (!rule || typeof rule.name !== "string" || !ruleName.test(rule.name) || names.has(rule.name) ||
       typeof rule.condition !== "string" || !rule.condition.trim() ||
       (rule.kind !== "presence" && rule.kind !== "absence")) return
-    rules.set(rule.name, { ...rule, name: rule.name, kind: rule.kind, condition: rule.condition })
+    names.add(rule.name)
+    return { ...rule, name: rule.name, kind: rule.kind, condition: rule.condition }
   }
-  const plan = replacements ? replacements.map(example => ({ rule: rules.get(example.requirement), example }))
-    : [...rules.values()].map(rule => ({ rule, example: undefined }))
-  if (!plan.length) return
-  for (const { rule, example } of plan) {
-    if (!rule) throw new ExampleRefusal(example!.name, "invalid example")
+  const rules = new Map<string, Rule>()
+  if (replacements) {
+    for (const raw of roster) {
+      const rule = parseRule(raw)
+      if (!rule) return
+      rules.set(rule.name, rule)
+    }
+    if (!replacements.length) return
+  }
+  const plan = replacements ? replacements.map(example => ({ raw: undefined, example }))
+    : roster.map(raw => ({ raw, example: undefined }))
+  for (const { raw, example } of plan) {
+    const rule = example ? rules.get(example.requirement) : parseRule(raw)
+    if (!rule) {
+      if (example) throw new ExampleRefusal(example.name, "invalid example")
+      return
+    }
     const methodName = example ? example.method : Object.hasOwn(rule, "method") ? rule.method : selection.defaults[rule.kind]
     if (typeof methodName !== "string") return
     const method = selection.methods.get(methodName)
@@ -189,7 +210,7 @@ function prepare(root: string, roster: unknown, tracked: Map<string, boolean>,
         }
         let text
         try {
-          text = texts.get(path) ?? workingText(root, path)
+          text = texts.get(path) ?? document(path)
         } catch (error) {
           if (example) throw new ExampleRefusal(example.name, "invalid example")
           throw error
@@ -242,12 +263,12 @@ function prepare(root: string, roster: unknown, tracked: Map<string, boolean>,
 }
 
 // Use the runner's encoding without setting up a connection.
-export function planReplacedEvidence(root: string, roster: unknown, tracked: Map<string, boolean>,
-  methods: unknown, input: ReplacedEvidence) {
+export function planReplacedEvidence(snapshot: EvidenceSnapshot, methods: unknown, assignments: Assignments) {
   const selection = validateMethods(methods)
   if (!selection) throw new Error("Invalid method input")
   const planned: PlannedQuestion[] = []
-  const questions = prepare(root, roster, tracked, selection, defaultBounds, evidenceRows(root, input), planned)
+  const questions = prepare(snapshot.document, snapshot.roster, snapshot.tracked, selection, defaultBounds,
+    evidenceRows(snapshot.examples, assignments), planned)
   if (!questions || questions === "cost") throw new Error("Invalid benchmark plan")
   return planned
 }
@@ -259,7 +280,7 @@ type Reply = Answer | { outcome: "rate limited" }
 async function schedule(questions: Question[],
   ask: (question: Question, model: Model) => Promise<Reply>, expired: () => boolean,
   signal: AbortSignal, bounds: typeof defaultBounds, resendMs: number, continueIncomplete: boolean,
-  attemptUsage?: Attempt[]) {
+  recordAttempt?: (attempt: Omit<Attempt, "run">) => void) {
   const states = questions.map(question => ({
     question, started: 0, pending: 0, answers: [] as Answer[], verdict: undefined as Verdict | undefined,
   }))
@@ -278,7 +299,7 @@ async function schedule(questions: Question[],
     return true
   }
 
-  function attempt(question: Question, model: Model) {
+  function attempt(question: Question, model: Model, vote: number) {
     if (timeStopped() || stop.signal.aborted) return
     const size = question.sizes[model]
     const reservation = question.reservations[model]
@@ -293,12 +314,12 @@ async function schedule(questions: Question[],
     return ask(question, model).then(reply => {
       const usage = "usage" in reply ? reply.usage : undefined
       if (usage) exposure += cost(model, usage.input, usage.output) - reservation
-      if (question.example) attemptUsage?.push({ example: question.example, model, usage })
+      if (question.example) recordAttempt?.({ example: question.example, method: question.methodName, model, vote, usage: usage ?? null })
       return reply
     })
   }
 
-  async function vote(first: Promise<Reply>, state: (typeof states)[number], model: Model): Promise<Answer> {
+  async function vote(first: Promise<Reply>, state: (typeof states)[number], model: Model, voteNumber: number): Promise<Answer> {
     const reply = await first
     if (!("outcome" in reply)) return reply
     // The resend uses the same slot as the first attempt.
@@ -308,7 +329,7 @@ async function schedule(questions: Question[],
       return invalid
     }
     if (state.verdict) return invalid
-    const retry = await attempt(state.question, model)
+    const retry = await attempt(state.question, model, voteNumber)
     return retry && !("outcome" in retry) ? retry : invalid
   }
 
@@ -324,12 +345,12 @@ async function schedule(questions: Question[],
         for (let i = 0; i < size; i++) {
           const index = state.started
           const model = question.method.models[index]!
-          const first = attempt(question, model)
+          const first = attempt(question, model, index + 1)
           if (!first) break
           state.started++
           active++
           state.pending++
-          void vote(first, state, model).then(answer => {
+          void vote(first, state, model, index + 1).then(answer => {
             state.answers[index] = timeStopped() ? invalid : answer
             state.pending--
             active--
@@ -367,22 +388,29 @@ export async function runDecisionTests(root: string, requirementFile: string,
   if (!selection) return refuse("invalid method input")
   let questions
   try {
-    root = realpathSync(root)
-    const absolute = resolve(requirementFile)
-    const path = relative(root, absolute).split(sep).join("/")
-    if (!path || path === ".." || path.startsWith("../")) return refuse("requirement file must be tracked")
-    // Compare the supplied path before using its normalized spelling.
-    if (realpathSync.native(requirementFile) !== absolute || !lstatSync(requirementFile).isFile()) {
-      return refuse("requirement file must be tracked")
+    if (inputs.snapshot) {
+      const { evidence, examples } = inputs.snapshot
+      questions = prepare(evidence.document, evidence.roster, evidence.tracked, selection, bounds,
+        evidenceRows(evidence.examples, examples))
+    } else {
+      root = realpathSync(root)
+      const absolute = resolve(requirementFile)
+      const path = relative(root, absolute).split(sep).join("/")
+      if (!path || path === ".." || path.startsWith("../")) return refuse("requirement file must be tracked")
+      // Compare the supplied path before using its normalized spelling.
+      if (realpathSync.native(requirementFile) !== absolute || !lstatSync(requirementFile).isFile()) {
+        return refuse("requirement file must be tracked")
+      }
+      const tracked = trackedInputs(root, path)
+      if (tracked.get(path) !== true) return refuse("requirement file must be tracked")
+      const roster = parseUniqueJson(workingText(root, path, 128 * 1024))
+      const replaced = inputs.replacedEvidence
+      const replacements = replaced ? evidenceRows(parseUniqueJson(trackedText(root, replaced.file, EXAMPLE_BYTES)), replaced.examples) : undefined
+      questions = prepare(path => workingText(root, path), roster, tracked, selection, bounds, replacements)
     }
-    const tracked = trackedInputs(root, path)
-    if (tracked.get(path) !== true) return refuse("requirement file must be tracked")
-    const roster = parseUniqueJson(workingText(root, path, 128 * 1024))
-    const replacements = inputs.replacedEvidence ? evidenceRows(root, inputs.replacedEvidence) : undefined
-    questions = prepare(root, roster, tracked, selection, bounds, replacements)
   } catch (error) {
     if (error instanceof ExampleRefusal) return refuse(error.message)
-    if (inputs.replacedEvidence) return refuse("cannot read requirements, tracked examples or tracked documents")
+    if (inputs.replacedEvidence || inputs.snapshot) return refuse("cannot read requirements, tracked examples or tracked documents")
     return refuse("cannot read requirements or tracked documents")
   }
   if (!questions) return refuse("invalid requirements, document selection or input size")
@@ -405,16 +433,17 @@ export async function runDecisionTests(root: string, requirementFile: string,
   }
   const timer = setTimeout(() => deadline.abort(), Math.max(0, Math.ceil(end - performance.now())))
   let scheduled
+  const run = randomUUID()
   const attemptUsage: Attempt[] | undefined = inputs.measureAttempts ? [] : undefined
+  const recordAttempt = attemptUsage ? (row: Omit<Attempt, "run">) => { attemptUsage.push({ run, ...row }) } : undefined
   try {
     scheduled = await schedule(questions, ({ name, body, method, chatQuestion }, model) =>
       model === MODEL ? luna!.ask(name, body, signal) : chats.get(method.effort!)!.ask(chatQuestion, signal),
-    expired, signal, bounds, resendMs, inputs.continueIncomplete === true, attemptUsage)
+    expired, signal, bounds, resendMs, inputs.continueIncomplete === true, recordAttempt)
   } finally {
     clearTimeout(timer)
   }
 
-  const run = randomUUID()
   const answers: Extract<Run, { answers: unknown }>["answers"] = []
   const results: Extract<Run, { questions: unknown }>["questions"] = []
   const absences = new Map<string, AbsenceResult>()

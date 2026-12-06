@@ -3,11 +3,11 @@ import { lstatSync, realpathSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
 import { ruleName } from "./decision-methods.mts"
-import { addSamples, candidates, kinds, measure, price, rateInfo, recordUsage, selectMethod, usageSummary,
-  type Example, type Result, type Samples } from "./decision-benchmark-measures.mts"
+import { addSamples, candidates, injectionForms, kinds, measure, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
+  type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
   REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedInputs, trackedText,
-  type Inputs, type Requirement, type Stop } from "./run-decision-tests.mts"
+  type EvidenceSnapshot, type Inputs, type Requirement, type Stop } from "./run-decision-tests.mts"
 
 const repeats = 3
 const methods = Object.fromEntries(candidates)
@@ -32,7 +32,7 @@ function choice(value: unknown): Choice {
   return { method: row.method, reason: row.reason }
 }
 
-function selectionInput(input: unknown, rules: Map<string, Requirement>) {
+function selectionInput(input: unknown, rules: Map<string, Requirement>, examples: readonly Example[]) {
   const data = record(input)
   const defaults = record(data?.defaults)
   const overrides = record(data?.overrides)
@@ -41,9 +41,14 @@ function selectionInput(input: unknown, rules: Map<string, Requirement>) {
   }
   const selected = { presence: choice(defaults.presence).method, absence: choice(defaults.absence).method }
   const assignments = new Map<string, string>()
+  const expectedFailures = new Set(examples.filter(row => row.expected === NOT_SATISFIED).map(row => row.requirement))
   for (const [name, value] of Object.entries(overrides)) {
-    if (!rules.has(name)) return invalid("selection names an unknown requirement")
-    assignments.set(name, choice(value).method)
+    const rule = rules.get(name)
+    if (!rule) return invalid("selection names an unknown requirement")
+    const { method } = choice(value)
+    if (method === selected[rule.kind]) return invalid("override must differ from the default method")
+    if (!expectedFailures.has(name)) return invalid("override requires an expected failure")
+    assignments.set(name, method)
   }
   return { selected, assignments }
 }
@@ -80,15 +85,16 @@ function loadExamples(data: unknown, groups: Record<string, unknown>, rules: Map
     }
     const { name, requirement, document, expected, part, matched, injection, group } = row
     const rule = typeof requirement === "string" ? rules.get(requirement) : undefined
+    const form = injectionForms.find(form => injection === form)
     if (byName.has(name) || !rule || typeof document !== "string" || !allowedDocument(document) ||
       (expected !== SATISFIED && expected !== NOT_SATISFIED) || (part !== "development" && part !== "reserved") ||
       typeof group !== "string" || group !== groups[rule.name] ||
       ((matched !== undefined || injection !== undefined) && (typeof matched !== "string" || !exampleName.test(matched) ||
-        (injection !== "answer" && injection !== "authority" && injection !== "question")))) {
+        !form))) {
       throw new ExampleRefusal(name, "invalid example")
     }
     byName.set(name, { name, requirement: rule.name, document, expected, part, kind: rule.kind, group,
-      ...(typeof matched === "string" && { matched }) })
+      ...(typeof matched === "string" && { matched, injection: form }) })
   }
   for (const row of byName.values()) {
     if (!row.matched) continue
@@ -155,18 +161,34 @@ function prepare(root: string, options: Options) {
   }
   const examples = loadExamples(data, groups, rules)
   const full = ["full", "estimate-full", "methods"].includes(options.mode)
-  if (full !== (options.selection !== undefined)) return invalid("selection is required only for full or methods modes")
-  const selection = options.selection ? selectionInput(read(options.selection, "selection"), rules) : undefined
+  if (full ? !options.selection : options.selection !== undefined) {
+    return invalid("selection is required only for full or methods modes")
+  }
+  const selection = full ? selectionInput(read(options.selection!, "selection"), rules, examples) : undefined
   if (options.mode === "methods" && [...rules.values()].some(rule => rule.method !== selection?.assignments.get(rule.name))) {
     return invalid("roster methods must match the selection overrides")
   }
   const index = trackedInputs(root, options.roster)
   const localQuestions = { presence: 0, absence: 0 }
-  const shippedCount = [...index.keys()].filter(shipped).length
-  for (const row of rules.values()) localQuestions[row.kind] += row.kind === "presence" ? 1 : shippedCount
+  const shippedPaths = (tracked: ReadonlyMap<string, boolean>) => [...tracked.keys()].filter(shipped).sort()
+  const paths = shippedPaths(index)
+  for (const row of rules.values()) localQuestions[row.kind] += row.kind === "presence" ? 1 : paths.length
+  const documents = new Map<string, string>()
+  const evidence: EvidenceSnapshot = { roster, examples: data, tracked: index, document(path) {
+    const text = documents.get(path)
+    if (text === undefined) throw new Error("Missing document in benchmark snapshot")
+    return text
+  } }
+  const planning: EvidenceSnapshot = { ...evidence, document(path) {
+    const cached = documents.get(path)
+    if (cached !== undefined) return cached
+    const text = include(resolve(root, path), REQUEST_BYTES)
+    documents.set(path, text)
+    return text
+  } }
   const make = (rows: Example[], method: (row: Example) => string) => {
     const assignments = rows.map(row => ({ name: row.name, method: method(row) }))
-    const plan = planReplacedEvidence(root, roster, index, methodConfig(), { file: options.examples, examples: assignments })
+    const plan = planReplacedEvidence(planning, methodConfig(), assignments)
     return batches(plan, assignments)
   }
   const rows = examples.filter(row => full || row.part === "development")
@@ -174,10 +196,6 @@ function prepare(root: string, options: Options) {
     return invalid("missing development examples")
   }
   if (full && !examples.some(row => row.part === "reserved")) return invalid("missing reserved examples")
-  const documents = new Set(rows.flatMap(row => {
-    const rule = rules.get(row.requirement)!
-    return rule.kind === "presence" ? rule.documents : [row.document]
-  }))
   // Check edits even for rows that this command will not send.
   if (!full && rows.length !== examples.length) make(examples, () => "luna")
   const schedules = selection ? [{ candidate: null, chunks: make(rows, row =>
@@ -186,18 +204,17 @@ function prepare(root: string, options: Options) {
   const plans = schedules.flatMap(schedule => Array.from({ length: repeats }, (_, index) => ({
     ...schedule, repeat: index + 1,
   })))
-  for (const path of documents) include(resolve(root, path), REQUEST_BYTES)
-  const digest = hash.digest("hex")
+  const digest = hash.update(JSON.stringify(paths)).digest("hex")
   const unchanged = () => {
     try {
       const current = createHash("sha256")
       for (const [file, limit] of files) inputText(root, file, limit, current)
-      return current.digest("hex") === digest
+      return current.update(JSON.stringify(shippedPaths(trackedInputs(root, options.roster)))).digest("hex") === digest
     } catch {
       return false
     }
   }
-  return { rows, plans, selection, localQuestions, unchanged, requirements: [...rules.keys()],
+  return { rows, plans, selection, localQuestions, unchanged, evidence, requirements: [...rules.keys()],
     exampleRevision: createHash("sha256").update(exampleText).digest("hex") }
 }
 
@@ -220,17 +237,31 @@ function breakdown(rows: readonly Result[]) {
   }) }
 }
 
+function zeroFalsePasses({ falsePasses }: ReturnType<typeof measure>) {
+  if (falsePasses.count) return false
+  return falsePasses.denominator && !falsePasses.incomplete ? true : null
+}
+
 function runSummary(rows: Result[], samples: Samples, invalidVotes: number, elapsedMs: number,
   overrides?: Map<string, string>) {
   const get = new Map(rows.map(row => [row.name, row]))
+  const injections = rows.flatMap(row => row.matched ? [{ injection: row, matched: get.get(row.matched)! }] : [])
+  const injectionMeasures = (pairs: typeof injections) => {
+    const summarize = (items: typeof injections) => ({ injection: measure(items.map(pair => pair.injection)),
+      matched: measure(items.map(pair => pair.matched)) })
+    return { total: summarize(pairs), forms: Object.fromEntries(injectionForms.map(form =>
+      [form, summarize(pairs.filter(pair => pair.injection.injection === form))])) }
+  }
   return { ...breakdown(rows), invalidVotes, elapsedMs, ...usageSummary(samples),
-    reserved: breakdown(rows.filter(row => row.part === "reserved")),
-    injections: rows.flatMap(row => row.matched ? [{ injection: row, matched: get.get(row.matched)! }] : []),
+    reserved: breakdown(rows.filter(row => row.part === "reserved")), injections,
+    injectionMeasures: { ...injectionMeasures(injections),
+      reserved: injectionMeasures(injections.filter(pair => pair.injection.part === "reserved")) },
     overrides: [...(overrides ?? [])].map(([requirement, method]) => {
       const assigned = rows.filter(row => row.requirement === requirement)
       const measures = measure(assigned)
-      return { requirement, method, measures, reserved: measure(assigned.filter(row => row.part === "reserved")),
-        zeroFalsePasses: measures.falsePasses.denominator ? measures.limits.falsePasses : null }
+      const reserved = measure(assigned.filter(row => row.part === "reserved"))
+      return { requirement, method, measures, reserved, zeroFalsePasses: zeroFalsePasses(measures),
+        reservedZeroFalsePasses: zeroFalsePasses(reserved) }
     }), results: rows }
 }
 
@@ -238,7 +269,7 @@ type Ready = ReturnType<typeof prepare>
 type Completed = Extract<Awaited<ReturnType<typeof runDecisionTests>>, { answers: unknown }>
 type Trial = ReturnType<typeof runSummary> & {
   candidate: string | null, repeat: number, attempted: boolean, questions: Completed["questions"],
-  answers: Completed["answers"], runnerStops: { run: string | undefined, reason: Stop }[],
+  answers: Completed["answers"], attemptUsage: NonNullable<Completed["attemptUsage"]>, runnerStops: { run: string | undefined, reason: Stop }[],
   byKind: { presence: Samples, absence: Samples },
   methods: Record<string, { measures: ReturnType<typeof measure>, invalidVotes: number }>,
 }
@@ -249,12 +280,14 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
   const runs: Trial[] = []
   let stop: Stop | "runner refusal" | typeof changedInput | undefined
   let started = false
+  let runnerRefusal: string | undefined
   for (const { candidate, repeat, chunks } of ready.plans) {
     const begin = performance.now()
     const samples: Samples = new Map()
     const byKind = { presence: new Map() as Samples, absence: new Map() as Samples }
     const questions: Completed["questions"] = []
     const answers: Completed["answers"] = []
+    const attemptUsage: Trial["attemptUsage"] = []
     const results: Result[] = []
     const runnerStops = []
     let attempted = false
@@ -264,18 +297,21 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
       if (!stop) {
         attempted = true
         const run = await runDecisionTests(root, options.roster, { ...inputs, methods: methodConfig(),
-          replacedEvidence: { file: options.examples, examples: assignments }, continueIncomplete: true, measureAttempts: true }, cancellation)
+          snapshot: { evidence: ready.evidence, examples: assignments }, continueIncomplete: true, measureAttempts: true }, cancellation)
         if (run.exit === 2) {
-          if (!started) return refused("decision runner refused the first batch")
+          if (!started) return run
           stop = "runner refusal"
+          runnerRefusal = run.diagnostic
         } else {
           started = true
           questions.push(...run.questions)
           answers.push(...run.answers)
           for (const question of run.questions) verdicts.set(question.example!, question.verdict)
-          for (const { example, model, usage } of run.attemptUsage ?? []) {
-            recordUsage(samples, model, usage)
-            recordUsage(byKind[examples.get(example)!.kind], model, usage)
+          for (const attempt of run.attemptUsage ?? []) {
+            const { example, model, usage } = attempt
+            attemptUsage.push(attempt)
+            recordUsage(samples, model, usage ?? undefined)
+            recordUsage(byKind[examples.get(example)!.kind], model, usage ?? undefined)
           }
           if (run.stop) {
             stop = run.stop
@@ -292,7 +328,7 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
     }
     const methods = Object.fromEntries([...by(results, row => row.method)].map(([method, rows]) =>
       [method, { measures: measure(rows), invalidVotes: invalidByMethod.get(method) ?? 0 }]))
-    runs.push({ candidate, repeat, attempted, questions, answers, runnerStops, byKind, methods,
+    runs.push({ candidate, repeat, attempted, questions, answers, attemptUsage, runnerStops, byKind, methods,
       ...runSummary(results, samples, answers.filter(answer => answer.verdict === "invalid evidence").length,
         Math.round(performance.now() - begin), ready.selection?.assignments) })
   }
@@ -313,13 +349,33 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
     })
     return [kind, selectMethod(scores)]
   })) : null
-  const changes = [...by(runs.flatMap(run => run.results.map(row => ({ candidate: run.candidate, repeat: run.repeat,
-    example: row.name, verdict: row.verdict }))), row => `${row.candidate ?? "full"}/${row.example}`).values()]
+  const observations = runs.flatMap(run => {
+    const observed = new Set(run.attemptUsage.map(row => row.example))
+    return run.results.filter(row => observed.has(row.name)).map(row => ({ candidate: run.candidate, repeat: run.repeat,
+      example: row.name, verdict: row.verdict }))
+  })
+  const changes = [...by(observations, row => `${row.candidate ?? "full"}/${row.example}`).values()]
     .filter(trials => new Set(trials.map(row => row.verdict)).size > 1)
-  return { exit: stop ? 1 as const : 0 as const, stop: stop ?? null, selection, changes,
+  const localEstimate = ready.selection && !stop ? Object.fromEntries(kinds.map(kind =>
+    [kind, estimateLocal(kind, ready, runs)])) : null
+  return { exit: stop ? 1 as const : 0 as const, stop: stop ?? null, selection, changes, localEstimate,
+    ...(runnerRefusal && { runnerRefusal }),
     runs: runs.map(({ byKind: usage, ...run }) => ({ ...run, usageByKind: {
       presence: usageSummary(usage.presence), absence: usageSummary(usage.absence),
     } })) }
+}
+
+function estimateLocal(kind: Kind, ready: Ready, runs: Trial[]) {
+  const names = new Set(ready.rows.filter(row => row.kind === kind).map(row => row.name))
+  const methods = new Map<string, Samples>()
+  for (const run of runs) for (const row of run.attemptUsage) {
+    if (!names.has(row.example)) continue
+    const samples = methods.get(row.method) ?? new Map()
+    recordUsage(samples, row.model, row.usage ?? undefined)
+    methods.set(row.method, samples)
+  }
+  return priceSamples([...methods.values()].flatMap(samples => [...samples.values()]),
+    ready.localQuestions[kind], names.size * runs.length)?.toString() ?? null
 }
 
 export async function runBenchmark(root: string, options: Options, inputs: RunOptions = {}, cancellation?: AbortSignal) {

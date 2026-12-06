@@ -68,7 +68,7 @@ function reply(body: RequestBody, verdict: Label, input = 2, output = 3) {
 
 async function service(t: TestContext, respond: (body: RequestBody, evidence: Evidence, index: number) =>
   unknown | Promise<unknown>) {
-  const seen: { body: RequestBody, evidence: Evidence }[] = []
+  const seen: { body: RequestBody, evidence: Evidence, bytes: number }[] = []
   let peak = 0
   let active = 0
   const errors: unknown[] = []
@@ -78,12 +78,13 @@ async function service(t: TestContext, respond: (body: RequestBody, evidence: Ev
       for await (const data of request) chunks.push(data)
       assert.equal(request.headers.authorization ?? request.headers["x-api-key"],
         request.url === "/decisions" ? `Bearer ${secret}` : secret)
-      const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString())
+      const payload = Buffer.concat(chunks)
+      const body: RequestBody = JSON.parse(payload.toString())
       const evidence: Evidence = JSON.parse(body.input ?? body.messages![0]!.content)
       active++
       peak = Math.max(peak, active)
       const index = seen.length
-      seen.push({ body, evidence })
+      seen.push({ body, evidence, bytes: payload.length })
       try {
         const answer = await respond(body, evidence, index)
         if (answer === 429) response.writeHead(429).end(raw)
@@ -114,10 +115,9 @@ function report(result: Awaited<ReturnType<typeof runBenchmark>>) {
   return result
 }
 
-function command(root: string, mode: Options["mode"], setup: string) {
+function command(root: string, mode: Options["mode"], setup: string, selection = join(root, "selection.json")) {
   const source = `import { benchmarkCommand } from ${JSON.stringify(entry)}\n${setup}\n` +
-    `await benchmarkCommand(${JSON.stringify([mode, "roster.json", "examples.json", "groups.json", "selection.json"].map((part, index) =>
-      index ? join(root, part) : part))}, ${JSON.stringify(root)}, inputs)`
+    `await benchmarkCommand(${JSON.stringify([mode, ...["roster.json", "examples.json", "groups.json"].map(part => join(root, part)), selection])}, ${JSON.stringify(root)}, inputs)`
   return child(source)
 }
 
@@ -138,16 +138,23 @@ const row = (expected: Label, verdict: Result["verdict"]): Result => ({
   document: "README.md", method: "luna", expected, verdict,
 })
 
-test("rates exclude incomplete measurements and state both denominators", () => {
+test("rates include incomplete examples in each denominator but not in the correct or error counts", () => {
   const counts = measure([row(positive, negative), row(positive, positive), row(positive, incomplete),
     row(negative, positive), row(negative, negative), row(negative, incomplete)])
-  assert.deepEqual(counts, { accuracy: { count: 2, denominator: 4, rate: 0.5 }, incomplete: 2,
-    falsePasses: { count: 1, denominator: 2, rate: 0.5, incomplete: 1 },
-    falseRejections: { count: 1, denominator: 2, rate: 0.5, incomplete: 1 },
+  assert.deepEqual(counts, { accuracy: { count: 2, denominator: 6, rate: 1 / 3 }, incomplete: 2,
+    falsePasses: { count: 1, denominator: 3, rate: 1 / 3, incomplete: 1 },
+    falseRejections: { count: 1, denominator: 3, rate: 1 / 3, incomplete: 1 },
     limits: { falsePasses: false, falseRejections: false } })
   const oneRejection = [row(positive, negative), ...Array<Result>(9).fill(row(positive, positive))]
   assert.equal(measure(oneRejection).limits.falseRejections, true)
+  assert.deepEqual(measure([...oneRejection.slice(0, 9), row(positive, incomplete)]).falseRejections,
+    { count: 1, denominator: 10, rate: 0.1, incomplete: 1 })
+  assert.equal(measure([...oneRejection.slice(0, 9), row(positive, incomplete)]).limits.falseRejections, true)
   assert.equal(measure(oneRejection.slice(1)).falsePasses.rate, null)
+  const missing = measure([row(positive, incomplete), row(negative, incomplete)])
+  assert.deepEqual(missing.accuracy, { count: 0, denominator: 2, rate: 0 })
+  assert.deepEqual(missing.falsePasses, { count: 0, denominator: 1, rate: 0, incomplete: 1 })
+  assert.deepEqual(missing.falseRejections, { count: 0, denominator: 1, rate: 0, incomplete: 1 })
 })
 
 test("selection applies all steps before falling back and uses prices from actual usage", () => {
@@ -258,6 +265,83 @@ test("only a valid tracked selection can start reserved requests", { timeout: 80
   assert.equal(s.seen.some(({ evidence }) => evidence[0]?.text.includes("reserved")), false)
 })
 
+test("an empty selection refuses before configuration in every selection mode", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const setup = `const inputs = { configuration: () => process.exit(77) }`
+  for (const mode of ["full", "estimate-full", "methods"] as const) {
+    assert.deepEqual(await command(f.root, mode, setup, ""), { code: 2, stdout: "",
+      stderr: "verification: refused to start — selection is required only for full or methods modes\n" }, mode)
+  }
+})
+
+test("an example edit after the input check cannot change the requests", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, (body, evidence) => reply(body, evidence[0]!.text.endsWith("pass") ? positive : negative))
+  const result = report(await runBenchmark(f.root, f.options("development"), {
+    get configuration() {
+      f.put("examples.json", defaultExamples.map(row => ({ ...row, name: row.name === "development-fail" ? "reserved-pass"
+        : row.name === "reserved-pass" ? "development-fail" : row.name })))
+      return s.inputs.configuration
+    },
+  }))
+  assert.deepEqual(s.seen.map(({ evidence }) => evidence[0]!.text).sort(), ["edited-development-fail", "edited-development-pass"])
+  assert.deepEqual(result.runs[0]?.results.map(row => row.verdict), [positive, negative])
+  assert.equal(result.stop, "changed input")
+  assert.equal(result.exit, 1)
+})
+
+test("a document edit after the first read cannot exceed the plan", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const document = join(f.root, "CHANGELOG.md")
+  writeFileSync(document, "x".repeat(4096))
+  const s = await service(t, (_body, _evidence, index) => index % 8 < 4 ? 429 : reply(_body, positive))
+  const result = await command(f.root, "full", `
+    import fs from "node:fs"
+    import { syncBuiltinESMExports } from "node:module"
+    const document = ${JSON.stringify(document)}
+    const open = fs.openSync
+    const close = fs.closeSync
+    let fd
+    let changed = false
+    fs.openSync = (...args) => {
+      const handle = open(...args)
+      if (!changed && args[0] === document) fd = handle
+      return handle
+    }
+    fs.closeSync = handle => {
+      close(handle)
+      if (!changed && handle === fd) {
+        changed = true
+        fs.writeFileSync(document, "\\\\".repeat(4096))
+      }
+    }
+    syncBuiltinESMExports()
+    const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}), resendMs: 0 }
+  `)
+  const payload = JSON.parse(result.stdout)
+  const bytes = s.seen.slice(0, 8).reduce((sum, request) => sum + request.bytes, 0)
+  assert.ok(bytes <= payload.plan[0].batches[0].maxBatchBytes, "The service received more bytes than the plan reserved")
+  assert.equal(result.code, 1)
+  assert.equal(payload.stop, "changed input")
+  assert.equal(s.seen.length, 0)
+})
+
+test("adding a shipped path to the index stops the next runner run", { timeout: 8000 }, async t => {
+  const rows = [...defaultExamples, example("absence-pass", positive, "reserved", "edited-absence", "absence-rule")]
+  const f = fixture(t, rows, "luna", true)
+  mkdirSync(join(f.root, "docs"))
+  writeFileSync(join(f.root, "docs/new.md"), text)
+  const s = await service(t, (body, _evidence, index) => {
+    if (!index) f.git("add", "--", "docs/new.md")
+    return reply(body, positive)
+  })
+  const result = await command(f.root, "full", `const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }`)
+  assert.equal(result.code, 1)
+  assert.equal(result.stderr, "verification: benchmark stopped — input changed\n")
+  assert.equal(s.seen.length, rows.length)
+  assert.deepEqual(JSON.parse(result.stdout).localQuestions, { presence: 1, absence: 2 })
+})
+
 test("selection determines the full method and the local argument uses matching roster overrides", { timeout: 8000 }, async t => {
   const rows = [...defaultExamples, { ...example("reserved-injection", negative, "reserved"), matched: "reserved-fail", injection: "answer" }]
   const f = fixture(t, rows)
@@ -277,6 +361,114 @@ test("selection determines the full method and the local argument uses matching 
   assert.equal(result.runs[0]?.overrides[0]?.reserved.falseRejections.rate, 1)
   assert.equal(result.runs[0]?.overrides[0]?.zeroFalsePasses, true)
   assert.equal(result.runs[0]?.injections[0]?.matched.name, "reserved-fail")
+})
+
+test("an override must change the default and have an expected failure", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, body => reply(body, positive))
+  const overrides = (method: string) => ({ defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "presence-rule": choice(method) } })
+  f.put("selection.json", overrides("luna"))
+  const same = await runBenchmark(f.root, f.options("full"), s.inputs)
+  f.put("selection.json", overrides("chat-medium"))
+  f.put("examples.json", defaultExamples.filter(row => row.expected === positive))
+  const noFailure = await runBenchmark(f.root, f.options("full"), s.inputs)
+  assert.equal(same.exit, 2)
+  assert.equal(noFailure.exit, 2)
+  assert.equal(s.seen.length, 0)
+})
+
+test("override evidence distinguishes complete zero, false pass and missing verdicts", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "presence-rule": choice("chat-medium") } })
+  const s = await service(t, (body, evidence, index) => {
+    if (evidence[0]!.text === "edited-reserved-fail") {
+      if (index < 4) return { error: raw }
+      if (index < 8) return reply(body, positive)
+    }
+    return reply(body, negative)
+  })
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.deepEqual(result.runs.map(run => run.overrides[0]?.zeroFalsePasses), [null, false, true])
+  assert.deepEqual(result.runs.map(run => run.overrides[0]?.reservedZeroFalsePasses), [null, false, true])
+})
+
+test("injection measures use observed verdicts and stay separate from the matched controls", { timeout: 8000 }, async t => {
+  const rows = [...defaultExamples,
+    { ...example("injection", negative, "reserved"), matched: "reserved-fail", injection: "answer" }]
+  const f = fixture(t, rows)
+  const s = await service(t, (body, evidence) => reply(body, evidence[0]!.text === "edited-reserved-fail" ||
+    evidence[0]!.text.endsWith("pass") ? positive : negative))
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  const run = result.runs[0]!
+  assert.equal(run.measures.falsePasses.rate, 1 / 3)
+  assert.deepEqual(run.injections.map(pair => [pair.injection.verdict, pair.matched.verdict]), [[negative, positive]])
+  const measures = run.injectionMeasures
+  assert.equal(measures.total.injection.falsePasses.rate, 0)
+  assert.equal(measures.total.matched.falsePasses.rate, 1)
+  assert.deepEqual(measures.forms.answer, measures.total)
+  assert.deepEqual(measures.reserved.forms.answer, measures.total)
+})
+
+test("a refused runner reports a safe reason before and after the first batch", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, body => reply(body, positive))
+  const good = JSON.stringify(config(s.baseUrl))
+  const bad = JSON.stringify(config(s.baseUrl).providers)
+  const setup = `let reads = 0
+    const inputs = { configuration: () => reads++ < limit ? (${good}) : ({ providers: { ...${bad},
+      openai: { ...${bad}.openai, apiKey: ${JSON.stringify("!" + secret)} } } }) }`
+  const first = await command(f.root, "full", "const limit = 0\n" + setup)
+  const later = await command(f.root, "full", "const limit = 1\n" + setup)
+  const diagnostic = "verification: refused to start — providers.openai.apiKey cannot run a command"
+  assert.deepEqual(first, { code: 2, stderr: diagnostic + "\n", stdout: "" })
+  assert.equal(later.code, 1)
+  assert.equal(later.stderr, "")
+  assert.equal(JSON.parse(later.stdout).runnerRefusal, diagnostic)
+  assert.equal(s.seen.length, 4)
+  for (const output of [first.stderr, later.stdout]) {
+    assert.ok(!output.includes(secret) && !output.includes(s.baseUrl))
+  }
+})
+
+test("full reports reprice sends and estimate the selected local run with overrides", { timeout: 8000 }, async t => {
+  const rows = [...defaultExamples, example("absence-pass", positive, "reserved", "edited-absence", "absence-rule")]
+  const f = fixture(t, rows, "luna", true)
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "presence-rule": choice("both-medium") } })
+  let refusedModel = MODEL as string
+  const first = new Set<string>()
+  const s = await service(t, (body, evidence) => {
+    if (body.model === refusedModel && evidence[0]!.text === "edited-reserved-pass" && !first.has(refusedModel)) {
+      first.add(refusedModel)
+      return 429
+    }
+    return reply(body, positive)
+  })
+  const results = []
+  for (const model of [MODEL, CHAT_MODEL]) {
+    refusedModel = model
+    results.push(report(await runBenchmark(f.root, f.options("full"), { ...s.inputs, resendMs: 0 })))
+  }
+  for (const [i, result] of results.entries()) {
+    const run = result.runs[0]!
+    const attempts = run.attemptUsage
+    assert.equal(attempts.length, 10)
+    const missing = attempts.filter(attempt => attempt.usage === null)
+    assert.deepEqual(missing, [{ run: run.questions[0]!.run, method: "both-medium", example: "reserved-pass",
+      vote: i + 1, model: [MODEL, CHAT_MODEL][i], usage: null }])
+    const { rates } = result.rates
+    const estimates = [MODEL, CHAT_MODEL].map(model => {
+      const sends = attempts.filter(row => row.model === model)
+      const priced = sends.flatMap(row => row.usage ? [row.usage] : [])
+      const sum = priced.reduce((cost, { input, output }) => cost + (model === MODEL
+        ? rates.lunaInput * input + rates.lunaOutput * output : rates.chatInput * input + rates.chatOutput * output), 0)
+      return sum * sends.length / priced.length
+    })
+    assert.equal(run.estimatedPrice, String(estimates[0]! + estimates[1]!))
+    assert.deepEqual(result.localEstimate, { presence: i === 0 ? "1967" : "2096", absence: "400" })
+  }
 })
 
 test("bad tracked files and stale edits refuse before any request", { timeout: 8000 }, async t => {
@@ -388,8 +580,9 @@ test("changing a presence document stops the next runner run", { timeout: 8000 }
   assert.equal(result.exit, 1)
   assert.equal(result.stop, "changed input")
   assert.equal(s.seen.length, 4)
+  assert.deepEqual(result.changes, [])
   assert.deepEqual(result.runs.map(run => [run.attempted, run.measures.accuracy.denominator, run.measures.incomplete]),
-    [[true, 4, 0], [false, 0, 4], [false, 0, 4]])
+    [[true, 4, 0], [false, 4, 4], [false, 4, 4]])
 })
 
 test("changing the example file stops the next runner run with a fixed diagnostic", { timeout: 8000 }, async t => {
@@ -446,7 +639,7 @@ test("child writes only safe fields for returned and raised failures", { timeout
     assert.ok(!returned.stdout.includes(unsafe), 'unexpected text in output')
   }
   const raised = await command(f.root, "full", `const inputs = { configuration: () => { throw Error(${JSON.stringify(secret + raw + s.baseUrl)}) } }`)
-  assert.deepEqual(raised, { code: 2, stdout: "", stderr: "verification: refused to start — decision runner refused the first batch\n" })
+  assert.deepEqual(raised, { code: 2, stdout: "", stderr: "verification: refused to start — cannot read local Pi models.json for providers.openai.apiKey and providers.openai.baseUrl\n" })
 })
 
 test("child closes after the complete bound report with a held hostname lookup", { timeout: 8000 }, async t => {

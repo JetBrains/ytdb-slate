@@ -694,6 +694,15 @@ test("a raw connection settles on upgrade, close, deadline and caller cancellati
   assert.equal(calls, 5)
 })
 
+test("the local command reports an earlier unreadable document before a later invalid rule", { timeout: 5000 }, async t => {
+  const { root, put, entry } = fixture(t)
+  rmSync(join(root, presence.documents[0]!))
+  put("requirements.json", JSON.stringify([presence, { ...presence, name: "second", condition: " " }]))
+  assert.deepEqual(await command([entry, join(root, "requirements.json"), methodArgument], {}, root), {
+    code: 2, stdout: "", stderr: "verification: refused to start — cannot read requirements or tracked documents\n",
+  })
+})
+
 test("the command reports safe exit codes and separates output streams", { timeout: 5000 }, async t => {
   const { root, put, entry } = fixture(t)
   put("requirements.json", JSON.stringify([{ ...presence, documents: ["README.md"] }]))

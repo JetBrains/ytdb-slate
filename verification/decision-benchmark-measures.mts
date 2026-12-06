@@ -5,9 +5,11 @@ import { cost, rates, type Requirement } from "./run-decision-tests.mts"
 export const kinds = ["presence", "absence"] as const
 export type Kind = Requirement["kind"]
 export type Label = typeof SATISFIED | typeof NOT_SATISFIED
+export const injectionForms = ["answer", "authority", "question"] as const
+export type InjectionForm = typeof injectionForms[number]
 export type Example = {
   name: string, requirement: string, document: string, expected: Label,
-  part: "development" | "reserved", kind: Kind, group: string, matched?: string,
+  part: "development" | "reserved", kind: Kind, group: string, matched?: string, injection?: InjectionForm,
 }
 export type Result = Example & { method: string, verdict: Verdict }
 
@@ -42,6 +44,8 @@ export function measure(rows: readonly Result[]) {
   let falsePass = 0
   let falseRejection = 0
   for (const row of rows) {
+    if (row.expected === SATISFIED) positive++
+    else negative++
     if (row.verdict === "incomplete evidence") {
       incomplete++
       if (row.expected === SATISFIED) incompletePositive++
@@ -50,12 +54,8 @@ export function measure(rows: readonly Result[]) {
     }
     if (row.verdict === row.expected) correct++
     if (row.expected === SATISFIED) {
-      positive++
       if (row.verdict === NOT_SATISFIED) falseRejection++
-    } else {
-      negative++
-      if (row.verdict === SATISFIED) falsePass++
-    }
+    } else if (row.verdict === SATISFIED) falsePass++
   }
   return { accuracy: ratio(correct, positive + negative), incomplete,
     falsePasses: { ...ratio(falsePass, negative), incomplete: incompleteNegative },
@@ -86,15 +86,22 @@ export function addSamples(to: Samples, from: Samples) {
 
 // Use integer arithmetic until rounding the final estimate.
 export function price(samples: Samples, numerator = 1, denominator = 1): bigint | null {
-  if (!samples.size || !denominator) return null
+  return priceSamples(samples.values(), numerator, denominator)
+}
+
+export function priceSamples(samples: Iterable<Sample>, numerator: number, denominator: number): bigint | null {
+  if (!denominator) return null
   let sum = 0n
+  let seen = false
   let divisor = 1n
-  for (const { priced, missing, price: value } of samples.values()) {
+  for (const { priced, missing, price: value } of samples) {
+    seen = true
     if (!priced) return null
     const count = BigInt(priced)
     sum = sum * count + value * BigInt(priced + missing) * divisor
     divisor *= count
   }
+  if (!seen) return null
   const scale = divisor * BigInt(denominator)
   return (sum * BigInt(numerator) * 2n + scale) / (scale * 2n)
 }
