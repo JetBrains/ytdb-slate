@@ -105,11 +105,11 @@ function completed(value: unknown): Report {
     localQuestions: shape({ presence: count, absence: count }),
     localEstimate: mode === "full" ? shape({ presence: price, absence: price }) : one(null),
     spendingLimit: decimal(/^[1-9][0-9]{0,17}$/u), estimatedPrice: price,
+    measureLimits: shape({ falsePasses: count, falseRejections: rate }),
     changes: list(list(shape({ ...identity, example, verdict }))), runs: list(runCheck),
     ...(mode === "group" ? {} : { selection: mode === "full" ? one(null) : shape({ presence: score, absence: score }) }),
-  }, { loadedRuns: list(shape(identity)), measureLimits: shape({ falsePasses: count, falseRejections: rate }),
     ...(mode === "full" && { localByMethod: shape({ presence: dictionary(method, count), absence: dictionary(method, count) }) }),
-  })
+  }, { loadedRuns: list(shape(identity)) })
   if (!valid(value)) return fail()
   const report = value as Report
   const names = mode === "full" ? [null] : mode === "group" ? [report.args.candidate!] : [...candidates.keys()]
@@ -228,10 +228,10 @@ export function reduceReport(path: string) {
   emit("measurement", { mode, args, date, exampleRevision, elapsedMs, spendingLimit, estimatedPrice, loadedRuns })
   emit("models", models, candidates)
   emit("rates", rates)
-  if (measureLimits) emit("measureLimits", measureLimits)
+  emit("measureLimits", measureLimits)
   if (report.selection) emit("selection", report.selection)
   if (localEstimate) emit("localEstimate", localQuestions, localEstimate)
-  if (report.localByMethod) emit("localByMethod", report.localByMethod)
+  if (mode === "full") emit("localByMethod", report.localByMethod)
   if (mode === "development") emit("localQuestions", localQuestions)
   emit("rateUsageFields", ["method", "kind", "model", "ordinarySends", "ordinaryInput", "ordinaryOutput",
     "longSends", "longInput", "longOutput", "missingUsage"])
@@ -240,10 +240,10 @@ export function reduceReport(path: string) {
     ["count", "denominator", "rate", "incomplete (errors only)"], ["falsePasses", "falseRejections"])
   const examples = [...report.runs[0]!.results].sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)
   emit("exampleFields", ["name", "requirement", "group", "part", "expected", "matched", "injection",
-    ...(mode === "full" ? ["method"] : [])])
-  for (const { name, requirement, group, part, expected, matched, injection, method } of examples) {
+    ...(mode === "full" ? ["method"] : []), "kind"])
+  for (const { name, requirement, group, part, expected, matched, injection, method, kind } of examples) {
     emit("example", name, requirement, group, part, code(expected), matched ?? null, injection ?? null,
-      ...(mode === "full" ? [method] : []))
+      ...(mode === "full" ? [method] : []), kind)
   }
   const order = mode === "full" ? [null] : mode === "group" ? [args.candidate] : Object.keys(candidates)
   for (const [i, run] of report.runs.entries()) {
