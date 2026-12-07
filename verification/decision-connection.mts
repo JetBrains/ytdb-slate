@@ -241,7 +241,8 @@ export function encodeChat(question: ChatQuestion, effort: ChatEffort): string {
     max_tokens: CHAT_OUTPUT_TOKENS,
     thinking: { type: "adaptive" },
     output_config: { effort },
-    system: question.instructions + "\nReply with exactly one label: " + SATISFIED + " or " + NOT_SATISFIED + ".",
+    system: question.instructions + "\nReply with exactly one label: " + SATISFIED + " or " + NOT_SATISFIED + "."
+      + " Do not add formatting marks, quotation marks, punctuation, an explanation, or any other text.",
     messages: [{ role: "user", content: JSON.stringify(question.evidence) }],
   })
 }

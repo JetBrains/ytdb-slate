@@ -331,6 +331,7 @@ test("one run sends every whole current document to a local test server", { time
       const evidence: { path: string, text: string }[] = JSON.parse(chat ? payload.messages[0].content : payload.input)
       const path = evidence[0]?.path
       const suffix = "\nReply with exactly one label: satisfied or not satisfied."
+        + " Do not add formatting marks, quotation marks, punctuation, an explanation, or any other text."
       const instructions: string = chat ? payload.system.slice(0, -suffix.length) : payload.questions[0].instructions
       const row = chat ? byCondition.get(JSON.stringify([instructions.slice(instructions.indexOf("\n\n") + 2), path]))
         : byName.get(payload.questions[0].name)

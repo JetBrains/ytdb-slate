@@ -74,7 +74,8 @@ test("chat keeps the question separate from evidence and sends either admitted e
     path: `/${route}/v1/messages?beta=true`, method: "POST", key, version: "2023-06-01", authorization: undefined,
     body: {
       model: "claude-haiku-5-5", max_tokens: 8192, thinking: { type: "adaptive" }, output_config: { effort },
-      system: question.instructions + "\nReply with exactly one label: satisfied or not satisfied.",
+      system: question.instructions + "\nReply with exactly one label: satisfied or not satisfied."
+        + " Do not add formatting marks, quotation marks, punctuation, an explanation, or any other text.",
       messages: [{ role: "user", content: JSON.stringify(question.evidence) }],
     },
   })))
@@ -237,6 +238,8 @@ test("chat rejects incomplete, oversized and non-answer replies without exposing
       [yes, { type: "thinking", thinking: 1 }], [yes, { type: "redacted_thinking", data: 1 }],
       [yes, { type: "tool_use", input: secret }], [yes, { type: "other", text: secret }],
       [yes, { ...yes, text: secret }], [{ ...yes, text: " satisfied\n" }], [{ ...yes, text: null }],
+      ...["**satisfied**", '"satisfied"', "satisfied.", "satisfied because the rule holds", "Label: satisfied"]
+        .map(text => [{ ...yes, text }]),
     ].map(content => [200, { ...reply, content }, incomplete] as [number, unknown, unknown]),
     [200, { ...reply, role: "user" }, incomplete], [200, { ...reply, type: "error" }, incomplete],
     [200, { ...reply, error: secret }, incomplete],
