@@ -264,6 +264,45 @@ test("estimate sends nothing and reports the same document expansion as a local 
   assert.equal(s.seen.length, 0)
 })
 
+test("benchmark reports link and date every applied and unapplied public rate", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const result = await runBenchmark(f.root, f.options("estimate-development"))
+  assert.ok("rates" in result && result.rates)
+  const { publicRates, limits, rates, unit } = result.rates
+  const guide = "https://developers.openai.com/api/docs/guides/decisions"
+  const pricing = "https://developers.openai.com/api/docs/pricing"
+  const model = "https://developers.openai.com/api/docs/models/gpt-6-luna"
+  const chat = "https://platform.claude.com/docs/en/about-claude/pricing#long-context-pricing"
+  const rate = (amount: number, source: string, appliedRate: string | null = null) =>
+    ({ amount, source, readDate: "2026-12-07", appliedRate })
+  assert.equal(unit, "billionths of a United States dollar per token")
+  assert.deepEqual(rates, {
+    lunaInput: 100, lunaOutput: 0, chatInput: 125, chatOutput: 500, chatLongInput: 625, chatLongOutput: 2500,
+    chatLongAbove: 100000,
+  })
+  assert.deepEqual(publicRates, {
+    "gpt-6-luna": {
+      ordinary: { uncachedInput: rate(100, guide, "lunaInput"), cacheRead: rate(10, pricing),
+        cacheWrite30Minutes: rate(125, pricing), output: rate(0, guide, "lunaOutput") },
+      longPrompt: { aboveInputTokens: 272000, uncachedInput: rate(200, model), cacheRead: rate(20, model),
+        cacheWrite30Minutes: rate(250, model) },
+    },
+    "claude-haiku-5-5": {
+      ordinary: { uncachedInput: rate(100, chat), cacheRead: rate(10, chat), cacheWrite1Hour: rate(200, chat),
+        cacheWrite5Minutes: rate(125, chat, "chatInput"), output: rate(500, chat, "chatOutput") },
+      longPrompt: { aboveInputTokens: 100000, uncachedInput: rate(500, chat), cacheRead: rate(50, chat),
+        cacheWrite1Hour: rate(1000, chat), cacheWrite5Minutes: rate(625, chat, "chatLongInput"),
+        output: rate(2500, chat, "chatLongOutput") },
+    },
+  })
+  assert.deepEqual(limits, [
+    "The estimate prices every chat input token at the rate for five-minute cache writes.",
+    "The estimate prices every Luna input token at the uncached rate.",
+    "Luna requests above 272,000 input tokens do not use the higher public rates.",
+    "The estimate does not measure regional premiums or proxy charges.",
+  ])
+})
+
 test("development prices actual votes and only sends one document per absence example", { timeout: 8000 }, async t => {
   const rows = [example("presence-pass", positive, "development"),
     example("absence-fail", negative, "development", "edited-absence", "absence-rule", "CHANGELOG.md")]
@@ -1001,6 +1040,7 @@ test("group measures only named development examples with one candidate in three
   const result = JSON.parse(completed.stdout)
   assert.equal(completed.stdout, JSON.stringify(result) + "\n")
   assert.deepEqual(result.plan, estimate.plan)
+  assert.deepEqual(result.rates, estimate.rates)
   assert.equal(result.estimatedPrice, "1125")
   assert.ok(!Object.hasOwn(result, "selection"))
   assert.ok(!readdirSync(f.root).includes("selection.json"))

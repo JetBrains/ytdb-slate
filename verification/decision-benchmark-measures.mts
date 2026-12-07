@@ -13,9 +13,53 @@ export type Example = {
 }
 export type Result = Example & { method: string, verdict: Verdict }
 
+const publicReadDate = "2026-12-07"
+const lunaGuide = "https://developers.openai.com/api/docs/guides/decisions"
+const lunaPricing = "https://developers.openai.com/api/docs/pricing"
+const lunaModel = "https://developers.openai.com/api/docs/models/gpt-6-luna"
+const chatPricing = "https://platform.claude.com/docs/en/about-claude/pricing#long-context-pricing"
+
+function publicRate(amount: number, source: string, appliedRate: keyof typeof rates | null = null) {
+  return { amount, source, readDate: publicReadDate, appliedRate }
+}
+
 export const rateInfo = {
   unit: "billionths of a United States dollar per token", source: "decision runner",
   ordinaryReadDate: "2026-12-01", chatCacheAndLongPromptReadDate: "2026-11-29", rates,
+  publicRates: {
+    [MODEL]: {
+      ordinary: {
+        uncachedInput: publicRate(100, lunaGuide, "lunaInput"),
+        cacheRead: publicRate(10, lunaPricing), cacheWrite30Minutes: publicRate(125, lunaPricing),
+        output: publicRate(0, lunaGuide, "lunaOutput"),
+      },
+      longPrompt: {
+        aboveInputTokens: 272_000,
+        uncachedInput: publicRate(200, lunaModel),
+        cacheRead: publicRate(20, lunaModel), cacheWrite30Minutes: publicRate(250, lunaModel),
+      },
+    },
+    [CHAT_MODEL]: {
+      ordinary: {
+        uncachedInput: publicRate(100, chatPricing),
+        cacheRead: publicRate(10, chatPricing), cacheWrite1Hour: publicRate(200, chatPricing),
+        cacheWrite5Minutes: publicRate(125, chatPricing, "chatInput"), output: publicRate(500, chatPricing, "chatOutput"),
+      },
+      longPrompt: {
+        aboveInputTokens: 100_000,
+        uncachedInput: publicRate(500, chatPricing),
+        cacheRead: publicRate(50, chatPricing), cacheWrite1Hour: publicRate(1000, chatPricing),
+        cacheWrite5Minutes: publicRate(625, chatPricing, "chatLongInput"),
+        output: publicRate(2500, chatPricing, "chatLongOutput"),
+      },
+    },
+  },
+  limits: [
+    "The estimate prices every chat input token at the rate for five-minute cache writes.",
+    "The estimate prices every Luna input token at the uncached rate.",
+    "Luna requests above 272,000 input tokens do not use the higher public rates.",
+    "The estimate does not measure regional premiums or proxy charges.",
+  ],
 }
 
 function candidate(name: string, kind: string, luna: number, chat: number, effort?: ChatEffort) {
