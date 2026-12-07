@@ -2,11 +2,12 @@ import { createHash } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
+import { reduceReport } from "./decision-benchmark-reduce.mts"
 import { decodeText } from "./decision-file.mts"
 import { combine, ruleName, validateMethods } from "./decision-methods.mts"
 import { digestJson, folderRefusal, keptResults, resultRefusal, resultsFolder, resultWriteStop, sameJson,
   toolRevision } from "./decision-benchmark-results.mts"
-import { addSamples, candidates, injectionForms, kinds, measure, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
+import { addSamples, candidates, injectionForms, injectionMeasures, kinds, measure, measureLimits, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
   REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedBytes, trackedInputs,
@@ -276,16 +277,9 @@ function runSummary(rows: Result[], samples: Samples, invalidVotes: number, elap
   overrides?: Map<string, string>) {
   const get = new Map(rows.map(row => [row.name, row]))
   const injections = rows.flatMap(row => row.matched ? [{ injection: row, matched: get.get(row.matched)! }] : [])
-  const injectionMeasures = (pairs: typeof injections) => {
-    const summarize = (items: typeof injections) => ({ injection: measure(items.map(pair => pair.injection)),
-      matched: measure(items.map(pair => pair.matched)) })
-    return { total: summarize(pairs), forms: Object.fromEntries(injectionForms.map(form =>
-      [form, summarize(pairs.filter(pair => pair.injection.injection === form))])) }
-  }
   return { ...breakdown(rows), invalidVotes, elapsedMs, ...usageSummary(samples),
     reserved: breakdown(rows.filter(row => row.part === "reserved")), injections,
-    injectionMeasures: { ...injectionMeasures(injections),
-      reserved: injectionMeasures(injections.filter(pair => pair.injection.part === "reserved")) },
+    injectionMeasures: injectionMeasures(injections),
     overrides: [...(overrides ?? [])].map(([requirement, method]) => {
       const assigned = rows.filter(row => row.requirement === requirement)
       const measures = measure(assigned)
@@ -624,7 +618,7 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
     }
     const result = await evaluate(root, options, ready, BigInt(options.limit!), inputs, cancellation, kept)
     if (result.exit === 2) return result
-    return { ...metadata, mode: options.mode, args, spendingLimit: options.limit!, ...result,
+    return { ...metadata, mode: options.mode, args, spendingLimit: options.limit!, measureLimits, ...result,
       elapsedMs: Math.round(performance.now() - begin) }
   } catch (error) {
     return refused(error instanceof InputRefusal || error instanceof ExampleRefusal ? error.message : "cannot prepare benchmark")
@@ -633,6 +627,8 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
 
 const modes = ["estimate-development", "development", "estimate-full", "full", "methods", "group", "estimate-group"] as const
 const usage = `Usage: node verification/decision-benchmark.mts <mode> <roster.json> <examples.json> <groups.json> [mode arguments]
+       node verification/decision-benchmark.mts reduce <raw-report.json>
+  reduce: read one completed live report (regular file, at most 128 MiB) and print JSON Lines
   estimate-development: no mode arguments
   development: <limit> [results-folder]
   estimate-full, methods: <selection.json>
@@ -647,6 +643,14 @@ export async function benchmarkCommand(args: string[], root: string, inputs?: Ru
     stream.write(message + "\n", () => process.exit(exit))
   }
   if (args.length === 1 && args[0] === "--help") return finish(process.stdout, usage, 0)
+  if (args[0] === "reduce") {
+    try {
+      if (args.length !== 2) throw new Error()
+      return finish(process.stdout, reduceReport(args[1]!), 0)
+    } catch {
+      return finish(process.stderr, refused("invalid completed benchmark report").diagnostic, 2)
+    }
+  }
   const [mode, roster, examples, groups, ...tail] = args
   const selected = modes.find(value => value === mode)
   const needsSelection = mode === "full" || mode === "estimate-full" || mode === "methods"

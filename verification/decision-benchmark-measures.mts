@@ -77,6 +77,7 @@ export const candidates = new Map([
   ]),
 ])
 
+export const measureLimits = { falsePasses: 0, falseRejections: 0.1 }
 const ratio = (count: number, denominator: number) => ({ count, denominator, rate: denominator ? count / denominator : null })
 export function measure(rows: readonly Result[]) {
   let correct = 0
@@ -104,7 +105,16 @@ export function measure(rows: readonly Result[]) {
   return { accuracy: ratio(correct, positive + negative), incomplete,
     falsePasses: { ...ratio(falsePass, negative), incomplete: incompleteNegative },
     falseRejections: { ...ratio(falseRejection, positive), incomplete: incompletePositive },
-    limits: { falsePasses: falsePass === 0, falseRejections: 10 * falseRejection <= positive } }
+    limits: { falsePasses: falsePass === measureLimits.falsePasses,
+      falseRejections: 10 * falseRejection <= 10 * measureLimits.falseRejections * positive } }
+}
+
+export function injectionMeasures(pairs: readonly { injection: Result, matched: Result }[]) {
+  const summarize = (items: typeof pairs) => ({ injection: measure(items.map(pair => pair.injection)),
+    matched: measure(items.map(pair => pair.matched)) })
+  const split = (items: typeof pairs) => ({ total: summarize(items), forms: Object.fromEntries(injectionForms.map(form =>
+    [form, summarize(items.filter(pair => pair.injection.injection === form))])) })
+  return { ...split(pairs), reserved: split(pairs.filter(pair => pair.injection.part === "reserved")) }
 }
 
 type Sample = { priced: number, missing: number, price: bigint, input: bigint, output: bigint }

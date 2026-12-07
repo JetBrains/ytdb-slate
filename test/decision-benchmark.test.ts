@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { test, type TestContext } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import { batches, runBenchmark, type Options } from "../verification/decision-benchmark.mts"
@@ -1418,4 +1419,187 @@ test("child closes after the complete bound report with a held hostname lookup",
   assert.equal(payload.runs[0].runnerStops[0].reason, "time or cancellation")
   assert.deepEqual(payload.runs.map((run: { attempted: boolean }) => run.attempted), [true, false, false])
   assert.ok(!result.stdout.includes("fixture-held.invalid"))
+})
+
+type LiveReport = Extract<Awaited<ReturnType<typeof runBenchmark>>, { elapsedMs: number }>
+const reductionRefusal = { code: 2, stdout: "", stderr: "verification: refused to start — invalid completed benchmark report\n" }
+const reduction = (path: string, ...extra: string[]) => capture([
+  "--permission", "--allow-fs-read=" + path, "--allow-fs-read=" + fileURLToPath(new URL("../verification/", import.meta.url)) + "*",
+  fileURLToPath(entry), "reduce", path, ...extra,
+], { ...env, PI_CODING_AGENT_DIR: dirname(path) })
+type Line = [string, ...unknown[]]
+const lines = (output: string): Line[] => output.trimEnd().split("\n").map(line => JSON.parse(line))
+const selectLines = (rows: Line[], tag: string) => rows.filter(row => row[0] === tag)
+
+function independentMeasures(rows: Result[]) {
+  const ratio = (n: number, d: number) => [n, d, d ? n / d : null]
+  const missing = (items: Result[]) => items.filter(row => row.verdict === incomplete).length
+  const positives = rows.filter(row => row.expected === positive)
+  const negatives = rows.filter(row => row.expected === negative)
+  const rejected = positives.filter(row => row.verdict === negative).length
+  const passed = negatives.filter(row => row.verdict === positive).length
+  return [ratio(rows.filter(row => row.verdict === row.expected).length, rows.length), missing(rows),
+    [...ratio(passed, negatives.length), missing(negatives)], [...ratio(rejected, positives.length), missing(positives)],
+    [passed === 0, rejected <= positives.length / 10]]
+}
+
+test("reduction preserves evidence from completed development, full and group commands", { timeout: 15000 }, async t => {
+  const rows = [...defaultExamples, example("second-development", positive, "development", "edited-second-dev", "second-rule"),
+    example("second-reserved", negative, "reserved", "edited-second-res", "second-rule"),
+    { ...example("development-injection", positive, "development"), matched: "development-pass", injection: "answer" },
+    { ...example("reserved-injection", negative, "reserved"), matched: "reserved-fail", injection: "authority" }]
+  const f = fixture(t, rows)
+  f.put("roster.json", [...f.roster, { ...f.roster[0], name: "second-rule" }])
+  f.put("groups.json", { "presence-rule": "presence-rule", "second-rule": "second-rule" })
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "presence-rule": choice("chat-medium") } })
+  let group = false
+  const s = await service(t, (body, evidence, index) => {
+    const document = evidence[0]!.text
+    if (group && index >= 4 && index < 8 && document === "edited-development-injection") {
+      return { ...reply(body, negative), content: [{ type: "text", text: raw }] }
+    }
+    return reply(body, document.includes("pass") ? negative : positive, 15, 12)
+  })
+  const run = fixtureCommand(f, s.baseUrl)
+  const storage = mkdtempSync(join(tmpdir(), "slate-reduce-"))
+  t.after(() => rmSync(storage, { recursive: true, force: true }))
+  const path = join(storage, "raw.json")
+  for (const [mode, ...args] of [["development", highLimit], ["full", join(f.root, "selection.json"), highLimit],
+    ["group", "chat-medium", "presence-rule,second-rule", highLimit, storage]]) {
+    group = mode === "group"
+    s.seen.length = 0
+    if (group) rmSync(path)
+    const original = await run(mode!, ...args)
+    assert.equal(original.code, 0)
+    const live = group ? await run(mode!, ...args) : original
+    assert.equal(live.code, 0)
+    assert.equal(live.stderr, "")
+    writeFileSync(path, live.stdout)
+    const rawReport: LiveReport = JSON.parse(live.stdout)
+    const before = readdirSync(storage)
+    const sent = s.seen.length
+    const output = await reduction(path)
+    assert.equal(output.code, 0)
+    assert.equal(output.stderr, "")
+    assert.equal(s.seen.length, sent)
+    assert.deepEqual(readdirSync(storage), before)
+    assert.equal(readFileSync(path, "utf8"), live.stdout)
+    assert.deepEqual(await reduction(path), output)
+    assert.equal(output.stdout.at(-1), "\n")
+    for (const forbidden of [s.baseUrl, secret, raw, text, "edited-development-pass", "attemptUsage", "questions", "answers",
+      rawReport.runs[0]!.questions[0]!.run]) {
+      assert.equal(output.stdout.includes(forbidden), false, "Reduction retains an excluded value")
+    }
+    const reduced = lines(output.stdout)
+    const { date, args: inputArgs, exampleRevision, elapsedMs, spendingLimit, estimatedPrice, loadedRuns } = rawReport
+    assert.deepEqual(reduced[0], ["measurement", { mode, args: inputArgs, date, exampleRevision, elapsedMs,
+      spendingLimit, estimatedPrice, ...(loadedRuns && { loadedRuns }) }])
+    assert.deepEqual(selectLines(reduced, "models"), [["models", rawReport.models, rawReport.candidates]])
+    assert.deepEqual(selectLines(reduced, "rates"), [["rates", rawReport.rates]])
+    assert.deepEqual(selectLines(reduced, "measureLimits"), [["measureLimits", { falsePasses: 0, falseRejections: 0.1 }]])
+    assert.deepEqual(selectLines(reduced, "selection"), rawReport.selection ? [["selection", rawReport.selection]] : [])
+    assert.deepEqual(selectLines(reduced, "localEstimate"), rawReport.localEstimate ?
+      [["localEstimate", rawReport.localQuestions, rawReport.localEstimate]] : [])
+    assert.deepEqual(selectLines(reduced, "coverage"), Object.keys(rawReport.coverage).sort()
+      .map(name => ["coverage", name, rawReport.coverage[name]]))
+    const blocks: Line[][] = []
+    const changes = new Map<string, { candidate: string | null, repeat: number, example: string, verdict: string }[]>()
+    for (const line of reduced) {
+      if (line[0] === "run") blocks.push([])
+      blocks.at(-1)?.push(line)
+    }
+    assert.equal(blocks.length, rawReport.runs.length)
+    for (const [i, run] of rawReport.runs.entries()) {
+      const block = blocks[i]!
+      const named = [...run.results].sort((a, b) => a.name < b.name ? -1 : 1)
+      assert.deepEqual(selectLines(reduced, "example"), named.map(row => ["example", row.name, row.requirement, row.group,
+        row.part, row.expected === positive ? "+" : "-", row.matched ?? null, row.injection ?? null,
+        ...(mode === "full" ? [row.method] : [])]))
+      assert.deepEqual(selectLines(block, "verdicts"), [["verdicts", named.map(row =>
+        ({ [positive]: "+", [negative]: "-", [incomplete]: "?" })[row.verdict]).join("")]])
+      assert.deepEqual(selectLines(block, "measures"), [
+        ["measures", "overall", independentMeasures(run.results), run.missedGroups],
+        ["measures", "reserved", independentMeasures(run.results.filter(row => row.part === "reserved")), run.reserved.missedGroups],
+      ])
+      for (const [scope, items] of [["overall", run.results], ["reserved", run.results.filter(row => row.part === "reserved")]] as const) {
+        const scopeGroups = [...new Set(items.map(row => row.group))].sort()
+        assert.deepEqual(selectLines(block, "group").filter(line => line[1] === scope),
+          scopeGroups.map(group => ["group", scope, group, independentMeasures(items.filter(row => row.group === group))]))
+      }
+      const totalPair = (scope: string, pairs: typeof run.injections) => ["injection", scope, "total",
+        independentMeasures(pairs.map(pair => pair.injection)), independentMeasures(pairs.map(pair => pair.matched))]
+      assert.deepEqual(selectLines(block, "injection").filter(line => line[2] === "total").slice(0, 2), [
+        totalPair("injections", run.injections),
+        totalPair("reservedInjections", run.injections.filter(pair => pair.injection.part === "reserved")),
+      ])
+      const invalidVotes = run.answers.filter(answer => answer.verdict === "invalid evidence").length
+      assert.deepEqual(block[0], ["run", run.candidate, run.repeat, { elapsedMs: run.elapsedMs,
+        estimatedPrice: run.estimatedPrice, inputTokens: run.inputTokens, outputTokens: run.outputTokens,
+        invalidVotes, missingUsage: run.missingUsage }])
+      const methods = [...new Set(run.results.map(row => row.method))].sort()
+      assert.deepEqual(selectLines(block, "method"), methods.map(method => ["method", method, run.answers.filter(answer =>
+        answer.method === method && answer.verdict === "invalid evidence").length,
+      independentMeasures(run.results.filter(row => row.method === method))]))
+      if (mode === "full") {
+        assert.deepEqual(selectLines(block, "methodReserved"), methods.map(method => ["methodReserved",
+          independentMeasures(run.results.filter(row => row.method === method && row.part === "reserved"))]))
+        assert.deepEqual(selectLines(block, "injection").filter(line => line[1] === "methodInjections" && line[2] === "total"),
+          methods.map(method => totalPair("methodInjections", run.injections.filter(pair => pair.injection.method === method))))
+      }
+      assert.deepEqual(selectLines(block, "tokens"), [...new Set(run.attemptUsage.map(a => a.model))].sort().map(model => [
+        "tokens", model, ...(["input", "output"] as const).map(key => run.attemptUsage.filter(a => a.model === model)
+          .reduce((total, a) => total + BigInt(a.usage?.[key] ?? 0), 0n).toString()),
+      ]))
+      for (const row of run.results) {
+        if (!run.attemptUsage.some(attempt => attempt.example === row.name)) continue
+        const key = JSON.stringify([run.candidate, row.name])
+        const observations = changes.get(key) ?? []
+        observations.push({ candidate: run.candidate, repeat: run.repeat, example: row.name, verdict: row.verdict })
+        changes.set(key, observations)
+      }
+    }
+    const changed = [...changes.values()].filter(rows => new Set(rows.map(row => row.verdict)).size > 1)
+    if (group) assert.ok(changed.length && loadedRuns?.length === 3)
+    assert.deepEqual(selectLines(reduced, "change"), changed.map(rows => ["change", rows[0]!.candidate,
+      rows[0]!.example, rows.map(row => [row.repeat, row.verdict === positive ? "+" : row.verdict === negative ? "-" : "?"])]))
+    if (group) {
+      const stopped = await run("group", "chat-medium", "presence-rule", "1")
+      assert.equal(stopped.code, 1)
+      writeFileSync(path, stopped.stdout)
+      assert.deepEqual(await reduction(path), reductionRefusal)
+    }
+    writeFileSync(path, live.stdout)
+  }
+
+  const original = readFileSync(path, "utf8")
+  for (const change of [
+    { mode: undefined }, { args: undefined }, { spendingLimit: undefined }, { mode: "methods" },
+    { elapsedMs: "0" }, { exit: 1, stop: "spending limit reached" },
+    { runs: [] }, { plan: "wrong" }, { rates: { source: secret } }, { extra: raw },
+  ]) {
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(original), ...change }))
+    assert.deepEqual(await reduction(path), reductionRefusal)
+  }
+  assert.deepEqual(await reduction(path, "extra"), reductionRefusal)
+  assert.deepEqual(await reduction(storage), reductionRefusal)
+  writeFileSync(path, original)
+  const linked = join(storage, "linked.json")
+  symlinkSync(path, linked)
+  assert.deepEqual(await capture([fileURLToPath(entry), "reduce", linked], { ...env, PI_CODING_AGENT_DIR: storage }),
+    reductionRefusal)
+  assert.deepEqual(await capture([fileURLToPath(entry), "reduce"]), reductionRefusal)
+  const projection = JSON.parse(original)
+  projection.runs[0].measures.accuracy.rate = 0.3125
+  delete projection.measureLimits
+  writeFileSync(path, JSON.stringify(projection))
+  const projected = await reduction(path)
+  assert.equal(projected.code, 0)
+  const projectedLines = lines(projected.stdout)
+  assert.deepEqual(selectLines(projectedLines, "measureLimits"), [])
+  assert.equal((selectLines(projectedLines, "measures")[0]![2] as number[][])[0]![2], 0.3125)
+  writeFileSync(path, original)
+  const padding = Buffer.alloc(1024 * 1024, " ")
+  for (let i = 0; i < 128; i++) appendFileSync(path, padding)
+  assert.deepEqual(await reduction(path), reductionRefusal)
 })
