@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
 import { decodeText } from "./decision-file.mts"
 import { ruleName } from "./decision-methods.mts"
-import { addSamples, candidates, injectionForms, kinds, measure, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
+import { addSamples, candidates, injectionForms, kinds, measure, price, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
   REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedBytes, trackedInputs,
@@ -43,12 +43,14 @@ function selectionInput(input: unknown, rules: Map<string, Requirement>, example
   const selected = { presence: choice(defaults.presence).method, absence: choice(defaults.absence).method }
   const assignments = new Map<string, string>()
   const expectedFailures = new Set(examples.filter(row => row.expected === NOT_SATISFIED).map(row => row.requirement))
+  const development = new Set(examples.filter(row => row.part === "development").map(row => row.requirement))
   for (const [name, value] of Object.entries(overrides)) {
     const rule = rules.get(name)
     if (!rule) return invalid("selection names an unknown requirement")
     const { method } = choice(value)
     if (method === selected[rule.kind]) return invalid("override must differ from the default method")
     if (!expectedFailures.has(name)) return invalid("override requires an expected failure")
+    if (!development.has(name)) return invalid("override requires a development example")
     assignments.set(name, method)
   }
   return { selected, assignments }
@@ -172,7 +174,16 @@ function prepare(root: string, options: Options) {
   const localQuestions = { presence: 0, absence: 0 }
   const shippedPaths = (tracked: ReadonlyMap<string, boolean>) => [...tracked.keys()].filter(shipped).sort()
   const paths = shippedPaths(index)
-  for (const row of rules.values()) localQuestions[row.kind] += row.kind === "presence" ? 1 : paths.length
+  const localByMethod = { presence: new Map<string, number>(), absence: new Map<string, number>() }
+  for (const row of rules.values()) {
+    const count = row.kind === "presence" ? 1 : paths.length
+    localQuestions[row.kind] += count
+    if (selection && count) {
+      const method = selection.assignments.get(row.name) ?? selection.selected[row.kind]
+      const totals = localByMethod[row.kind]
+      totals.set(method, (totals.get(method) ?? 0) + count)
+    }
+  }
   const documents = new Map<string, string>()
   const evidence: EvidenceSnapshot = { roster, examples: data, tracked: index, document(path) {
     const text = documents.get(path)
@@ -214,7 +225,7 @@ function prepare(root: string, options: Options) {
       return false
     }
   }
-  return { rows, plans, selection, localQuestions, unchanged, evidence, requirements: [...rules.keys()],
+  return { rows, plans, selection, localQuestions, localByMethod, unchanged, evidence, requirements: [...rules.keys()],
     exampleRevision: createHash("sha256").update(exampleText).digest("hex") }
 }
 
@@ -366,7 +377,17 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
 }
 
 function estimateLocal(kind: Kind, ready: Ready, runs: Trial[]) {
-  const names = new Set(ready.rows.filter(row => row.kind === kind).map(row => row.name))
+  const localCounts = ready.localByMethod[kind]
+  if (!localCounts.size) return null
+  const exampleCounts = new Map<string, number>()
+  const names = new Set<string>()
+  const { assignments, selected } = ready.selection!
+  for (const row of ready.rows) {
+    if (row.kind !== kind) continue
+    names.add(row.name)
+    const method = assignments.get(row.requirement) ?? selected[kind]
+    exampleCounts.set(method, (exampleCounts.get(method) ?? 0) + 1)
+  }
   const methods = new Map<string, Samples>()
   for (const run of runs) for (const row of run.attemptUsage) {
     if (!names.has(row.example)) continue
@@ -374,8 +395,22 @@ function estimateLocal(kind: Kind, ready: Ready, runs: Trial[]) {
     recordUsage(samples, row.model, row.usage ?? undefined)
     methods.set(row.method, samples)
   }
-  return priceSamples([...methods.values()].flatMap(samples => [...samples.values()]),
-    ready.localQuestions[kind], names.size * runs.length)?.toString() ?? null
+  // Add fractions before rounding the total to whole billionths of one US dollar.
+  let total = 0n
+  let divisor = 1n
+  for (const [method, localCount] of localCounts) {
+    const samples = methods.get(method)
+    if (!samples?.size) return null
+    const measured = BigInt(exampleCounts.get(method)! * runs.length)
+    for (const { priced, missing, price: observed } of samples.values()) {
+      if (!priced) return null
+      const denominator = BigInt(priced) * measured
+      const numerator = observed * BigInt(priced + missing) * BigInt(localCount)
+      total = total * denominator + numerator * divisor
+      divisor *= denominator
+    }
+  }
+  return ((total * 2n + divisor) / (divisor * 2n)).toString()
 }
 
 export async function runBenchmark(root: string, options: Options, inputs: RunOptions = {}, cancellation?: AbortSignal) {

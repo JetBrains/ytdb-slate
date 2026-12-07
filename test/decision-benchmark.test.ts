@@ -491,6 +491,26 @@ test("an override must change the default and have an expected failure", { timeo
   assert.equal(s.seen.length, 0)
 })
 
+test("an override needs a development example in every selection mode", { timeout: 8000 }, async t => {
+  const f = fixture(t, defaultExamples.filter(row => row.part === "reserved"))
+  f.put("roster.json", f.roster.map(row => ({ ...row, method: "chat-medium" })))
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "presence-rule": choice("chat-medium") } })
+  const s = await service(t, body => reply(body, negative))
+  let configReads = 0
+  const inputs = { configuration: () => { configReads++; return s.inputs.configuration() } }
+  const refusal = "verification: refused to start — override requires a development example"
+  for (const mode of ["full", "estimate-full", "methods"] as const) {
+    const result = await runBenchmark(f.root, f.options(mode), inputs)
+    assert.equal(result.exit, 2, `${mode}: reserved-only override must refuse`)
+    assert.deepEqual(result, { exit: 2, diagnostic: refusal })
+    const invoked = await command(f.root, mode, "const inputs = { configuration: () => { throw Error('unexpected configuration read') } }")
+    assert.deepEqual(invoked, { code: 2, stdout: "", stderr: `${refusal}\n` })
+  }
+  assert.equal(configReads, 0)
+  assert.equal(s.seen.length, 0)
+})
+
 test("override evidence distinguishes complete zero, false pass and missing verdicts", { timeout: 8000 }, async t => {
   const f = fixture(t)
   f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
@@ -649,6 +669,37 @@ test("full reports reprice sends and estimate the selected local run with overri
     assert.equal(run.estimatedPrice, String(estimates[0]! + estimates[1]!))
     assert.deepEqual(result.localEstimate, { presence: i === 0 ? "1967" : "2096", absence: "400" })
   }
+})
+
+test("the local estimate uses local method counts instead of example counts", { timeout: 8000 }, async t => {
+  const rows = (defaults: number, overrides: number) => [
+    ...Array.from({ length: defaults }, (_, i) => example(`default-${i}`, negative, "development")),
+    ...Array.from({ length: overrides }, (_, i) => example(`override-${i}`, negative,
+      i === 0 ? "development" : "reserved", `edited-override-${i}`, "override-rule")),
+  ]
+  const f = fixture(t, rows(8, 2))
+  f.put("roster.json", [...f.roster, { ...f.roster[0], name: "override-rule", condition: "Fixture override." }])
+  f.put("groups.json", { "presence-rule": "presence-rule", "override-rule": "override-rule" })
+  f.put("selection.json", { defaults: { presence: choice("luna"), absence: choice("luna") },
+    overrides: { "override-rule": choice("chat-medium") } })
+  let missingChat = false
+  const s = await service(t, body => {
+    if (body.model === MODEL) return reply(body, negative, 1, 0)
+    return missingChat ? { error: raw } : reply(body, negative, 1000, 0)
+  })
+  for (const [defaults, overrides] of [[8, 2], [2, 8]] as const) {
+    f.put("examples.json", rows(defaults, overrides))
+    const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+    assert.equal(result.exit, 0)
+    assert.deepEqual(result.localQuestions, { presence: 2, absence: 0 })
+    assert.deepEqual(result.localEstimate, { presence: "125100", absence: null },
+      `One reply at 100 and one at 125000 with ${defaults}:${overrides} example coverage`)
+  }
+  assert.equal(s.seen.length, 60)
+  missingChat = true
+  const unpriced = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(unpriced.exit, 0)
+  assert.deepEqual(unpriced.localEstimate, { presence: null, absence: null }, "No priced chat usage for the override")
 })
 
 test("a full estimate cannot borrow priced sends for an override model from the default method", { timeout: 8000 }, async t => {

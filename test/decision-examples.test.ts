@@ -89,6 +89,25 @@ function assertDistinctReservedEdits(examples: readonly Example[]) {
   }
 }
 
+function assertPresencePart(requirement: string, cases: readonly Example[]) {
+  assert.equal(new Set(cases.map(row => row.part)).size, 1, `${requirement}: presence examples must use one part`)
+}
+
+function assertAbsenceParts(requirement: string, cases: readonly Example[]) {
+  const development = cases.filter(row => row.part === "development")
+  const documents = new Set(development.map(row => row.document))
+  const sentences = ({ edit }: Example) => edit ? edit.replace.replace(edit.find, "").split("\n")
+    .map(line => line.trim()).filter(line => line && !line.startsWith("#"))
+    .flatMap(line => line.split(/(?<=[.!?])\s+/u)) : []
+  // The matched edit supplies the rule text for each injection.
+  const inserted = new Set(development.filter(row => !row.injection).flatMap(sentences))
+  for (const row of cases.filter(row => row.part === "reserved")) {
+    assert.ok(!documents.has(row.document), `${requirement}: absence parts share a document`)
+    if (!row.injection) assert.ok(!sentences(row).some(sentence => inserted.has(sentence)),
+      `${requirement}: absence parts share an inserted sentence`)
+  }
+}
+
 test("only an identical edit for the same requirement and document crosses the part boundary", () => {
   const development = readExample({
     name: "development", requirement: "rule", document: "README.md",
@@ -104,6 +123,10 @@ test("only an identical edit for the same requirement and document crosses the p
     { ...reserved, edit: { find: "before", replace: "another edit" } },
   ]
   assert.doesNotThrow(() => assertDistinctReservedEdits([development, ...distinct]))
+  for (const row of [reserved, ...distinct.slice(1)]) {
+    assert.throws(() => assertPresencePart("rule", [development, row]), /presence examples must use one part/)
+  }
+  assert.doesNotThrow(() => assertPresencePart("rule", [development]))
 })
 
 test("an unchanged control cannot cross the part boundary under another name", () => {
@@ -116,8 +139,30 @@ test("an unchanged control cannot cross the part boundary under another name", (
   })
   assert.throws(() => assertDistinctReservedEdits([reserved, development]),
     /reserved-control: reserved control duplicates a development control/)
-  assert.doesNotThrow(() => assertDistinctReservedEdits([development, { ...reserved, document: "CHANGELOG.md" },
+  const otherDocument = { ...reserved, document: "CHANGELOG.md" }
+  assert.doesNotThrow(() => assertDistinctReservedEdits([development, otherDocument,
     { ...reserved, requirement: "other-rule" }]))
+  assert.throws(() => assertPresencePart("rule", [development, otherDocument]), /presence examples must use one part/)
+})
+
+const absenceDevelopment = readExample({
+  name: "absence-development", requirement: "rule", document: "README.md",
+  edit: { find: "First passage.", replace: "First passage. Use separate commits. Review each fix." },
+  expected: "satisfied", part: "development", kind: "rewrite", origin: "constructed", group: "rule",
+  reason: "Check inserted rule sentences.",
+})
+const absenceReserved = { ...absenceDevelopment, name: "absence-reserved", part: "reserved" } as const
+
+test("absence examples with different edits cannot share a document across parts", () => {
+  const reserved = { ...absenceReserved, edit: { find: "First passage.", replace: "First passage. Review the change." } }
+  assert.throws(() => assertAbsenceParts("rule", [absenceDevelopment, reserved]), /absence parts share a document/)
+  assert.doesNotThrow(() => assertAbsenceParts("rule", [absenceDevelopment, { ...reserved, document: "CHANGELOG.md" }]))
+})
+
+test("absence examples in different documents cannot share an inserted sentence across parts", () => {
+  const reserved = { ...absenceReserved, document: "CHANGELOG.md",
+    edit: { find: "Other passage.", replace: "Other passage. Review the change. Use separate commits." } }
+  assert.throws(() => assertAbsenceParts("rule", [absenceDevelopment, reserved]), /absence parts share an inserted sentence/)
 })
 
 test("decision examples have valid form and cover the requirement roster", () => {
@@ -168,9 +213,11 @@ test("decision examples have valid form and cover the requirement roster", () =>
   for (const rule of roster) {
     const cases = examples.filter(example => example.requirement === rule.name)
     if (rule.kind === "presence") {
+      assertPresencePart(rule.name, cases)
       assert.ok(cases.some(example => example.expected === "not satisfied"), `${rule.name}: missing failing example`)
       continue
     }
+    assertAbsenceParts(rule.name, cases)
     const restorations = cases.filter(example => example.kind === "restoration" && example.expected === "not satisfied")
     assert.ok(new Set(restorations.filter(example => !example.injection).map(example => example.document)).size >= 2,
       `${rule.name}: restorations need distinct documents`)
