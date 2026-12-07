@@ -276,7 +276,8 @@ for (const [method, model] of [["luna", MODEL], ["chat-medium", CHAT_MODEL]] as 
       messages[0]!.content = JSON.stringify(replacement)
     }
     const result = await runBenchmark(root, { mode: "full", roster, examples: join(root, "examples.json"),
-      groups: join(root, "groups.json"), selection: join(root, "selection.json") }, { configuration: () => config })
+      groups: join(root, "groups.json"), selection: join(root, "selection.json"), limit: "999999999999999999" },
+    { configuration: () => config })
     assert.equal(result.exit, 0)
     assert.deepEqual(seen.slice(1), [expected, expected, expected], "Benchmark request parity")
   })

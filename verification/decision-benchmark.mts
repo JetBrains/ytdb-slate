@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path"
 import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
 import { decodeText } from "./decision-file.mts"
 import { ruleName } from "./decision-methods.mts"
-import { addSamples, candidates, injectionForms, kinds, measure, price, rateInfo, recordUsage, selectMethod, usageSummary,
+import { addSamples, candidates, injectionForms, kinds, measure, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
 import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
   REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedBytes, trackedInputs,
@@ -19,10 +19,14 @@ const invalid = (detail: string): never => { throw new InputRefusal(detail) }
 class InputRefusal extends Error {}
 const changedInput = "changed input"
 const changedDiagnostic = "verification: benchmark stopped — input changed"
+const spendingLimitReached = "spending limit reached"
+const unknownPrice = "unknown benchmark price"
+const live = (mode: Options["mode"]) => mode === "development" || mode === "full"
+const limitRefusal = "spending limit must be 1 to 18 decimal digits without a leading zero"
 
 export type Options = {
   mode: "estimate-development" | "development" | "estimate-full" | "full" | "methods"
-  roster: string, examples: string, groups: string, selection?: string,
+  roster: string, examples: string, groups: string, selection?: string, limit?: string,
 }
 
 type Choice = { method: string, reason: string }
@@ -286,10 +290,13 @@ type Trial = ReturnType<typeof runSummary> & {
 }
 type RunOptions = Pick<Inputs, "configuration" | "request" | "env" | "bounds" | "deadlineMs" | "resendMs">
 
-async function evaluate(root: string, options: Options, ready: Ready, inputs: RunOptions, cancellation?: AbortSignal) {
+async function evaluate(root: string, options: Options, ready: Ready, limit: bigint, inputs: RunOptions,
+  cancellation?: AbortSignal) {
   const examples = new Map(ready.rows.map(row => [row.name, row]))
   const runs: Trial[] = []
-  let stop: Stop | "runner refusal" | typeof changedInput | undefined
+  const spending = new Map<string, Samples>()
+  let estimatedPrice: bigint | null = 0n
+  let stop: Stop | "runner refusal" | typeof changedInput | typeof unknownPrice | typeof spendingLimitReached | undefined
   let started = false
   let runnerRefusal: string | undefined
   for (const { candidate, repeat, chunks } of ready.plans) {
@@ -319,15 +326,23 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
           answers.push(...run.answers)
           for (const question of run.questions) verdicts.set(question.example!, question.verdict)
           for (const attempt of run.attemptUsage ?? []) {
-            const { example, model, usage } = attempt
+            const { example, method, model, usage } = attempt
+            const kind = examples.get(example)!.kind
             attemptUsage.push(attempt)
             recordUsage(samples, model, usage ?? undefined)
-            recordUsage(byKind[examples.get(example)!.kind], model, usage ?? undefined)
+            recordUsage(byKind[kind], model, usage ?? undefined)
+            const key = `${method}/${kind}`
+            const charges = spending.get(key) ?? new Map()
+            recordUsage(charges, model, usage ?? undefined)
+            spending.set(key, charges)
           }
           if (run.stop) {
             stop = run.stop
-            runnerStops.push({ run: run.questions[0]?.run, reason: stop })
+            runnerStops.push({ run: run.questions[0]?.run, reason: run.stop })
           }
+          estimatedPrice = spending.size ? priceSamples([...spending.values()].flatMap(group => [...group.values()]), 1, 1) : 0n
+          if (estimatedPrice === null) stop = unknownPrice
+          else if (estimatedPrice >= limit) stop = spendingLimitReached
         }
       }
       for (const { name, method } of assignments) results.push({ ...examples.get(name)!, method,
@@ -344,7 +359,8 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
         Math.round(performance.now() - begin), ready.selection?.assignments) })
   }
 
-  if (!ready.unchanged()) stop = changedInput
+  const inputChanged = !ready.unchanged()
+  if (inputChanged && stop !== unknownPrice && stop !== spendingLimitReached) stop = changedInput
   const selection = !ready.selection && !stop ? Object.fromEntries(kinds.map(kind => {
     if (!ready.localQuestions[kind]) return [kind, null]
     const scores = [...by(runs, run => run.candidate!).entries()].map(([method, trials]) => {
@@ -370,6 +386,8 @@ async function evaluate(root: string, options: Options, ready: Ready, inputs: Ru
   const localEstimate = ready.selection && !stop ? Object.fromEntries(kinds.map(kind =>
     [kind, estimateLocal(kind, ready, runs)])) : null
   return { exit: stop ? 1 as const : 0 as const, stop: stop ?? null, selection, changes, localEstimate,
+    estimatedPrice: estimatedPrice?.toString() ?? null,
+    ...(inputChanged && stop !== changedInput && { inputChanged }),
     ...(runnerRefusal && { runnerRefusal }),
     runs: runs.map(({ byKind: usage, ...run }) => ({ ...run, usageByKind: {
       presence: usageSummary(usage.presence), absence: usageSummary(usage.absence),
@@ -416,6 +434,10 @@ function estimateLocal(kind: Kind, ready: Ready, runs: Trial[]) {
 export async function runBenchmark(root: string, options: Options, inputs: RunOptions = {}, cancellation?: AbortSignal) {
   try {
     const begin = performance.now()
+    if (live(options.mode) && (typeof options.limit !== "string" || !/^[1-9][0-9]{0,17}$/u.test(options.limit))) {
+      return refused(limitRefusal)
+    }
+    if (!live(options.mode) && options.limit !== undefined) return refused("spending limit is only for live modes")
     root = realpathSync(root)
     const ready = prepare(root, options)
     if (options.mode === "methods" && ready.selection) {
@@ -438,7 +460,7 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
         count + row.batches.reduce((sum, batch) => sum + batch.maxRequests, 0), 0),
       estimatedPrice: ready.plans.reduce((price, row) => price + row.chunks.reduce((sum, batch) => sum + batch.cost, 0n), 0n).toString() }
     }
-    const result = await evaluate(root, options, ready, inputs, cancellation)
+    const result = await evaluate(root, options, ready, BigInt(options.limit!), inputs, cancellation)
     if (result.exit === 2) return result
     return { ...metadata, ...result, elapsedMs: Math.round(performance.now() - begin) }
   } catch (error) {
@@ -447,21 +469,29 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
 }
 
 const modes = ["estimate-development", "development", "estimate-full", "full", "methods"] as const
-const usage = "Usage: node verification/decision-benchmark.mts <estimate-development|development|estimate-full|full|methods> <roster.json> <examples.json> <groups.json> [selection.json]"
+const usage = `Usage: node verification/decision-benchmark.mts <mode> <roster.json> <examples.json> <groups.json> [mode arguments]
+  estimate-development: no mode arguments
+  development: <limit>
+  estimate-full, methods: <selection.json>
+  full: <selection.json> <limit>
+  limit: 1 to 18 decimal digits without a leading zero, in billionths of one United States dollar`
 
 export async function benchmarkCommand(args: string[], root: string, inputs?: RunOptions) {
   const finish = (stream: NodeJS.WriteStream, message: string, exit: number) => {
     stream.write(message + "\n", () => process.exit(exit))
   }
   if (args.length === 1 && args[0] === "--help") return finish(process.stdout, usage, 0)
-  const [mode, roster, examples, groups, selection, ...extra] = args
+  const [mode, roster, examples, groups, ...tail] = args
   const selected = modes.find(value => value === mode)
-  const result = selected && roster && examples && groups && !extra.length
-    ? await runBenchmark(root, { mode: selected, roster, examples, groups, selection }, inputs) : refused(usage)
+  const needsSelection = mode === "full" || mode === "estimate-full" || mode === "methods"
+  const selection = needsSelection ? tail.shift() : undefined
+  const limit = selected && live(selected) ? tail.shift() : undefined
+  const result = selected && roster && examples && groups && !tail.length
+    ? await runBenchmark(root, { mode: selected, roster, examples, groups, selection, limit }, inputs) : refused(usage)
   if (result.exit === 2) return finish(process.stderr, result.diagnostic, 2)
   const payload = "methodsArgument" in result ? result.methodsArgument : result
   const output = () => finish(process.stdout, JSON.stringify(payload), result.exit)
-  if ("stop" in result && result.stop === changedInput) {
+  if ("stop" in result && (result.stop === changedInput || result.inputChanged)) {
     return process.stderr.write(changedDiagnostic + "\n", output)
   }
   output()

@@ -17,6 +17,7 @@ const negative = "not satisfied"
 const incomplete = "incomplete evidence"
 const secret = "fixture-secret-never-print"
 const raw = "fixture-raw-response-never-print"
+const highLimit = "999999999999999999"
 const text = "fixture-document-never-print"
 const env = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT }
 const config = (baseUrl: string) => ({ providers: { openai: { apiKey: secret, baseUrl }, anthropic: { apiKey: secret, baseUrl } } })
@@ -50,6 +51,7 @@ function fixture(t: TestContext, rows = defaultExamples, method = "luna", absenc
   git("add", "--", ".")
   const options = (mode: Options["mode"]): Options => ({ mode, roster: join(root, "roster.json"),
     examples: join(root, "examples.json"), groups: join(root, "groups.json"),
+    ...(["full", "development"].includes(mode) && { limit: highLimit }),
     ...(["full", "estimate-full", "methods"].includes(mode) && { selection: join(root, "selection.json") }) })
   return { root, git, put, options, roster }
 }
@@ -115,9 +117,11 @@ function report(result: Awaited<ReturnType<typeof runBenchmark>>) {
   return result
 }
 
-function command(root: string, mode: Options["mode"], setup: string, selection = join(root, "selection.json")) {
+function command(root: string, mode: Options["mode"], setup: string, tail = [join(root, "selection.json"),
+  ...(mode === "full" ? [highLimit] : [])]) {
+  const args = [mode, ...["roster.json", "examples.json", "groups.json"].map(part => join(root, part)), ...tail]
   const source = `import { benchmarkCommand } from ${JSON.stringify(entry)}\n${setup}\n` +
-    `await benchmarkCommand(${JSON.stringify([mode, ...["roster.json", "examples.json", "groups.json"].map(part => join(root, part)), selection])}, ${JSON.stringify(root)}, inputs)`
+    `await benchmarkCommand(${JSON.stringify(args)}, ${JSON.stringify(root)}, inputs)`
   return child(source)
 }
 
@@ -304,7 +308,7 @@ test("an empty selection refuses before configuration in every selection mode", 
   const f = fixture(t)
   const setup = `const inputs = { configuration: () => process.exit(77) }`
   for (const mode of ["full", "estimate-full", "methods"] as const) {
-    assert.deepEqual(await command(f.root, mode, setup, ""), { code: 2, stdout: "",
+    assert.deepEqual(await command(f.root, mode, setup, mode === "full" ? ["", highLimit] : [""]), { code: 2, stdout: "",
       stderr: "verification: refused to start — selection is required only for full or methods modes\n" }, mode)
   }
 })
@@ -704,8 +708,10 @@ test("the local estimate uses local method counts instead of example counts", { 
   assert.equal(s.seen.length, 60)
   missingChat = true
   const unpriced = report(await runBenchmark(f.root, f.options("full"), s.inputs))
-  assert.equal(unpriced.exit, 0)
-  assert.deepEqual(unpriced.localEstimate, { presence: null, absence: null }, "No priced chat usage for the override")
+  assert.equal(unpriced.exit, 1)
+  assert.equal(unpriced.stop, "unknown benchmark price")
+  assert.equal(unpriced.estimatedPrice, null)
+  assert.equal(unpriced.localEstimate, null)
 })
 
 test("a full estimate cannot borrow priced sends for an override model from the default method", { timeout: 8000 }, async t => {
@@ -725,9 +731,11 @@ test("a full estimate cannot borrow priced sends for an override model from the 
     return body.model === MODEL ? { error: raw } : reply(body, positive, 4, 0)
   })
   const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
-  assert.equal(result.exit, 0)
-  assert.equal(s.seen.length, 18)
-  for (const run of result.runs) {
+  assert.equal(result.exit, 1)
+  assert.equal(result.stop, "unknown benchmark price")
+  assert.equal(result.estimatedPrice, null)
+  assert.equal(s.seen.length, 6)
+  for (const run of result.runs.filter(run => run.attempted)) {
     assert.deepEqual(run.attemptUsage.map(({ method, model, usage }) =>
       [method, model, usage?.input ?? null]).sort(), [
       ["both-medium", CHAT_MODEL, 4], ["both-medium", CHAT_MODEL, 4],
@@ -735,7 +743,7 @@ test("a full estimate cannot borrow priced sends for an override model from the 
       ["luna", MODEL, 3], ["luna", MODEL, 3],
     ])
   }
-  assert.deepEqual(result.localEstimate, { presence: null, absence: null }, "The override has no priced Luna send")
+  assert.equal(result.localEstimate, null, "The override has no priced Luna send")
 })
 
 test("bad tracked files and stale edits refuse before any request", { timeout: 8000 }, async t => {
@@ -881,12 +889,76 @@ test("changing an input during the last runner run preserves all verdicts", { ti
   assert.deepEqual(result.runs.map(run => run.measures.accuracy.denominator), [4, 4, 4])
 })
 
+test("live modes refuse missing or malformed limits before reading inputs or configuration", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const diagnostic = "verification: refused to start — spending limit must be 1 to 18 decimal digits without a leading zero"
+  const inputs = { configuration: () => assert.fail("unexpected configuration read") }
+  for (const mode of ["development", "full"] as const) {
+    for (const limit of [undefined, "", "0", "-1", "+1", "1.5", "1e2", "01", " 1", "1\n", "1x", "9".repeat(19)]) {
+      assert.deepEqual(await runBenchmark(f.root, { ...f.options(mode), roster: "missing", limit }, inputs),
+        { exit: 2, diagnostic }, `${mode}: ${JSON.stringify(limit)}`)
+    }
+    const selection = mode === "full" ? [join(f.root, "selection.json")] : []
+    assert.deepEqual(await command(f.root, mode, "const inputs = {}", selection),
+      { code: 2, stderr: diagnostic + "\n", stdout: "" })
+  }
+  for (const mode of ["estimate-development", "estimate-full", "methods"] as const) {
+    assert.equal((await runBenchmark(f.root, { ...f.options(mode), limit: "1" }, inputs)).exit, 2)
+  }
+})
+
+test("the spending stop checks below, at and above the limit before another runner call", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const s = await service(t, body => reply(body, positive, 1, 0))
+  for (const [limit, sends, estimate] of [["401", 8, "800"], ["400", 4, "400"], ["399", 4, "400"]] as const) {
+    s.seen.length = 0
+    const result = report(await runBenchmark(f.root, { ...f.options("full"), limit }, s.inputs))
+    assert.equal(result.exit, 1)
+    assert.equal(result.stop, "spending limit reached")
+    assert.equal(result.estimatedPrice, estimate)
+    assert.equal(s.seen.length, sends)
+    assert.deepEqual(result.runs.map(run => run.measures.incomplete), sends === 8 ? [0, 0, 4] : [0, 4, 4])
+    assert.equal(result.runs[0]!.results[0]!.verdict, positive)
+  }
+  const stopped = await command(f.root, "full", `const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }`,
+    [join(f.root, "selection.json"), "400"])
+  const payload = JSON.parse(stopped.stdout)
+  assert.equal(stopped.code, 1)
+  assert.equal(stopped.stderr, "")
+  assert.equal(stopped.stdout, JSON.stringify(payload) + "\n")
+  assert.equal(payload.stop, "spending limit reached")
+  for (const unsafe of [f.root, s.baseUrl, raw, secret, text, "edited-reserved-pass"]) assert.ok(!stopped.stdout.includes(unsafe))
+})
+
+test("the spending stop reprices older missing usage using later sends of the same candidate, model and kind",
+  { timeout: 8000 }, async t => {
+    const f = fixture(t)
+    const s = await service(t, (body, _evidence, index) => [0, 4, 5].includes(index)
+      ? reply(body, positive, index === 0 ? 1 : 10, 0) : { error: raw })
+    const result = report(await runBenchmark(f.root, { ...f.options("full"), limit: "5000" }, s.inputs))
+    assert.equal(s.seen.length, 8)
+    assert.deepEqual(result.runs.map(run => run.estimatedPrice), ["400", "4000", null])
+    assert.equal(result.estimatedPrice, "5600")
+    assert.equal(result.stop, "spending limit reached")
+  })
+
+test("the spending stop does not borrow usage from another requirement kind", { timeout: 8000 }, async t => {
+  const f = fixture(t, [...defaultExamples, example("absence-pass", positive, "development", "edited-absence", "absence-rule")],
+    "luna", true)
+  const s = await service(t, (body, evidence) => evidence[0]?.text === "edited-absence" ? { error: raw } : reply(body, positive))
+  const result = report(await runBenchmark(f.root, f.options("full"), s.inputs))
+  assert.equal(result.estimatedPrice, null)
+  assert.equal(result.stop, "unknown benchmark price")
+  assert.equal(s.seen.length, 5)
+})
+
 test("a bound stop counts untouched examples and sends nothing for later runs", { timeout: 8000 }, async t => {
   const f = fixture(t)
   const s = await service(t, () => 429)
   const result = report(await runBenchmark(f.root, f.options("full"), { ...s.inputs, resendMs: 0, bounds: { requests: 4 } }))
   assert.equal(result.exit, 1)
-  assert.equal(result.stop, "attempt, byte or cost bound")
+  assert.equal(result.stop, "unknown benchmark price")
+  assert.equal(result.runs[0]?.runnerStops[0]?.reason, "attempt, byte or cost bound")
   assert.equal(s.seen.length, 4)
   assert.deepEqual(result.runs.map(run => [run.attempted, run.measures.incomplete]), [[true, 4], [false, 4], [false, 4]])
   assert.equal(result.runs[0]?.missingUsage, 4)
@@ -897,9 +969,11 @@ test("child writes only safe fields for returned and raised failures", { timeout
   const f = fixture(t)
   const s = await service(t, () => ({ error: raw }))
   const returned = await command(f.root, "full", `const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }`)
-  assert.equal(returned.code, 0)
+  assert.equal(returned.code, 1)
   assert.equal(returned.stderr, "")
   const payload = JSON.parse(returned.stdout)
+  assert.equal(payload.stop, "unknown benchmark price")
+  assert.equal(payload.estimatedPrice, null)
   assert.equal(returned.stdout, JSON.stringify(payload) + "\n")
   assert.deepEqual(payload.runs.map((run: { measures: { incomplete: number } }) => run.measures.incomplete), [4, 4, 4])
   for (const unsafe of [s.baseUrl, raw, secret, text, "edited-reserved-pass", "Fixture presence."]) {
@@ -926,7 +1000,8 @@ test("child closes after the complete bound report with a held hostname lookup",
   assert.equal(result.stderr, "")
   const payload = JSON.parse(result.stdout)
   assert.equal(result.stdout, JSON.stringify(payload) + "\n")
-  assert.equal(payload.stop, "time or cancellation")
+  assert.equal(payload.stop, "unknown benchmark price")
+  assert.equal(payload.runs[0].runnerStops[0].reason, "time or cancellation")
   assert.deepEqual(payload.runs.map((run: { attempted: boolean }) => run.attempted), [true, false, false])
   assert.ok(!result.stdout.includes("fixture-held.invalid"))
 })
