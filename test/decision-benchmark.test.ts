@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -129,7 +130,7 @@ function child(source: string) {
   return capture(["--input-type=module", "--eval", source])
 }
 
-function fixtureCommand(f: ReturnType<typeof fixture>, baseUrl: string) {
+function fixtureCommand(f: ReturnType<typeof fixture>, baseUrl: string, observe?: (process: ChildProcess) => void) {
   const source = new URL("../verification/", import.meta.url)
   mkdirSync(join(f.root, "verification"))
   for (const path of readdirSync(source).filter(path => /^decision-.*\.mts$|^run-decision-tests\.mts$/.test(path))) {
@@ -138,17 +139,19 @@ function fixtureCommand(f: ReturnType<typeof fixture>, baseUrl: string) {
   f.put("models.json", config(baseUrl))
   return (mode: string, ...tail: string[]) => capture([join(f.root, "verification", "decision-benchmark.mts"), mode,
     ...["roster.json", "examples.json", "groups.json"].map(part => join(f.root, part)), ...tail],
-  { ...env, PI_CODING_AGENT_DIR: f.root })
+  { ...env, PI_CODING_AGENT_DIR: f.root }, observe)
 }
 
-async function capture(args: string[], childEnv: NodeJS.ProcessEnv = env) {
+async function capture(args: string[], childEnv: NodeJS.ProcessEnv = env, observe?: (process: ChildProcess) => void) {
   const processChild = spawn(process.execPath, args, { env: childEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 4000 })
   let stdout = ""
   let stderr = ""
   processChild.stdout!.setEncoding("utf8").on("data", data => { stdout += data })
   processChild.stderr!.setEncoding("utf8").on("data", data => { stderr += data })
+  observe?.(processChild)
   const [code, signal] = await once(processChild, "close")
-  assert.equal(signal, null)
+  if (observe) assert.equal(signal, "SIGKILL", stderr)
+  else assert.equal(signal, null)
   return { code, stderr, stdout }
 }
 
@@ -1166,6 +1169,232 @@ test("child writes only safe fields for returned and raised failures", { timeout
   }
   const raised = await command(f.root, "full", `const inputs = { configuration: () => { throw Error(${JSON.stringify(secret + raw + s.baseUrl)}) } }`)
   assert.deepEqual(raised, { code: 2, stdout: "", stderr: "verification: refused to start — cannot read local Pi models.json for providers.openai.apiKey and providers.openai.baseUrl\n" })
+})
+
+function resultDirectory(t: TestContext) {
+  const path = mkdtempSync(join(tmpdir(), "slate-benchmark-results-"))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+const groupArguments = ["luna", "presence-rule"]
+const entriesRefusal = { exit: 2, diagnostic: "verification: refused to start — invalid benchmark result entries" }
+
+test("live results continue after a killed process and charge kept sends before sending", { timeout: 15000 }, async t => {
+  const f = fixture(t)
+  const folder = resultDirectory(t)
+  let running: ChildProcess | undefined
+  let killAt = 2
+  const s = await service(t, (body, evidence) => {
+    if (running && s.seen.length - 1 === killAt) {
+      assert.ok(running.kill("SIGKILL"))
+      running = undefined
+    }
+    return reply(body, evidence[0]?.text === "edited-development-fail" ? negative : positive, 1, 0)
+  })
+  const uninterrupted = fixtureCommand(f, s.baseUrl, child => { running = child })
+  const run = (mode: string, ...tail: string[]) => capture([join(f.root, "verification", "decision-benchmark.mts"), mode,
+    ...["roster.json", "examples.json", "groups.json"].map(part => join(f.root, part)), ...tail],
+  { ...env, PI_CODING_AGENT_DIR: f.root })
+  const first = await uninterrupted("group", ...groupArguments, highLimit, folder)
+  assert.deepEqual(first, { code: null, stderr: "", stdout: "" })
+  assert.deepEqual(readdirSync(folder), ["run-1.json"])
+  const original = readFileSync(join(folder, "run-1.json"), "utf8")
+  s.seen.length = 0
+  killAt = 3
+  const second = await uninterrupted("group", ...groupArguments, highLimit, folder)
+  assert.equal(second.code, null)
+  assert.deepEqual(readdirSync(folder).sort(), ["run-1.json", "run-2.json"])
+  const kept = [1, 2].map(index => JSON.parse(readFileSync(join(folder, `run-${index}.json`), "utf8")).run)
+  assert.equal(readFileSync(join(folder, "run-1.json"), "utf8"), original)
+  s.seen.length = 0
+  const stopped = await run("group", ...groupArguments, "400", folder)
+  assert.equal(stopped.code, 1)
+  assert.equal(stopped.stderr, "")
+  const stoppedReport = JSON.parse(stopped.stdout)
+  assert.equal(stoppedReport.stop, "spending limit reached")
+  assert.equal(stoppedReport.estimatedPrice, "400")
+  assert.equal(s.seen.length, 0)
+
+  const continued = await run("group", ...groupArguments, "600", folder)
+  assert.equal(continued.code, 0)
+  assert.equal(continued.stderr, "")
+  assert.equal(s.seen.length, 2)
+  const actual = JSON.parse(continued.stdout)
+  assert.equal(actual.stop, null)
+  assert.equal(actual.estimatedPrice, "600")
+  assert.equal(actual.spendingLimit, "600")
+  assert.deepEqual(actual.loadedRuns, [1, 2].map(repeat => ({ candidate: "luna", repeat })))
+  assert.deepEqual(actual.runs.slice(0, 2), kept)
+  const control = await run("group", ...groupArguments, "600")
+  assert.equal(control.code, 0)
+  const stable = (value: string) => JSON.stringify(JSON.parse(value), (key, data) => {
+    if (["run", "date", "elapsedMs", "loadedRuns"].includes(key)) return undefined
+    // Attempts follow response completion order. This fixture sends one vote per example.
+    if (key === "attemptUsage") return [...data].sort((a, b) => a.example.localeCompare(b.example))
+    return data
+  })
+  assert.equal(stable(continued.stdout), stable(control.stdout))
+  s.seen.length = 0
+  const all = await run("group", ...groupArguments, "1", folder)
+  assert.equal(all.code, 0)
+  assert.equal(all.stderr, "")
+  assert.equal(JSON.parse(all.stdout).loadedRuns.length, 3)
+  assert.equal(s.seen.length, 0)
+  for (const entry of readdirSync(folder)) {
+    const bytes = readFileSync(join(folder, entry), "utf8")
+    for (const unsafe of [secret, raw, s.baseUrl, text, "edited-development-fail", "Fixture presence."]) {
+      assert.ok(!bytes.includes(unsafe), "result file contains private text")
+    }
+  }
+  const extra = await run("estimate-group", ...groupArguments, folder)
+  assert.equal(extra.code, 2)
+  assert.equal(extra.stdout, "")
+})
+
+test("results refuse physically internal or missing folders before reading configuration", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const outside = resultDirectory(t)
+  const linked = join(outside, "linked")
+  f.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")
+  f.git("worktree", "add", "--detach", linked)
+  let configured = false
+  const inputs = { configuration: () => { configured = true } }
+  const gitPath = (arg: string) => execFileSync("git", ["rev-parse", "--path-format=absolute", arg],
+    { cwd: linked, env, encoding: "utf8" }).trim()
+  const worktreeGit = gitPath("--git-dir")
+  const commonGit = gitPath("--git-common-dir")
+  const folders = [linked, worktreeGit, commonGit, join(outside, "missing"), join(linked, "README.md")]
+  for (const [index, target] of folders.slice(0, 3).entries()) {
+    const path = join(outside, `alias-${index}`)
+    symlinkSync(target, path, "dir")
+    folders.push(path)
+  }
+  const refused = "verification: refused to start — invalid benchmark results folder"
+  for (const path of folders) assert.deepEqual(await runBenchmark(linked,
+    { ...f.options("full"), resultsFolder: path }, inputs), { exit: 2, diagnostic: refused })
+  const real = fixtureCommand(f, "http://127.0.0.1:1")
+  assert.deepEqual(await real("full", join(f.root, "selection.json"), highLimit, f.root),
+    { code: 2, stdout: "", stderr: refused + "\n" })
+  assert.equal(configured, false)
+})
+
+test("kept entries require their exact binding, digest, run structure and name", { timeout: 15000 }, async t => {
+  const reserved = { ...defaultExamples[3]!, requirement: "other-rule", group: "other-rule" }
+  const f = fixture(t, [...defaultExamples.slice(0, 3), reserved])
+  f.put("roster.json", [...f.roster, { ...f.roster[0], name: "other-rule" }])
+  f.put("groups.json", { "presence-rule": "presence-rule", "other-rule": "other-rule" })
+  const folder = resultDirectory(t)
+  const s = await service(t, (body, evidence) => evidence[0]?.text === "edited-development-fail"
+    ? { ...reply(body, negative, 1, 0), error: raw } : reply(body, positive, 1, 0))
+  const options = { ...f.options("group"), candidate: "luna", groupList: "presence-rule", resultsFolder: folder }
+  const stopped = report(await runBenchmark(f.root, { ...options, limit: "200" }, s.inputs))
+  assert.equal(stopped.exit, 1)
+  assert.equal(stopped.runs[0]?.invalidVotes, 1)
+  const path = join(folder, "run-1.json")
+  const original = readFileSync(path, "utf8")
+  const refused = async (change: Partial<Options> = {}, settings = {}) => assert.deepEqual(
+    await runBenchmark(f.root, { ...options, ...change }, { ...settings, configuration: () => assert.fail("configured") }),
+    entriesRefusal)
+  await refused({ mode: "full", selection: f.options("full").selection })
+  await refused({ candidate: "chat-medium" })
+  await refused({ groupList: "presence-rule,other-rule" })
+  await refused({}, { deadlineMs: 1234 })
+  const fullFolder = resultDirectory(t)
+  const full = { ...f.options("full"), limit: "400", resultsFolder: fullFolder }
+  assert.equal(report(await runBenchmark(f.root, full, s.inputs)).exit, 1)
+  f.put("selection.json", { defaults: { presence: choice("chat-medium"), absence: choice("luna") }, overrides: {} })
+  await refused(full)
+  f.put("examples.json", [...defaultExamples.slice(0, 3), { ...reserved, reason: "Revised fixture reason." }])
+  await refused()
+  f.put("examples.json", [...defaultExamples.slice(0, 3), reserved])
+  for (const change of [
+    ...["mode", "args", "input", "assignment", "tool", "settings", "slot"]
+      .map(key => (file: any) => { file.binding[key] = "different" }),
+    (file: any) => { file.extra = true },
+    (file: any) => { file.digest = "0".repeat(64) },
+    (file: any) => { file.run.questions.pop() },
+    (file: any) => { file.run.extra = true },
+    (file: any) => { delete file.run.answers },
+    (file: any) => { file.run.repeat = 2 },
+    (file: any) => { file.run.attemptUsage[0].usage.input = "1" },
+    (file: any) => { file.run.runnerStops.push({ reason: "time or cancellation" }) },
+  ]) {
+    const data = JSON.parse(original)
+    change(data)
+    if (data.digest !== "0".repeat(64)) data.digest = createHash("sha256").update(JSON.stringify([data.binding, data.run])).digest("hex")
+    writeFileSync(path, JSON.stringify(data))
+    await refused()
+  }
+  writeFileSync(path, original)
+  for (const name of ["foreign", ".run-interrupted.tmp", "run-2.json"]) {
+    const extra = join(folder, name)
+    writeFileSync(extra, original)
+    await refused()
+    rmSync(extra)
+  }
+  rmSync(path)
+  mkdirSync(path)
+  await refused()
+  rmSync(path, { recursive: true })
+  const target = join(resultDirectory(t), "elsewhere")
+  writeFileSync(target, original)
+  symlinkSync(target, path)
+  await refused()
+  rmSync(path)
+  writeFileSync(path, original)
+  const run = fixtureCommand(f, s.baseUrl)
+  const localTool = join(f.root, "verification", "decision-benchmark-measures.mts")
+  writeFileSync(localTool, readFileSync(localTool, "utf8") + "\n")
+  assert.deepEqual(await run("group", ...groupArguments, highLimit, folder),
+    { code: 2, stdout: "", stderr: entriesRefusal.diagnostic + "\n" })
+})
+
+test("results publish only complete runs without replacing an entry", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const folder = resultDirectory(t)
+  const path = join(folder, "run-1.json")
+  const s = await service(t, body => {
+    if (s.seen.length === 1) writeFileSync(path, "foreign")
+    return reply(body, positive, 1, 0)
+  })
+  const options = { ...f.options("full"), resultsFolder: folder }
+  const collision = report(await runBenchmark(f.root, options, s.inputs))
+  assert.equal(collision.exit, 1)
+  assert.equal(collision.stop, "cannot keep benchmark run result")
+  assert.equal(s.seen.length, 4)
+  assert.equal(readFileSync(path, "utf8"), "foreign")
+  assert.deepEqual(readdirSync(folder), ["run-1.json"])
+  rmSync(path)
+  const unpriced = await service(t, () => ({ error: raw }))
+  const missingUsage = report(await runBenchmark(f.root, options, unpriced.inputs))
+  assert.equal(missingUsage.stop, "unknown benchmark price")
+  assert.deepEqual(readdirSync(folder), ["run-1.json"])
+  const stillUnknown = report(await runBenchmark(f.root, options,
+    { configuration: () => assert.fail("unpriced continuation configured") }))
+  assert.equal(stillUnknown.stop, "unknown benchmark price")
+  assert.equal(stillUnknown.estimatedPrice, null)
+  assert.deepEqual(stillUnknown.loadedRuns, [{ candidate: null, repeat: 1 }])
+  rmSync(path)
+  const bounded = await service(t, () => 429)
+  const stopped = report(await runBenchmark(f.root, options, { ...bounded.inputs, resendMs: 0, bounds: { requests: 4 } }))
+  assert.equal(stopped.exit, 1)
+  assert.deepEqual(readdirSync(folder), [])
+  s.seen.length = 1
+  const observed = await command(f.root, "full", `import fs from "node:fs"
+    import { syncBuiltinESMExports } from "node:module"
+    const publish = fs.linkSync
+    let published = 0
+    fs.linkSync = (source, target) => {
+      if (fs.existsSync(target) || !JSON.parse(fs.readFileSync(source, "utf8")).digest) throw Error("partial publication")
+      published++
+      publish(source, target)
+    }
+    syncBuiltinESMExports()
+    process.on("exit", () => { if (published !== 3) process.exitCode = 91 })
+    const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }
+  `, [join(f.root, "selection.json"), highLimit, folder])
+  assert.equal(observed.code, 0)
+  assert.deepEqual(readdirSync(folder).sort(), ["run-1.json", "run-2.json", "run-3.json"])
 })
 
 test("child closes after the complete bound report with a held hostname lookup", { timeout: 8000 }, async t => {
