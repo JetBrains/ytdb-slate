@@ -308,6 +308,7 @@ async function evaluate(root: string, options: Options, ready: Ready, limit: big
   const runs: Trial[] = []
   const spending = new Map<string, Samples>()
   let estimatedPrice: bigint | null = 0n
+  let remaining = ready.plans.reduce((count, plan) => count + plan.chunks.length, 0)
   let stop: Stop | "runner refusal" | typeof changedInput | typeof unknownPrice | typeof spendingLimitReached | undefined
   let started = false
   let runnerRefusal: string | undefined
@@ -353,8 +354,11 @@ async function evaluate(root: string, options: Options, ready: Ready, limit: big
             runnerStops.push({ run: run.questions[0]?.run, reason: run.stop })
           }
           estimatedPrice = spending.size ? priceSamples([...spending.values()].flatMap(group => [...group.values()]), 1, 1) : 0n
-          if (estimatedPrice === null) stop = unknownPrice
-          else if (estimatedPrice >= limit) stop = spendingLimitReached
+          remaining--
+          if (remaining || stop) {
+            if (estimatedPrice === null) stop = unknownPrice
+            else if (estimatedPrice >= limit) stop = spendingLimitReached
+          }
         }
       }
       for (const { name, method } of assignments) results.push({ ...examples.get(name)!, method,

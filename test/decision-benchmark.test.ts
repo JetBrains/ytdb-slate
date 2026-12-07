@@ -981,6 +981,16 @@ test("the spending stop checks below, at and above the limit before another runn
   assert.equal(stopped.stderr, "")
   assert.equal(stopped.stdout, JSON.stringify(payload) + "\n")
   assert.equal(payload.stop, "spending limit reached")
+  s.seen.length = 0
+  const completed = await command(f.root, "full", `const inputs = { configuration: () => (${JSON.stringify(config(s.baseUrl))}) }`,
+    [join(f.root, "selection.json"), "1200"])
+  assert.equal(completed.code, 0)
+  assert.equal(completed.stderr, "")
+  assert.equal(s.seen.length, 12)
+  const completePayload = JSON.parse(completed.stdout)
+  assert.equal(completePayload.stop, null)
+  assert.equal(completePayload.estimatedPrice, "1200")
+  assert.deepEqual(completePayload.runs.map((run: { measures: { incomplete: number } }) => run.measures.incomplete), [0, 0, 0])
   for (const unsafe of [f.root, s.baseUrl, raw, secret, text, "edited-reserved-pass"]) assert.ok(!stopped.stdout.includes(unsafe))
 })
 
