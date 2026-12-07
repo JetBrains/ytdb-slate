@@ -619,6 +619,9 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
     const result = await evaluate(root, options, ready, BigInt(options.limit!), inputs, cancellation, kept)
     if (result.exit === 2) return result
     return { ...metadata, mode: options.mode, args, spendingLimit: options.limit!, measureLimits, ...result,
+      ...(options.mode === "full" && { localByMethod: {
+        presence: Object.fromEntries(ready.localByMethod.presence), absence: Object.fromEntries(ready.localByMethod.absence),
+      } }),
       elapsedMs: Math.round(performance.now() - begin) }
   } catch (error) {
     return refused(error instanceof InputRefusal || error instanceof ExampleRefusal ? error.message : "cannot prepare benchmark")
@@ -636,7 +639,7 @@ const usage = `Usage: node verification/decision-benchmark.mts <mode> <roster.js
   group: <candidate> <comma-separated-rule-groups> <limit> [results-folder]
   estimate-group: <candidate> <comma-separated-rule-groups>
   limit: 1 to 18 decimal digits without a leading zero, in billionths of one United States dollar
-  results-folder: an existing directory outside the Git work tree and Git directories`
+  results-folder: an existing directory outside all registered worktrees and the Git directories`
 
 export async function benchmarkCommand(args: string[], root: string, inputs?: RunOptions) {
   const finish = (stream: NodeJS.WriteStream, message: string, exit: number) => {

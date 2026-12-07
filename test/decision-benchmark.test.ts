@@ -1088,6 +1088,25 @@ test("group measures only named development examples with one candidate in three
   }
 })
 
+test("group sends exact development examples from distinct requirements in one group", { timeout: 8000 }, async t => {
+  const f = fixture(t, [
+    ...defaultExamples.slice(0, 2),
+    example("second-dev", positive, "development", "edited-second-dev", "other-rule"),
+    example("second-reserved", negative, "reserved", "edited-second-reserved", "other-rule"),
+    ...defaultExamples.slice(2),
+    example("unselected-dev", positive, "development", "edited-unselected-dev", "unselected-rule"),
+  ].map(row => ({ ...row, group: row.requirement === "unselected-rule" ? "other-group" : "shared-group" })))
+  f.put("roster.json", [...f.roster, ...["other-rule", "unselected-rule"].map(name => ({ ...f.roster[0], name }))])
+  f.put("groups.json", { "presence-rule": "shared-group", "other-rule": "shared-group", "unselected-rule": "other-group" })
+  const s = await service(t, body => reply(body, positive))
+  const run = await fixtureCommand(f, s.baseUrl)("group", "luna", "shared-group", highLimit)
+  assert.equal(run.code, 0, run.stderr)
+  assert.equal(run.stderr, "")
+  assert.equal(JSON.parse(run.stdout).runs.length, 3)
+  assert.deepEqual(s.seen.map(send => send.evidence[0]!.text).sort(),
+    ["edited-development-fail", "edited-development-pass", "edited-second-dev"].flatMap(name => [name, name, name]))
+})
+
 test("group refuses bad candidates, group lists, extra arguments and missing limits before sending", { timeout: 8000 }, async t => {
   const f = fixture(t, [...defaultExamples, example("reserved-absence", positive, "reserved", "edited-absence", "absence-rule")],
     "luna", true)
@@ -1252,6 +1271,33 @@ test("live results continue after a killed process and charge kept sends before 
   assert.equal(extra.stdout, "")
 })
 
+test("resumed development selects the same methods as uninterrupted development", { timeout: 15000 }, async t => {
+  const f = fixture(t)
+  const folder = resultDirectory(t)
+  const s = await service(t, (body, evidence) =>
+    reply(body, evidence[0]!.text === "edited-development-fail" ? negative : positive, 1, 0))
+  const run = fixtureCommand(f, s.baseUrl)
+  const first = await run("development", "200", folder)
+  assert.equal(first.code, 1)
+  assert.equal(first.stderr, "")
+  assert.equal(JSON.parse(first.stdout).stop, "spending limit reached")
+  assert.deepEqual(readdirSync(folder), ["run-1.json"])
+  const seen = () => s.seen.map(({ body, evidence }) => JSON.stringify([body.model, body.output_config, evidence])).sort()
+  const resumed = await run("development", highLimit, folder)
+  const resumedSends = seen()
+  s.seen.length = 0
+  const fresh = await run("development", highLimit)
+  for (const result of [resumed, fresh]) {
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(result.stderr, "")
+  }
+  assert.deepEqual(resumedSends, seen())
+  const continued = JSON.parse(resumed.stdout)
+  assert.deepEqual(continued.loadedRuns, [{ candidate: "luna", repeat: 1 }])
+  assert.equal(JSON.parse(fresh.stdout).selection.presence.method, "luna")
+  assert.deepEqual(continued.selection, JSON.parse(fresh.stdout).selection)
+})
+
 test("results refuse physically internal or missing folders before reading configuration", { timeout: 10000 }, async t => {
   const f = fixture(t)
   const outside = resultDirectory(t)
@@ -1277,6 +1323,88 @@ test("results refuse physically internal or missing folders before reading confi
   assert.deepEqual(await real("full", join(f.root, "selection.json"), highLimit, f.root),
     { code: 2, stdout: "", stderr: refused + "\n" })
   assert.equal(configured, false)
+})
+
+test("Git folder checks never print a synthetic credential under child-process debugging", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const outside = resultDirectory(t)
+  const canary = "synthetic-environment-credential-canary"
+  for (const [folder, reason] of [[f.root, "invalid benchmark results folder"], [outside, "Node debug logging must be disabled"]]) {
+    await t.test(reason, async () => {
+      const args = ["group", ...["roster.json", "examples.json", "groups.json"].map(part => join(f.root, part)),
+        ...groupArguments, highLimit, folder]
+      const source = `import { benchmarkCommand } from ${JSON.stringify(entry)}
+        await benchmarkCommand(${JSON.stringify(args)}, ${JSON.stringify(f.root)}, {
+          configuration: () => { process.stderr.write("unexpected configuration read") },
+          request: () => { process.stderr.write("unexpected send") }
+        })`
+      const result = await capture(["--input-type=module", "--eval", source], {
+        ...env, NODE_DEBUG: "child_process", BENCHMARK_TEST_CREDENTIAL: canary,
+      })
+      assert.equal(result.code, 2)
+      assert.equal(result.stdout, "")
+      assert.ok(!result.stderr.includes(canary), "Git inherited the synthetic credential")
+      assert.ok(!result.stderr.includes("unexpected "))
+      assert.ok(result.stderr.endsWith("verification: refused to start — " + reason + "\n"))
+    })
+  }
+  assert.deepEqual(readdirSync(outside), [])
+})
+
+test("results refuse descendants of the worktree and both Git directories", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const outside = resultDirectory(t)
+  const linked = join(outside, "linked")
+  f.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")
+  f.git("worktree", "add", "--detach", linked)
+  const gitPath = (arg: string) => execFileSync("git", ["rev-parse", "--path-format=absolute", arg],
+    { cwd: linked, env, encoding: "utf8" }).trim()
+  const roots = [linked, gitPath("--git-dir"), gitPath("--git-common-dir")]
+  let reads = 0
+  const s = await service(t, body => reply(body, positive))
+  const inputs = { configuration: () => { reads++; return s.inputs.configuration() } }
+  for (const [index, root] of roots.entries()) {
+    const path = join(root, "nested-results")
+    const alias = join(outside, `alias-${index}`)
+    mkdirSync(path)
+    symlinkSync(path, alias, "dir")
+    for (const resultsFolder of [path, alias]) {
+      assert.deepEqual(await runBenchmark(linked, { ...f.options("group"), roster: join(linked, "roster.json"), examples: join(linked, "examples.json"),
+        groups: join(linked, "groups.json"), candidate: "luna", groupList: "presence-rule", resultsFolder }, inputs), {
+        exit: 2, diagnostic: "verification: refused to start — invalid benchmark results folder",
+      })
+      assert.deepEqual(readdirSync(path), [])
+    }
+  }
+  assert.equal(reads, 0)
+  assert.deepEqual(s.seen, [])
+})
+
+test("results refuse folders in other registered worktrees in both directions", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const outside = resultDirectory(t)
+  const linked = join(outside, "linked")
+  f.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")
+  f.git("worktree", "add", "--detach", linked)
+  let reads = 0
+  const s = await service(t, body => reply(body, positive))
+  const inputs = { configuration: () => { reads++; return s.inputs.configuration() } }
+  for (const [root, other] of [[linked, f.root], [f.root, linked]] as const) {
+    const path = join(other, "nested-results")
+    const alias = join(outside, root === linked ? "primary-alias" : "linked-alias")
+    mkdirSync(path)
+    symlinkSync(path, alias, "dir")
+    const options = { ...f.options("group"), roster: join(root, "roster.json"), examples: join(root, "examples.json"),
+      groups: join(root, "groups.json"), candidate: "luna", groupList: "presence-rule" }
+    for (const resultsFolder of [path, alias, other]) {
+      assert.deepEqual(await runBenchmark(root, { ...options, resultsFolder }, inputs), {
+        exit: 2, diagnostic: "verification: refused to start — invalid benchmark results folder",
+      })
+      assert.deepEqual(readdirSync(path), [])
+    }
+  }
+  assert.equal(reads, 0)
+  assert.deepEqual(s.seen, [])
 })
 
 test("kept entries require their exact binding, digest, run structure and name", { timeout: 15000 }, async t => {
@@ -1431,6 +1559,98 @@ type Line = [string, ...unknown[]]
 const lines = (output: string): Line[] => output.trimEnd().split("\n").map(line => JSON.parse(line))
 const selectLines = (rows: Line[], tag: string) => rows.filter(row => row[0] === tag)
 
+test("reduction requires completed send evidence and accepts recorded missing usage", { timeout: 10000 }, async t => {
+  const f = fixture(t)
+  const path = join(resultDirectory(t), "raw.json")
+  let retries = 0
+  const s = await service(t, (body, evidence) => {
+    if (evidence[0]!.text === "edited-development-fail" && retries++ % 2 === 0) return 429
+    return reply(body, positive, 1, 0)
+  })
+  const live = await fixtureCommand(f, s.baseUrl)("group", ...groupArguments, highLimit)
+  assert.equal(live.code, 0, live.stderr)
+  assert.equal(live.stderr, "")
+  assert.equal(s.seen.length, 9)
+  const report: LiveReport = JSON.parse(live.stdout)
+  assert.ok(report.runs.every(run => run.attemptUsage.length === 3 && run.missingUsage === 1))
+  writeFileSync(path, live.stdout)
+  const genuine = await reduction(path)
+  assert.equal(genuine.code, 0, genuine.stderr)
+  assert.equal(genuine.stderr, "")
+  for (const [name, change] of Object.entries({
+    "all evidence removed": (run: LiveReport["runs"][number]) => {
+      run.questions.length = run.answers.length = run.attemptUsage.length = 0
+    },
+    "one send removed": (run: LiveReport["runs"][number]) => {
+      run.attemptUsage.splice(run.attemptUsage.findIndex(send => send.usage === null), 1)
+    },
+    "claimed input total changed": (run: LiveReport["runs"][number]) => { run.inputTokens = "99" },
+  })) {
+    await t.test(name, async () => {
+      const altered: LiveReport = JSON.parse(live.stdout)
+      change(altered.runs[0]!)
+      writeFileSync(path, JSON.stringify(altered))
+      assert.deepEqual(await reduction(path), reductionRefusal)
+    })
+  }
+})
+
+test("reduced pricing separates chat tiers and accounts for sends without usage", { timeout: 10000 }, async t => {
+  const f = fixture(t, [...defaultExamples, example("third-dev", positive, "development")])
+  const path = join(resultDirectory(t), "raw.json")
+  let shifted = false
+  const s = await service(t, (body, evidence) => {
+    const document = evidence[0]!.text
+    if (document === "edited-third-dev") return { ...reply(body, positive), usage: undefined }
+    return document === "edited-development-pass" ? reply(body, positive, shifted ? 99996 : 100000, shifted ? 1 : 0)
+      : reply(body, negative, shifted ? 100008 : 100004, shifted ? 1 : 2)
+  })
+  const run = fixtureCommand(f, s.baseUrl)
+  const readings = []
+  for (shifted of [false, true]) {
+    const live = await run("group", "chat-medium", "presence-rule", highLimit)
+    assert.equal(live.code, 0, live.stderr)
+    assert.equal(live.stderr, "")
+    writeFileSync(path, live.stdout)
+    const output = await reduction(path)
+    assert.equal(output.code, 0, output.stderr)
+    assert.equal(output.stderr, "")
+    const reduced = lines(output.stdout)
+    const tokens = selectLines(reduced, "tokens")
+    assert.deepEqual(tokens, Array.from({ length: 3 }, () => ["tokens", CHAT_MODEL, "200004", "2"]))
+    const usage = selectLines(reduced, "rateUsage")
+    assert.deepEqual(usage, Array.from({ length: 3 }, () => ["rateUsage", "chat-medium", "presence", CHAT_MODEL,
+      1, shifted ? "99996" : "100000", shifted ? "1" : "0", 1, shifted ? "100008" : "100004", shifted ? "1" : "2", 1]))
+    const rawReport: LiveReport = JSON.parse(live.stdout)
+    const sends = rawReport.runs.flatMap(run => run.attemptUsage)
+    assert.equal(sends.filter(send => send.usage === null).length, 3)
+    const stored = (selectLines(reduced, "rates")[0]![1] as LiveReport["rates"]).rates
+    for (const longInput of [stored.chatLongInput, stored.chatLongInput + 1]) {
+      const rate = (input: number) => input > stored.chatLongAbove ? [longInput, stored.chatLongOutput]
+        : [stored.chatInput, stored.chatOutput]
+      const totals = { cost: 0, priced: 0, missing: 0 }
+      for (const row of usage) {
+        const [n, input, output, nLong, inputLong, outputLong, missing] = row.slice(4).map(Number)
+        totals.cost += input! * stored.chatInput + output! * stored.chatOutput +
+          inputLong! * longInput + outputLong! * stored.chatLongOutput
+        totals.priced += n! + nLong!
+        totals.missing += missing!
+      }
+      const repriced = Math.round(totals.cost * (totals.priced + totals.missing) / totals.priced)
+      const observed = sends.flatMap(({ usage }) => usage ? [usage] : [])
+      const sum = observed.reduce((total, { input, output }) => {
+        const [i, o] = rate(input)
+        return total + input * i! + output * o!
+      }, 0)
+      assert.equal(repriced, Math.round(sum * sends.length / observed.length))
+      if (longInput === stored.chatLongInput) assert.equal(String(repriced), rawReport.estimatedPrice)
+      else readings.push(repriced)
+    }
+    assert.equal(rawReport.estimatedPrice, "337533750")
+  }
+  assert.notEqual(readings[0], readings[1])
+})
+
 function independentMeasures(rows: Result[]) {
   const ratio = (n: number, d: number) => [n, d, d ? n / d : null]
   const missing = (items: Result[]) => items.filter(row => row.verdict === incomplete).length
@@ -1501,6 +1721,12 @@ test("reduction preserves evidence from completed development, full and group co
     assert.deepEqual(selectLines(reduced, "selection"), rawReport.selection ? [["selection", rawReport.selection]] : [])
     assert.deepEqual(selectLines(reduced, "localEstimate"), rawReport.localEstimate ?
       [["localEstimate", rawReport.localQuestions, rawReport.localEstimate]] : [])
+    const localByMethod = mode === "full" ? { presence: { "chat-medium": 1, luna: 1 }, absence: {} } : undefined
+    assert.deepEqual(rawReport.localByMethod, localByMethod)
+    assert.deepEqual(selectLines(reduced, "localByMethod"), localByMethod ? [["localByMethod", localByMethod]] : [])
+    assert.deepEqual(selectLines(reduced, "localQuestions"), mode === "development" ? [["localQuestions", { presence: 2, absence: 0 }]] : [])
+    assert.deepEqual(selectLines(reduced, "rateUsageFields"), [["rateUsageFields", ["method", "kind", "model",
+      "ordinarySends", "ordinaryInput", "ordinaryOutput", "longSends", "longInput", "longOutput", "missingUsage"]]])
     assert.deepEqual(selectLines(reduced, "coverage"), Object.keys(rawReport.coverage).sort()
       .map(name => ["coverage", name, rawReport.coverage[name]]))
     const blocks: Line[][] = []
@@ -1544,6 +1770,28 @@ test("reduction preserves evidence from completed development, full and group co
       if (mode === "full") {
         assert.deepEqual(selectLines(block, "methodReserved"), methods.map(method => ["methodReserved",
           independentMeasures(run.results.filter(row => row.method === method && row.part === "reserved"))]))
+        const methodGroups = new Map<string, Line[]>()
+        let currentMethod = ""
+        for (const line of block) {
+          if (line[0] === "method") methodGroups.set(currentMethod = String(line[1]), [])
+          if (line[0] === "methodGroup") methodGroups.get(currentMethod)!.push(line)
+        }
+        for (const method of methods) {
+          const items = run.results.filter(row => row.method === method)
+          assert.deepEqual(methodGroups.get(method), (["overall", "reserved"] as const).flatMap(scope => {
+            const scoped = items.filter(row => scope === "overall" || row.part === "reserved")
+            return [...new Set(scoped.map(row => row.group))].sort().map(group =>
+              ["methodGroup", scope, group, independentMeasures(scoped.filter(row => row.group === group))])
+          }))
+        }
+        assert.deepEqual(selectLines(block, "override"), run.overrides.map(override => {
+          const items = run.results.filter(row => row.requirement === override.requirement)
+          const reserved = items.filter(row => row.part === "reserved")
+          const zero = (rows: Result[]) => rows.some(row => row.expected === negative)
+            ? !rows.some(row => row.expected === negative && row.verdict === positive) : null
+          return ["override", override.requirement, override.method, independentMeasures(items),
+            independentMeasures(reserved), zero(items), zero(reserved)]
+        }))
         assert.deepEqual(selectLines(block, "injection").filter(line => line[1] === "methodInjections" && line[2] === "total"),
           methods.map(method => totalPair("methodInjections", run.injections.filter(pair => pair.injection.method === method))))
       }

@@ -1,12 +1,17 @@
 import { CHAT_MODEL, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
-import { candidates, injectionForms, injectionMeasures, measure, rateInfo, type Result } from "./decision-benchmark-measures.mts"
+import { candidates, injectionForms, injectionMeasures, measure, rateInfo, type Kind, type Result } from "./decision-benchmark-measures.mts"
 import { readText } from "./decision-file.mts"
-import { ruleName } from "./decision-methods.mts"
+import { combine, firstGroupSize, ruleName, validateMethods } from "./decision-methods.mts"
+import { isDeepStrictEqual as same } from "node:util"
 import { allowedDocument, exampleName } from "./run-decision-tests.mts"
 import type { runBenchmark } from "./decision-benchmark.mts"
 
 type Report = Extract<Awaited<ReturnType<typeof runBenchmark>>, { elapsedMs: number }>
 type Measures = ReturnType<typeof measure>
+type Run = Report["runs"][number]
+type Tokens = { input: bigint, output: bigint, missing: number }
+const totals = (): Tokens => ({ input: 0n, output: 0n, missing: 0 })
+const methods = validateMethods({ methods: Object.fromEntries(candidates), defaults: { presence: "luna", absence: "luna" } })!.methods
 type Check = (value: unknown) => boolean
 const fail = (): never => { throw new Error("Invalid completed benchmark report") }
 const count: Check = value => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -102,12 +107,109 @@ function completed(value: unknown): Report {
     spendingLimit: decimal(/^[1-9][0-9]{0,17}$/u), estimatedPrice: price,
     changes: list(list(shape({ ...identity, example, verdict }))), runs: list(runCheck),
     ...(mode === "group" ? {} : { selection: mode === "full" ? one(null) : shape({ presence: score, absence: score }) }),
-  }, { loadedRuns: list(shape(identity)), measureLimits: shape({ falsePasses: count, falseRejections: rate }) })
+  }, { loadedRuns: list(shape(identity)), measureLimits: shape({ falsePasses: count, falseRejections: rate }),
+    ...(mode === "full" && { localByMethod: shape({ presence: dictionary(method, count), absence: dictionary(method, count) }) }),
+  })
   if (!valid(value)) return fail()
   const report = value as Report
   const names = mode === "full" ? [null] : mode === "group" ? [report.args.candidate!] : [...candidates.keys()]
   if (report.runs.length !== names.length * 3 || report.plan.length !== report.runs.length) return fail()
   return report
+}
+
+function verifySends(run: Run, plan: Report["plan"][number], rows: ReadonlyMap<string, Result>) {
+  const questions = new Map<string, Run["questions"][number]>()
+  const batches = new Set<string>()
+  let position = 0
+  for (const batch of plan.batches) {
+    const id = run.questions[position]?.run
+    if (!id || !batch.examples.length || batches.has(id)) return fail()
+    batches.add(id)
+    for (const { name, method } of batch.examples) {
+      const question = run.questions[position++]
+      const row = rows.get(name)!
+      if (!question || question.run !== id || question.example !== name || question.method !== method ||
+        question.question !== row.requirement || question.verdict !== row.verdict) return fail()
+      questions.set(name, question)
+    }
+  }
+  if (position !== run.questions.length) return fail()
+
+  const sends = new Map<string, Run["attemptUsage"][number]>()
+  const retried = new Set<string>()
+  const voteKey = (example: string, vote: number) => `${example}/${vote}`
+  for (const send of run.attemptUsage) {
+    const q = questions.get(send.example)
+    if (!q || send.run !== q.run || send.method !== q.method ||
+      send.model !== methods.get(q.method)!.models[send.vote - 1]) return fail()
+    const key = voteKey(send.example, send.vote)
+    const first = sends.get(key)
+    if (first) {
+      if (first.usage !== null || retried.has(key)) return fail()
+      retried.add(key)
+    }
+    sends.set(key, send)
+  }
+  const votes = new Map<string, Run["answers"][number]["verdict"][]>()
+  for (const answer of run.answers) {
+    const q = answer.example && questions.get(answer.example)
+    if (!q || answer.run !== q.run || answer.method !== q.method ||
+      answer.question !== q.question || !same(answer.documents, q.documents)) return fail()
+    const prior = votes.get(answer.example!) ?? []
+    const key = voteKey(answer.example!, answer.vote)
+    const send = sends.get(key)
+    const method = methods.get(q.method)!
+    if (!send || send.model !== answer.model || !same(send.usage, answer.usage ?? null) ||
+      (!answer.usage && answer.verdict !== "invalid evidence") || (answer.verdict === "tie" && answer.model !== MODEL) ||
+      answer.vote !== prior.length + 1 ||
+      (prior.length >= firstGroupSize(method) && combine(method, prior) !== undefined)) return fail()
+    sends.delete(key)
+    prior.push(answer.verdict)
+    votes.set(answer.example!, prior)
+  }
+  if (sends.size || votes.size !== questions.size) return fail()
+  for (const [name, answers] of votes) {
+    const q = questions.get(name)!
+    const method = methods.get(q.method)!
+    if (answers.length < firstGroupSize(method) || combine(method, answers) !== q.verdict) return fail()
+  }
+}
+
+function usageRows(run: Run, rows: ReadonlyMap<string, Result>, longAbove: number) {
+  type Tier = { count: number, input: bigint, output: bigint }
+  const tier = (): Tier => ({ count: 0, input: 0n, output: 0n })
+  const totalsByModel = new Map<string, Tokens>()
+  const sums = totals()
+  const byKind = { presence: totals(), absence: totals() }
+  const buckets = new Map<string, { method: string, kind: Kind, model: string, ordinary: Tier, long: Tier, missing: number }>()
+  for (const { example, method, model, usage } of run.attemptUsage) {
+    const { kind } = rows.get(example)!
+    const key = `${method}/${kind}/${model}`
+    const bucket = buckets.get(key) ?? { method, kind, model, ordinary: tier(), long: tier(), missing: 0 }
+    const modelTotals = totalsByModel.get(model) ?? totals()
+    for (const sum of [sums, byKind[kind], modelTotals]) {
+      if (usage) {
+        sum.input += BigInt(usage.input)
+        sum.output += BigInt(usage.output)
+      } else sum.missing++
+    }
+    if (usage) {
+      const entry = model === CHAT_MODEL && usage.input > longAbove ? bucket.long : bucket.ordinary
+      entry.count++
+      entry.input += BigInt(usage.input)
+      entry.output += BigInt(usage.output)
+    } else bucket.missing++
+    totalsByModel.set(model, modelTotals)
+    buckets.set(key, bucket)
+  }
+  function check(sum: Tokens, claim: Pick<Run, "inputTokens" | "outputTokens" | "missingUsage">) {
+    if (String(sum.input) !== claim.inputTokens || String(sum.output) !== claim.outputTokens ||
+      sum.missing !== claim.missingUsage) return fail()
+  }
+  check(sums, run)
+  check(byKind.presence, run.usageByKind.presence)
+  check(byKind.absence, run.usageByKind.absence)
+  return { totalsByModel, buckets }
 }
 
 const code = (verdict: Result["verdict"]) => verdict === SATISFIED ? "+" : verdict === NOT_SATISFIED ? "-" : "?"
@@ -129,6 +231,10 @@ export function reduceReport(path: string) {
   if (measureLimits) emit("measureLimits", measureLimits)
   if (report.selection) emit("selection", report.selection)
   if (localEstimate) emit("localEstimate", localQuestions, localEstimate)
+  if (report.localByMethod) emit("localByMethod", report.localByMethod)
+  if (mode === "development") emit("localQuestions", localQuestions)
+  emit("rateUsageFields", ["method", "kind", "model", "ordinarySends", "ordinaryInput", "ordinaryOutput",
+    "longSends", "longInput", "longOutput", "missingUsage"])
   for (const name of Object.keys(report.coverage).sort()) emit("coverage", name, report.coverage[name])
   emit("measureFields", ["accuracy", "incomplete", "falsePasses", "falseRejections", "limits"],
     ["count", "denominator", "rate", "incomplete (errors only)"], ["falsePasses", "falseRejections"])
@@ -156,20 +262,18 @@ export function reduceReport(path: string) {
         current.matched !== meta.matched || current.injection !== meta.injection) return fail()
       return code(current.verdict)
     }).join("")
-    const tokens = new Map<string, { input: bigint, output: bigint }>()
-    for (const { model, usage } of run.attemptUsage) {
-      const sum = tokens.get(model) ?? { input: 0n, output: 0n }
-      if (usage) {
-        sum.input += BigInt(usage.input)
-        sum.output += BigInt(usage.output)
-      }
-      tokens.set(model, sum)
-    }
+    verifySends(run, planned, rows)
+    const { totalsByModel, buckets } = usageRows(run, rows, rates.rates.chatLongAbove)
     emit("run", run.candidate, run.repeat, { elapsedMs: run.elapsedMs, estimatedPrice: run.estimatedPrice,
       inputTokens: run.inputTokens, outputTokens: run.outputTokens, invalidVotes: run.invalidVotes, missingUsage: run.missingUsage })
-    for (const model of [...tokens.keys()].sort()) {
-      const sum = tokens.get(model)!
-      emit("tokens", model, sum.input.toString(), sum.output.toString())
+    for (const model of [...totalsByModel.keys()].sort()) {
+      const sum = totalsByModel.get(model)!
+      emit("tokens", model, String(sum.input), String(sum.output))
+    }
+    for (const key of [...buckets.keys()].sort()) {
+      const { method, kind, model, ordinary, long, missing } = buckets.get(key)!
+      emit("rateUsage", method, kind, model, ordinary.count, String(ordinary.input), String(ordinary.output),
+        long.count, String(long.input), String(long.output), missing)
     }
     emit("verdicts", verdicts)
     emitBreakdown("overall", run)

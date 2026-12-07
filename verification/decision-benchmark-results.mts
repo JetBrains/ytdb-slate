@@ -28,11 +28,28 @@ export function resultsFolder(root: string, input: string) {
   const folder = realpathSync(input)
   const directory = statSync(folder, { bigint: true })
   if (!directory.isDirectory()) throw new Error(folderRefusal)
+  const git = (...args: string[]) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(execFileSync("git", args, {
+    cwd: root, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
+    timeout: 5000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024,
+  }))
+  const registered = git("worktree", "list", "--porcelain", "-z").split("\0\0")
+  if (registered.pop() !== "" || !registered.length) throw new Error(folderRefusal)
+  const worktrees = registered.flatMap(entry => {
+    const field = entry.split("\0", 1)[0]!
+    const path = field.slice("worktree ".length)
+    if (!field.startsWith("worktree ") || !isAbsolute(path)) throw new Error(folderRefusal)
+    try {
+      return [path, realpathSync(path)]
+    } catch (error) {
+      // Git can still list a deleted worktree.
+      if (record(error)?.code !== "ENOENT") throw error
+      return [path]
+    }
+  })
   const protectedPaths = [root, ...["--show-toplevel", "--git-dir", "--git-common-dir"].map(option =>
-    execFileSync("git", ["rev-parse", "--path-format=absolute", option],
-      { cwd: root, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).replace(/\r?\n$/u, ""))]
+    realpathSync(git("rev-parse", "--path-format=absolute", option).replace(/\n$/u, ""))), ...worktrees]
   for (const path of protectedPaths) {
-    const inside = relative(realpathSync(path), folder)
+    const inside = relative(path, folder)
     if (!inside || !isAbsolute(inside) && inside !== ".." && !inside.startsWith(".." + sep)) throw new Error(folderRefusal)
   }
   return { folder, unchanged() {
