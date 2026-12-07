@@ -21,12 +21,14 @@ const changedInput = "changed input"
 const changedDiagnostic = "verification: benchmark stopped — input changed"
 const spendingLimitReached = "spending limit reached"
 const unknownPrice = "unknown benchmark price"
-const live = (mode: Options["mode"]) => mode === "development" || mode === "full"
+const live = (mode: Options["mode"]) => mode === "development" || mode === "full" || mode === "group"
+const groupMode = (mode: string) => mode === "group" || mode === "estimate-group"
 const limitRefusal = "spending limit must be 1 to 18 decimal digits without a leading zero"
 
 export type Options = {
-  mode: "estimate-development" | "development" | "estimate-full" | "full" | "methods"
+  mode: "estimate-development" | "development" | "estimate-full" | "full" | "methods" | "group" | "estimate-group"
   roster: string, examples: string, groups: string, selection?: string, limit?: string,
+  candidate?: string, groupList?: string,
 }
 
 type Choice = { method: string, reason: string }
@@ -157,6 +159,15 @@ function prepare(root: string, options: Options) {
     !Object.hasOwn(groups, name) || typeof groups[name] !== "string" || !ruleName.test(groups[name]))) {
     return invalid("invalid rule group table")
   }
+  let selectedGroups: Set<string> | undefined
+  if (groupMode(options.mode)) {
+    if (!known(options.candidate)) return invalid("unknown group measurement candidate")
+    const names = options.groupList?.split(",") ?? []
+    const available = new Set(Object.values(groups))
+    if (!names.length || names.some(name => !available.has(name))) return invalid("empty or unknown rule group")
+    selectedGroups = new Set(names)
+    if (selectedGroups.size !== names.length) return invalid("duplicate rule group")
+  }
   let exampleText
   let data
   try {
@@ -206,16 +217,17 @@ function prepare(root: string, options: Options) {
     const plan = planReplacedEvidence(planning, methodConfig(), assignments)
     return batches(plan, assignments)
   }
-  const rows = examples.filter(row => full || row.part === "development")
-  if (!rows.length || (!full && kinds.some(kind => localQuestions[kind] && !rows.some(row => row.kind === kind)))) {
-    return invalid("missing development examples")
-  }
+  const rows = examples.filter(row => full || row.part === "development" && (!selectedGroups || selectedGroups.has(row.group)))
+  if (selectedGroups && !rows.length) return invalid("selected rule groups have no development examples")
+  if (!selectedGroups && (!rows.length || (!full && kinds.some(kind => localQuestions[kind] &&
+    !rows.some(row => row.kind === kind))))) return invalid("missing development examples")
   if (full && !examples.some(row => row.part === "reserved")) return invalid("missing reserved examples")
   // Check edits even for rows that this command will not send.
   if (!full && rows.length !== examples.length) make(examples, () => "luna")
+  const measuredCandidates = selectedGroups ? [options.candidate!] : [...candidates.keys()]
   const schedules = selection ? [{ candidate: null, chunks: make(rows, row =>
     selection.assignments.get(row.requirement) ?? selection.selected[row.kind]) }]
-    : [...candidates.keys()].map(candidate => ({ candidate, chunks: make(rows, () => candidate) }))
+    : measuredCandidates.map(candidate => ({ candidate, chunks: make(rows, () => candidate) }))
   const plans = schedules.flatMap(schedule => Array.from({ length: repeats }, (_, index) => ({
     ...schedule, repeat: index + 1,
   })))
@@ -361,7 +373,7 @@ async function evaluate(root: string, options: Options, ready: Ready, limit: big
 
   const inputChanged = !ready.unchanged()
   if (inputChanged && stop !== unknownPrice && stop !== spendingLimitReached) stop = changedInput
-  const selection = !ready.selection && !stop ? Object.fromEntries(kinds.map(kind => {
+  const selection = () => options.mode === "development" && !stop ? Object.fromEntries(kinds.map(kind => {
     if (!ready.localQuestions[kind]) return [kind, null]
     const scores = [...by(runs, run => run.candidate!).entries()].map(([method, trials]) => {
       const samples: Samples = new Map()
@@ -385,7 +397,8 @@ async function evaluate(root: string, options: Options, ready: Ready, limit: big
     .filter(trials => new Set(trials.map(row => row.verdict)).size > 1)
   const localEstimate = ready.selection && !stop ? Object.fromEntries(kinds.map(kind =>
     [kind, estimateLocal(kind, ready, runs)])) : null
-  return { exit: stop ? 1 as const : 0 as const, stop: stop ?? null, selection, changes, localEstimate,
+  return { exit: stop ? 1 as const : 0 as const, stop: stop ?? null,
+    ...(options.mode !== "group" && { selection: selection() }), changes, localEstimate,
     estimatedPrice: estimatedPrice?.toString() ?? null,
     ...(inputChanged && stop !== changedInput && { inputChanged }),
     ...(runnerRefusal && { runnerRefusal }),
@@ -468,12 +481,14 @@ export async function runBenchmark(root: string, options: Options, inputs: RunOp
   }
 }
 
-const modes = ["estimate-development", "development", "estimate-full", "full", "methods"] as const
+const modes = ["estimate-development", "development", "estimate-full", "full", "methods", "group", "estimate-group"] as const
 const usage = `Usage: node verification/decision-benchmark.mts <mode> <roster.json> <examples.json> <groups.json> [mode arguments]
   estimate-development: no mode arguments
   development: <limit>
   estimate-full, methods: <selection.json>
   full: <selection.json> <limit>
+  group: <candidate> <comma-separated-rule-groups> <limit>
+  estimate-group: <candidate> <comma-separated-rule-groups>
   limit: 1 to 18 decimal digits without a leading zero, in billionths of one United States dollar`
 
 export async function benchmarkCommand(args: string[], root: string, inputs?: RunOptions) {
@@ -485,9 +500,12 @@ export async function benchmarkCommand(args: string[], root: string, inputs?: Ru
   const selected = modes.find(value => value === mode)
   const needsSelection = mode === "full" || mode === "estimate-full" || mode === "methods"
   const selection = needsSelection ? tail.shift() : undefined
+  const candidate = mode && groupMode(mode) ? tail.shift() : undefined
+  const groupList = mode && groupMode(mode) ? tail.shift() : undefined
   const limit = selected && live(selected) ? tail.shift() : undefined
   const result = selected && roster && examples && groups && !tail.length
-    ? await runBenchmark(root, { mode: selected, roster, examples, groups, selection, limit }, inputs) : refused(usage)
+    ? await runBenchmark(root, { mode: selected, roster, examples, groups, selection, candidate, groupList, limit }, inputs)
+    : refused(usage)
   if (result.exit === 2) return finish(process.stderr, result.diagnostic, 2)
   const payload = "methodsArgument" in result ? result.methodsArgument : result
   const output = () => finish(process.stdout, JSON.stringify(payload), result.exit)

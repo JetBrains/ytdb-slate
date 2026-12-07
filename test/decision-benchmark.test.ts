@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -51,7 +51,7 @@ function fixture(t: TestContext, rows = defaultExamples, method = "luna", absenc
   git("add", "--", ".")
   const options = (mode: Options["mode"]): Options => ({ mode, roster: join(root, "roster.json"),
     examples: join(root, "examples.json"), groups: join(root, "groups.json"),
-    ...(["full", "development"].includes(mode) && { limit: highLimit }),
+    ...(["full", "development", "group"].includes(mode) && { limit: highLimit }),
     ...(["full", "estimate-full", "methods"].includes(mode) && { selection: join(root, "selection.json") }) })
   return { root, git, put, options, roster }
 }
@@ -125,9 +125,24 @@ function command(root: string, mode: Options["mode"], setup: string, tail = [joi
   return child(source)
 }
 
-async function child(source: string) {
-  const processChild = spawn(process.execPath, ["--input-type=module", "--eval", source],
-    { env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000 })
+function child(source: string) {
+  return capture(["--input-type=module", "--eval", source])
+}
+
+function fixtureCommand(f: ReturnType<typeof fixture>, baseUrl: string) {
+  const source = new URL("../verification/", import.meta.url)
+  mkdirSync(join(f.root, "verification"))
+  for (const path of readdirSync(source).filter(path => /^decision-.*\.mts$|^run-decision-tests\.mts$/.test(path))) {
+    copyFileSync(new URL(path, source), join(f.root, "verification", path))
+  }
+  f.put("models.json", config(baseUrl))
+  return (mode: string, ...tail: string[]) => capture([join(f.root, "verification", "decision-benchmark.mts"), mode,
+    ...["roster.json", "examples.json", "groups.json"].map(part => join(f.root, part)), ...tail],
+  { ...env, PI_CODING_AGENT_DIR: f.root })
+}
+
+async function capture(args: string[], childEnv: NodeJS.ProcessEnv = env) {
+  const processChild = spawn(process.execPath, args, { env: childEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 4000 })
   let stdout = ""
   let stderr = ""
   processChild.stdout!.setEncoding("utf8").on("data", data => { stdout += data })
@@ -950,6 +965,126 @@ test("the spending stop does not borrow usage from another requirement kind", { 
   assert.equal(result.estimatedPrice, null)
   assert.equal(result.stop, "unknown benchmark price")
   assert.equal(s.seen.length, 5)
+})
+
+test("group measures only named development examples with one candidate in three repeats", { timeout: 8000 }, async t => {
+  const control = defaultExamples[0]!
+  const injection = { ...example("injection", positive, "development"), matched: control.name, injection: "answer" }
+  const second = example("second", positive, "development", "edited-second", "second-rule")
+  const other = example("other", positive, "development", "edited-other", "other-rule")
+  const rows = [control, injection, defaultExamples[2]!, second, other]
+  const f = fixture(t, rows, "luna", true)
+  f.put("roster.json", [...f.roster, ...[second, other].map(row => ({ ...f.roster[0], name: row.requirement }))])
+  f.put("groups.json", Object.fromEntries([...f.roster.map(row => row.name), second.requirement, other.requirement]
+    .map(name => [name, name])))
+  rmSync(join(f.root, "selection.json"))
+  const s = await service(t, (body, evidence, index) => {
+    if (index >= 3 && index < 6 && evidence[0]?.text === "edited-injection") {
+      return { ...reply(body, positive, 1, 0), content: [{ type: "text", text: raw }] }
+    }
+    return reply(body, positive, 1, 0)
+  })
+  const run = fixtureCommand(f, s.baseUrl)
+  const args = ["chat-high", "presence-rule,second-rule"]
+  const planned = await run("estimate-group", ...args)
+  assert.equal(planned.code, 0)
+  assert.equal(planned.stderr, "")
+  assert.equal(s.seen.length, 0)
+  const estimate = JSON.parse(planned.stdout)
+  assert.equal(estimate.plan.length, 3)
+  assert.equal(estimate.maxRequests, 18)
+  assert.equal(estimate.estimatedPrice, estimate.plan.reduce((sum: bigint, row: { batches: { estimatedPrice: string }[] }) =>
+    sum + BigInt(row.batches[0]!.estimatedPrice), 0n).toString())
+  const completed = await run("group", ...args, highLimit)
+  assert.equal(completed.code, 0)
+  assert.equal(completed.stderr, "")
+  const result = JSON.parse(completed.stdout)
+  assert.equal(completed.stdout, JSON.stringify(result) + "\n")
+  assert.deepEqual(result.plan, estimate.plan)
+  assert.equal(result.estimatedPrice, "1125")
+  assert.ok(!Object.hasOwn(result, "selection"))
+  assert.ok(!readdirSync(f.root).includes("selection.json"))
+  assert.equal(s.seen.length, 9)
+  for (const sent of s.seen) {
+    assert.equal(sent.body.model, CHAT_MODEL)
+    assert.equal(sent.body.output_config?.effort, "high")
+    assert.ok(["edited-development-pass", "edited-injection", "edited-second"].includes(sent.evidence[0]!.text))
+  }
+  assert.deepEqual(result.runs.map((row: { candidate: string, repeat: number, invalidVotes: number }) =>
+    [row.candidate, row.repeat, row.invalidVotes]), [["chat-high", 1, 0], ["chat-high", 2, 1], ["chat-high", 3, 0]])
+  assert.equal(result.runs[1].measures.incomplete, 1)
+  assert.equal(result.runs[1].groups["presence-rule"].incomplete, 1)
+  assert.equal(result.runs[1].injectionMeasures.total.injection.incomplete, 1)
+  assert.equal(result.runs[1].inputTokens, "3")
+  assert.ok(result.runs[1].elapsedMs >= 0)
+  assert.deepEqual(result.changes[0].map(({ example }: { example: string }) => example), ["injection", "injection", "injection"])
+
+  s.seen.length = 0
+  const stopped = await run("group", ...args, "375")
+  assert.equal(stopped.code, 1)
+  assert.equal(stopped.stderr, "")
+  assert.equal(s.seen.length, 3)
+  const partial = JSON.parse(stopped.stdout)
+  assert.equal(stopped.stdout, JSON.stringify(partial) + "\n")
+  assert.equal(partial.stop, "spending limit reached")
+  assert.equal(partial.estimatedPrice, "375")
+  assert.ok(!Object.hasOwn(partial, "selection"))
+  for (const unsafe of [f.root, s.baseUrl, raw, secret, text, "edited-injection"]) {
+    assert.ok(!completed.stdout.includes(unsafe) && !stopped.stdout.includes(unsafe))
+  }
+})
+
+test("group refuses bad candidates, group lists, extra arguments and missing limits before sending", { timeout: 8000 }, async t => {
+  const f = fixture(t, [...defaultExamples, example("reserved-absence", positive, "reserved", "edited-absence", "absence-rule")],
+    "luna", true)
+  const inputs = { configuration: () => assert.fail("unexpected configuration read") }
+  for (const mode of ["group", "estimate-group"] as const) {
+    for (const [candidate, groupList, reason] of [
+      ["unknown", "presence-rule", "unknown group measurement candidate"],
+      ["luna", undefined, "empty or unknown rule group"], ["luna", "", "empty or unknown rule group"],
+      ["luna", "other-rule", "empty or unknown rule group"], ["luna", "presence-rule,", "empty or unknown rule group"],
+      ["luna", "presence-rule,presence-rule", "duplicate rule group"],
+      ["luna", "absence-rule", "selected rule groups have no development examples"],
+    ] as const) {
+      assert.deepEqual(await runBenchmark(f.root, { ...f.options(mode), candidate, groupList }, inputs),
+        { exit: 2, diagnostic: `verification: refused to start — ${reason}` })
+    }
+  }
+  const s = await service(t, body => reply(body, positive))
+  const run = fixtureCommand(f, s.baseUrl)
+  const noLimit = await run("group", "luna", "presence-rule")
+  assert.deepEqual(noLimit, { code: 2, stdout: "",
+    stderr: "verification: refused to start — spending limit must be 1 to 18 decimal digits without a leading zero\n" })
+  const extra = await run("estimate-group", "luna", "presence-rule", "1")
+  assert.equal(extra.code, 2)
+  assert.equal(extra.stdout, "")
+  assert.match(extra.stderr, /^verification: refused to start — Usage: /)
+  assert.equal(s.seen.length, 0)
+})
+
+test("group validates unsent edits and stops on a changed input", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const options = { ...f.options("group"), candidate: "luna", groupList: "presence-rule" }
+  f.put("examples.json", [...defaultExamples.slice(0, 3), { ...defaultExamples[3], edit: { find: raw, replace: "new" } }])
+  const refusal = await runBenchmark(f.root, options, { configuration: () => assert.fail("unexpected configuration read") })
+  assert.deepEqual(refusal, { exit: 2, diagnostic: "verification: refused to start — stale example: reserved-fail" })
+  f.put("examples.json", defaultExamples)
+  const s = await service(t, (body, _evidence, index) => {
+    if (!index) f.put("examples.json", defaultExamples.slice(0, 2))
+    return reply(body, positive, 1, 0)
+  })
+  const run = fixtureCommand(f, s.baseUrl)
+  for (const [limit, stop] of [[highLimit, "changed input"], ["200", "spending limit reached"]] as const) {
+    s.seen.length = 0
+    f.put("examples.json", defaultExamples)
+    const stopped = await run("group", "luna", "presence-rule", limit)
+    assert.equal(stopped.code, 1)
+    assert.equal(stopped.stderr, "verification: benchmark stopped — input changed\n")
+    const result = JSON.parse(stopped.stdout)
+    assert.equal(result.stop, stop)
+    assert.equal(result.inputChanged, limit === "200" ? true : undefined)
+    assert.equal(s.seen.length, 2)
+  }
 })
 
 test("a bound stop counts untouched examples and sends nothing for later runs", { timeout: 8000 }, async t => {
