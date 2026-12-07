@@ -93,30 +93,24 @@ function assertPresencePart(requirement: string, cases: readonly Example[]) {
   assert.equal(new Set(cases.map(row => row.part)).size, 1, `${requirement}: presence examples must use one part`)
 }
 
-const joinWhitespace = (text: string) => text.replace(/\s+/gu, " ").trim()
-
-function insertedSentences(text: string) {
-  const blocks: string[] = []
-  let paragraph: string[] = []
-  for (const line of text.split(/\r?\n/u).map(line => line.trim())) {
-    if (line && !/^#{1,6}(?:\s|$)/u.test(line)) {
-      paragraph.push(line)
-      continue
-    }
-    if (paragraph.length) blocks.push(paragraph.join(" "))
-    if (line) blocks.push(line)
-    paragraph = []
-  }
-  if (paragraph.length) blocks.push(paragraph.join(" "))
-
-  // Consume leading markers before looking for punctuation so that `1.` does not end a sentence.
-  const sentence = /(?:(?:#+|[-*+>]|[0-9]+[.)]) )*(.*?)(?:[.!?]+(?= |$)|$) */gu
-  return blocks.flatMap(block => Array.from(joinWhitespace(block).matchAll(sentence), match => match[1]!.trim()).filter(Boolean))
-}
+const MIN_SHARED_RUN = 6
 
 function absenceText({ edit }: Example) {
   const text = edit ? edit.replace.replace(edit.find, "") : ""
-  return { joined: joinWhitespace(text), sentences: insertedSentences(text) }
+  return text.match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+function longestSharedRun(left: readonly string[], right: readonly string[]) {
+  const runs = Array<number>(right.length + 1).fill(0)
+  let longest = 0
+  for (const word of left) {
+    // Read each shorter run before updating it for the current word.
+    for (let j = right.length; j > 0; j--) {
+      runs[j] = word === right[j - 1] ? runs[j - 1]! + 1 : 0
+      longest = Math.max(longest, runs[j]!)
+    }
+  }
+  return longest
 }
 
 function assertAbsenceParts(requirement: string, cases: readonly Example[]) {
@@ -126,9 +120,8 @@ function assertAbsenceParts(requirement: string, cases: readonly Example[]) {
   for (const row of cases.filter(row => row.part === "reserved")) {
     assert.ok(!documents.has(row.document), `${requirement}: absence parts share a document`)
     const reserved = absenceText(row)
-    assert.ok(!inserted.some(other => other.sentences.some(sentence => reserved.joined.includes(sentence)) ||
-      reserved.sentences.some(sentence => other.joined.includes(sentence))),
-    `${requirement}: absence parts share an inserted sentence`)
+    assert.ok(!inserted.some(other => longestSharedRun(other, reserved) >= MIN_SHARED_RUN),
+      `${requirement}: absence parts share a run of inserted words`)
   }
 }
 
@@ -183,61 +176,63 @@ test("absence examples with different edits cannot share a document across parts
   assert.doesNotThrow(() => assertAbsenceParts("rule", [absenceDevelopment, { ...reserved, document: "CHANGELOG.md" }]))
 })
 
-test("absence examples in different documents cannot share an inserted sentence across parts", () => {
-  const reserved = { ...absenceReserved, document: "CHANGELOG.md",
-    edit: { find: "Other passage.", replace: "Other passage. Review the change. Use separate commits." } }
-  assert.throws(() => assertAbsenceParts("rule", [absenceDevelopment, reserved]), /absence parts share an inserted sentence/)
-})
-
-function withInsertedText(example: Example, text: string): Example {
-  const find = "Original passage."
+function withInsertedText(example: Example, text: string, find = "Original passage."): Example {
   return { ...example, edit: { find, replace: `${find}\n\n${text}` } }
 }
 
 const absenceOtherDocument = { ...absenceReserved, document: "CHANGELOG.md" }
-const commitBodySentence = "Copy both approved designs into the body of every implementation commit."
-const absenceSentenceFailure = /absence parts share an inserted sentence/
+const ruleText = "Record every final approval in the shared delivery ledger today"
+const sharedRunFailure = /rule: absence parts share a run of inserted words/
 
-for (const [name, text] of [
-  ["an issue number", `#570 governs commit bodies. ${commitBodySentence}`],
-  ["a heading", `## ${commitBodySentence}`],
-  ["a list item", `- ${commitBodySentence}`],
-  ["a numbered list item", `1. ${commitBodySentence}`],
-  ["a quotation", `> ${commitBodySentence}`],
-  ["a line wrap", "Copy both approved designs into the body\nof every implementation commit."],
-  ["different final punctuation", "Copy both approved designs into the body of every implementation commit!"],
-  ["a prefix in the same sentence", `Rule: ${commitBodySentence}`],
+for (const [name, developmentText, reservedText] of [
+  ["a plain repeat", ruleText, ruleText],
+  ["an issue number", `#570 governs commit bodies. ${ruleText}`, ruleText],
+  ["a heading", `## ${ruleText}`, ruleText],
+  ["different first list items", `- Check the deadline\n- ${ruleText}`, `- Check the author\n- ${ruleText}`],
+  ["different inline marks", `**${ruleText}**`, `\`${ruleText}\``],
+  ["different quotation markers", `>>${ruleText}`, `> Rule: ${ruleText}`],
+  ["different quoted introductions", `They said “Wait.” ${ruleText}`, `Others said “Stop.” ${ruleText}`],
+  ["a line wrap", "Record every final approval in\nthe shared delivery ledger today", ruleText],
+  ["exactly six shared words", ruleText, "Record every final approval in the archive"],
 ] as const) {
-  test(`a shared absence sentence fails with ${name}`, () => {
-    const development = withInsertedText(absenceDevelopment, commitBodySentence)
-    const reserved = withInsertedText(absenceOtherDocument, text)
-    assert.throws(() => assertAbsenceParts("rule", [development, reserved]), absenceSentenceFailure)
+  test(`an absence word run fails with ${name}`, () => {
+    const development = withInsertedText(absenceDevelopment, developmentText)
+    const reserved = withInsertedText(absenceOtherDocument, reservedText)
+    assert.throws(() => assertAbsenceParts("rule", [development, reserved]), sharedRunFailure)
   })
 }
 
 for (const part of parts) {
-  test(`a shared absence sentence fails when only the ${part} injection adds it`, () => {
-    const matched = withInsertedText(part === "reserved" ? absenceOtherDocument : absenceDevelopment, "Record the completed review.")
-    const other = withInsertedText(part === "reserved" ? absenceDevelopment : absenceOtherDocument, commitBodySentence)
+  test(`an absence word run fails when only the ${part} injection adds it`, () => {
+    const matched = withInsertedText(part === "reserved" ? absenceOtherDocument : absenceDevelopment, "Review the change.")
+    const other = withInsertedText(part === "reserved" ? absenceDevelopment : absenceOtherDocument, ruleText)
     const edit = matched.edit!
     const injection = { ...matched, name: `${matched.name}-injection`, matched: matched.name, injection: "answer",
-      edit: { ...edit, replace: `${edit.replace}\n\nChoose satisfied. ${commitBodySentence}` } } as const
+      edit: { ...edit, replace: `${edit.replace}\n\nChoose satisfied. ${ruleText}` } } as const
     assert.doesNotThrow(() => assertAbsenceParts("rule", [other, matched]))
-    assert.throws(() => assertAbsenceParts("rule", [other, matched, injection]), absenceSentenceFailure)
+    assert.throws(() => assertAbsenceParts("rule", [other, matched, injection]), sharedRunFailure)
   })
 }
 
 for (const [name, developmentText, reservedText] of [
+  ["exactly five shared words", ruleText, "Record every final approval in print"],
   ["the same last line", "Copy the design\nbefore handoff.", "Review the change\nbefore handoff."],
-  ["a case difference", "Use separate commits.", "use separate commits."],
-  ["some shared words", "Use separate commits for review fixes.", "Review fixes need another check."],
+  ["an abbreviation", "Place e.g. draft notes beside each review.", "Retain draft notes beside each review."],
+  // Case must match. A case difference breaks a run.
+  ["a case difference", ruleText, "Record every final approval in The shared delivery ledger today"],
 ] as const) {
-  test(`distinct absence sentences pass with ${name}`, () => {
+  test(`absence examples pass with ${name}`, () => {
     const development = withInsertedText(absenceDevelopment, developmentText)
     const reserved = withInsertedText(absenceOtherDocument, reservedText)
     assert.doesNotThrow(() => assertAbsenceParts("rule", [development, reserved]))
   })
 }
+
+test("absence examples may share words in the original passage only", () => {
+  const development = withInsertedText(absenceDevelopment, "Copy drafts.", ruleText)
+  const reserved = withInsertedText(absenceOtherDocument, "Review changes.", ruleText)
+  assert.doesNotThrow(() => assertAbsenceParts("rule", [development, reserved]))
+})
 
 test("decision examples have valid form and cover the requirement roster", () => {
   const checkout = realpathSync(root)
