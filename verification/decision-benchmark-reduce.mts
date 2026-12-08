@@ -1,5 +1,5 @@
 import { CHAT_MODEL, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED } from "./decision-connection.mts"
-import { candidates, injectionForms, injectionMeasures, measure, rateInfo, type Kind, type Result } from "./decision-benchmark-measures.mts"
+import { candidates, injectionForms, injectionMeasures, measure, measureLimits, rateInfo, type Kind, type Result } from "./decision-benchmark-measures.mts"
 import { readText } from "./decision-file.mts"
 import { combine, firstGroupSize, ruleName, validateMethods } from "./decision-methods.mts"
 import { isDeepStrictEqual as same } from "node:util"
@@ -114,6 +114,26 @@ function completed(value: unknown): Report {
   const report = value as Report
   const names = mode === "full" ? [null] : mode === "group" ? [report.args.candidate!] : [...candidates.keys()]
   if (report.runs.length !== names.length * 3 || report.plan.length !== report.runs.length) return fail()
+  if (report.measureLimits.falsePasses !== measureLimits.falsePasses ||
+    report.measureLimits.falseRejections !== measureLimits.falseRejections) return fail()
+  if (mode === "full") {
+    const { defaults, overrides } = report.args.selection!
+    const allowed = { presence: new Set([defaults.presence]), absence: new Set([defaults.absence]) }
+    for (const { kind, requirement } of report.runs[0]!.results) {
+      if (Object.hasOwn(overrides, requirement)) allowed[kind].add(overrides[requirement]!)
+    }
+    for (const kind of Object.keys(report.localByMethod!) as Kind[]) {
+      const entries = Object.entries(report.localByMethod![kind])
+      if (entries.some(([, value]) => value === 0)) return fail()
+      if (entries.some(([name]) => !allowed[kind].has(name))) return fail()
+      if (entries.reduce((sum, [, value]) => sum + BigInt(value), 0n) !== BigInt(report.localQuestions[kind])) return fail()
+    }
+  }
+  if (mode === "development" && report.selection) {
+    for (const kind of Object.keys(report.selection) as Kind[]) {
+      if ((report.selection[kind] === null) !== (report.localQuestions[kind] === 0)) return fail()
+    }
+  }
   return report
 }
 
