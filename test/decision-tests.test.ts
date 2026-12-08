@@ -1681,6 +1681,60 @@ test("both connections expose only the fixed outcome for a rate refusal", { time
   assert.deepEqual(await replies, [{ outcome: "rate limited" }, { outcome: "rate limited" }])
 })
 
+test("an aborted refusal wait returns only the rate limit outcome", { timeout: 15000 }, async t => {
+  const network = await fakeNetwork(t, res => res.writeHead(429, { "retry-after": "59" }).end())
+  const script = `
+    import assert from "node:assert/strict"
+    import { once } from "node:events"
+    import { request } from "node:http"
+    import { getActiveResourcesInfo } from "node:process"
+    import { setImmediate as nextTurn } from "node:timers/promises"
+    const [path, url, model, mode] = process.argv.slice(1)
+    const { connect, connectChat, MODEL } = await import(path)
+    const requestAbort = new AbortController()
+    const waitAbort = new AbortController()
+    const withOptions = mode === "separate wait signal"
+    const retry = withOptions ? { signal: waitAbort.signal, fallbackMs: 250 } : undefined
+    let closed
+    const inputs = {
+      configuration: () => ({ providers: {
+        openai: { baseUrl: url, apiKey: "fake" },
+        anthropic: { baseUrl: url, apiKey: "fake" },
+      } }),
+      request(...args) {
+        const outgoing = request(...args)
+        closed = once(outgoing, "close")
+        return outgoing
+      },
+    }
+    const connection = model === MODEL ? connect(inputs) : connectChat(inputs, "high")
+    assert.ok("ask" in connection)
+    const signal = requestAbort.signal
+    const answer = model === MODEL ? connection.ask("rule", "{}", signal, retry)
+      : connection.ask({ instructions: "Check the rule.", evidence: [] }, signal, retry)
+    assert.ok(closed)
+    await closed
+    await nextTurn()
+    const timers = () => getActiveResourcesInfo().filter(type => type === "Timeout").length
+    assert.equal(timers(), 1, "The default refusal timer must be active before abort")
+    const controller = withOptions ? waitAbort : requestAbort
+    controller.abort()
+    assert.equal(signal.aborted, !withOptions)
+    assert.deepEqual(await Promise.race([answer, nextTurn("wait still pending")]), { outcome: "rate limited" })
+    assert.equal(timers(), 0, "The abort must clear the refusal timer")
+  `
+  for (const model of [MODEL, CHAT_MODEL]) {
+    for (const mode of ["request signal", "separate wait signal"]) {
+      await t.test(`${model}: ${mode}`, { timeout: 5000 }, async () => {
+        const actual = await command(["--input-type=module", "-e", script,
+          join(source, "decision-connection.mts"), network.url, model, mode])
+        assert.deepEqual(actual, { code: 0, stderr: "", stdout: "" })
+      })
+    }
+  }
+  assert.equal(network.calls(), 4)
+})
+
 test("refusal waits use only bounded numeric header values", { timeout: 5000 }, async t => {
   const lateRepeat = (name: string) => Object.fromEntries([
     [name, "2"], ...Array.from({ length: 999 }, (_, i) => [`x${i}`, ""]), [name.toUpperCase(), "3"],
@@ -1710,14 +1764,30 @@ test("refusal waits use only bounded numeric header values", { timeout: 5000 }, 
     [{ "retry-after-ms": marked }, 250],
     [{ "retry-after": marked }, 250],
     [{ "retry-after-ms": "1e3", "retry-after": "0" }, 0],
+    [{ "retry-after-ms": "" }, 250],
+    [{ "retry-after": "" }, 250],
+    [{ "retry-after-ms": "abc" }, 250],
+    [{ "retry-after": "abc" }, 250],
+    [{ "retry-after-ms": "-1" }, 250],
+    [{ "retry-after-ms": "1e3" }, 250],
   ]
   const service = await heldService(t)
   let closed = 0
   for (const [index, [headers, expected]] of cases.entries()) {
     await t.test(`header case ${index + 1}`, { timeout: 5000 }, async t => {
       const wait = holdResend(t)
+      const waitHeaders = (name: string) => ["retry-after-ms", "retry-after"].includes(name.toLowerCase())
+      const sent = Object.entries(headers).filter(([name]) => waitHeaders(name))
+        .flatMap(([name, value]) => [value].flat().map(field => [name.toLowerCase(), String(field)]))
+      let received: string[][] | undefined
       const connection = connect({ ...service, refusalTimer: wait.timer,
-        request: observeRequests(outgoing => outgoing.once("close", () => closed++)) })
+        request: observeRequests(outgoing => {
+          outgoing.once("close", () => closed++)
+          outgoing.once("response", response => {
+            received = Object.entries(response.headersDistinct).filter(([name]) => waitHeaders(name))
+              .flatMap(([name, values]) => (values ?? []).map(value => [name, value]))
+          })
+        }) })
       assert.ok("ask" in connection)
       const response = connection.ask("rule", JSON.stringify({ model: MODEL, input: "[]" }), AbortSignal.timeout(3000))
       await service.waitFor(index + 1)
@@ -1726,6 +1796,7 @@ test("refusal waits use only bounded numeric header values", { timeout: 5000 }, 
       assert.equal(closed, index + 1)
       wait.release()
       assert.deepEqual(await response, { outcome: "rate limited" })
+      assert.deepEqual(received?.sort(), sent.sort())
       assert.equal(delay, expected)
     })
   }
@@ -1803,6 +1874,21 @@ test("a rate refusal requests a default resend wait of 250 milliseconds", { time
   assert.equal(beforeRelease, 1)
   assert.equal(service.calls.length, 2)
   assert.equal(delay, 250)
+})
+
+test("a rate refusal without a wait header uses the supplied resend wait", { timeout: 5000 }, async t => {
+  const { planned } = fixture(t)
+  const service = await heldService(t)
+  const wait = holdResend(t)
+  const result = planned([presence], { ...service, methods: defaultMethods, resendMs: 7, refusalTimer: wait.timer })
+  await service.waitFor(1)
+  service.calls[0]!.fail(429, {})
+  const { delay } = await wait.started
+  service.setAutoReply(true)
+  wait.release()
+  assert.equal((await result).exit, 0)
+  assert.equal(service.calls.length, 2)
+  assert.equal(delay, 7)
 })
 
 for (const order of ["before refusal", "during wait", "during wait with ten attempts"] as const) {
@@ -2054,6 +2140,7 @@ test("resends share the eight slots and stop on incomplete evidence", { timeout:
   service.calls.slice(10).forEach(call => call.reply("satisfied"))
   assert.equal((await result).exit, 0)
   assert.equal(service.peak(), 8)
+  assert.equal(service.calls.length, 12)
 
   for (const model of [MODEL, CHAT_MODEL]) {
     await t.test(`incomplete evidence ends a ${model} wait`, { timeout: 5000 }, async t => {
