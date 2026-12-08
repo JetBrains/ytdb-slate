@@ -3,8 +3,7 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process"
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { EventEmitter, once } from "node:events"
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeader, type RequestOptions, type ServerResponse } from "node:http"
-import { syncBuiltinESMExports } from "node:module"
-import timers, { setImmediate as nextTurn } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as waitForDelay } from "node:timers/promises"
 import { createServer as createRawServer, type Server, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
@@ -1063,6 +1062,15 @@ function observeRequests(observe: (outgoing: ReturnType<typeof request>) => void
   }) as typeof request
 }
 
+function identifyRequests(closed: Map<string, Promise<unknown>>, observe?: (outgoing: ReturnType<typeof request>) => void) {
+  return observeRequests(outgoing => {
+    const id = String(closed.size)
+    outgoing.setHeader("x-test-request-id", id)
+    closed.set(id, once(outgoing, "close"))
+    observe?.(outgoing)
+  })
+}
+
 function serviceReply(res: ServerResponse, payload: ReturnType<typeof JSON.parse>, label: string, input = 123, output = 0) {
   const counts = { ...usage, input_tokens: input, output_tokens: output }
   const choice = label === "tie" ? tie : label === "not satisfied" ? negative : valid
@@ -1076,7 +1084,7 @@ function serviceReply(res: ServerResponse, payload: ReturnType<typeof JSON.parse
 async function heldService(t: TestContext) {
   const events = new EventEmitter()
   const calls: { model: string, name?: string, paths: string[], effort?: string, auth: unknown, target?: string,
-    body: string, reply: (label: string, input?: number, output?: number) => void, fail: (status?: number, headers?: Record<string, OutgoingHttpHeader>) => void, closed: Promise<unknown> }[] = []
+    body: string, id: string, reply: (label: string, input?: number, output?: number) => void, fail: (status?: number, headers?: Record<string, OutgoingHttpHeader>) => void, closed: Promise<unknown> }[] = []
   let active = 0
   let peak = 0
   let autoReply = false
@@ -1090,7 +1098,7 @@ async function heldService(t: TestContext) {
       paths: evidence.map(({ path }) => path), effort: payload.output_config?.effort,
       auth: chat ? req.headers["x-api-key"] : req.headers.authorization, target: req.url,
       reply: (label, input, output) => serviceReply(res, payload, label, input, output),
-      body, fail: (status = 503, headers = { "retry-after": marked }) => res.writeHead(status, headers).end(marked),
+      id: String(req.headers["x-test-request-id"]), body, fail: (status = 503, headers = { "retry-after": marked }) => res.writeHead(status, headers).end(marked),
       closed: once(res, "close") })
     if (autoReply) serviceReply(res, payload, "satisfied")
     events.emit("arrival")
@@ -1674,39 +1682,52 @@ test("both connections expose only the fixed outcome for a rate refusal", { time
 })
 
 test("refusal waits use only bounded numeric header values", { timeout: 5000 }, async t => {
+  const lateRepeat = (name: string) => Object.fromEntries([
+    [name, "2"], ...Array.from({ length: 999 }, (_, i) => [`x${i}`, ""]), [name.toUpperCase(), "3"],
+  ])
   const cases: [Record<string, OutgoingHttpHeader>, number][] = [
     [{ "retry-after-ms": "0", "retry-after": "5" }, 0],
-    [{ "retry-after-ms": "3.5", "retry-after": "5" }, 3.5],
+    [{ "retry-after-ms": "0.1" }, 1],
+    [{ "retry-after-ms": "3.5", "retry-after": "5" }, 4],
+    [{ "retry-after-ms": "59999.5" }, 60_000],
+    [{ "retry-after-ms": "59000" }, 59000],
     [{ "retry-after": "2" }, 2000],
     [{ "retry-after-ms": "90000" }, 60_000],
     [{ "retry-after": "90000" }, 60_000],
     [{ "retry-after-ms": "-1", "retry-after": "1" }, 1000],
     [{}, 250],
     [{ "retry-after-ms": ["2", "3"], "retry-after": ["2", "3"] }, 250],
+    [{ "retry-after-ms": ["2", "3"] }, 250],
+    [{ "retry-after": ["2", "3"] }, 250],
+    [lateRepeat("retry-after-ms"), 250],
+    [lateRepeat("retry-after"), 250],
     [{ "retry-after-ms": "000000000000000000000000000000001" }, 250],
+    [{ "retry-after": "000000000000000000000000000000001" }, 250],
     [{ "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" }, 250],
     [{ "retry-after": "1.5" }, 250],
     [{ "retry-after": "-1" }, 250],
     [{ "retry-after-ms": marked, "retry-after": marked }, 250],
+    [{ "retry-after-ms": marked }, 250],
+    [{ "retry-after": marked }, 250],
     [{ "retry-after-ms": "1e3", "retry-after": "0" }, 0],
   ]
   const service = await heldService(t)
   let closed = 0
-  const connection = connect({ ...service, request: observeRequests(outgoing => outgoing.once("close", () => closed++)) })
-  assert.ok("ask" in connection)
   for (const [index, [headers, expected]] of cases.entries()) {
-    const wait = holdResend(t)
-    try {
+    await t.test(`header case ${index + 1}`, { timeout: 5000 }, async t => {
+      const wait = holdResend(t)
+      const connection = connect({ ...service, refusalTimer: wait.timer,
+        request: observeRequests(outgoing => outgoing.once("close", () => closed++)) })
+      assert.ok("ask" in connection)
       const response = connection.ask("rule", JSON.stringify({ model: MODEL, input: "[]" }), AbortSignal.timeout(3000))
       await service.waitFor(index + 1)
       service.calls[index]!.fail(429, headers)
-      assert.equal(await wait.delay, expected)
+      const { delay } = await wait.started
       assert.equal(closed, index + 1)
       wait.release()
       assert.deepEqual(await response, { outcome: "rate limited" })
-    } finally {
-      wait.restore()
-    }
+      assert.equal(delay, expected)
+    })
   }
 })
 
@@ -1743,21 +1764,26 @@ test("at most five sends fill the same vote for either model", { timeout: 5000 }
 })
 
 function holdResend(t: TestContext) {
-  let observeDelay!: (delay: number | undefined) => void
+  let observe!: (wait: { delay: number, signal: AbortSignal }) => void
   let release!: () => void
-  const delay = new Promise<number | undefined>(resolve => { observeDelay = resolve })
-  const pending = new Promise<void>(resolve => { release = resolve })
-  const timer = t.mock.method(timers, "setTimeout", (ms?: number) => {
-    observeDelay(ms)
-    return pending
-  })
-  syncBuiltinESMExports()
+  let pending = false
+  const started = new Promise<{ delay: number, signal: AbortSignal }>(resolve => { observe = resolve })
+  t.after(() => release?.())
   return {
-    delay, release,
-    restore() {
-      timer.mock.restore()
-      syncBuiltinESMExports()
-      release()
+    started, release: () => release(), isPending: () => pending,
+    async timer(delay: number, signal: AbortSignal) {
+      pending = true
+      observe({ delay, signal })
+      try {
+        signal.throwIfAborted()
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => reject(signal.reason)
+          signal.addEventListener("abort", abort, { once: true })
+          release = () => { signal.removeEventListener("abort", abort); resolve() }
+        })
+      } finally {
+        pending = false
+      }
     },
   }
 }
@@ -1766,21 +1792,17 @@ test("a rate refusal requests a default resend wait of 250 milliseconds", { time
   const { planned } = fixture(t)
   const service = await heldService(t)
   const wait = holdResend(t)
-  try {
-    const result = planned([presence], { ...service, methods: defaultMethods })
-    await service.waitFor(1)
-    service.calls[0]!.fail(429)
-    const delay = await wait.delay
-    const beforeRelease = service.calls.length
-    service.setAutoReply(true)
-    wait.release()
-    assert.equal((await result).exit, 0)
-    assert.equal(beforeRelease, 1)
-    assert.equal(service.calls.length, 2)
-    assert.equal(delay, 250)
-  } finally {
-    wait.restore()
-  }
+  const result = planned([presence], { ...service, methods: defaultMethods, refusalTimer: wait.timer })
+  await service.waitFor(1)
+  service.calls[0]!.fail(429)
+  const { delay } = await wait.started
+  const beforeRelease = service.calls.length
+  service.setAutoReply(true)
+  wait.release()
+  assert.equal((await result).exit, 0)
+  assert.equal(beforeRelease, 1)
+  assert.equal(service.calls.length, 2)
+  assert.equal(delay, 250)
 })
 
 for (const order of ["before refusal", "during wait", "during wait with ten attempts"] as const) {
@@ -1792,49 +1814,48 @@ for (const order of ["before refusal", "during wait", "during wait with ten atte
     const rules = bounded ? [presence, ...otherPaths.map((path, i) => ({
       ...presence, name: `later-${i}`, documents: [path],
     }))] : [presence]
-    const closed: Promise<unknown>[] = []
+    const closed = new Map<string, Promise<unknown>>()
     const wait = holdResend(t)
-    try {
-      const result = planned(rules, { ...service, methods: methodInput("both", 1, 1),
-        bounds: bounded ? { requests: 10 } : undefined,
-        request: observeRequests(outgoing => closed.push(once(outgoing, "close"))),
-      })
-      await service.waitFor(bounded ? 8 : 2)
-      const initial = service.calls.slice()
-      const first = (model: string) => initial.find(call => call.model === model && call.paths[0] === presence.documents[0])!
-      const luna = first(MODEL)
-      const chat = first(CHAT_MODEL)
-      const settleNegative = async () => {
-        luna.reply("not satisfied")
-        await closed[0]
-        await nextTurn()
-      }
-      if (order === "before refusal") await settleNegative()
-      chat.fail(429, { "retry-after-ms": "59000" })
-      if (order !== "before refusal") {
-        assert.equal(await wait.delay, 59000)
-        await settleNegative()
-        const reported = await Promise.race([result.then(() => true), nextTurn().then(() => false)])
-        assert.equal(reported, false)
-      }
-      service.setAutoReply(true)
-      wait.release()
-      // Keep the other slots occupied until the first pair has made its admission decision.
+    const result = planned(rules, { ...service, methods: methodInput("both", 1, 1),
+      bounds: bounded ? { requests: 10 } : undefined,
+      request: identifyRequests(closed), refusalTimer: wait.timer,
+    })
+    await service.waitFor(bounded ? 8 : 2)
+    const initial = service.calls.slice()
+    const first = (model: string) => initial.find(call => call.model === model && call.paths[0] === presence.documents[0])!
+    const luna = first(MODEL)
+    const chat = first(CHAT_MODEL)
+    const settleNegative = async () => {
+      luna.reply("not satisfied")
+      assert.ok(closed.has(luna.id))
+      await closed.get(luna.id)
       await nextTurn()
-      for (const call of initial) if (call !== luna && call !== chat) call.reply("satisfied")
-      const actual = await result
-      if (actual.exit === 2) assert.fail(actual.diagnostic)
-      assert.equal(actual.exit, 1)
-      assert.deepEqual(actual.questions.map(row => [row.question, row.verdict]),
-        rules.map(({ name }, i) => [name, i ? "satisfied" : "not satisfied"]))
-      assert.deepEqual(actual.answers.map(({ question, model, vote, verdict }) => [question, model, vote, verdict]),
-        rules.flatMap(({ name }, i) => [[name, MODEL, 1, i ? "satisfied" : "not satisfied"],
-          [name, CHAT_MODEL, 2, i ? "satisfied" : "invalid evidence"]]))
-      assert.equal(service.calls.filter(call => call.paths[0] === presence.documents[0]).length, 2)
-      assert.equal(service.calls.length, 2 * rules.length)
-    } finally {
-      wait.restore()
     }
+    if (order === "before refusal") await settleNegative()
+    chat.fail(429, { "retry-after-ms": "59000" })
+    const { delay, signal } = await wait.started
+    assert.equal(delay, 59000)
+    if (order !== "before refusal") await settleNegative()
+    const reported = await Promise.race([result.then(() => true), nextTurn().then(() => false)])
+    assert.equal(signal.aborted, false)
+    assert.equal(wait.isPending(), true)
+    assert.equal(closed.size, initial.length)
+    assert.equal(reported, false)
+    service.setAutoReply(true)
+    wait.release()
+    // Keep the other slots occupied until the first pair has made its admission decision.
+    await nextTurn()
+    for (const call of initial) if (call !== luna && call !== chat) call.reply("satisfied")
+    const actual = await result
+    if (actual.exit === 2) assert.fail(actual.diagnostic)
+    assert.equal(actual.exit, 1)
+    assert.deepEqual(actual.questions.map(row => [row.question, row.verdict]),
+      rules.map(({ name }, i) => [name, i ? "satisfied" : "not satisfied"]))
+    assert.deepEqual(actual.answers.map(({ question, model, vote, verdict }) => [question, model, vote, verdict]),
+      rules.flatMap(({ name }, i) => [[name, MODEL, 1, i ? "satisfied" : "not satisfied"],
+        [name, CHAT_MODEL, 2, i ? "satisfied" : "invalid evidence"]]))
+    assert.equal(service.calls.filter(call => call.paths[0] === presence.documents[0]).length, 2)
+    assert.equal(service.calls.length, 2 * rules.length)
   })
 }
 
@@ -1861,17 +1882,20 @@ test("a resend charges the attempt, byte and cost limits separately", { timeout:
   const inputs = { ...network, methods: defaultMethods, resendMs: 0 }
   assert.equal((await planned([presence], inputs)).exit, 1)
   assert.equal(network.calls(), 5)
-  for (const bounds of [{ requests: 3 }, { bytes: size * 4 - 1 }, { cost: size * 400 - 1 }]) {
+  for (const [admitted, bounds] of [
+    [1, { requests: 1 }], [1, { bytes: size * 2 - 1 }], [1, { cost: size * 200 - 1 }],
+    [3, { requests: 3 }], [3, { bytes: size * 4 - 1 }], [3, { cost: size * 400 - 1 }],
+  ] as const) {
     const before = network.calls()
     const actual = await planned([presence], { ...inputs, bounds })
     if (actual.exit === 2) assert.fail(actual.diagnostic)
     assert.equal(actual.exit, 1)
     assert.equal(actual.questions[0]?.verdict, "incomplete evidence")
-    assert.equal(network.calls() - before, 3, JSON.stringify(bounds))
+    assert.equal(network.calls() - before, admitted, JSON.stringify(bounds))
   }
   assert.deepEqual(await planned([presence], { ...inputs, bounds: { cost: size * 100 - 1 } }),
     { exit: 2, diagnostic: "verification: refused to start — a planned request exceeds the cost budget" })
-  assert.equal(network.calls(), 14)
+  assert.equal(network.calls(), 17)
 })
 
 test("cost admission counts open chat reservations including the whole output allowance", { timeout: 5000 }, async t => {
@@ -2001,58 +2025,80 @@ test("resends share the eight slots and stop on incomplete evidence", { timeout:
   const service = await heldService(t)
   const rules = Array.from({ length: 5 }, (_, i) => ({ ...presence, name: `rule-${i}` }))
   const inputs = { ...service, methods: methodInput("both", 1, 1) }
-  let release!: () => void
-  const pending = new Promise<void>(resolve => { release = resolve })
-  const events = new EventEmitter()
-  const timer = t.mock.method(timers, "setTimeout", () => {
-    events.emit("wait")
-    return pending
+  const waits = [holdResend(t), holdResend(t)]
+  let nextWait = 0
+  const initialClosed = new Map<string, Promise<unknown>>()
+  const result = planned(rules, { ...inputs,
+    request: identifyRequests(initialClosed),
+    refusalTimer: (delay, signal) => waits[nextWait++]!.timer(delay, signal),
   })
-  syncBuiltinESMExports()
-  try {
-    const initialClosed: Promise<unknown>[] = []
-    const result = planned(rules, { ...inputs,
-      request: observeRequests(outgoing => initialClosed.push(once(outgoing, "close"))) })
-    await service.waitFor(8)
-    for (const index of [0, 2]) {
-      const waiting = once(events, "wait")
-      service.calls[index]!.fail(429)
-      await waiting
-    }
-    service.calls[4]!.reply("satisfied")
-    await initialClosed[4]
-    await nextTurn()
-    assert.equal(service.calls.length, 8)
-    release()
-    await service.waitFor(10)
-    assert.deepEqual(service.calls.slice(8).map(call => call.body).sort(),
-      [service.calls[0]!.body, service.calls[2]!.body].sort())
-    service.calls.slice(0, 10).filter((_call, i) => i !== 0 && i !== 2 && i !== 4).forEach(call => call.reply("satisfied"))
-    await service.waitFor(12)
-    service.calls.slice(10).forEach(call => call.reply("satisfied"))
-    assert.equal((await result).exit, 0)
-    assert.equal(service.peak(), 8)
-  } finally {
-    release()
-    timer.mock.restore()
-    syncBuiltinESMExports()
+  await service.waitFor(8)
+  const firstGroup = service.calls.slice()
+  const initialCall = (id: number) => firstGroup.find(call => call.id === String(id))!
+  for (const [index, wait] of waits.entries()) {
+    initialCall(index * 2).fail(429)
+    await wait.started
   }
-  const closed: Promise<unknown>[] = []
-  const stopped = planned(rules, { ...inputs,
-    request: observeRequests(outgoing => closed.push(once(outgoing, "close"))) })
-  await service.waitFor(20)
-  service.calls[12]!.fail(429, { "retry-after-ms": "59000" })
-  await closed[0]
+  const completed = initialCall(4)
+  completed.reply("satisfied")
+  assert.ok(initialClosed.has(completed.id))
+  await initialClosed.get(completed.id)
   await nextTurn()
-  service.calls[14]!.fail()
-  service.calls[15]!.reply("satisfied")
-  await Promise.all(closed.slice(2, 4))
-  await nextTurn()
-  service.setAutoReply(true)
-  service.calls[13]!.reply("satisfied")
-  service.calls.slice(16).forEach(call => call.reply("satisfied"))
-  assert.equal((await stopped).exit, 1)
-  assert.equal(service.calls.length, 20)
+  assert.equal(service.calls.length, 8)
+  waits.forEach(wait => wait.release())
+  await service.waitFor(10)
+  assert.deepEqual(service.calls.slice(8).map(call => call.body).sort(),
+    [initialCall(0).body, initialCall(2).body].sort())
+  service.calls.slice(0, 10).filter(call => !["0", "2", "4"].includes(call.id)).forEach(call => call.reply("satisfied"))
+  await service.waitFor(12)
+  service.calls.slice(10).forEach(call => call.reply("satisfied"))
+  assert.equal((await result).exit, 0)
+  assert.equal(service.peak(), 8)
+
+  for (const model of [MODEL, CHAT_MODEL]) {
+    await t.test(`incomplete evidence ends a ${model} wait`, { timeout: 5000 }, async t => {
+      service.setAutoReply(false)
+      const before = service.calls.length
+      const closed = new Map<string, Promise<unknown>>()
+      const cleanup = new AbortController()
+      t.after(() => cleanup.abort())
+      let observe!: (signal: AbortSignal) => void
+      const started = new Promise<AbortSignal>(resolve => { observe = resolve })
+      let pending = false
+      const stopped = planned(rules, { ...inputs, request: identifyRequests(closed),
+        async refusalTimer(delay, signal) {
+          assert.equal(delay, 59000)
+          pending = true
+          observe(signal)
+          try {
+            await waitForDelay(delay, undefined, { signal: AbortSignal.any([signal, cleanup.signal]) })
+          } finally {
+            pending = false
+          }
+        },
+      })
+      await service.waitFor(before + 8)
+      const initial = service.calls.slice(before)
+      const call = (id: number) => initial.find(call => call.id === String(id))!
+      const waiting = [call(0), call(1)].find(call => call.model === model)!
+      waiting.fail(429, { "retry-after-ms": "59000" })
+      const signal = await started
+      assert.ok(closed.has(waiting.id))
+      await closed.get(waiting.id)
+      assert.equal(pending, true)
+      call(2).fail()
+      call(3).reply("satisfied")
+      await Promise.all([call(2), call(3)].map(call => closed.get(call.id)!))
+      await nextTurn()
+      assert.equal(signal.aborted, true)
+      assert.equal(pending, false)
+      service.setAutoReply(true)
+      for (const call of initial) if (call !== waiting && !["2", "3"].includes(call.id)) call.reply("satisfied")
+      assert.equal((await stopped).exit, 1)
+      assert.equal(service.calls.length, before + 8)
+      assert.equal(closed.size, 8)
+    })
+  }
 })
 
 test("the command reports and clears a long refusal wait at its deadline", { timeout: 5000 }, async t => {
@@ -2061,29 +2107,36 @@ test("the command reports and clears a long refusal wait at its deadline", { tim
   put("requirements.json", JSON.stringify([presence]))
   put("models.json", JSON.stringify(service.configuration()))
   put("clock.mjs", `
-    import timers from "node:timers/promises"
-    import { syncBuiltinESMExports } from "node:module"
+    import { createHook } from "node:async_hooks"
+    import { subscribe } from "node:diagnostics_channel"
     import { getActiveResourcesInfo } from "node:process"
     import assert from "node:assert/strict"
     const setTimer = globalThis.setTimeout
+    const timers = () => getActiveResourcesInfo().filter(name => name === "Timeout").length
     let expire
-    let waits = 0
+    let triggered = 0
+    const delays = []
+    // Node exposes the scheduled delay on the timer resource.
+    createHook({ init(_id, type, _parent, resource) {
+      if (type === "Timeout") delays.push(resource._idleTimeout)
+    } }).enable()
     globalThis.setTimeout = (fn, delay, ...args) => {
       if (delay > 1_190_000 && delay <= 1_200_000) expire = fn
       return setTimer(fn, delay, ...args)
     }
-    const wait = timers.setTimeout
-    timers.setTimeout = (ms, value, options) => {
-      assert.equal(ms, 59000)
-      waits++
-      const pending = wait(ms, value, options)
-      setImmediate(expire)
-      return pending
-    }
-    syncBuiltinESMExports()
+    subscribe("http.client.request.start", ({ request }) => {
+      request.once("close", () => setImmediate(() => {
+        assert.equal(timers(), 2)
+        assert.equal(delays.length, 2)
+        assert.equal(delays[1], 59000)
+        triggered++
+        expire()
+        assert.equal(timers(), 1)
+      }))
+    })
     process.on("exit", () => {
-      assert.equal(waits, 1)
-      assert.equal(getActiveResourcesInfo().includes("Timeout"), false)
+      assert.equal(triggered, 1)
+      assert.equal(timers(), 0)
     })
   `)
   const result = command(["--import", join(root, "clock.mjs"), entry, join(root, "requirements.json"), methodArgument],
@@ -2096,7 +2149,7 @@ test("the command reports and clears a long refusal wait at its deadline", { tim
   assert.equal(service.calls.length, 1)
 })
 
-test("deadline and cancellation clear a resend wait before the child reports", { timeout: 8000 }, async t => {
+test("deadline and cancellation clear a resend wait before the child reports", { timeout: 16000 }, async t => {
   const { root, put, entry } = fixture(t)
   const service = await heldService(t)
   put("requirements.json", JSON.stringify([presence]))
@@ -2106,7 +2159,7 @@ test("deadline and cancellation clear a resend wait before the child reports", {
     import { request } from "node:http"
     import { getActiveResourcesInfo } from "node:process"
     const { runDecisionTests } = await import(process.argv[1])
-    const [root, file, methods, mode] = process.argv.slice(2)
+    const [root, file, methods, mode, waiting] = process.argv.slice(2)
     const controller = new AbortController()
     const timer = globalThis.setTimeout
     const timers = () => getActiveResourcesInfo().filter(name => name === "Timeout").length
@@ -2122,13 +2175,13 @@ test("deadline and cancellation clear a resend wait before the child reports", {
       request: (url, options, callback) => {
         started++
         const outgoing = request(url, options, callback)
-        if (started === 1) outgoing.once("close", () => setImmediate(() => {
+        if (url.pathname.endsWith(waiting)) outgoing.once("close", () => setImmediate(() => {
           assert.equal(timers(), 2)
           if (mode === "deadline") expire()
           else controller.abort()
           assert.equal(timers(), 1)
         }))
-        if (started === 2) {
+        else {
           const emit = outgoing.emit.bind(outgoing)
           outgoing.emit = (event, ...args) => {
             if (event !== "close") return emit(event, ...args)
@@ -2145,18 +2198,24 @@ test("deadline and cancellation clear a resend wait before the child reports", {
     console.log(JSON.stringify(result))
     process.exitCode = result.exit
   `
-  for (const [index, mode] of ["deadline", "cancel"].entries()) {
-    const result = command(["--input-type=module", "-e", script, entry, root, join(root, "requirements.json"),
-      JSON.stringify(methodInput("both", 1, 1)), mode], { PI_CODING_AGENT_DIR: root })
-    await service.waitFor(index * 2 + 2)
-    service.calls[index * 2]!.fail(429, { "retry-after-ms": "59000" })
-    const actual = await result
-    assertPrivateOutput(actual.stdout, actual.stderr)
-    const identity = { run: "run", method: "single", question: presence.name, documents: presence.documents }
-    assert.deepEqual(actual, { code: 1, stderr: "", stdout: JSON.stringify({
-      exit: 1, answers: [MODEL, CHAT_MODEL].map((model, i) => ({ ...identity, model, vote: i + 1, ...invalid })),
-      questions: [{ ...identity, verdict: "incomplete evidence" }],
-    }) + "\n" })
+  for (const mode of ["deadline", "cancel"]) {
+    for (const [model, path] of [[MODEL, "/decisions"], [CHAT_MODEL, "/v1/messages"]] as const) {
+      await t.test(`${mode} ends a ${model} wait`, { timeout: 5000 }, async () => {
+        const before = service.calls.length
+        const result = command(["--input-type=module", "-e", script, entry, root, join(root, "requirements.json"),
+          JSON.stringify(methodInput("both", 1, 1)), mode, path], { PI_CODING_AGENT_DIR: root })
+        await service.waitFor(before + 2)
+        service.calls.slice(before).find(call => call.model === model)!.fail(429, { "retry-after-ms": "59000" })
+        const actual = await result
+        assertPrivateOutput(actual.stdout, actual.stderr)
+        const identity = { run: "run", method: "single", question: presence.name, documents: presence.documents }
+        assert.deepEqual(actual, { code: 1, stderr: "", stdout: JSON.stringify({
+          exit: 1, answers: [MODEL, CHAT_MODEL].map((model, i) => ({ ...identity, model, vote: i + 1, ...invalid })),
+          questions: [{ ...identity, verdict: "incomplete evidence" }],
+        }) + "\n" })
+        assert.equal(service.calls.length, before + 2)
+      })
+    }
   }
-  assert.equal(service.calls.length, 4)
+  assert.equal(service.calls.length, 8)
 })

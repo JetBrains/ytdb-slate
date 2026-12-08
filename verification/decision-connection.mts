@@ -32,6 +32,7 @@ export type ConnectionInputs = {
   configuration?: () => unknown
   env?: NodeJS.ProcessEnv
   request?: typeof httpRequest
+  refusalTimer?: (delay: number, signal: AbortSignal) => Promise<void>
 }
 
 function refusalDelay(response: IncomingMessage, fallback: number): number {
@@ -201,6 +202,8 @@ function connectService(
               headers: { ...auth, "content-type": "application/json",
                 "content-length": Buffer.byteLength(body) },
             }, resolve)
+            // Keep the byte limit and retain all fields so repeats cannot look unique.
+            outgoing.maxHeadersCount = 0
             outgoing.on("error", reject)
             closed = new Promise<void>(done => outgoing.once("close", () => {
               reject(new Error("Request closed"))
@@ -216,10 +219,13 @@ function connectService(
           if (response.statusCode !== 200) {
             response.destroy()
             if (response.statusCode !== 429) return invalid()
-            const delay = refusalDelay(response, retry?.fallbackMs ?? RESEND_MS)
+            const delay = Math.ceil(refusalDelay(response, retry?.fallbackMs ?? RESEND_MS))
             req?.destroy()
             await closed
-            await wait(delay, undefined, { signal: retry?.signal ?? signal }).catch(() => undefined)
+            const waitSignal = retry?.signal ?? signal
+            const pending = inputs.refusalTimer ? inputs.refusalTimer(delay, waitSignal)
+              : wait(delay, undefined, { signal: waitSignal })
+            await pending.catch(() => undefined)
             return { outcome: "rate limited" }
           }
           const chunks: Buffer[] = []
