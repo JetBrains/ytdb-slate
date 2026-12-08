@@ -9,7 +9,7 @@ import { digestJson, folderRefusal, keptResults, resultRefusal, resultsFolder, r
   toolRevision } from "./decision-benchmark-results.mts"
 import { addSamples, candidates, injectionForms, injectionMeasures, kinds, measure, measureLimits, price, priceSamples, rateInfo, recordUsage, selectMethod, usageSummary,
   type Example, type Kind, type Result, type Samples } from "./decision-benchmark-measures.mts"
-import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, NETWORK_MS, planReplacedEvidence,
+import { allowedDocument, EXAMPLE_BYTES, exampleName, ExampleRefusal, MAX_VOTE_SENDS, NETWORK_MS, planReplacedEvidence,
   REQUEST_BYTES, RUN_BYTES, RUN_COST, RUN_REQUESTS, runDecisionTests, shipped, trackedBytes, trackedInputs,
   type EvidenceSnapshot, type Inputs, type Requirement, type Stop } from "./run-decision-tests.mts"
 
@@ -123,9 +123,9 @@ export function batches(rows: readonly Planned[], assignments: readonly Assignme
   const output: Batch[] = []
   let batch: Batch | undefined
   for (const [index, row] of rows.entries()) {
-    const votes = row.votes * 2
-    const bytes = row.bytes * 2
-    const cost = row.cost * 2n
+    const votes = row.votes * MAX_VOTE_SENDS
+    const bytes = row.bytes * MAX_VOTE_SENDS
+    const cost = row.cost * BigInt(MAX_VOTE_SENDS)
     if (votes > RUN_REQUESTS || bytes > RUN_BYTES || cost > BigInt(RUN_COST)) {
       throw new ExampleRefusal(row.example, "invalid example")
     }
@@ -367,13 +367,15 @@ function readTrial(value: unknown, ready: Ready, index: number): Trial {
     const { verdict: _, ...identity } = question
     return { row, ...identity, model, vote: row.vote }
   }
-  const sent = new Map<string, number>()
+  const sent = new Map<string, { count: number, usage: unknown }>()
   for (const value of trial.attemptUsage) {
     const { row, run, method, example, model, vote } = findVote(value)
     const key = JSON.stringify([example, vote])
-    if ((sent.get(key) ?? 0) >= 2 || !(row.usage === null || validUsage(row.usage)) ||
+    const prior = sent.get(key)
+    if ((prior && (prior.count >= MAX_VOTE_SENDS || prior.usage !== null)) ||
+      !(row.usage === null || validUsage(row.usage)) ||
       !sameJson(row, { run, method, example, model, vote, usage: row.usage })) return fail()
-    sent.set(key, (sent.get(key) ?? 0) + 1)
+    sent.set(key, { count: (prior?.count ?? 0) + 1, usage: row.usage })
   }
   const answered = new Set<string>()
   const seen = new Set<string | undefined>()
@@ -381,7 +383,8 @@ function readTrial(value: unknown, ready: Ready, index: number): Trial {
     const { row, model, vote, ...identity } = findVote(value)
     const key = JSON.stringify([identity.example, vote])
     const invalid = row.verdict === "invalid evidence"
-    if (answered.has(key) || !sent.has(key) ||
+    const send = sent.get(key)
+    if (answered.has(key) || !send || !sameJson(send.usage, row.usage ?? null) ||
       !(invalid || row.verdict === SATISFIED || row.verdict === NOT_SATISFIED || model === MODEL && row.verdict === "tie") ||
       !(validUsage(row.usage) || invalid && !Object.hasOwn(row, "usage")) ||
       !sameJson(row, { ...identity, model, vote, verdict: row.verdict,

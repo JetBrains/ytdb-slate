@@ -215,7 +215,7 @@ test("chat rejects incomplete, oversized and non-answer replies without exposing
   let redirects = 0
   const fixture = await network(t, (res, req) => {
     if (req.url === "/redirect") redirects++
-    res.writeHead(status, { location: "/redirect" }).end(body)
+    res.writeHead(status, { location: "/redirect", "retry-after-ms": [secret, "1"], "retry-after": "0" }).end(body)
   })
   const connection = connectChat(fixture, "medium")
   assert.ok("ask" in connection)

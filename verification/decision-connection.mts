@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https"
 import { url as inspectorUrl } from "node:inspector"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as wait } from "node:timers/promises"
 import { getEnabledCategories } from "node:trace_events"
 import { debuglog } from "node:util"
 import { readText } from "./decision-file.mts"
@@ -16,6 +17,8 @@ export type ChatEffort = "medium" | "high"
 export const SATISFIED = "satisfied"
 export const NOT_SATISFIED = "not satisfied"
 export const RESPONSE_BYTES = 64 * 1024
+export const RESEND_MS = 250
+const MAX_REFUSAL_WAIT_MS = 60_000
 
 type Verdict = typeof SATISFIED | typeof NOT_SATISFIED | "tie"
 type Usage = { input: number, output: number }
@@ -30,6 +33,19 @@ export type ConnectionInputs = {
   env?: NodeJS.ProcessEnv
   request?: typeof httpRequest
 }
+
+function refusalDelay(response: IncomingMessage, fallback: number): number {
+  const read = (name: string, format: RegExp) => {
+    const values = response.headersDistinct[name]
+    const value = values?.[0]
+    return values?.length === 1 && value && value.length <= 32 && format.test(value) ? Number(value) : undefined
+  }
+  const milliseconds = read("retry-after-ms", /^\d+(?:\.\d+)?$/)
+  const seconds = milliseconds === undefined ? read("retry-after", /^\d+$/) : undefined
+  return Math.min(MAX_REFUSAL_WAIT_MS, milliseconds ?? (seconds === undefined ? fallback : seconds * 1000))
+}
+
+type RefusalWait = { signal: AbortSignal, fallbackMs: number }
 
 const duplicateMember = Symbol()
 
@@ -150,7 +166,7 @@ function diagnosticRefusal(): string | undefined {
 
 function connectService(
   inputs: ConnectionInputs, service: "openai" | "anthropic", destination: "decisions" | "v1/messages",
-): Refusal | { send: <T>(body: string, signal: AbortSignal, decode: (reply: unknown) => T) => Promise<T | Invalid | RateLimited> } {
+): Refusal | { send: <T>(body: string, signal: AbortSignal, decode: (reply: unknown) => T, retry?: RefusalWait) => Promise<T | Invalid | RateLimited> } {
   const refusal = diagnosticRefusal()
   if (refusal) return { refusal }
   const prefix = "providers." + service
@@ -173,7 +189,7 @@ function connectService(
       ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
       : { authorization: "Bearer " + key }
     return {
-      async send(body, signal, decode) {
+      async send(body, signal, decode, retry) {
         let req: ClientRequest | undefined
         let closed: Promise<void> | undefined
         let abort: ReturnType<typeof addAbortListener> | undefined
@@ -199,7 +215,12 @@ function connectService(
           })
           if (response.statusCode !== 200) {
             response.destroy()
-            return response.statusCode === 429 ? { outcome: "rate limited" } : invalid()
+            if (response.statusCode !== 429) return invalid()
+            const delay = refusalDelay(response, retry?.fallbackMs ?? RESEND_MS)
+            req?.destroy()
+            await closed
+            await wait(delay, undefined, { signal: retry?.signal ?? signal }).catch(() => undefined)
+            return { outcome: "rate limited" }
           }
           const chunks: Buffer[] = []
           let size = 0
@@ -227,10 +248,10 @@ function connectService(
 }
 
 export function connect(inputs: ConnectionInputs):
-  Refusal | { ask: (name: string, body: string, signal: AbortSignal) => Promise<Answer | RateLimited> } {
+  Refusal | { ask: (name: string, body: string, signal: AbortSignal, retry?: RefusalWait) => Promise<Answer | RateLimited> } {
   const connection = connectService(inputs, "openai", "decisions")
   if ("refusal" in connection) return connection
-  return { ask: (name, body, signal) => connection.send(body, signal, reply => decodeLuna(reply, name)) }
+  return { ask: (name, body, signal, retry) => connection.send(body, signal, reply => decodeLuna(reply, name), retry) }
 }
 
 type ChatQuestion = { instructions: string, evidence: readonly { path: string, text: string }[] }
@@ -248,14 +269,14 @@ export function encodeChat(question: ChatQuestion, effort: ChatEffort): string {
 }
 
 export function connectChat(inputs: ConnectionInputs, effort: ChatEffort):
-  Refusal | { ask: (question: ChatQuestion, signal: AbortSignal) => Promise<ChatAnswer | RateLimited> } {
+  Refusal | { ask: (question: ChatQuestion, signal: AbortSignal, retry?: RefusalWait) => Promise<ChatAnswer | RateLimited> } {
   if (effort !== "medium" && effort !== "high") return { refusal: "chat reasoning effort must be medium or high" }
   const connection = connectService(inputs, "anthropic", "v1/messages")
   if ("refusal" in connection) return connection
   return {
-    async ask(question, signal) {
+    async ask(question, signal, retry) {
       try {
-        return await connection.send(encodeChat(question, effort), signal, decodeChat)
+        return await connection.send(encodeChat(question, effort), signal, decodeChat, retry)
       } catch {
         return invalid()
       }

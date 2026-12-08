@@ -2,8 +2,7 @@ import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
 import { join, relative, resolve, sep } from "node:path"
-import { setTimeout as wait } from "node:timers/promises"
-import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, connect, connectChat, encodeChat, MODEL, NOT_SATISFIED, parseUniqueJson, record, SATISFIED,
+import { CHAT_MODEL, CHAT_OUTPUT_TOKENS, connect, connectChat, encodeChat, MODEL, NOT_SATISFIED, parseUniqueJson, record, RESEND_MS, SATISFIED,
   type Answer, type ChatEffort, type ConnectionInputs } from "./decision-connection.mts"
 import { decodeText, readBytes, readText } from "./decision-file.mts"
 import { combine, firstGroupSize, ruleName, validateMethods, type Model, type Verdict } from "./decision-methods.mts"
@@ -13,7 +12,7 @@ export const RUN_BYTES = 96 * 1024 * 1024
 export const RUN_REQUESTS = 4_600
 export const NETWORK_MS = 1_200_000
 export const RUN_COST = 5_000_000_000
-const RESEND_MS = 250
+export const MAX_VOTE_SENDS = 5
 const invalid: Answer = { verdict: "invalid evidence" }
 
 const defaultBounds = { requests: RUN_REQUESTS, bytes: RUN_BYTES, cost: RUN_COST }
@@ -286,8 +285,8 @@ type Question = Extract<ReturnType<typeof prepare>, unknown[]>[number]
 type Reply = Answer | { outcome: "rate limited" }
 
 async function schedule(questions: Question[],
-  ask: (question: Question, model: Model) => Promise<Reply>, expired: () => boolean,
-  signal: AbortSignal, bounds: typeof defaultBounds, resendMs: number, continueIncomplete: boolean,
+  ask: (question: Question, model: Model, waitSignal: AbortSignal) => Promise<Reply>, expired: () => boolean,
+  signal: AbortSignal, bounds: typeof defaultBounds, continueIncomplete: boolean,
   recordAttempt?: (attempt: Omit<Attempt, "run">) => void) {
   const states = questions.map(question => ({
     question, started: 0, pending: 0, answers: [] as Answer[], verdict: undefined as Verdict | undefined,
@@ -319,7 +318,7 @@ async function schedule(questions: Question[],
     attempts++
     bytes += size
     exposure += reservation
-    return ask(question, model).then(reply => {
+    return ask(question, model, waitSignal).then(reply => {
       const usage = "usage" in reply ? reply.usage : undefined
       if (usage) exposure += cost(model, usage.input, usage.output) - reservation
       if (question.example) recordAttempt?.({ example: question.example, method: question.methodName, model, vote, usage: usage ?? null })
@@ -328,17 +327,14 @@ async function schedule(questions: Question[],
   }
 
   async function vote(first: Promise<Reply>, state: (typeof states)[number], model: Model, voteNumber: number): Promise<Answer> {
-    const reply = await first
-    if (!("outcome" in reply)) return reply
-    // The resend uses the same slot as the first attempt.
-    try {
-      await wait(resendMs, undefined, { signal: waitSignal })
-    } catch {
-      return invalid
+    let reply = await first
+    for (let sends = 1; "outcome" in reply; sends++) {
+      if (sends >= MAX_VOTE_SENDS || state.verdict) return invalid
+      const retry = attempt(state.question, model, voteNumber)
+      if (!retry) return invalid
+      reply = await retry
     }
-    if (state.verdict) return invalid
-    const retry = await attempt(state.question, model, voteNumber)
-    return retry && !("outcome" in retry) ? retry : invalid
+    return reply
   }
 
   await new Promise<void>(done => {
@@ -445,9 +441,10 @@ export async function runDecisionTests(root: string, requirementFile: string,
   const attemptUsage: Attempt[] | undefined = inputs.measureAttempts ? [] : undefined
   const recordAttempt = attemptUsage ? (row: Omit<Attempt, "run">) => { attemptUsage.push({ run, ...row }) } : undefined
   try {
-    scheduled = await schedule(questions, ({ name, body, method, chatQuestion }, model) =>
-      model === MODEL ? luna!.ask(name, body, signal) : chats.get(method.effort!)!.ask(chatQuestion, signal),
-    expired, signal, bounds, resendMs, inputs.continueIncomplete === true, recordAttempt)
+    scheduled = await schedule(questions, ({ name, body, method, chatQuestion }, model, waitSignal) => {
+      const retry = { signal: waitSignal, fallbackMs: resendMs }
+      return model === MODEL ? luna!.ask(name, body, signal, retry) : chats.get(method.effort!)!.ask(chatQuestion, signal, retry)
+    }, expired, signal, bounds, inputs.continueIncomplete === true, recordAttempt)
   } finally {
     clearTimeout(timer)
   }

@@ -3,7 +3,7 @@ import { candidates, injectionForms, injectionMeasures, measure, measureLimits, 
 import { readText } from "./decision-file.mts"
 import { combine, firstGroupSize, ruleName, validateMethods } from "./decision-methods.mts"
 import { isDeepStrictEqual as same } from "node:util"
-import { allowedDocument, exampleName } from "./run-decision-tests.mts"
+import { allowedDocument, exampleName, MAX_VOTE_SENDS } from "./run-decision-tests.mts"
 import type { runBenchmark } from "./decision-benchmark.mts"
 
 type Report = Extract<Awaited<ReturnType<typeof runBenchmark>>, { elapsedMs: number }>
@@ -156,7 +156,7 @@ function verifySends(run: Run, plan: Report["plan"][number], rows: ReadonlyMap<s
   if (position !== run.questions.length) return fail()
 
   const sends = new Map<string, Run["attemptUsage"][number]>()
-  const retried = new Set<string>()
+  const sendCounts = new Map<string, number>()
   const voteKey = (example: string, vote: number) => `${example}/${vote}`
   for (const send of run.attemptUsage) {
     const q = questions.get(send.example)
@@ -164,10 +164,9 @@ function verifySends(run: Run, plan: Report["plan"][number], rows: ReadonlyMap<s
       send.model !== methods.get(q.method)!.models[send.vote - 1]) return fail()
     const key = voteKey(send.example, send.vote)
     const first = sends.get(key)
-    if (first) {
-      if (first.usage !== null || retried.has(key)) return fail()
-      retried.add(key)
-    }
+    const count = sendCounts.get(key) ?? 0
+    if (count >= MAX_VOTE_SENDS || first && first.usage !== null) return fail()
+    sendCounts.set(key, count + 1)
     sends.set(key, send)
   }
   const votes = new Map<string, Run["answers"][number]["verdict"][]>()

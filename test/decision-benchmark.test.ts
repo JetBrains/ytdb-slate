@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 import { test, type TestContext } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import { batches, runBenchmark, type Options } from "../verification/decision-benchmark.mts"
-import { candidates, measure, price, recordUsage, selectMethod, type Label, type Result, type Samples } from "../verification/decision-benchmark-measures.mts"
+import { candidates, measure, price, recordUsage, selectMethod, usageSummary, type Label, type Result, type Samples } from "../verification/decision-benchmark-measures.mts"
 import { CHAT_MODEL, MODEL } from "../verification/decision-connection.mts"
 import { RUN_BYTES, RUN_COST, RUN_REQUESTS } from "../verification/run-decision-tests.mts"
 
@@ -91,7 +91,7 @@ async function service(t: TestContext, respond: (body: RequestBody, evidence: Ev
       seen.push({ body, evidence, bytes: payload.length })
       try {
         const answer = await respond(body, evidence, index)
-        if (answer === 429) response.writeHead(429).end(raw)
+        if (answer === 429) response.writeHead(429, { "retry-after-ms": "0" }).end(raw)
         else response.end(JSON.stringify(answer))
       } finally {
         active--
@@ -244,10 +244,13 @@ test("both-model candidates send one request per model at each fixed effort", { 
 })
 
 test("planning splits on each total bound and refuses an example that cannot fit alone", () => {
-  for (const item of [{ votes: Math.floor(RUN_REQUESTS / 2), bytes: 0, cost: 0n },
-    { votes: 1, bytes: RUN_BYTES / 2, cost: 0n }, { votes: 1, bytes: 0, cost: BigInt(RUN_COST / 2) }]) {
+  for (const item of [{ votes: Math.floor(RUN_REQUESTS / 5), bytes: 0, cost: 0n },
+    { votes: 1, bytes: RUN_BYTES / 5, cost: 0n }, { votes: 1, bytes: 0, cost: BigInt(RUN_COST / 5) }]) {
     const plan = [{ example: "first", ...item }, { example: "second", ...item }]
-    assert.equal(batches(plan, plan.map(row => ({ name: row.example, method: "luna" }))).length, 2)
+    const split = batches(plan, plan.map(row => ({ name: row.example, method: "luna" })))
+    assert.equal(split.length, 2)
+    assert.deepEqual(split.map(({ votes, bytes, cost }) => [votes, bytes, cost]),
+      Array.from({ length: 2 }, () => [item.votes * 5, item.bytes * 5, item.cost * 5n]))
     assert.throws(() => batches([{ example: "large", votes: item.votes * 2, bytes: item.bytes * 2,
       cost: item.cost * 2n }], [{ name: "large", method: "luna" }]), /invalid example: large/)
   }
@@ -261,7 +264,7 @@ test("estimate sends nothing and reports the same document expansion as a local 
   assert.ok("maxRequests" in result)
   assert.equal(result.plan?.length, 39)
   assert.deepEqual(result.localQuestions, { presence: 1, absence: 2 })
-  assert.equal(result.maxRequests, 666)
+  assert.equal(result.maxRequests, 1665)
   assert.ok(result.estimatedPrice && BigInt(result.estimatedPrice) > 0n)
   assert.equal(result.rates?.ordinaryReadDate, "2026-12-01")
   assert.equal(result.rates?.chatCacheAndLongPromptReadDate, "2026-11-29")
@@ -318,20 +321,20 @@ test("development prices actual votes and only sends one document per absence ex
       return reply(body, negative, 3, 1)
     }
     assert.equal(evidence.length, 2)
-    if (body.model === MODEL && luna++ === 0) return 429
+    if (body.model === MODEL && luna++ < 4) return 429
     return reply(body, positive, 2, 1)
   })
   const result = report(await runBenchmark(f.root, f.options("development"), { ...s.inputs, resendMs: 0 }))
   const { selection } = result
   assert.equal(selection?.presence?.method, "luna")
   assert.equal(selection?.absence?.method, "luna")
-  assert.equal(selection?.presence?.scores.find(row => row.method === "luna")?.estimate, "267")
+  assert.equal(selection?.presence?.scores.find(row => row.method === "luna")?.estimate, "467")
   assert.equal(selection?.absence?.scores.find(row => row.method === "luna")?.estimate, "600")
   assert.equal(selection?.presence?.scores.find(row => row.method === "chat-five-high")?.estimate, "2250")
-  assert.equal(result.runs[0]?.usageByKind.presence.missingUsage, 1)
+  assert.equal(result.runs[0]?.usageByKind.presence.missingUsage, 4)
   assert.equal(result.runs[0]?.usageByKind.presence.inputTokens, "2")
   assert.equal(result.runs[0]?.usageByKind.presence.outputTokens, "1")
-  assert.equal(result.runs[0]?.usageByKind.presence.estimatedPrice, "400")
+  assert.equal(result.runs[0]?.usageByKind.presence.estimatedPrice, "1000")
 })
 
 test("only a valid tracked selection can start reserved requests", { timeout: 8000 }, async t => {
@@ -515,7 +518,8 @@ test("coverage reports unequal counts per requirement and part", { timeout: 8000
     example("absence", positive, "development", "edited-absence", "absence-rule")]
   const f = fixture(t, rows, "luna", true)
   const result = await runBenchmark(f.root, f.options("estimate-full"))
-  assert.ok("coverage" in result)
+  assert.ok("coverage" in result && "maxRequests" in result)
+  assert.equal(result.maxRequests, 90)
   assert.deepEqual(result.coverage, { "presence-rule": { development: 2, reserved: 3 },
     "absence-rule": { development: 1, reserved: 0 } })
 })
@@ -1045,7 +1049,7 @@ test("group measures only named development examples with one candidate in three
   assert.equal(s.seen.length, 0)
   const estimate = JSON.parse(planned.stdout)
   assert.equal(estimate.plan.length, 3)
-  assert.equal(estimate.maxRequests, 18)
+  assert.equal(estimate.maxRequests, 45)
   assert.equal(estimate.estimatedPrice, estimate.plan.reduce((sum: bigint, row: { batches: { estimatedPrice: string }[] }) =>
     sum + BigInt(row.batches[0]!.estimatedPrice), 0n).toString())
   const completed = await run("group", ...args, highLimit)
@@ -1238,6 +1242,47 @@ function resultDirectory(t: TestContext) {
 }
 const groupArguments = ["luna", "presence-rule"]
 const entriesRefusal = { exit: 2, diagnostic: "verification: refused to start — invalid benchmark result entries" }
+
+test("kept results continue after four refusals and reject invalid send histories", { timeout: 8000 }, async t => {
+  const f = fixture(t)
+  const folder = resultDirectory(t)
+  let refusals = 4
+  const s = await service(t, (body, evidence) =>
+    evidence[0]?.text === "edited-development-pass" && refusals-- > 0 ? 429 : reply(body, positive, 1, 0))
+  const options = { ...f.options("group"), candidate: "luna", groupList: "presence-rule", resultsFolder: folder }
+  const stopped = report(await runBenchmark(f.root, { ...options, limit: "600" }, s.inputs))
+  assert.equal(stopped.exit, 1)
+  assert.equal(stopped.runs[0]?.missingUsage, 4)
+  assert.equal(stopped.estimatedPrice, "600")
+  const path = join(folder, "run-1.json")
+  const original = readFileSync(path, "utf8")
+  for (const damage of ["sixth send", "send after usage", "different answer usage", "repeated answer"]) {
+    const data: { binding: unknown, digest: string, run: Trial } = JSON.parse(original)
+    const sends = data.run.attemptUsage
+    const first = sends.find(row => row.example === "development-pass")!
+    const last = sends.find(row => row.example === first.example && row.usage)!
+    if (damage === "sixth send") sends.unshift({ ...first })
+    else if (damage === "send after usage") {
+      first.usage = last.usage
+    } else if (damage === "different answer usage") last.usage = { input: 2, output: 0 }
+    else data.run.answers.push(data.run.answers[0]!)
+    const samples: Samples = new Map()
+    for (const send of sends) recordUsage(samples, send.model, send.usage ?? undefined)
+    Object.assign(data.run, usageSummary(samples))
+    Object.assign(data.run.usageByKind.presence, usageSummary(samples))
+    data.digest = createHash("sha256").update(JSON.stringify([data.binding, data.run])).digest("hex")
+    writeFileSync(path, JSON.stringify(data))
+    assert.deepEqual(await runBenchmark(f.root, { ...options, limit: highLimit }, {
+      configuration: () => assert.fail("Invalid kept evidence reached configuration"),
+    }), entriesRefusal, damage)
+  }
+  writeFileSync(path, original)
+  const continued = report(await runBenchmark(f.root, { ...options, limit: highLimit }, s.inputs))
+  assert.equal(continued.exit, 0)
+  assert.deepEqual(continued.loadedRuns, [{ candidate: "luna", repeat: 1 }])
+  assert.equal(continued.estimatedPrice, "1000")
+  assert.equal(s.seen.length, 10)
+})
 
 test("live results continue after a killed process and charge kept sends before sending", { timeout: 15000 }, async t => {
   const f = fixture(t)
@@ -1819,8 +1864,8 @@ const completionRules: CompletionRule[] = [
     ["retry-usage", "A retry follows a send without usage.", (_raw, run) => {
       run.attemptUsage.unshift({ ...run.attemptUsage[0]!, usage: { input: 0, output: 0 } })
     }],
-    ["retry-count", "Each vote permits at most one retry.", (_raw, run) => {
-      run.attemptUsage.unshift(...[1, 2].map(() => ({ ...run.attemptUsage[0]!, usage: null })))
+    ["retry-count", "Each vote permits at most five sends.", (_raw, run) => {
+      run.attemptUsage.unshift(...Array.from({ length: 5 }, () => ({ ...run.attemptUsage[0]!, usage: null })))
       account(run)
     }],
     ["answer-run", "The answer uses the question batch identifier.", (_raw, run) => { run.answers[0]!.run = otherRun }],
@@ -2054,10 +2099,13 @@ test("completed reports satisfy the listed rules", { timeout: 45000 }, async t =
   f.put("selection.json", { defaults: { presence: choice("both-medium"), absence: choice("both-medium") },
     overrides: { "presence-rule": choice("both-high"), "absence-rule": choice("chat-medium") } })
   const oneKind = fixture(t)
-  const retryOnce = new Set<string>()
+  const refusals = new Map<string, number>()
   const s = await service(t, (body, evidence) => {
     const text = evidence[0]!.text
-    return retryOnce.delete(text) ? 429 : reply(body, text.includes("fail") ? negative : positive)
+    const left = body.model === MODEL ? refusals.get(text) ?? 0 : 0
+    if (left === 0) return reply(body, text.includes("fail") ? negative : positive)
+    refusals.set(text, left - 1)
+    return 429
   })
   const live = fixtureCommand(f, s.baseUrl)
   const groups = "presence-rule,second-rule,absence-rule,second-absence"
@@ -2068,9 +2116,13 @@ test("completed reports satisfy the listed rules", { timeout: 45000 }, async t =
     development: await live("development", highLimit),
     presenceOnly: await fixtureCommand(oneKind, s.baseUrl)("development", highLimit),
   }
-  retryOnce.add("edited-development-pass")
-  retryOnce.add("edited-absence")
+  refusals.set("edited-development-pass", 4)
+  refusals.set("edited-absence", 1)
   const originals = { ...ordinary, groupMissing: await live("group", "both-medium", groups, highLimit) }
+  assert.equal(originals.groupMissing.code, 0, originals.groupMissing.stderr)
+  const { runs }: LiveReport = JSON.parse(originals.groupMissing.stdout)
+  assert.deepEqual(runs[0]!.attemptUsage.filter(row => row.example === "development-pass" && row.vote === 1)
+    .map(row => row.usage === null), [true, true, true, true, false])
   const path = join(resultDirectory(t), "raw.json")
   for (const [mode, original] of Object.entries(originals)) {
     await t.test(`${mode} control`, async () => {
@@ -2225,11 +2277,11 @@ test("reduction matches questions, sends and answers within each planned vote sl
     const send = trial.attemptUsage[0]!
     trial.attemptUsage.unshift({ ...send, usage: { input: 0, output: 0 } })
   })
-  await check("two retries for one vote", raw => {
+  await check("six sends for one vote", raw => {
     const trial = first(raw)
-    trial.attemptUsage.unshift(...[1, 2].map(() => ({ ...trial.attemptUsage[0]!, usage: null })))
-    trial.missingUsage += 2
-    trial.usageByKind.presence.missingUsage += 2
+    trial.attemptUsage.unshift(...Array.from({ length: 5 }, () => ({ ...trial.attemptUsage[0]!, usage: null })))
+    trial.missingUsage += 5
+    trial.usageByKind.presence.missingUsage += 5
   })
   await check("answer has another run", raw => { first(raw).answers[0]!.run = otherId })
   await check("answer has another method", raw => { first(raw).answers[0]!.method = "luna" })
