@@ -1684,7 +1684,7 @@ const lines = (output: string): Line[] => output.trimEnd().split("\n").map(line 
 const selectLines = (rows: Line[], tag: string) => rows.filter(row => row[0] === tag)
 
 type Trial = LiveReport["runs"][number]
-type FixtureMode = "group" | "five" | "full" | "development" | "presenceOnly"
+type FixtureMode = "group" | "five" | "full" | "development" | "presenceOnly" | "groupMissing"
 type Damage = (raw: LiveReport, run: Trial, plan: LiveReport["plan"][number]) => void
 type CompletionRule = {
   id: string
@@ -1732,8 +1732,10 @@ function renameResult(trial: Trial, plan: LiveReport["plan"][number], name: stri
 // of change lists. It does not compare a result document with the documents of its question.
 const completionRules: CompletionRule[] = [
   ...([
-    ["run-count", "The run count matches the mode and candidate count.", raw => { raw.runs.pop(); raw.plan.pop() }],
-    ["plan-count", "The plan has one entry for each run.", raw => { raw.plan.push(raw.plan[0]!) }],
+    ["run-count", "The run count matches the mode and candidate count.", raw => { raw.runs.pop(); raw.plan.pop() },
+      "An extra run has no candidate at its position."],
+    ["plan-count", "The plan has one entry for each run.", raw => { raw.plan.push(raw.plan[0]!) },
+      "A shorter plan leaves a run with no plan entry to read."],
     ["candidate-position", "The run candidate matches its position in the report.", raw => { raw.args.candidate = "luna" }],
     ["repeat-position", "The run repeat matches its position in the report.", (_raw, run, plan) => { run.repeat = plan.repeat = 2 }],
     ["plan-candidate", "The plan candidate matches the run candidate.", (_raw, _run, plan) => { plan.candidate = "luna" }],
@@ -1753,19 +1755,20 @@ const completionRules: CompletionRule[] = [
       run.attemptUsage.push(...run.attemptUsage.filter(send => send.example === item.name).map(send => ({ ...send, example: name })))
       run.answers.push(...run.answers.filter(answer => answer.example === item.name).map(answer => ({ ...answer, example: name })))
       account(run)
-    }],
-    ["result-unique", "Each run uses each result name once.", raw => { raw.runs[1]!.results.push(raw.runs[1]!.results[0]!) }],
+    }, "Fewer distinct results omit a result name from the first run."],
+    ["result-unique", "Each run uses each result name once.", raw => { raw.runs[1]!.results.push(raw.runs[1]!.results[0]!) },
+      "The result list cannot be shorter than its set of distinct names."],
     ["assignment-count", "The plan assigns as many examples as there are results.", (_raw, run, plan) => {
       plan.batches[0]!.examples.push(plan.batches[0]!.examples.at(-1)!)
       run.questions.push(run.questions.at(-1)!)
-    }],
+    }, "Fewer assignments also leave too few distinct assignment names."],
     ["assignment-unique", "The plan assignments have distinct names for all results.", (_raw, run, plan) => {
       const items = plan.batches[0]!.examples
       const name = items.pop()!.name
       dropEvidence(run, name)
       items.push(items.at(-1)!)
       run.questions.push(run.questions.at(-1)!)
-    }],
+    }, "More distinct assignment names require more assignments than results."],
     ["assignment-method", "Each plan assignment names a result and uses its method.", (_raw, run, plan) => {
       const item = plan.batches[0]!.examples[0]!
       item.method = "both-high"
@@ -1804,7 +1807,8 @@ const completionRules: CompletionRule[] = [
       for (const answer of run.answers.filter(item => item.example === q.example)) answer.question = q.question
     }],
     ["question-verdict", "The question and result have the same verdict.", (_raw, run) => { run.results[0]!.verdict = incomplete }],
-    ["question-count", "Every question belongs to a plan assignment.", (_raw, run) => { run.questions.push(run.questions[0]!) }],
+    ["question-count", "Every question belongs to a plan assignment.", (_raw, run) => { run.questions.push(run.questions[0]!) },
+      "A shorter question list leaves an assignment without a question."],
     ["send-run", "The send uses the question batch identifier.", (_raw, run) => { run.attemptUsage[0]!.run = otherRun }],
     ["send-method", "The send uses the question method.", (_raw, run) => { run.attemptUsage[0]!.method = "luna" }],
     ["send-model", "The send uses the method model for that vote.", (_raw, run) => {
@@ -1839,13 +1843,14 @@ const completionRules: CompletionRule[] = [
     ["tie-model", "Only a Luna answer can record a tie.", (_raw, run) => {
       run.answers.find(item => item.model === CHAT_MODEL && item.verdict === negative)!.verdict = "tie"
     }],
-    ["answer-order", "Answers for each example follow their vote numbers.", (_raw, run) => { run.answers.reverse() }],
+    ["answer-order", "Answers for each example follow their vote numbers.", (_raw, run) => { run.answers.reverse() },
+      "A smaller vote number has no send slot at vote zero or reuses a consumed slot. Avoiding reuse requires an earlier vote above its expected position."],
     ["answered-questions", "Every question has an answer list.", (_raw, run) => {
       const name = run.questions[0]!.example
       run.answers = run.answers.filter(item => item.example !== name)
       run.attemptUsage = run.attemptUsage.filter(item => item.example !== name)
       account(run)
-    }],
+    }, "An answer list above the question count requires an answer with no question."],
     ["first-vote-group", "The answer list contains at least the first group of votes.", (_raw, run) => {
       const answer = run.answers.find(item => item.verdict === negative && item.vote === 2)!
       run.answers = run.answers.filter(item => item !== answer)
@@ -1867,7 +1872,23 @@ const completionRules: CompletionRule[] = [
         { candidate: "both-medium", repeat: 2, example: "development-fail", verdict: negative }])
     }],
   ] satisfies [string, string, Damage, string?][]).map(([id, sentence, damage, coupled]): CompletionRule =>
-    ({ id, group: "records", sentence, applies: "all", cases: [completionCase("group", id, damage)], coupled })),
+    ({ id, group: "records", sentence, applies: "all", cases: [completionCase("group", id, damage),
+      ...(id === "repeat-position" || id === "plan-repeat" ? [completionCase("group", `${id} smaller`, raw => {
+        raw.plan[1]!.repeat = 1
+        if (id === "repeat-position") raw.runs[1]!.repeat = 1
+      })] : []),
+      ...(id === "answer-order" ? [completionCase("five", `${id} larger`, (_raw, run) => {
+        const answer = run.answers.find(item => item.vote === 3)!
+        const send = run.attemptUsage.find(item => item.example === answer.example && item.vote === answer.vote)!
+        assert.equal(run.answers.filter(item => item.example === answer.example).length, 3)
+        answer.vote = send.vote = 4
+      })] : []),
+      ...(id === "answer-usage" ? (["input", "output"] as const).flatMap(field =>
+        (field === "input" ? [-1, 1] : [-1]).map(delta => completionCase("group",
+          `answer-usage ${field} ${delta > 0 ? "larger" : "smaller"}`, (_raw, run) => {
+            run.answers[0]!.usage![field] += delta
+          }))) : []),
+    ], coupled })),
   ...([
     ["document", "the document path", "CHANGELOG.md"],
     ["requirement", "the requirement", "another-rule"],
@@ -1926,11 +1947,17 @@ const completionRules: CompletionRule[] = [
       const id = `${scope}-${field}`
       return {
         id, group: "tokens", applies: "all", sentence: `The ${scope} ${field} total matches its sends.`,
-        cases: [completionCase("group", id, (_raw, run) => {
-          const summary = scope === "run" ? run : run.usageByKind[scope]
-          if (field === "missingUsage") summary[field]++
-          else summary[field] = String(BigInt(summary[field]) + 1n)
-        })],
+        cases: [1, -1].map(delta => completionCase(field === "missingUsage" && delta < 0 ? "groupMissing" : "group",
+          delta > 0 ? id : `${id} smaller`, (_raw, run) => {
+            const summary = scope === "run" ? run : run.usageByKind[scope]
+            if (field === "missingUsage") {
+              if (delta < 0) assert.ok(summary[field] > 0)
+              summary[field] += delta
+            } else {
+              assert.ok(BigInt(summary[field]) > 0n)
+              summary[field] = String(BigInt(summary[field]) + BigInt(delta))
+            }
+          })),
       } satisfies CompletionRule
     })),
   ...(["presence", "absence"] as const).flatMap(kind => (["sum", "positive", "method"] as const).map(check => {
@@ -1953,12 +1980,23 @@ const completionRules: CompletionRule[] = [
           counts[kind === "presence" ? "chat-medium" : "both-high"] = counts[override]!
           delete counts[override]
         } else delete counts[override]
-      })],
+      }), ...(check === "sum" ? [
+        completionCase("full", `${id} larger`, raw => { raw.localByMethod![kind]["both-medium"]!++ }),
+        completionCase("full", `${id} beside zero`, raw => {
+          const other = kind === "presence" ? "absence" : "presence"
+          raw.localQuestions = { presence: 0, absence: 0 }
+          raw.localByMethod![other] = {}
+        }),
+      ] : [])],
     } satisfies CompletionRule
   })),
   ...(["falsePasses", "falseRejections"] as const).map((field): CompletionRule => ({
     id: field, group: "counts", applies: "all", sentence: `The report uses the fixed ${field} limit.`,
-    cases: [completionCase("full", field, raw => { raw.measureLimits = { ...raw.measureLimits, [field]: field === "falsePasses" ? 1 : 0.25 } })],
+    coupled: field === "falsePasses" ? "A value below zero is not a valid count." : undefined,
+    cases: [completionCase("full", field, raw => { raw.measureLimits = { ...raw.measureLimits, [field]: field === "falsePasses" ? 1 : 0.25 } }),
+      ...(field === "falseRejections" ? [completionCase("full", `${field} smaller`, raw => {
+        raw.measureLimits = { ...raw.measureLimits, falseRejections: 0 }
+      })] : [])],
   })),
   ...(["presence", "absence"] as const).map((kind): CompletionRule => ({
     id: `${kind}-selection`, group: "counts", applies: "development",
@@ -1974,6 +2012,7 @@ const completionRules: CompletionRule[] = [
     ["completed-stop", "The report records no stop reason.", raw => { Reflect.set(raw, "stop", "spending limit reached") }],
   ] satisfies [string, string, Damage][]).map(([id, sentence, damage]): CompletionRule => ({
     id, group: "counts", applies: "all", sentence, cases: [completionCase("group", id, damage)],
+    coupled: id === "completed-exit" ? "A smaller value is not a valid process exit status." : undefined,
   })),
   ...([
     ["all", "group", ["mode", "args", "exit", "stop", "date", "exampleRevision", "elapsedMs", "plan", "models",
@@ -2015,16 +2054,23 @@ test("completed reports satisfy the listed rules", { timeout: 45000 }, async t =
   f.put("selection.json", { defaults: { presence: choice("both-medium"), absence: choice("both-medium") },
     overrides: { "presence-rule": choice("both-high"), "absence-rule": choice("chat-medium") } })
   const oneKind = fixture(t)
-  const s = await service(t, (body, evidence) => reply(body, evidence[0]!.text.includes("fail") ? negative : positive))
+  const retryOnce = new Set<string>()
+  const s = await service(t, (body, evidence) => {
+    const text = evidence[0]!.text
+    return retryOnce.delete(text) ? 429 : reply(body, text.includes("fail") ? negative : positive)
+  })
   const live = fixtureCommand(f, s.baseUrl)
   const groups = "presence-rule,second-rule,absence-rule,second-absence"
-  const originals = {
+  const ordinary = {
     group: await live("group", "both-medium", groups, highLimit),
     five: await live("group", "chat-five-medium", "presence-rule", highLimit),
     full: await live("full", join(f.root, "selection.json"), highLimit),
     development: await live("development", highLimit),
     presenceOnly: await fixtureCommand(oneKind, s.baseUrl)("development", highLimit),
   }
+  retryOnce.add("edited-development-pass")
+  retryOnce.add("edited-absence")
+  const originals = { ...ordinary, groupMissing: await live("group", "both-medium", groups, highLimit) }
   const path = join(resultDirectory(t), "raw.json")
   for (const [mode, original] of Object.entries(originals)) {
     await t.test(`${mode} control`, async () => {
@@ -2043,6 +2089,21 @@ test("completed reports satisfy the listed rules", { timeout: 45000 }, async t =
       await t.test(`${id}: ${name}`, async () => {
         const raw: LiveReport = JSON.parse(originals[mode].stdout)
         damage(raw, raw.runs[0]!, raw.plan[0]!)
+        writeFileSync(path, JSON.stringify(raw))
+        assert.deepEqual(await reduction(path), reductionRefusal)
+      })
+    }
+  }
+  for (const kind of ["presence", "absence"] as const) {
+    for (const form of ["negative", "numeric text"] as const) {
+      await t.test(`${kind} method count as ${form}`, async () => {
+        const raw: LiveReport = JSON.parse(originals.full.stdout)
+        const counts = raw.localByMethod![kind]
+        const method = kind === "presence" ? "both-high" : "chat-medium"
+        const value = counts[method]!
+        assert.ok(value > 0)
+        if (form === "negative") counts["both-medium"]! += value + 1
+        Reflect.set(counts, method, form === "negative" ? -1 : String(value))
         writeFileSync(path, JSON.stringify(raw))
         assert.deepEqual(await reduction(path), reductionRefusal)
       })
