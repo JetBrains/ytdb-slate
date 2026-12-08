@@ -1733,7 +1733,7 @@ function renameResult(trial: Trial, plan: LiveReport["plan"][number], name: stri
 const completionRules: CompletionRule[] = [
   ...([
     ["run-count", "The run count matches the mode and candidate count.", raw => { raw.runs.pop(); raw.plan.pop() }],
-    ["plan-count", "The plan has one entry for each run.", raw => { raw.plan.pop() }],
+    ["plan-count", "The plan has one entry for each run.", raw => { raw.plan.push(raw.plan[0]!) }],
     ["candidate-position", "The run candidate matches its position in the report.", raw => { raw.args.candidate = "luna" }],
     ["repeat-position", "The run repeat matches its position in the report.", (_raw, run, plan) => { run.repeat = plan.repeat = 2 }],
     ["plan-candidate", "The plan candidate matches the run candidate.", (_raw, _run, plan) => { plan.candidate = "luna" }],
@@ -1899,9 +1899,10 @@ const completionRules: CompletionRule[] = [
         "An unknown name has no question to read. A wrong known name also changes the vote slot." :
         "An unknown vote has no slot. A wrong known vote also changes the slot used by another record.",
       cases: ["unknown", "known"].map(value => completionCase("group", `${id} ${value}`, (_raw, run) => {
-        const item = run[key].find(item => item.example === "development-pass" && item.vote === 1)!
+        const source = field === "example" ? "second-development" : "development-pass"
+        const item = run[key].find(item => item.example === source && item.vote === 1)!
         const other = run[key].find(other => other.run === item.run && (field === "example" ?
-          other.example === "second-development" && other.vote === 1 : other.example === item.example && other.vote === 2))!
+          other.example === "development-pass" && other.vote === 1 : other.example === item.example && other.vote === 2))!
         assert.ok(other)
         if (field === "example") item.example = value === "known" ? other.example : "another-example"
         else item.vote = value === "known" ? other.vote : 99
@@ -1985,9 +1986,9 @@ const completionRules: CompletionRule[] = [
     sentence: key === "localByMethod" ? "The report includes the full method count table." : `The report includes ${key}.`,
     coupled: key === "localByMethod" ? "A missing table is read later. The empty table checks both required kind fields." :
       key === "mode" ? "The mode check runs before the field check." :
-      (["args", "plan", "rates", "coverage", "measureLimits", "runs", "localByMethod"] as readonly string[]).includes(key) ?
+      (["plan", "rates", "coverage", "measureLimits", "changes", "runs"] as readonly string[]).includes(key) ?
         "Later validation or output reads the missing field." : undefined,
-    cases: [completionCase(mode, `missing ${key}`, raw => { Reflect.deleteProperty(raw, key) }),
+    cases: [completionCase(key === "args" ? "development" : mode, `missing ${key}`, raw => { Reflect.deleteProperty(raw, key) }),
       ...(key === "localByMethod" ? [completionCase("full", "empty method table", raw => { Reflect.set(raw, key, {}) })] : []),
       ...(key === "selection" ? [completionCase("full", "missing full selection", raw => { Reflect.deleteProperty(raw, key) })] : [])],
   }))),
