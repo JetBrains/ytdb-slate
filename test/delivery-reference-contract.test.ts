@@ -16,7 +16,9 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       cpSync(join(repo, path), join(fixture, path), { recursive: true });
     }
     mkdirSync(join(fixture, ".pi"));
-    cpSync(join(repo, ".pi/slate.json"), join(fixture, ".pi/slate.json"));
+    for (const path of [".pi/slate.json", ".pi/issue-workflow.md"]) {
+      cpSync(join(repo, path), join(fixture, path));
+    }
     symlinkSync(join(repo, "node_modules"), join(fixture, "node_modules"), "dir");
     // No remaining check reads Git history when both original-base checks are excluded.
     const excluded = ["doctrine-original-base", "doctrine-original-controls"];
