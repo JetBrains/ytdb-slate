@@ -365,7 +365,7 @@ test("project startup settings merge causally and select claude-fable-5-2 at hig
     defaultProvider: "anthropic",
     defaultModel: "claude-fable-5-2",
     defaultThinkingLevel: "high",
-    packages: ["../../main", "npm:pi-smart-fetch@0.3.23", "npm:pi-web-search@1.7.0"],
+    packages: ["../../main", "npm:pi-smart-fetch@0.3.23", "npm:pi-web-search@1.7.0", "npm:pi-mcp-adapter@7.0.1"],
   });
   const agentDir = join(scratch, "startup-agent");
   mkdirSync(agentDir, { recursive: true });

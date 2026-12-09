@@ -1514,9 +1514,14 @@ try {
 			], paths: [], toolNames: [],
 		};
 		const dogConfig = JSON.parse(readFileSync(join(REPO, ".pi", "slate.json"), "utf8"));
+		const dogDoctrinePath = ".pi/issue-workflow.md";
+		const dogDoctrine = join(WORK, dogDoctrinePath);
+		mkdirSync(dirname(dogDoctrine), { recursive: true });
+		copyFileSync(join(REPO, dogDoctrinePath), dogDoctrine);
 		const dogExtensions = { units: [
 			{ path: "/fixture/smart", source: "npm:pi-smart-fetch@0.3.17", isDirectory: true, tools: [{ name: "fetch", description: "Fetch a URL and return readable content." }, { name: "batch_fetch", description: "Fetch multiple URLs concurrently and return readable content." }] },
 			{ path: "/fixture/search", source: "npm:pi-web-search@1.6.0", isDirectory: true, tools: [{ name: "web_search", description: "Search the web and return cited results." }, { name: "web_fetch", description: "Fetch one web page and return readable content." }] },
+			{ path: "/fixture/mcp", source: "npm:pi-mcp-adapter@7.0.1", isDirectory: true, tools: [{ name: "mcp", description: "Search and call tools on Model Context Protocol servers." }] },
 		], paths: [], toolNames: [] };
 		const dogRuntime = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: dogConfig, documentationDirectory: docsDirectory });
 		const openChange = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` };
@@ -1546,7 +1551,7 @@ try {
 			draftFollowUp: { portable: 11230, lines: 84, paths: 6 }, draftRouting: { portable: 11205, lines: 84, paths: 6 },
 			followUpRouting: { portable: 11213, lines: 84, paths: 5 }, maximal: { portable: 11279, lines: 85, paths: 6 },
 			maximalOpen: { portable: 11477, lines: 86, paths: 6 }, maximalLinked: { portable: 11707, lines: 88, paths: 6 },
-			dogfood: { portable: 10404, lines: 84, paths: 6 },
+			dogfood: { portable: 11079, lines: 90, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1558,7 +1563,7 @@ try {
  "draft plus deferred issues and capped workers", "draft plus routing recommendations and capped workers",
  "deferred issues plus routing recommendations and capped workers", "canonical maximal baseline with all workflow options",
  "maximal baseline with an open change", "maximal baseline with source and legacy root log",
- "dogfood `.pi/slate.json` and its two extension units"];
+ "dogfood `.pi/slate.json` with three extension units and the issue rule"];
  const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));

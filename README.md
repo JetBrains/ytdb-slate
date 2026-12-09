@@ -159,6 +159,8 @@ Project additions extend the shipped rules without replacing them. `doctrineExtr
 
 Join the [Slate Zulip community](https://youtrackdb.zulipchat.com/#narrow/channel/634235-slate) to share what you are building, ask for help, or discuss the project.
 
+Report a defect or request a feature in the [Slate issue tracker](https://youtrack.jetbrains.com/projects/SLA/issues) in YouTrack.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

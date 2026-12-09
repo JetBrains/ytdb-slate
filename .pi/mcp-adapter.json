@@ -1,0 +1,10 @@
+{
+  "settings": {
+    "allowInstall": false,
+    "hostConfigDiscovery": "off",
+    "deferWithMissingMetadata": true,
+    "directTools": false,
+    "namespaceProxyTools": false,
+    "semanticSearch": false
+  }
+}

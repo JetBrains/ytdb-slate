@@ -1,10 +1,14 @@
-935472976b6c7a95a769e139da6c5bf9bc05a4b8e43481277d7ead15ba8f1e77  AGENTS.md
+47d960b4f0d70022588a4309552cc77343b17eb72c42cc805a57766b4ab674d3  .pi/issue-workflow.md
+
+8d1d9fb659ee0eac1b00fa9118dfa6caab6312a5298ff296057521eab923a0a0  .pi/worker-mcp-guidance.md
+
+9ad45678233f564ac29ac0c1864ba3b035840e77c1efe4c22de8c3688338f481  AGENTS.md
 
 735a7c6acc14ae4a6f81b89d0b0b10d8c8880ae9d576dbe6068f8e4e8a213a03  CHANGELOG.md
 
 2a8eaddb9765889e2ffdfd2977f5e5c9f40e6a2db0e8d8e0e5a5f685cc0f3f5e  README-GUIDELINES.md
 
-c1c7b98c8fba58bbb22492caf4a00757ab2f3fb5bb8139df97ff71c9d37bf702  README.md
+f9c2a198f0e4cd0d4c4b70e20236b77cb7552d1c4f9c78793f8248a299a3c6e8  README.md
 
 997674ef7441686720a0bb6d4b8071442c28c1404ee3c2337f86664bb1869a03  RELEASING.md
 
@@ -14,7 +18,7 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 c3819aec43b401eb3554c269e838bea74aad8b74745692cbdd7171116953e099  docs/configuration.md
 
-72423f9a0b849d2ec4e33cb74a127217da6f00486ff62fdde30d7b0d88532f2f  docs/context-budget.md
+3205f8dd6243a22653bea0b806da56141b468acd9bad18c1629826f3516c8435  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
@@ -74,16 +78,6 @@ f18298e3a2b41c6c77fb92e7410618df557e494374e4392b5085a626d00f01c8  docs/user-note
 
 6badcd0cf13d9c27491b339a73f14d68f23d6297ff373b56690eae258817f8fc  docs/writing-guidance.md
 
-66bc810df6425aafe09fbfaea92ef4eaa14a9259c174cddcd05802ef3d66cd54  issues/001-user-supplied-model-profiles.md
-
-076fbabc02d2d73088898506c1ad0223a28bfe79c92b60e3c0d482afb09604d7  issues/002-per-action-cost-attribution.md
-
-9a03f5c91112fd88dbe0efb30fd8dfc866f1b0b524324189d52daf1a35c62747  issues/003-citation-subject-rendering-repair.md
-
-94bdc360b3da6cae4dbdc0751f8bc1e6d66071fe5983cc393207fdeea487b4df  issues/004-router-warning-remedies.md
-
-5443d181e293957d1e4d6517ef5f028c4c333ba1f8912ee17162e033d0603efc  issues/README.md
-
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
 60af5ef15c1c65428d940d37133f2e2064be016fcd78d2e424dd0708f9c74680  research/anthropic.md
@@ -98,4 +92,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-0416f463114a791b306723315717b58ca7362cc665cd2970e3b07febcd5ab05f  verification/README.md
+4887fbd9bd59620134c6e49e5dac67c00a6fd3977c6ce72b11a4ab1a81dd4807  verification/README.md
