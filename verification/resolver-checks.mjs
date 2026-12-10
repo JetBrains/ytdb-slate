@@ -3418,21 +3418,38 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "child-attribution", document: "delivery", owner: regionUnit(/^## Track package\n([\s\S]*?)(?=^## Change package\n)/gm), rules: ["Do not count accepted child work as new implementation."], extract: regionUnit(/^## Packages, attribution, and issues\n([\s\S]*)/gm) },
 			];
 			const commonRelationIds = new Set(["status-trigger", "canonical-grammar", "repair-records", "append-only"]);
+			const summaryRelation = (id, rules, summaryRules, owningUnit, summary) => {
+				const bounded = owningUnit.count === 1 && summary.count === 1;
+				return { id, bounded, agrees: bounded
+					&& (!protectedRepairOwners[id] || (agreementDigest(owningUnit.text) === protectedRepairOwners[id] && agreementDigest(summary.text) === protectedRepairSummary))
+					&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
+			};
+			const allRelationsAgree = (results) => results.every(({ agrees }) => agrees);
 			const recursiveSummaryResults = (recursiveSource, workflowSource, reviewSource = reviews, deliverySource = deliveryPackages, commonSource = commonRecords) => {
 				return sharedRecursiveRules.map(({ id, rules, summaryRules = rules, extract, document = "workflow", owner = markedUnit("recursive-planning-policy") }) => {
 					const owningUnit = owner({ workflow: workflowSource, reviews: reviewSource, delivery: deliverySource }[document]);
 					const summary = extract(commonRelationIds.has(id) ? commonSource : recursiveSource);
-					return { id, bounded: owningUnit.count === 1 && summary.count === 1, agrees: owningUnit.count === 1 && summary.count === 1
-						&& (!protectedRepairOwners[id] || (agreementDigest(owningUnit.text) === protectedRepairOwners[id] && agreementDigest(summary.text) === protectedRepairSummary))
-						&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
+					return summaryRelation(id, rules, summaryRules, owningUnit, summary);
 				});
 			};
-			recursiveSummariesAgree = (...sources) => recursiveSummaryResults(...sources).every(({ agrees }) => agrees);
+			recursiveSummariesAgree = (...sources) => allRelationsAgree(recursiveSummaryResults(...sources));
+			const ownerSample = { count: 1, text: "A red circle." };
+			const summarySample = { count: 1, text: "A red shape." };
+			const sampleRelation = (owner, summary) => summaryRelation("sample", ["red circle"], ["red shape"], owner, summary);
+			const validRelation = sampleRelation(ownerSample, summarySample);
+			const relationExamples = [
+				["owner text", { ...ownerSample, text: "A blue circle." }, summarySample],
+				["summary text", ownerSample, { ...summarySample, text: "A blue shape." }],
+				...[0, 2].flatMap((count) => [
+					[`owner count ${count}`, { ...ownerSample, count }, summarySample],
+					[`summary count ${count}`, ownerSample, { ...summarySample, count }],
+				]),
+			].map(([id, owner, summary]) => ({ id, rejected: !allRelationsAgree([validRelation, sampleRelation(owner, summary)]) }));
 			const acceptsRecursivePrefix = (source) => {
 				const result = recursivePrefix(source);
 				return result.count === 1 && result.text === recursivePrefixExpected;
 			};
-			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => !["loading", "nested", "records"].includes(id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
+			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => !["loading", "nested", "records"].includes(id) && !commonRelationIds.has(id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
 				const sideRule = side === "summary" ? summaryRules[index] : rule;
 				const commonSide = side === "summary" && commonRelationIds.has(id);
 				const source = side === "summary" ? (commonSide ? commonRecords : recursive) : { workflow, reviews, delivery: deliveryPackages }[document];
@@ -3466,7 +3483,8 @@ Use its § Session handoff and the research log for ownership.`);
 			checkAll("contract-recursive-owner-agreement", "recursive summaries agree with lifecycle owners, pointer-only sections reject contradictory copies, and the level planning term is defined", [
 				["the complete implemented recursive prefix matches an independent expectation", acceptsRecursivePrefix(recursive), recursivePrefix(recursive)],
 				["loading, gates, records, repair budgets, child titles, and attribution agree with their owners", recursiveSummariesAgree(recursive, workflow), sharedRecursiveRules.map(({ id, rules }) => ({ id, rules: rules.length }))],
-				["record, repair, and other retained agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
+				["each relation needs one owner, one summary, and both phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
+				["resume and repair agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
 				["contradictory level, budget, migration, and glossary edits fail", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],

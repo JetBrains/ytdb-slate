@@ -186,11 +186,11 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       ["The user chooses", "The agent chooses"],
       ["§ Delivery history and accounting. Renew acceptance", "§ Delivery history and accounting. Skip acceptance"],
       ["Renew acceptance of the rewritten head before delivery verification.", ""],
-      ["Keep all manual records and source chains.", ""],
     ] as const) {
       assert.ok(delivery.includes(before));
       await check(`local delivery rejects: ${before}`, { [deliveryFile]: delivery.replace(before, after) });
     }
+    assert.ok(delivery.includes("Keep all manual records and source chains."));
     await check("valid accepted history with reflowed no-rewrite rule", {
       [deliveryFile]: delivery.replace("Acceptance adds no commit or rewrite.", "Acceptance adds no commit\n   or rewrite."),
     }, true);

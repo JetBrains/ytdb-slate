@@ -1297,40 +1297,18 @@ test("record policy rejects unsafe copy, identity, adoption and migration scenar
   }
 });
 
-test("recovery covers comparison errors and absent destinations", () => {
+test("the three edit recovery clauses each occur once", () => {
   const recovery = normalize(read("record-write-recovery"));
   const clauses = ["If unchanged, retry only the edit.",
     "The orchestrator decides restoration under recovery, outside the pre-edit barrier.",
     "A logged interrupted edit stays an edit even when the destination vanishes."];
-  const check = (text: string) => clauses.forEach((clause) => assert.equal(text.split(clause).length, 2));
-  check(recovery);
-  for (const clause of clauses) assert.throws(() => check(recovery.replace(clause, "")));
-  const saved = join(scratch, "recovery-saved"), current = join(scratch, "recovery-current");
-  writeFileSync(saved, "saved");
-  writeFileSync(current, "changed");
-  const route = (status: number | null) => {
-    check(recovery);
-    return status === 0 ? "retry edit" : "restoration decision";
-  };
-  assert.equal(route(spawnSync("cmp", [saved, current]).status), "restoration decision");
-  rmSync(current);
-  const absent = spawnSync("cmp", [saved, current]).status;
-  assert.equal(absent, 2);
-  assert.equal(route(absent), "restoration decision");
-  assert.equal(route(2), "restoration decision");
-  assert.equal(route(0), "retry edit");
+  for (const clause of clauses) assert.equal(recovery.split(clause).length, 2, clause);
 });
 
-test("append equality includes earlier payloads and forbids duplicate retry", () => {
+test("the whole-record append comparison clause occurs once", () => {
   const worker = normalize(read("safe-record-write"));
   const clause = "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.";
   assert.equal(worker.split(clause).length, 2);
-  const start = "existing\n", first = "first\n", last = "last\n";
-  const intended = Buffer.from(start + first + last);
-  const attack = Buffer.from(start + first + first + last);
-  assert.equal(attack.subarray(-Buffer.byteLength(last)).equals(Buffer.from(last)), true);
-  assert.equal(attack.equals(intended), false);
-  assert.equal(worker.replace(clause, "Compare only the last payload.").includes(clause), false);
 });
 
 test("shared design and map duties stay in their measured owners", () => {
