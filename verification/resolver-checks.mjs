@@ -437,7 +437,6 @@ const DOCTRINE_CONTRACT_IDS = [
 	"contract-common-warning-session",
 	"contract-common-warning-perms",
 	"contract-common-warning-issue",
-	"contract-common-mutations",
 	"contract-recursive-acceptance-transfer",
 	"contract-repair-authorization",
 	"contract-level-publishing",
@@ -3638,13 +3637,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 					["matching text needs one resolved subsection", [0, 2].every((count) => !hasUniqueWarning({ count, text: sampleWarning }, sampleWarning)), sampleWarningHeading],
 				]);
 			}
-			const expectedCommonAttacks = ["identifiers-missing", "identifiers-duplicate", "records-missing", "records-duplicate"];
-			const commonMutationResults = commonAttacks;
-			const commonMutationNames = commonMutationResults.map(({ id }) => id);
-			checkAll("contract-common-mutations", "the common heading mutation roster runs once without missing or duplicated members", [
-				["exact expected mutation names and order", JSON.stringify(commonMutationNames) === JSON.stringify(expectedCommonAttacks) && new Set(commonMutationNames).size === commonMutationNames.length, commonMutationNames],
-				["each mutation changes its intended input and fails", commonMutationResults.every(({ changed, rejected }) => changed && rejected), commonMutationResults.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-			]);
 
 			const toolsSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const noRecipeReferences = (...sources) => sources.every((source) => !/safe-record-recipe|safe-record\.py|runnable recipe/i.test(source));

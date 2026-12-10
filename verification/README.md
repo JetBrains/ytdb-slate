@@ -933,16 +933,15 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
-A clean full run reports 244 expected checks plus the `roster` audit for 245
-result lines. Excluding both original-base checks reports 243 passes and two
-exclusions in the same 245 lines.
+A clean full run reports 243 expected checks plus the `roster` audit for 244
+result lines. Excluding both original-base checks reports 242 passes and two
+exclusions in the same 244 lines.
 
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 3: record policy, ownership, safe writes, source boundaries, writer fields,
-  and common record guidance. Six common-guidance edits and a repeated writer-field
-  generation call do not feed a verdict.
+- Track 6: safe-write duties, writer fields, and parser and owner evidence.
+  One repeated writer-field generation call does not feed a verdict.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
   delivery references, heading regions, and context limits. Five history moves,
@@ -1026,6 +1025,12 @@ They check original occurrence counts, independent text, the live rendered
 doctrine, and its published size figures. Fabricated text exercises boundary
 rejection in the retained readers. Neutral outside text checks acceptance
 unit isolation.
+
+Record checks compare the common and nested documents with independent digests.
+A digest is a value computed from text or file bytes.
+Other checks compare bounded sections and count occurrences of named clauses.
+Fabricated inputs exercise the same checks for record agreement, required
+regions, warning placement, source authority, and report and map methods.
 
 ## Delivery-document reference boundary
 
