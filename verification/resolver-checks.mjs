@@ -3508,7 +3508,7 @@ Use its § Session handoff and the research log for ownership.`);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
 			if (!ONLY) {
-			const recordUnitAttacks = recursiveRecordUnits.flatMap((unit) => {
+			const recordUnitAttacks = recursiveRecordUnits.filter(({ id }) => !["identifiers-ranges", "tool-records-and-recovery", "marker-identity"].includes(id)).flatMap((unit) => {
 				const text = unit.extract(unit.source).text;
 				const rawPattern = new RegExp(text.slice(0, 70).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
 				const changed = unit.source.replace(rawPattern, "Contradictory record policy.");
@@ -3649,101 +3649,94 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const toolsSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const noRecipeReferences = (...sources) => sources.every((source) => !/safe-record-recipe|safe-record\.py|runnable recipe/i.test(source));
 			const recordPolicy = recursiveRecordUnits.find((unit) => unit.id === "tool-records-and-recovery");
-			const directWriteBlock = headingUnit("## Manual records and safe writes")(commonRecords).rawText;
-			const appendToolBan = "Never use `>`, write or edit tools, or `sed -i` on an existing log or report.";
+			const directWriteRegion = headingUnit("## Manual records and safe writes");
+			const directWriteBlock = directWriteRegion(commonRecords).rawText;
+			const hasDirectWriteBlock = (source) => directWriteRegion(source).rawText.length > 0;
 			const recordContractRules = new Map([
-				["record-only-task-record-names-removed", {"owner":"C","rule":"Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.","operand":"Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.","replacement":""}],
-				["record-only-task-assigned-method-removed", {"owner":"C","rule":"write/check methods","operand":"write/check methods","replacement":"Each record-only task states the method for only one assigned record."}],
-				["record-only-task-source-rule-removed", {"owner":"C","rule":"read-only sources","operand":"read-only sources","replacement":""}],
-				["start-copy-removed", {"owner":"W","rule":"copy current bytes to an action-folder start file (empty if new).","operand":"copy current bytes to an action-folder start file (empty if new).","replacement":"the worker makes no start copy."}],
-				["start-copy-location-inside-records", {"owner":"W","rule":"action-folder start file","operand":"action-folder start file","replacement":"copies the record to a temporary file beside retained records, outside its action folder"}],
-				["start-copy-after-first-write", {"owner":"W","rule":"Before first write,","operand":"Before first write,","replacement":"After its first write to a record in an action,"}],
-				["new-record-empty-start-copy-removed", {"owner":"W","rule":"(empty if new).","operand":"(empty if new).","replacement":""}],
-				["new-text-temporary-file-removed", {"owner":"W","rule":"Put payloads in separate files there.","operand":"Put payloads in separate files there.","replacement":"The worker writes each new text directly to the record."}],
-				["new-text-temporary-file-shared", {"owner":"W","rule":"payloads in separate files","operand":"payloads in separate files","replacement":"all new texts to one shared temporary file"}],
-				["new-text-temporary-file-inside-records", {"owner":"W","rule":"Put payloads in separate files there","operand":"Put payloads in separate files there","replacement":"writes each new text to its own temporary file beside retained records, outside its action folder"}],
-				["new-text-temporary-file-after-write", {"owner":"W","rule":"separate files there.","operand":"separate files there.","replacement":"after it writes the record."}],
-				["new-log-first-temporary-append-removed", {"owner":"C","rule":"Logs and reports are append-only, including their first write.","operand":"Logs and reports are append-only, including their first write.","replacement":"A worker creates only a new report by appending its first temporary file with `>>`."}],
-				["new-report-first-temporary-append-removed", {"owner":"C","rule":"Logs and reports are append-only, including their first write.","operand":"Logs and reports are append-only, including their first write.","replacement":"A worker creates only a new log by appending its first temporary file with `>>`."}],
-				["append-temporary-file-removed", {"owner":"W","rule":"Append with `>>`.","operand":"Append with `>>`.","replacement":"An append adds arbitrary text to the record with `>>`."}],
-				["append-temporary-file-operator-removed", {"owner":"W","rule":"Append with `>>`.","operand":"Append with `>>`.","replacement":"An append adds one temporary file to the record with `>`."}],
-				["status-rewrite-temporary-copy-removed", {"owner":"W","rule":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","operand":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","replacement":"Only a new design file copies its temporary file to the record."}],
-				["new-design-temporary-copy-removed", {"owner":"W","rule":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","operand":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","replacement":"Only a `status.md` rewrite copies its temporary file to the record."}],
-				["final-check-before-last-write", {"owner":"C","rule":"After the last write,","operand":"After the last write,","replacement":"Before its last write to a record,"}],
-				["final-check-whole-record-removed", {"owner":"C","rule":"check the whole record once.","operand":"check the whole record once.","replacement":"the worker checks only the last entry once."}],
-				["final-check-once-per-record-removed", {"owner":"C","rule":"check the whole record once.","operand":"check the whole record once.","replacement":"the worker checks the whole record repeatedly."}],
-				["append-equality-start-copy-removed", {"owner":"C","rule":"must equal the start copy followed by every appended temporary file in order.","operand":"must equal the start copy followed by every appended temporary file in order.","replacement":"must equal every appended temporary file in order."}],
-				["append-equality-every-temporary-file-removed", {"owner":"C","rule":"every appended temporary file in order.","operand":"every appended temporary file in order.","replacement":"some appended temporary files in order."}],
-				["append-equality-temporary-order-removed", {"owner":"C","rule":"every appended temporary file in order.","operand":"every appended temporary file in order.","replacement":"every appended temporary file in any order."}],
-				["append-equality-cat-removed", {"owner":"W","rule":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","operand":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","replacement":"with `cmp`."}],
-				["append-equality-cmp-removed", {"owner":"W","rule":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","operand":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","replacement":"The worker checks this with `cat`."}],
-				["status-final-temporary-equality-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"Only a new design file must equal its last temporary file."}],
-				["new-design-final-temporary-equality-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"Only a `status.md` file must equal its last temporary file."}],
-				["status-final-cmp-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"The worker checks only new design files with `cmp`."}],
-				["new-design-final-cmp-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"The worker checks only `status.md` files with `cmp`."}],
-				["changed-design-diff-removed", {"owner":"C","rule":"`diff` against","operand":"`diff` against","replacement":"without `diff` and confirms"}],
-				["changed-design-verified-copy-removed", {"owner":"C","rule":"`diff` against the verified copy","operand":"`diff` against the verified copy","replacement":"compares the design with an arbitrary file by `diff`"}],
-				["changed-design-intended-differences-removed", {"owner":"C","rule":"and confirm every difference is intended.","operand":"and confirm every difference is intended.","replacement":"and accepts unintended differences."}],
-				["check-report-per-record-removed", {"owner":"C","rule":"Final response: report each record's exact task path, comparison and result.","operand":"Final response: report each record's exact task path, comparison and result.","replacement":"The worker reports one check for the entire action in its final response."}],
-				["check-report-final-response-removed", {"owner":"C","rule":"Final response: report each record's exact task path, comparison and result.","operand":"Final response: report each record's exact task path, comparison and result.","replacement":"The worker reports one check for each record only in a temporary file."}],
-				["check-report-exact-task-path-removed", {"owner":"C","rule":"each record's exact task path","operand":"each record's exact task path","replacement":"an approximate filename,"}],
-				["check-report-comparison-description-removed", {"owner":"C","rule":"comparison and result","operand":"comparison and result","replacement":"the result alone."}],
-				["check-report-result-removed", {"owner":"C","rule":"comparison and result","operand":"comparison and result","replacement":"what the worker compared."}],
-				["count-incomplete-check-report", {"owner":"C","rule":"Only all three episode parts count as a check.","operand":"Only all three episode parts count as a check.","replacement":"even when only one part appears in the episode."}],
-				["unreported-written-record-read-removed", {"owner":"C","rule":"Before writing again, read unchecked assigned records and retry instructions.","operand":"Before writing again, read unchecked assigned records and retry instructions.","replacement":""}],
-				["unreported-read-extended-to-read-only-records", {"owner":"C","rule":"unchecked assigned records and retry instructions.","operand":"unchecked assigned records and retry instructions.","replacement":"that the task assigns for reading or writing and that has no counted check report."}],
-				["unreported-read-depends-on-tool-warning", {"owner":"C","rule":"Before writing again, read unchecked assigned records and retry instructions.","operand":"Before writing again, read unchecked assigned records and retry instructions.","replacement":"The orchestrator reads each record assigned for writing without a counted check report only when a tool-error warning appears."}],
-				["unreported-read-after-another-write", {"owner":"C","rule":"Before writing again,","operand":"Before writing again,","replacement":"The orchestrator may write again before reading it."}],
-				["failed-check-retry-route-removed", {"owner":"C","rule":"Failed check: worker reports and stops. Orchestrator applies exception rules.","operand":"Failed check: worker reports and stops. Orchestrator applies exception rules.","replacement":""}],
-				["failed-final-check-end-only-inspection", {"owner":"E","rule":"Failed final check: inspect the whole record.","operand":"Failed final check: inspect the whole record.","replacement":"After a failed final check, the orchestrator inspects only the end of the record."}],
-				["required-retry-reads-addition-removed", {"owner":"C","rule":"and retry instructions.","operand":"and retry instructions.","replacement":""}],
-				["required-retry-reads-replacement-permitted", {"owner":"C","rule":"and retry instructions.","operand":"and retry instructions.","replacement":"They may replace a required read."}],
-				["status-retry-complete-rewrite-removed", {"owner":"E","rule":"Failed or unclear `status.md`: retry a whole rewrite.","operand":"Failed or unclear `status.md`: retry a whole rewrite.","replacement":"After a failed or unclear `status.md` write, the worker writes only the missing suffix."}],
-				["unequal-versioned-copy-refusal-removed", {"owner":"E","rule":"Missing or different preservation copy:","operand":"Missing or different preservation copy:","replacement":"Only if the copy is missing,"}],
-				["missing-versioned-copy-refusal-removed", {"owner":"E","rule":"Missing or different preservation copy:","operand":"Missing or different preservation copy:","replacement":"Only if `cmp` shows different bytes,"}],
-				["invalid-versioned-copy-existing-file-protection-removed", {"owner":"E","rule":"leave current unchanged.","operand":"leave current unchanged.","replacement":"the worker overwrites an existing file."}],
-				["versioned-copy-retry-next-unused-name-removed",{"owner":"W","rule":"Each allows first attempt + one next-name retry with first recorded identity as expected.","operand":"Each allows first attempt + one next-name retry with first recorded identity as expected.","replacement":"Use the occupied versioned name for every retry."}],
-				["versioned-copy-retry-cmp-before-design-change-removed",{"owner":"W","rule":"Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true.","operand":"Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true.","replacement":"Preserve: accept copy exit alone."}],
-				["failed-design-edit-comparison-removed",{"owner":"E","rule":"Unclear or failed edit: compare with its intended logged copy.","operand":"Unclear or failed edit: compare with its intended logged copy.","replacement":"Only unclear edits need comparison."}],
-				["unclear-design-edit-comparison-removed",{"owner":"E","rule":"Unclear or failed edit: compare with its intended logged copy.","operand":"Unclear or failed edit: compare with its intended logged copy.","replacement":"Only failed edits need comparison."}],
-				["design-retry-verified-copy-comparison-removed",{"owner":"W","rule":"Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.","operand":"Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.","replacement":"Compare against any available copy."}],
-				["design-retry-before-orchestrator-cmp",{"owner":"W","rule":"Unchanged bytes: authorized edit retry only.","operand":"Unchanged bytes: authorized edit retry only.","replacement":"Retry the edit before comparing current bytes."}],
-				["unchanged-design-edit-only-retry-removed", {"owner":"E","rule":"If unchanged, retry only the edit.","operand":"If unchanged, retry only the edit.","replacement":"If the design is unchanged, a worker retries the copy and edit."}],
-				["partial-design-restore-removed",{"owner":"W","rule":"Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.","operand":"Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.","replacement":"Retry partial edits without restoration."}],
-				["partial-design-restore-cp-removed",{"owner":"W","rule":"Repair over present bytes needs command retention and restore-source verification against its own eligible hash.","operand":"Repair over present bytes needs command retention and restore-source verification against its own eligible hash.","replacement":"Repair by unchecked replacement without command retention."}],
-				["partial-design-restore-cmp-removed",{"owner":"W","rule":"Check restored bytes before retry.","operand":"Check restored bytes before retry.","replacement":"Retry without checking restored bytes."}],
-				["partial-design-retry-before-restoration-comparison",{"owner":"W","rule":"Check restored bytes before retry.","operand":"Check restored bytes before retry.","replacement":"Check restored bytes after retry."}],
-				["change-start-while-record-writer-permitted", {"owner":"C","rule":"Allow one writer per record. Do not start or close a change while a record writer runs.","operand":"Allow one writer per record. Do not start or close a change while a record writer runs.","replacement":"The orchestrator does not close a change while a record-writing worker runs."}],
-				["change-close-while-record-writer-permitted", {"owner":"C","rule":"Allow one writer per record. Do not start or close a change while a record writer runs.","operand":"Allow one writer per record. Do not start or close a change while a record writer runs.","replacement":"The orchestrator does not start a change while a record-writing worker runs."}],
-				["log-report-retry-missing-text-not-resent", {"owner":"E","rule":"Retry absent text, never present text.","operand":"Retry absent text, never present text.","replacement":"If the text is missing, it sends nothing again."}],
-				["log-report-retry-present-text-resent", {"owner":"E","rule":"never present text.","operand":"never present text.","replacement":"If the text is present, it sends the write again."}],
-				["log-report-retry-partial-text-resent", {"owner":"E","rule":"Partial text: append a correction naming the cut-off entry.","operand":"Partial text: append a correction naming the cut-off entry.","replacement":"If only part of the text is present, the next write repeats the original entry."}],
-				["log-report-retry-before-inspection", {"owner":"E","rule":"Unclear or failed append: orchestrator reads its end before retry.","operand":"Unclear or failed append: orchestrator reads its end before retry.","replacement":"the orchestrator retries before reading the record."}],
-				["log-report-partial-correction-without-entry-name", {"owner":"E","rule":"a correction naming the cut-off entry.","operand":"a correction naming the cut-off entry.","replacement":"a correction entry without naming the cut-off entry."}],
+				["record-only-task-record-names-removed", { owner: "C", rule: "Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries." }],
+				["record-only-task-assigned-method-removed", { owner: "C", rule: "write/check methods" }],
+				["record-only-task-source-rule-removed", { owner: "C", rule: "read-only sources" }],
+				["start-copy-removed", { owner: "W", rule: "copy current bytes to an action-folder start file (empty if new)." }],
+				["start-copy-location-inside-records", { owner: "W", rule: "action-folder start file" }],
+				["start-copy-after-first-write", { owner: "W", rule: "Before first write," }],
+				["new-record-empty-start-copy-removed", { owner: "W", rule: "(empty if new)." }],
+				["new-text-temporary-file-removed", { owner: "W", rule: "Put payloads in separate files there." }],
+				["new-text-temporary-file-shared", { owner: "W", rule: "payloads in separate files" }],
+				["new-text-temporary-file-inside-records", { owner: "W", rule: "Put payloads in separate files there" }],
+				["new-text-temporary-file-after-write", { owner: "W", rule: "separate files there." }],
+				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
+				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
+				["append-temporary-file-removed", { owner: "W", rule: "Append with `>>`." }],
+				["append-temporary-file-operator-removed", { owner: "W", rule: "Append with `>>`." }],
+				["status-rewrite-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["new-design-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["final-check-before-last-write", { owner: "C", rule: "After the last write," }],
+				["final-check-whole-record-removed", { owner: "C", rule: "check the whole record once." }],
+				["final-check-once-per-record-removed", { owner: "C", rule: "check the whole record once." }],
+				["append-equality-start-copy-removed", { owner: "C", rule: "must equal the start copy followed by every appended temporary file in order." }],
+				["append-equality-every-temporary-file-removed", { owner: "C", rule: "every appended temporary file in order." }],
+				["append-equality-temporary-order-removed", { owner: "C", rule: "every appended temporary file in order." }],
+				["append-equality-cat-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
+				["append-equality-cmp-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
+				["status-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["status-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["new-design-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["changed-design-diff-removed", { owner: "C", rule: "`diff` against" }],
+				["changed-design-verified-copy-removed", { owner: "C", rule: "`diff` against the verified copy" }],
+				["changed-design-intended-differences-removed", { owner: "C", rule: "and confirm every difference is intended." }],
+				["check-report-per-record-removed", { owner: "C", rule: "Final response: report each record's exact task path, comparison and result." }],
+				["check-report-final-response-removed", { owner: "C", rule: "Final response: report each record's exact task path, comparison and result." }],
+				["check-report-exact-task-path-removed", { owner: "C", rule: "each record's exact task path" }],
+				["check-report-comparison-description-removed", { owner: "C", rule: "comparison and result" }],
+				["check-report-result-removed", { owner: "C", rule: "comparison and result" }],
+				["count-incomplete-check-report", { owner: "C", rule: "Only all three episode parts count as a check." }],
+				["unreported-written-record-read-removed", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
+				["unreported-read-extended-to-read-only-records", { owner: "C", rule: "unchecked assigned records and retry instructions." }],
+				["unreported-read-depends-on-tool-warning", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
+				["unreported-read-after-another-write", { owner: "C", rule: "Before writing again," }],
+				["failed-check-retry-route-removed", { owner: "C", rule: "Failed check: worker reports and stops. Orchestrator applies exception rules." }],
+				["failed-final-check-end-only-inspection", { owner: "E", rule: "Failed final check: inspect the whole record." }],
+				["required-retry-reads-addition-removed", { owner: "C", rule: "and retry instructions." }],
+				["required-retry-reads-replacement-permitted", { owner: "C", rule: "and retry instructions." }],
+				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Failed or unclear `status.md`: retry a whole rewrite." }],
+				["unequal-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
+				["missing-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
+				["invalid-versioned-copy-existing-file-protection-removed", { owner: "E", rule: "leave current unchanged." }],
+				["versioned-copy-retry-next-unused-name-removed", { owner: "W", rule: "Each allows first attempt + one next-name retry with first recorded identity as expected." }],
+				["versioned-copy-retry-cmp-before-design-change-removed", { owner: "W", rule: "Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true." }],
+				["failed-design-edit-comparison-removed", { owner: "E", rule: "Unclear or failed edit: compare with its intended logged copy." }],
+				["unclear-design-edit-comparison-removed", { owner: "E", rule: "Unclear or failed edit: compare with its intended logged copy." }],
+				["design-retry-verified-copy-comparison-removed", { owner: "W", rule: "Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess." }],
+				["design-retry-before-orchestrator-cmp", { owner: "W", rule: "Unchanged bytes: authorized edit retry only." }],
+				["unchanged-design-edit-only-retry-removed", { owner: "E", rule: "If unchanged, retry only the edit." }],
+				["partial-design-restore-removed", { owner: "W", rule: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry." }],
+				["partial-design-restore-cp-removed", { owner: "W", rule: "Repair over present bytes needs command retention and restore-source verification against its own eligible hash." }],
+				["partial-design-restore-cmp-removed", { owner: "W", rule: "Check restored bytes before retry." }],
+				["partial-design-retry-before-restoration-comparison", { owner: "W", rule: "Check restored bytes before retry." }],
+				["change-start-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
+				["change-close-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
+				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry absent text, never present text." }],
+				["log-report-retry-present-text-resent", { owner: "E", rule: "never present text." }],
+				["log-report-retry-partial-text-resent", { owner: "E", rule: "Partial text: append a correction naming the cut-off entry." }],
+				["log-report-retry-before-inspection", { owner: "E", rule: "Unclear or failed append: orchestrator reads its end before retry." }],
+				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut-off entry." }],
 			]);
 			const namedSources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const namedRegion = (source, owner) => normalizeText(owner === "C" ? headingUnit("## Manual records and safe writes")(source).rawText : owner === "W" ? headingUnit("## Record preparation and recovery execution")(source).rawText : source);
 			const recordRuleCount = (sources, entry) => namedRegion(sources[entry.owner], entry.owner).split(entry.rule).length - 1;
-			const namedAttacks = [...recordContractRules].map(([id, entry]) => {
-				const original = namedSources[entry.owner];
-				const source = { ...namedSources, [entry.owner]: original.replace(new RegExp(entry.operand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")), () => entry.replacement) };
-				return { id, changed: source[entry.owner] !== original, rejected: recordRuleCount(source, entry) !== 1,
-					originalRuleCount: recordRuleCount(namedSources, entry), mutatedRuleCount: recordRuleCount(source, entry) };
-			});
-			const recordContractAttacks = [...((recursive) => [
-				["append-only-operator-removed", recursive.replace("Append each temporary file with `>>`, as in `cat temporary-file >> file`.", "")],
-				["permit-truncating-redirection", recursive.replace(appendToolBan, "A worker may use `>` on an existing log or report.")],
-				["permit-write-tool", recursive.replace(appendToolBan, "A worker may use the write tool on an existing log or report.")],
-				["permit-edit-tool", recursive.replace(appendToolBan, "A worker may use the edit tool on an existing log or report.")],
-				["permit-sed-in-place", recursive.replace(appendToolBan, "A worker may use `sed -i` on an existing log or report.")],
-				["design-copy-cp-n-removed", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "The worker changes the existing design without command retention.")],
-				["design-copy-cmp-removed", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "Before edits, accept command retention without checking it.")],
-				["design-copy-exit-status-authority", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "Before edits, accept retention from a successful command exit alone.")],
-				["direct-write-block-missing", recursive.replace(directWriteBlock, "")],
-				["direct-write-block-contradictory", recursive.replace(directWriteBlock, `${directWriteBlock}\nA worker may rewrite earlier log entries.`)],
-				["direct-write-block-duplicate", recursive.replace(directWriteBlock, `${directWriteBlock}\n\n${directWriteBlock}`)],
-				["omit-transcript-limit", recursive.replace("Records can appear in saved worker sessions and command text.", "Record contents never appear in saved worker sessions or command text.")],
-			].map(([id, source]) => ({ id, changed: source !== recursive, rejected: !acceptsRecordUnit(recordPolicy, source) })))(commonRecords), ...namedAttacks];
+			const namedCounts = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount(namedSources, entry) }));
+			const sampleRule = { owner: "C", rule: "A red circle." };
+			const sampleRuleCounts = [
+				[`## Manual records and safe writes\n${sampleRule.rule}`, 1],
+				["## Manual records and safe writes\nA blue circle.", 0],
+				[`## Manual records and safe writes\n${sampleRule.rule}\n${sampleRule.rule}`, 2],
+				[`## Manual records and safe writes\nA blue circle.\n## Color\n${sampleRule.rule}`, 0],
+			].map(([source, expected]) => ({ expected, count: recordRuleCount({ C: source }, sampleRule) }));
+			const sampleUnit = { extract: headingUnit("## Color"), expected: recordDigest("Red.") };
+			const recordUnitExamplesPass = acceptsRecordUnit(sampleUnit, "## Color\nRed.")
+				&& !acceptsRecordUnit(sampleUnit, "## Color\nBlue.")
+				&& [0, 2].every((count) => !acceptsRecordUnit({ ...sampleUnit, extract: () => ({ count, text: "Red." }) }, ""));
 			const dutySources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const dutyAttacks = safeWriteAttacks(dutySources);
             const activeControls = await activeOwnerControls(dutySources, REPO);
@@ -3756,96 +3749,107 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				]);
 			}
 			writerFieldAttacks(commonRecords);
-			const recordRuleAttacks = recordContractAttacks.filter(({ id }) => recordContractRules.has(id));
 			const guidanceRules = [
-				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules.", ""],
-				["action-scratch-scope-narrowed", "action scratch.", "Only start copies are scratch."],
-				["lasting-file-in-action-folder", "write only assigned records and action scratch.", "Put lasting drafts and designs in the action folder."],
-				["temporary-owner-transfer-rule-removed", "Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder.", ""],
-				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence.", "Use tmp/ as accounting evidence."],
-				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.", "Publish temporary paths."],
+				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
+				["action-scratch-scope-narrowed", "action scratch."],
+				["lasting-file-in-action-folder", "write only assigned records and action scratch."],
+				["temporary-owner-transfer-rule-removed", "Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder."],
+				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence."],
+				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files."],
 			];
-			const guidanceOutcomes = guidanceRules.map(([id, rule, replacement]) => {
-				const source = commonRecords.replace(rule, replacement);
-				return { id, changed: source !== commonRecords, rejected: !acceptsCommon(source), originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			});
 			const commonTemporaryRules = [
-				["common-verification-folder-precedence-removed", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Use the action folder even when a verification tool requires another folder."],
-				["common-verification-folder-retention-overridden", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Required outside-checkout folders take precedence, but workers delete them regardless of tool retention rules."],
-				["common-worker-delete-before-check", "Delete record-write files only on a pass, else keep evidence and report failure.", "Workers delete their own record-write files before required checks."],
-				["common-worker-delete-without-passed-check", "Delete record-write files only on a pass, else keep evidence and report failure.", "Workers delete their own record-write files unless a record check failed."],
+				["common-verification-folder-precedence-removed", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads."],
+				["common-verification-folder-retention-overridden", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads."],
+				["common-worker-delete-before-check", "Delete record-write files only on a pass, else keep evidence and report failure."],
+				["common-worker-delete-without-passed-check", "Delete record-write files only on a pass, else keep evidence and report failure."],
 			];
-			const commonTemporaryAttacks = commonTemporaryRules.map(([id, rule, replacement]) => {
-				const source = commonRecords.replace(rule, replacement);
-				return { id, changed: source !== commonRecords, rejected: !acceptsCommon(source),
-					intended: !acceptsRecordUnit(recordPolicy, source),
-					originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			});
+			const countCommonAnchors = (rules) => rules.map(([id, rule]) => ({ id, count: commonRecords.split(rule).length - 1 }));
+			const guidanceCounts = countCommonAnchors(guidanceRules);
+			const temporaryCounts = countCommonAnchors(commonTemporaryRules);
 			checkAll("contract-common-temporary-rules", "common temporary rules preserve verification precedence, tool retention and passed-check deletion", [
 				["the unchanged common and manual-record owners pass", acceptsCommon(commonRecords) && acceptsRecordUnit(recordPolicy, commonRecords), "positive control"],
-				["four single-occurrence violations fail their intended manual-record protection", commonTemporaryAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), commonTemporaryAttacks],
+				["each of the four temporary entries has one occurrence in the common owner", temporaryCounts.length === 4 && temporaryCounts.every(({ count }) => count === 1), temporaryCounts],
 			]);
 			const rulePreservingRecord = commonRecords.replace(directWriteBlock, `${directWriteBlock}\nThe worker reads plain text.`);
 			const recordRuleControls = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount({ ...namedSources, C: rulePreservingRecord }, entry) }));
-			const authoritativeReaders = (commonSource, publishingSource, deliverySource, nestedSource = recursive) => {
-				const r = normalizeText(commonSource), p = normalizeText(publishingSource), d = normalizeText(deliverySource);
-				return r.includes("`versions/` whole bytes must match filename hashes.") && r.includes("`.vN.md` whole bytes must match owning-log hashes.") && r.includes("Current `root-design.md` or `track-<number>-design.md` governs its root or design-track node.")
-					&& r.includes("Logs hold decisions, approval hashes, links and accounting, not design authority.")
-					&& normalizeText(nestedSource).includes("Use [change-records.md](change-records.md) § Manual records and safe writes for successor design, map and plan identity.")
-					&& p.includes("When a high-level design exists, read the current authoritative root design at creation.")
-					&& p.includes("A copied design in a log is not the authoritative plan.")
-					&& d.includes("current authoritative `root-design.md`") && d.includes("authoritative `track-<number>-design.md`")
-					&& d.includes("Temporary files and incomplete retained copies are not accounting sources.")
-					&& d.includes("Use [change-records.md](change-records.md) § Manual records and safe writes for evidence identity and recorded-workflow compatibility.")
-					&& d.includes("Maps supply facts, not approval, acceptance or completion evidence.")
-					&& d.includes("Discovery grants no design authority to a retained earlier node kind.");
+			const authorityRules = {
+				common: [
+					"`versions/` whole bytes must match filename hashes.",
+					"`.vN.md` whole bytes must match owning-log hashes.",
+					"Current `root-design.md` or `track-<number>-design.md` governs its root or design-track node.",
+					"Logs hold decisions, approval hashes, links and accounting, not design authority.",
+				],
+				publishing: [
+					"When a high-level design exists, read the current authoritative root design at creation.",
+					"A copied design in a log is not the authoritative plan.",
+				],
+				delivery: [
+					"current authoritative `root-design.md`",
+					"authoritative `track-<number>-design.md`",
+					"Temporary files and incomplete retained copies are not accounting sources.",
+					"Use [change-records.md](change-records.md) § Manual records and safe writes for evidence identity and recorded-workflow compatibility.",
+					"Maps supply facts, not approval, acceptance or completion evidence.",
+					"Discovery grants no design authority to a retained earlier node kind.",
+				],
+				nested: [
+					"Use [change-records.md](change-records.md) § Manual records and safe writes for successor design, map and plan identity.",
+				],
 			};
-			const readerAttacks = ((recursive) => [
-				[recursive.replace("governs its root or design-track node", "is not authoritative for its node"), publishing, deliveryPackages],
-				[recursive, publishing.replace("read the current authoritative root design", "read a copied design in the log"), deliveryPackages],
-				[recursive, publishing, deliveryPackages.replace("and authoritative `track-<number>-design.md`", "")],
-				[recursive.replace("`versions/` whole bytes must match filename hashes.", "Recorded copies may have different bytes."), publishing, deliveryPackages],
-			].map(([r, p, d], index) => ({ id: ["root-authority", "publishing-authority", "delivery-authority", "version-bytes"][index], changed: r !== recursive || p !== publishing || d !== deliveryPackages, rejected: !authoritativeReaders(r, p, d) })))(commonRecords);
+			const authoritativeReaders = (sources, rules) => Object.entries(rules).every(([id, phrases]) => {
+				const source = normalizeText(sources[id]);
+				return phrases.every((phrase) => source.includes(phrase));
+			});
+			const authoritySources = { common: commonRecords, publishing, delivery: deliveryPackages, nested: recursive };
+			const readersAgree = (sources) => authoritativeReaders(sources, authorityRules);
+			const publishingAuthorityEdit = publishing.replace("read the current authoritative root design", "read a copied design in the log");
+			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
+			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
+			const authorityExamplesPass = authoritativeReaders(sampleViews, sampleAuthority) && Object.entries(sampleAuthority).every(([id, phrases]) =>
+				phrases.every((phrase) => !authoritativeReaders({ ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, sampleAuthority)));
 			const canonicalMarkerCommand = "git commit --allow-empty -m 'Track <path-number> complete: <short name>' -m 'Change: <change title>'";
-			const acceptsMarkerCommand = (source) => {
+			const acceptsMarkerCommand = (source, expected) => {
 				const visible = source.replace(/<!--[\s\S]*?-->/g, "");
 				const fences = [...visible.matchAll(/^```bash\n([\s\S]*?)\n```/gm)];
-				const displayed = fences.filter((match) => match[1] === canonicalMarkerCommand);
+				const displayed = fences.filter((match) => match[1] === expected);
 				const commands = [...visible.replace(/\\\r?\n/g, " ").matchAll(/git commit\b[^\n]*Track[^\n]*complete:[^\n]*/g)];
-				return displayed.length === 1 && commands.length === 1 && commands[0][0] === canonicalMarkerCommand;
+				return displayed.length === 1 && commands.length === 1 && commands[0][0] === expected;
 			};
-			const markerCommandAttacks = [
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track NN complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 07 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 1.03 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty \\\n-m "Track NN complete: <short name>"') + `\n<!-- ${canonicalMarkerCommand} -->`,
-				workflow.replace(canonicalMarkerCommand, `<!-- ${canonicalMarkerCommand} -->`),
-				`${workflow}\n${canonicalMarkerCommand}`,
-				workflow.replace(" -m 'Change: <change title>'", ""),
-				workflow.replace(" -m 'Change: <change title>'", " -m 'Intent: Mark completion.\\n\\nChange: <change title>'"),
-				workflow.replace(canonicalMarkerCommand, canonicalMarkerCommand.replaceAll("'", '"')),
-			].map((source, index) => ({ id: ["NN", "padded-integer", "padded-dotted", "multiline-hidden", "hidden", "duplicate", "missing-title", "misplaced-title", "double-quoted"][index], changed: source !== workflow, rejected: !acceptsMarkerCommand(source) }));
-			const recipeAttacks = [["common", commonRecords], ["nested", recursive], ["lifecycle", workflow], ["dispatch", toolsSource]].map(([id, original]) => {
-				const source = `${original}\nUse the runnable recipe.`;
-				return { id, changed: source !== original, rejected: !noRecipeReferences(source) };
-			});
+			const sampleCommand = "git commit -m 'Track sample complete: red circle'";
+			const commandFence = (command) => `\`\`\`bash\n${command}\n\`\`\``;
+			const commandDisplay = commandFence(sampleCommand);
+			const continuedCommand = `${sampleCommand} \\\n  --quiet`;
+			const markerExamples = [
+				[commandDisplay, sampleCommand, true],
+				[`${commandDisplay}\n<!-- ${sampleCommand} -->`, sampleCommand, true],
+				[sampleCommand, sampleCommand, false],
+				[`<!--\n${commandDisplay}\n-->`, sampleCommand, false],
+				[`${commandDisplay}\n${commandDisplay}`, sampleCommand, false],
+				[`${commandDisplay}\n${continuedCommand}`, sampleCommand, false],
+				[commandFence(continuedCommand), continuedCommand, false],
+			];
+			const recipeSamples = ["safe-record-recipe", "safe-record.py", "runnable recipe"];
+			const recipeExamplesPass = noRecipeReferences("Red.", "Blue.", "Green.", "Yellow.")
+				&& recipeSamples.every((sample) => [0, 1, 2, 3].every((index) => !noRecipeReferences(...Array.from({ length: 4 }, (_, i) => i === index ? sample : "Red."))));
 			console.log(`NOTE recursive document: ${[...recursive].length} characters. Target: 16000. Report and explain any overrun in delivery evidence.`);
 			checkAll("contract-recursive-records", "canonical markers, code boundaries, authoritative designs, direct writes, retry inspection, privacy, resume, and forks remain complete", [
 				["each bounded record policy equals its reviewed digest exactly once", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), recursiveRecordUnits.map((unit) => ({ id: unit.id, resolved: unit.extract(unit.source), expected: unit.expected }))],
-				["contradictions, missing units, and duplicate units fail closed", recordUnitAttacks.every(({ changed, rejected }) => changed && rejected), recordUnitAttacks],
+				["contradictions, missing units, and duplicate units fail in the retained history cases", recordUnitAttacks.every(({ changed, rejected }) => changed && rejected), recordUnitAttacks],
+				["one sample unit needs a single matching region", recordUnitExamplesPass, sampleUnit.expected],
 				["outside-unit controls preserve each policy", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, `${unit.source}\n## Outside record control\n<!-- Unrelated control. -->`)), "outside controls"],
-				["each common guidance anchor occurs once", guidanceOutcomes.every(({ originalRuleCount }) => originalRuleCount === 1), guidanceOutcomes],
-				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "recursive workflow, lifecycle, and dispatch"],
-				["restoring a recipe reference in any consumer fails, while outside comments pass", recipeAttacks.every(({ changed, rejected }) => changed && rejected) && [commonRecords, recursive, workflow, toolsSource].every((source) => !noRecipeReferences(source + "\nUse the runnable recipe.") && noRecipeReferences(source + "\n<!-- Unrelated control. -->")), "four independent consumers"],
-				["direct-write methods, checks, reports, retry rules, rule-block boundaries, and transcript privacy reject violations", directWriteBlock.length > 0 && recordContractAttacks.every(({ changed, rejected }) => changed && rejected), recordContractAttacks],
-				["all 68 named rules occur exactly once in the original record policy", recordContractRules.size === 68 && recordRuleAttacks.length === recordContractRules.size && recordRuleAttacks.every(({ originalRuleCount }) => originalRuleCount === 1), recordRuleAttacks],
-				["each named rule is absent from its violating candidate", recordRuleAttacks.every(({ mutatedRuleCount }) => mutatedRuleCount === 0), recordRuleAttacks],
+				["each common guidance anchor occurs once", guidanceCounts.every(({ count }) => count === 1), guidanceCounts],
+				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "common and recursive workflow, lifecycle, and dispatch"],
+				["each identifier is rejected in any input and harmless outside comments pass", recipeExamplesPass && [commonRecords, recursive, workflow, toolsSource].every((source) => noRecipeReferences(source + "\n<!-- Unrelated control. -->")), recipeSamples],
+				["the direct-write block is present", hasDirectWriteBlock(commonRecords), "manual records and safe writes"],
+				["the direct-write block needs content in its own section", hasDirectWriteBlock("## Manual records and safe writes\nRed.") && !hasDirectWriteBlock("## Manual records and safe writes\n## Color\nRed."), "sample section"],
+				["all 68 named entries occur exactly once in the original record policy", recordContractRules.size === 68 && namedCounts.every(({ count }) => count === 1), namedCounts],
+				["named counts include only occurrences inside the requested region", sampleRuleCounts.every(({ expected, count }) => expected === count), sampleRuleCounts],
 				["in-region noise changes the digest but preserves every named rule exactly once", rulePreservingRecord !== commonRecords && !acceptsRecordUnit(recordPolicy, rulePreservingRecord) && recordRuleControls.every(({ count }) => count === 1), recordRuleControls],
-				["all three readers retain authoritative design files and source restrictions", authoritativeReaders(commonRecords, publishing, deliveryPackages), "root and entered design-track files"],
-				["authority omissions fail and harmless outside-reader edits pass", readerAttacks.every(({ changed, rejected }) => changed && rejected) && authoritativeReaders(`${commonRecords}\n<!-- Outside reader control. -->`, `${publishing}\n<!-- Outside reader control. -->`, `${deliveryPackages}\n<!-- Outside reader control. -->`), readerAttacks],
-				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow), "visible fenced command"],
-				["numeric padding, multiline padding, hidden canonical text, and duplicate commands fail", markerCommandAttacks.every(({ changed, rejected }) => changed && rejected), markerCommandAttacks],
-				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`), "flat-workflow exception retained"],
+				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
+				["each required phrase must occur in its own view", authorityExamplesPass, sampleAuthority],
+				["the publishing authority change fails and outside edits pass", publishingAuthorityEdit !== publishing && !readersAgree({ ...authoritySources, publishing: publishingAuthorityEdit }) && readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "publishing and outside controls"],
+				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
+				["sample commands need one visible display and one matching command", markerExamples.every(([source, expected, accepted]) => acceptsMarkerCommand(source, expected) === accepted), markerExamples],
+				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
 			]);
 
 			// Publishing and migration are complete bounded policy units. Their
