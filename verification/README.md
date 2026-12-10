@@ -893,7 +893,7 @@ Inline HTML takes the position of its containing block.
 The whole-document exception owner rejects any HTML.
 These rules reject hidden containers, including containers separated by blank lines.
 Whole-document byte guards remain separate from structural ownership checks.
-Count-preserving moves and separate occurrence and boundary mutants test the mutation audit without byte-guard masking.
+Count-preserving moves and separate occurrence and boundary cases exercise the structural checks independently of the byte guards.
 
 Missing tooling, a mismatched version, unsupported tokens, parse failures and transpilation failures fail visibly with a nonzero result.
 No tooling failure may report an empty successful check set.
@@ -901,9 +901,8 @@ A missing or mismatched installation reports the remedy `npm ci --ignore-scripts
 The resolver wrapper checks these prerequisites before running checks and refuses with exit 2.
 The in-suite parser contract remains a second check.
 
-The record-contract family has 9,194 mutations, including 9,064 safe-write attacks.
-Its 40 duties contain 226 independently owned clauses across the common, worker and exception documents.
-Active-owner checks add 121 attacks and 48 controls without the complete-byte guard.
+Its 40 safe-write duties contain 226 independently owned clauses across the common, worker and exception documents.
+Active-owner checks exercise their parser and ownership controls without the complete-byte guard.
 The common rules require command retention before design, map and plan edits.
 Each write attempt needs checked operation and attempt entries.
 Plan edits require an eligible root-log identity, verified retention and an orchestrator decision.
@@ -924,23 +923,18 @@ bash verification/run-resolver-checks.sh --repo .
 bash verification/run-resolver-checks.sh --repo . --strict
 ```
 
-The wrapper reports one `CHECK` line per identifier, one roster audit, and one
-summary. Exit 0 means every non-excluded check passed. Exit 1 means a failure, missing check,
-or strict `NOT RUN`. Exit 2 means the wrapper refused to start. The roster and
-summary output own the live count. The full suite has 248 checks plus the roster
-audit, for 249 result lines. Its independent mutation roster has 37 families and
-11,487 identities. The 53 surviving-safeguards identities preserve reviewed-state,
-privacy, acceptance and delivery rules. The one-branch-rules family covers 32
-named violations. The audit-repairs family covers ten configuration, recursive
-pointer, delivery verification and README merge-advice cases. Each case accepts
-original and wrapped text and rejects removal and contradiction. History-moves
-relocates a rule outside its owner. Ordering-wrapped attacks a wrapped rule.
-Pause controls pass valid wrapped policy through the complete history-unit
-check and require that the same check reject permission for open-range
-interleaving. The 17 review-history cases reject the listed restored and reworded
-rules. Correct-sentence controls accept the listed valid guidance. Both use plain
-and reflowed text. This check does not prove a removed rule is absent in other
-words. These checks prove document policy, not live workflow execution.
+The wrapper reports one `CHECK` line per expected name. A final `roster` audit
+checks the names and counters before it reports its own result. The summary
+counts that result and reports any difference from the expected total. Exit 0
+means no check failed and the roster passed. Exit 1 means a check or the roster
+failed, or `--strict` found a `NOT RUN` result. Exit 2 means the wrapper refused
+to start. The summary gives the live counts.
+
+Generated rule mutations run without a global count. Some outcomes affect
+their own check or appear in diagnostics. Some outcomes have no assertion.
+The `worker-preamble` check audits five shell launch cases against an explicit
+list. Each case must change the script text and fail the check for the launch
+safeguard. The original scripts must still pass their launch checks.
 
 `--exclude <id,id>` accepts only `doctrine-original-base` and
 `doctrine-original-controls`, together or individually. The driver accepts the
@@ -965,18 +959,13 @@ loads its static imports, including `assigned-form-duties.ts`, which imports
 `marked`. The wrapper still runs its common prerequisite checks. The driver
 loads `extension/paths.ts` through jiti for heading and package selection, but
 not for history-only selection. Checks retain their full-run implementations.
-The independent mutation roster supplies identities for selected families. Heading selection
-requires all `heading-policy` identities, including commit identity rules. History
-selection runs the full escalation check's history assertion and audits its 17
-`review-history` identities. Package selection has an empty mutation scope.
-Missing, duplicate, incomplete, outside-family or crashed mutation
-execution fails `selected-mutation-audit`. Crash and driver failure lines always
-report. A separate `roster` audit requires each requested check and scoped audit
-exactly once. Missing, duplicate, unexpected and `NOT RUN` results fail the roster,
-even without `--strict`. The selected summary counts requested checks, scoped
-mutation audit and roster. A failed scoped audit does not itself fail the roster.
-A passing selected run proves only its target checks and scoped accounting.
-It does not prove that the full suite accepts the documents.
+History selection shares the full escalation check's history assertion. The
+assertion fails on an empty document set. A section crash reports a failure
+without stopping independent sections. A driver crash also reports a failure.
+The final `roster` audit requires each requested name exactly once and rejects
+unexpected names and `NOT RUN` results even without `--strict`. The selected
+summary counts only the requested results and the roster audit. A passing
+selected run proves only that the requested checks passed.
 
 ## Current coverage
 
@@ -1038,18 +1027,14 @@ real strict resolver wrapper. The clean case runs the full suite with
 package and heading cases and 34 forbidden history cases select their target
 check with `--only`. Each rejected selected case requires exit 1 and its target
 failure. Each selected case requires the exact report identifiers, roster PASS
-and selected summary. Heading-anchor removals and forbidden history cases require
-scoped mutation audit FAIL. Forbidden history cases also require the history
-failure diagnostic and 17 recorded rows. The count and audit failure do not
-prove identity accounting on dirty input. Accepted selected cases prove only
+and selected summary. Forbidden history cases also require the history failure
+diagnostic. Accepted selected cases prove only
 target-check acceptance, not whole-suite acceptance of the edit.
 
 The 17 safeguard cases, two resolver-body cases and ten compliant history cases
 run with only the two original-base checks excluded. Compliant history cases
 require all non-excluded checks to pass. Three clean comparison runs match
-selected verdicts and executed mutation counts against the clean nearly full run.
-The clean history selection requires both audits to pass and accounts for all 17
-history identities. The default resolver run covers both original-base checks.
+selected verdicts against the clean nearly full run. The default resolver run covers both original-base checks.
 Run this test and the strict resolver suite after changing the scanner,
 its reviewed roster, or a reference-bearing documentation context.
 
@@ -1211,9 +1196,9 @@ per document. On failure it reports the source sentence and the mutant. It check
 word and sentence deletion, conjunctions and qualifiers. Separate probes cover
 owner identity, complete model comparison, whole-input additions and allowed
 formatting. Structural probes supply the line or blank line
-that their Markdown block needs. The strict run audits 246 negative identities
-in assigned-forms. It runs the negative roster and the sentence sweep once
-on the committed layout. It checks 12 positive probes. Eight more controls must
+that their Markdown block needs. The strict run checks the generated negative
+cases and the sentence sweep on the committed layout. It checks 12 positive
+probes. Eight more controls must
 apply the intended whitespace edits to exactly the expected documents. Each
 control must pass the assigned-form predicate with no diagnostics. One input
 joins `Reviewers` to the previous sentence and starts the next line with

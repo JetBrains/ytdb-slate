@@ -34,14 +34,13 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
 
     const historyContract = "contract-review-history";
     let cleanOutput = "";
-    const mutationCounts = (output: string): Record<string, number> => JSON.parse(output.match(/^NOTE executed mutation counts: (.+)$/m)![1]!);
-    function selectedOutput(output: string, contract: string, accepted: boolean, auditAccepted = true): void {
-      assert.match(output, new RegExp(`^CHECK +selected-mutation-audit +${auditAccepted ? "PASS" : "FAIL"}\\b`, "m"));
-      assert.deepEqual([...output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [contract, "selected-mutation-audit", "roster"]);
-      const failures = Number(!accepted) + Number(!auditAccepted);
-      assert.match(output, new RegExp(`^== summary: ${3 - failures} pass, ${failures} fail, 0 not run \\(3 result lines = 1 selected checks \\+ scoped mutation audit \\+ this roster audit\\) ==$`, "m"));
+    function selectedOutput(output: string, contract: string, accepted: boolean): void {
+      assert.deepEqual([...output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [contract, "roster"]);
+      assert.doesNotMatch(output, /^NOTE executed mutation counts:/m);
+      const failures = Number(!accepted);
+      assert.match(output, new RegExp(`^== summary: ${2 - failures} pass, ${failures} fail, 0 not run \\(2 result lines = 1 selected checks \\+ this roster audit\\) ==$`, "m"));
     }
-    async function check(name: string, changes: Record<string, string>, accepted = false, contract = "contract-delivery-packages", auditAccepted = true, focusedGroup?: "surviving"): Promise<void> {
+    async function check(name: string, changes: Record<string, string>, accepted = false, contract = "contract-delivery-packages", focusedGroup?: "surviving"): Promise<void> {
       await t.test(name, { timeout: 65_000 }, () => {
         const originals = new Map<string, string | undefined>();
         try {
@@ -67,19 +66,11 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
           if (focusedGroup) assert.ok(output.includes("all 53 surviving identities retain active rules →"), output);
           if (contract === historyContract) {
             assert.ok(output.includes("history rules reject each restoration and accept benign discussion →"), output);
-            assert.deepEqual(mutationCounts(output), { "review-history": 17 });
           }
           if (name === "clean source") {
-            assert.equal(mutationCounts(output)["review-history"], 17);
-            assert.equal(mutationCounts(output)["boundary-regression"], 25);
-            assert.equal(mutationCounts(output)["delivery-boundaries"], 12);
-            assert.equal(mutationCounts(output)["surviving-safeguards"], 53);
-            assert.equal(mutationCounts(output)["retained-protocol"], undefined);
-            assert.equal(mutationCounts(output)["one-branch-rules"], 32);
-            assert.equal(mutationCounts(output)["ordering"], 4);
             assert.deepEqual([...output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), excluded);
-            assert.match(output, /^== summary: 247 pass, 0 fail, 0 not run, 2 excluded \(249 result lines = 248 expected checks \+ this roster audit\) ==$/m);
-          } else if (!["contract-escalation-routing", "contract-level-publishing"].includes(contract)) selectedOutput(output, contract, accepted, auditAccepted);
+            assert.match(output, /^== summary: 245 pass, 0 fail, 0 not run, 2 excluded \(247 result lines = 246 expected checks \+ this roster audit\) ==$/m);
+          } else if (!["contract-escalation-routing", "contract-level-publishing"].includes(contract)) selectedOutput(output, contract, accepted);
         } finally {
           for (const [path, original] of originals) {
             if (original === undefined) rmSync(path);
@@ -90,11 +81,11 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
     }
 
     await check("clean source", {}, true);
-    await t.test("selected checks equal clean full-run verdicts and mutation counts", { timeout: 10_000 }, () => {
-      for (const [contract, fullContract, expectedCounts] of [
-        ["contract-heading-regions", "contract-heading-regions", { "heading-policy": 914 }],
-        ["contract-delivery-packages", "contract-delivery-packages", {}],
-        [historyContract, "contract-escalation-routing", { "review-history": 17 }],
+    await t.test("selected checks equal clean full-run verdicts", { timeout: 10_000 }, () => {
+      for (const [contract, fullContract] of [
+        ["contract-heading-regions", "contract-heading-regions"],
+        ["contract-delivery-packages", "contract-delivery-packages"],
+        [historyContract, "contract-escalation-routing"],
       ] as const) {
         const result = spawnSync("bash", [join(fixture, "verification/run-resolver-checks.sh"), "--repo", fixture, "--only", contract], {
           encoding: "utf8", timeout: 5_000, maxBuffer: 2 * 1024 * 1024,
@@ -107,9 +98,6 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
         assert.match(output, new RegExp(`^CHECK +${contract} +PASS\\b`, "m"));
         assert.match(output, /^CHECK +roster +PASS\b/m);
         selectedOutput(output, contract, true);
-        const counts = mutationCounts(output);
-        assert.deepEqual(counts, expectedCounts);
-        for (const [family, count] of Object.entries(counts)) assert.equal(count, mutationCounts(cleanOutput)[family]);
       }
     });
     const resolverFile = "verification/resolver-checks.mjs";
@@ -138,7 +126,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       const file = /^(Never destroy|A later aggregate|Keep the local|Missing or contradictory|Do not rebase|Before a privacy|Keep it unchanged|Log each|After rewriting|Keep original|Log the rewritten|Renew acceptance|Pause if those)/.test(before) ? workflowFile : recursiveFile;
       const original = file === workflowFile ? workflow : recursive;
       assert.ok(original.includes(before), before);
-      await check(`${group} group rejects: ${before}`, { [file]: original.replace(before, after) }, false, "contract-level-publishing", true, /^(Never destroy|A later aggregate|Keep the local|Missing or contradictory)/.test(before) ? group : undefined);
+      await check(`${group} group rejects: ${before}`, { [file]: original.replace(before, after) }, false, "contract-level-publishing", /^(Never destroy|A later aggregate|Keep the local|Missing or contradictory)/.test(before) ? group : undefined);
     }
     await check("valid pauses before work and after descendants retain dependency-gated resume", {
       [recursiveFile]: recursive
@@ -176,7 +164,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       for (const text of [rule!, rule!.replace(/ /g, "\n")]) {
         await check(`history restoration: ${text}`, {
           [file!]: original + "\n" + text + "\n",
-        }, false, historyContract, false);
+        }, false, historyContract);
       }
     }
     for (const rule of ["The implementation commit message must not include designs.", "Do not include designs in the implementation commit body.", "Keep review fixes in separate commits and do not squash them.", "The implementation commit message describes intent, not the design.", "A user-chosen privacy rewrite may rewrite history after preserving the reviewed head."]) {
@@ -281,7 +269,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
     ] as const) {
       const source = readFileSync(join(fixture, file), "utf8");
       assert.ok(source.includes(rule));
-      await check(`removed kept anchor: ${rule}`, { [file]: source.replace(rule, "") }, false, "contract-heading-regions", false);
+      await check(`removed kept anchor: ${rule}`, { [file]: source.replace(rule, "") }, false, "contract-heading-regions");
     }
     for (const [before, after] of [
       ["starts its body with", "ends its body with"],

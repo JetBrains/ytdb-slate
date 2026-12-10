@@ -250,28 +250,33 @@ aliases, or type flow. A passing typecheck cannot replace this bounded source
 scan, and the scan does not make the brands tamper-proof.
 
 Run it with `bash verification/run-resolver-checks.sh --repo . --strict`. Exit 0
-means every check passed. Exit 1 means a check failed or disappeared. Exit 2
-means the wrapper refused to start.
+means no check failed and the result roster passed. Exit 1 means a failed check,
+a failed result roster or a strict `NOT RUN` result. Exit 2 means the wrapper
+refused to start. Full runs report each expected name once. With `--exclude`,
+`doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
+instead. The summary counts exclusions separately. The final `roster` result
+follows all other results and is included in the summary.
 `--only <id,id>` selects one or more of `contract-delivery-packages`,
 `contract-heading-regions` and `contract-review-history`. Selection skips unrelated
 checks and their conditional imports. The driver still loads its static imports,
 and the wrapper still runs its common prerequisite checks. The driver owns the
-selectable list. Unknown, empty, duplicate or repeated
-selection, `roster`, and any combination with `--exclude` refuse with exit 2.
-Heading selection audits all independent `heading-policy` identities. History
-selection shares the full escalation check's history assertion and audits all
-17 `review-history` identities. Package selection audits an empty mutation scope. Missing, duplicate, incomplete,
-outside-family or crashed mutation execution fails the scoped audit. The separate
-selected roster rejects missing, duplicate, unexpected or `NOT RUN` reports even
-without `--strict`. A selected pass proves only its requested checks and scoped
-accounting. Accepted selected delivery-reference cases prove target acceptance,
-not whole-suite acceptance. Compliant history cases require acceptance by every
-non-excluded check. The clean comparisons match selected verdicts and mutation
-counts against the clean run with the two original-base checks excluded. Re-run
-the resolver suite after a change to any covered
-production module, doctrine source, workflow contract, import edge, or published
-budget figure. `verification/README.md` records the fixture basis and check
-families.
+selectable list. Unknown, empty, duplicate or repeated selections, `roster`,
+and any combination with `--exclude` refuse with exit 2. History selection shares
+the full escalation check's history assertion and rejects an empty document
+set. The selected result roster rejects missing, duplicate, unexpected or
+`NOT RUN` results even without `--strict`. The summary counts the selected
+results and the final roster audit. A selected pass proves only its requested
+checks. Compliant history cases require acceptance by every non-excluded check.
+The clean comparisons match selected verdicts against the clean run with the two
+original-base checks excluded.
+
+Generated rule mutations run without a global count. Some outcomes affect
+their own check or appear in diagnostics. Some outcomes have no assertion.
+The `worker-preamble` check audits five shell launch cases against an explicit
+list and checks the original launch safeguards.
+Re-run the resolver suite after a change to any covered production module,
+doctrine source, workflow contract, import edge, or published budget figure.
+`verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
 `docs/` directory prefix and keeps each filename. Canonical measured baselines

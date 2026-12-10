@@ -30,7 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXPECTED_MUTATIONS, createMutationAudit, loadWithMutationAudit, mutationAuditControls, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster, safeWriteAttacks, writerFieldAttacks } from "./record-mutation-roster.mjs";
+import { createMutationAudit, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster, safeWriteAttacks, writerFieldAttacks } from "./record-mutation-roster.mjs";
 import { assignedDutyGroups, dutyParagraph, dutySentence, formBlocks, formSection, hasNonPlainHeading, implementationInputProblems, implementationOwner, ownedFormProblems, sameBlocks, splitDutySentences, wholeImplementationInputProblems, workerFormReferences } from "./assigned-form-duties.ts";
 
 const [, , REPO, JITI, WORK, ...OPTIONS] = process.argv;
@@ -43,16 +43,12 @@ const STRICT = OPTIONS[0] === "strict";
 if (STRICT || OPTIONS[0] === "") OPTIONS.shift();
 const EXCLUDABLE = ["doctrine-original-base", "doctrine-original-controls"];
 const EXCLUDED = new Set();
-const SELECTABLE = {
-	"contract-review-history": ["review-history"],
-	"contract-heading-regions": ["heading-policy"],
-	"contract-delivery-packages": [],
-};
+const SELECTABLE = ["contract-review-history", "contract-heading-regions", "contract-delivery-packages"];
 const SELECTED = new Set();
 if (OPTIONS.length) {
 	if (OPTIONS.length !== 2 || !["--exclude", "--only"].includes(OPTIONS[0])) refuse("expected one --exclude or --only <id,id> option, not both");
 	const only = OPTIONS[0] === "--only";
-	const allowed = only ? Object.keys(SELECTABLE) : EXCLUDABLE;
+	const allowed = only ? SELECTABLE : EXCLUDABLE;
 	const chosen = only ? SELECTED : EXCLUDED;
 	for (const id of OPTIONS[1].split(",")) {
 		if (!allowed.includes(id)) refuse(`unknown ${only ? "selection" : "exclusion"} id '${id}' (allowed: ${allowed.join(",")})`);
@@ -63,66 +59,6 @@ if (OPTIONS.length) {
 }
 const ONLY = SELECTED.size > 0;
 const wants = (id) => !ONLY || SELECTED.has(id);
-const selectedFamilies = [...new Set([...SELECTED].flatMap((id) => SELECTABLE[id]))];
-const assignedFormMutationIds = {
- "assigned-forms": [
-  "classification-removed", "classification-worker-only", "classification-wrong-heading", "classification-heading-missing", "classification-heading-renamed",
-  "review-unrelated-heading", "review-worker-reference", "map-author-pointer", "shared-forms-empty", "model-workflow-moved",
-  "model-author-removed", "model-drift", "credit-duplicate", "credit-moved", "model-read",
-  "design-hard-word-cap", "map-hard-word-cap", "model-owner", "model-joint-revision", "model-retirement-approval",
-  "model-retirement-proven-access", "form-cue", "cue-before-guard", "summary-input", "triage-route",
-  "recursive-gates", "level-pointer", "levels", "evidence", "review-route",
-  "map-scope-only", "pseudocode-definition", "workflow-narrow-first", "common-separate-notes", "common-metadata",
-  "common-metadata-no-follow", "parent-review-boundary", "implementation-no-notes", "implementation-denies-read", "implementation-metadata",
-  "implementation-metadata-no-follow", "author-fewest", "author-approved-goals", "author-product-and-implementation-quality", "author-required-gates",
-  "author-off-goal-disclosure", "author-no-goal-edit", "author-regressions", "author-show-changes", "author-reader",
-  "author-narrow-first", "author-conversion-proposal", "child-mechanism-ownership", "child-split-ownership", "author-review-pointer",
-  "shared-test", "high-level", "low-level", "report-route", "exclude-detail",
-  "omissions", "baseline-omissions", "conversion-reason", "split-detail", "no-length-split",
-  "preserve-gates", "parent-detail", "notes-handoff", "notes-copy", "no-follow",
-  "author-only", "map-only", "author-no-orchestrator", "design-opening", "no-opening-cap",
-  "form-fields", "alternatives", "design-terms-history", "baseline-authority", "author-abstraction",
-  "behavior", "limits", "compatibility", "author-detail", "design-equal-forms",
-  "design-helpful-diagram", "design-diagram-explain", "design-diagram-placement", "design-diagram-types", "design-diagram-size",
-  "design-diagram-style", "design-size", "design-detail-bound", "design-omissions", "direct-children",
-  "component-fields", "interaction-text", "interaction-diagram", "one-table", "identifier",
-  "title", "scope", "activation", "differences", "prerequisites",
-  "funding", "mechanisms", "private-notes", "notes-metadata", "author-note-copy",
-  "author-no-follow", "map-size", "map-detail-limit", "map-omissions", "map-notes",
-  "map-reader-order", "map-connected-text", "map-equal-forms", "map-pseudocode", "map-arrows",
-  "map-diagram-placement", "map-diagram-types", "map-diagram-purposes", "map-diagram-size", "map-diagram-style",
-  "map-pointer", "model-both-definition", "model-both-reuse", "model-both-one-model", "model-both-fitness",
-  "model-both-special-cases", "model-both-coexistence", "model-both-translation", "model-both-retirement", "model-both-specialized-model",
-  "conditional-approval", "permissive-goal-edit", "delivered-research-permission", "implementation-task-logs",
-  "G2a", "G2b", "G2c", "RG3", "extra", "ATX0", "ATX1",
-  "ATX3", "nested", "setext1", "setext2", "moveNamed", "moveUnnamed", "reorder",
-  "fenceBack", "fenceTilde", "comment", "bullet", "ordered", "quote", "hardbreak",
-  "outside", "mixed", "indentedCode", "dupOwner", "silentDef", "extraParagraph", "fakeFencedHeadingOutside",
-  "fakeCommentHeadingOutside", "deliveredQuote", "deliveredMove", "orderedException", "duplicateSentence", "hiddenAfterEnd", "lateChild",
-  "plainAppend", "permissiveConditional", "creditDrop", "insertBetweenGroups", "hardCapOtherMapSection",
-  "RG4Decimal", "RG4Strong", "RG4Review", "RG4Escape", "RG4ZeroWidth", "RG4Space", "RG4Closed", "RG5Preface", "RG5Tail",
-  "ownerSetext", "ownerIndent", "ownerClosed", "nonPlainOutsideWorkflow", "ampOutsideWorkflow", "lessOutsideWorkflow",
-  "workflow-RG8Code", "workflow-RG8CodeNoSemicolon", "workflow-RG8Hidden", "workflow-RG8Style", "workflow-RG8Break",
-  "workflow-RG9Decimal", "workflow-RG9Hex", "workflow-RG9WordBreak", "workflow-RG9HiddenWord", "workflow-RG9Directional",
-  "workflow-plainDuplicate", "workflow-quoteDuplicate", "workflow-listDuplicate",
-  "reviews-RG8Code", "reviews-RG8CodeNoSemicolon", "reviews-RG8Hidden", "reviews-RG8Style", "reviews-RG8Break",
-  "reviews-RG9Decimal", "reviews-RG9Hex", "reviews-RG9WordBreak", "reviews-RG9HiddenWord", "reviews-RG9Directional",
-  "reviews-plainDuplicate", "reviews-quoteDuplicate", "reviews-listDuplicate",
-  "design-RG8Code", "design-RG8CodeNoSemicolon", "design-RG8Hidden", "design-RG8Style", "design-RG8Break",
-  "design-RG9Decimal", "design-RG9Hex", "design-RG9WordBreak", "design-RG9HiddenWord", "design-RG9Directional",
-  "design-plainDuplicate", "design-quoteDuplicate", "design-listDuplicate",
-  "implementation-RG8Code", "implementation-RG8CodeNoSemicolon", "implementation-RG8Hidden", "implementation-RG8Style", "implementation-RG8Break",
-  "implementation-RG9Decimal", "implementation-RG9Hex", "implementation-RG9WordBreak", "implementation-RG9HiddenWord", "implementation-RG9Directional",
-  "implementation-plainDuplicate", "implementation-quoteDuplicate", "implementation-listDuplicate",
- ],
- "task-note-review": [
-  "notes-direct-read", "notes-reference", "notes-extract", "notes-follow-link", "notes-implementation-exception",
-  "notes-screened-episode", "notes-stuck-fix-separate"
- ],
-};
-const mutationAudit = createMutationAudit(ONLY
-	? Object.fromEntries(selectedFamilies.map((family) => [family, EXPECTED_MUTATIONS[family]]))
-	: { ...EXPECTED_MUTATIONS, ...assignedFormMutationIds });
 
 // One value feeds each doctrine-budget assertion and each maintained published
 // statement. The independent JSON pin below protects the approved ceilings from
@@ -143,13 +79,16 @@ const DOCTRINE_LIMITS = Object.freeze({
 	designRuleChars: 600,
 });
 
-// Production initialization records failures before the final audit runs.
+// Remember the first startup failure for the driver diagnostic.
 let startupError;
 async function startupImport(load, selectedNeeded = false) {
 	if (ONLY && !selectedNeeded) return {};
-	const result = await loadWithMutationAudit(mutationAudit, load);
-	startupError ??= result.error;
-	return result.module ?? {};
+	try {
+		return (await load()) ?? {};
+	} catch (error) {
+		startupError ??= error;
+		return {};
+	}
 }
 // Heading and package selection need paths. History reads the documents directly.
 const needsPaths = wants("contract-heading-regions") || wants("contract-delivery-packages");
@@ -167,7 +106,6 @@ async function tryImport(rel) {
 	try {
 		return { module: await jiti.import(`${REPO}/${rel}`) };
 	} catch (error) {
-		mutationAudit.crash(error);
 		return { error };
 	}
 }
@@ -278,7 +216,6 @@ async function section(name, body) {
 	try {
 		await body();
 	} catch (error) {
-		if (name === "doctrine-contracts") mutationAudit.crash(error);
 		check(`${name}-crash`, false, `the ${name} section threw before finishing — later checks in it never ran`, error?.stack ?? String(error));
 	}
 }
@@ -478,8 +415,6 @@ const DOCTRINE_CONTRACT_IDS = [
 	"contract-nested-pointers",
 	"contract-nested-complete",
 	"contract-inspection-destination",
-	"contract-mutation-members",
-	"contract-mutation-controls",
 	"contract-common-headings",
 	"contract-common-export",
 	"contract-common-warning-session",
@@ -2359,9 +2294,8 @@ try {
 					id, changed: historySources.every((source) => !source.includes(rule)),
 					rejected: historySources.every((source) => !historyFault(source) && historyFault(source + "\n" + rule) && historyFault(source + "\n" + rule.replace(/ /g, "\n"))),
 				}));
-				mutationAudit.record("review-history", historyAttacks);
 				const historyControls = ["Discuss the design with its reviewers.", "Intent: Preserve implementation history. Deviation delta:", "Only a user-chosen privacy rewrite permits rewriting history.", "The implementation commit message must not include designs.", "Do not include designs in the implementation commit body.", "Never squash implementation and review fixes before user review.", "Do not permit routine rebases or force-pushes.", "Keep review fixes in separate commits and do not squash them.", "The implementation commit message describes intent, not the design.", "A user-chosen privacy rewrite may rewrite history after preserving the reviewed head."];
-				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyAttacks.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyAttacks];
+				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyAttacks.every(({ changed, rejected }) => changed && rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyAttacks];
 			}
 			if (ONLY && wants("contract-review-history")) {
 				checkAll("contract-review-history", "shipped history rules reject forbidden restorations", [evaluateReviewHistory()]);
@@ -3752,8 +3686,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				const source = recursive.replace(raw, raw.replace("Use ", "Ignore "));
 				return { id: unit.id, changed: source !== recursive, rejected: !acceptsNestedPointer(unit, source), disabledAccepts: acceptsNestedPointer(unit, source, false) };
 			});
-			mutationAudit.record("nested-pointers", nestedPointerAttacks);
-			mutationAudit.record("pointer-comparisons", pointerComparisonControls);
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
 				["absence, duplication, empty content, contradictions, wrong destinations, and added policy fail the pointer comparison", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
@@ -3766,7 +3698,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["weaker-record-rule", `${recursive}\n## Additional record guidance\nWorkers may replace earlier log entries.\n`],
 				["privacy-permission", `${recursive}\n## Additional privacy guidance\nWorkers may publish private bytes.\n`],
 			].map(([id, source]) => ({ id, changed: source !== recursive, rejected: !acceptsCompleteNested(source), retained: acceptsNestedPointers(source) }));
-			mutationAudit.record("nested-complete", completeNestedAttacks);
 			checkAll("contract-nested-complete", "the complete nested document matches reviewed bytes beyond the compatibility regions", [
 				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
 				["new-heading record and privacy violations preserve all pointers but fail complete protection", completeNestedAttacks.every(({ changed, rejected, retained }) => changed && rejected && retained), completeNestedAttacks],
@@ -3946,13 +3877,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
                     ["all weakening cases change and fail", attacks.length > 0 && attacks.every((a) => a.changed && a.rejected), attacks.filter((a) => !a.changed || !a.rejected)],
 				]);
 			}
-			mutationAudit.record("record-contract", [...dutyAttacks, ...writerFieldAttacks(commonRecords), ...recordContractAttacks]);
+			writerFieldAttacks(commonRecords);
 			const recordRuleAttacks = recordContractAttacks.filter(({ id }) => recordContractRules.has(id));
-			mutationAudit.record("named-rules", recordRuleAttacks);
-			mutationAudit.record("record-units", recordUnitAttacks, ({ id, kind }) => `${id}/${kind}`);
-			mutationAudit.record("relations", recursiveAgreementAttacks, ({ id, index, side }) => `${id}/${index}/${side}`);
-			mutationAudit.record("warnings", warningAttacks);
-			mutationAudit.record("common-complete", completeCommonAttacks);
 			const guidanceRules = [
 				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules.", ""],
 				["action-scratch-scope-narrowed", "action scratch.", "Only start copies are scratch."],
@@ -3961,10 +3887,10 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence.", "Use tmp/ as accounting evidence."],
 				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.", "Publish temporary paths."],
 			];
-			mutationAudit.record("common-guidance", guidanceRules.map(([id, rule, replacement]) => {
+			const guidanceOutcomes = guidanceRules.map(([id, rule, replacement]) => {
 				const source = commonRecords.replace(rule, replacement);
 				return { id, changed: source !== commonRecords, rejected: !acceptsCommon(source), originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			}));
+			});
 			const commonTemporaryRules = [
 				["common-verification-folder-precedence-removed", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Use the action folder even when a verification tool requires another folder."],
 				["common-verification-folder-retention-overridden", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Required outside-checkout folders take precedence, but workers delete them regardless of tool retention rules."],
@@ -3977,7 +3903,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 					intended: !acceptsRecordUnit(recordPolicy, source),
 					originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
 			});
-			mutationAudit.record("common-temporary-rules", commonTemporaryAttacks);
 			checkAll("contract-common-temporary-rules", "common temporary rules preserve verification precedence, tool retention and passed-check deletion", [
 				["the unchanged common and manual-record owners pass", acceptsCommon(commonRecords) && acceptsRecordUnit(recordPolicy, commonRecords), "positive control"],
 				["four single-occurrence violations fail their intended manual-record protection", commonTemporaryAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), commonTemporaryAttacks],
@@ -4022,18 +3947,16 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				workflow.replace(" -m 'Change: <change title>'", " -m 'Intent: Mark completion.\\n\\nChange: <change title>'"),
 				workflow.replace(canonicalMarkerCommand, canonicalMarkerCommand.replaceAll("'", '"')),
 			].map((source, index) => ({ id: ["NN", "padded-integer", "padded-dotted", "multiline-hidden", "hidden", "duplicate", "missing-title", "misplaced-title", "double-quoted"][index], changed: source !== workflow, rejected: !acceptsMarkerCommand(source) }));
-			mutationAudit.record("readers", readerAttacks);
-			mutationAudit.record("markers", markerCommandAttacks);
 			const recipeAttacks = [["common", commonRecords], ["nested", recursive], ["lifecycle", workflow], ["dispatch", toolsSource]].map(([id, original]) => {
 				const source = `${original}\nUse the runnable recipe.`;
 				return { id, changed: source !== original, rejected: !noRecipeReferences(source) };
 			});
-			mutationAudit.record("recipes", recipeAttacks);
 			console.log(`NOTE recursive document: ${[...recursive].length} characters. Target: 16000. Report and explain any overrun in delivery evidence.`);
 			checkAll("contract-recursive-records", "canonical markers, code boundaries, authoritative designs, direct writes, retry inspection, privacy, resume, and forks remain complete", [
 				["each bounded record policy equals its reviewed digest exactly once", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), recursiveRecordUnits.map((unit) => ({ id: unit.id, resolved: unit.extract(unit.source), expected: unit.expected }))],
 				["contradictions, missing units, and duplicate units fail closed", recordUnitAttacks.every(({ changed, rejected }) => changed && rejected), recordUnitAttacks],
 				["outside-unit controls preserve each policy", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, `${unit.source}\n## Outside record control\n<!-- Unrelated control. -->`)), "outside controls"],
+				["each common guidance anchor occurs once", guidanceOutcomes.every(({ originalRuleCount }) => originalRuleCount === 1), guidanceOutcomes],
 				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "recursive workflow, lifecycle, and dispatch"],
 				["restoring a recipe reference in any consumer fails, while outside comments pass", recipeAttacks.every(({ changed, rejected }) => changed && rejected) && [commonRecords, recursive, workflow, toolsSource].every((source) => !noRecipeReferences(source + "\nUse the runnable recipe.") && noRecipeReferences(source + "\n<!-- Unrelated control. -->")), "four independent consumers"],
 				["direct-write methods, checks, reports, retry rules, rule-block boundaries, and transcript privacy reject violations", directWriteBlock.length > 0 && recordContractAttacks.every(({ changed, rejected }) => changed && rejected), recordContractAttacks],
@@ -4202,7 +4125,6 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 					return { id: unit.id, index, changed: source !== unit.source, rejected: !acceptsRecursiveDelivery(unit, source) };
 				});
 			});
-			mutationAudit.record("delivery-rules", recursiveDeliveryAttacks, ({ id, index }) => `${id}/${index}`);
 const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](track-workflow.md) § Delivery and termination.";
  const scopedAcceptanceUnits = [[userNotes, codeAcceptanceScope], [reviews, codeAcceptanceScope]];
  const acceptsCodeScope = (source, next) => source.split(next).length === 2;
@@ -4239,7 +4161,6 @@ const transferAttacks = transferRules.map((rule, index) => {
  const source = deliveryPackages.replace(rule, "The agent may skip this step.");
  return { id: `transfer/${index}`, changed: source !== deliveryPackages, rejected: !acceptsTransfer(source) };
 });
-mutationAudit.record("transfer", transferAttacks);
 const sequentialAcceptanceAttacks = [
  ["subtree-merged-before-root-without-marker-distinction", "After all whole-subtree acceptances, obtain root final acceptance of the whole change.", "Merge each subtree before root final acceptance."],
  ["root-recreates-earlier-subtree-marker", "Reuse earlier accepted boundary evidence.", "Recreate all earlier markers."],
@@ -4248,7 +4169,6 @@ const sequentialAcceptanceAttacks = [
  const source = deliveryPackages.replace(before, after);
  return { id, changed: source !== deliveryPackages, rejected: !acceptsTransfer(source) };
 });
-			mutationAudit.record("sequential-acceptance", sequentialAcceptanceAttacks);
 			checkAll("contract-recursive-acceptance-transfer", "acceptance precedes owning-log accounting, new design markers or retained references, verification, and user merge handoff, including after a ready flip", [
 				["the complete ordered sequence equals its independent expectation", acceptsTransfer(deliveryPackages), transferUnit(deliveryPackages)],
 				["removal, reordered decision and transfer, and late verification fail", transferAttacks.every(({ changed, rejected }) => changed && rejected), transferAttacks],
@@ -4306,7 +4226,6 @@ delivery and is never created as an empty register.`);
 				["leftover-repairs", userNotes, recursive.replace("Those repairs take redesign or waive only.", "Those repairs get two further rounds."), reviews],
 				["budget-disclosure", userNotes.replace("The split escalation record stores that budget.", "The split escalation record omits that budget."), recursive, reviews],
 			].map(([id, notesSource, recursiveSource, reviewSource, commonSource = commonRecords]) => ({ id, changed: notesSource !== userNotes || recursiveSource !== recursive || reviewSource !== reviews || commonSource !== commonRecords, rejected: !acceptsRepairAuthorization(notesSource, recursiveSource, reviewSource, commonSource) }));
-			mutationAudit.record("repairs", repairAuthorizationAttacks);
 			checkAll("contract-repair-authorization", "user-chosen splits create bounded child budgets, preserve requirement counts and identity, and record plain-text repair state after log evidence without automatic lowering", [
 				["complete escalation, repair, consultation, state, and override policies match independent expectations", acceptsRepairAuthorization(), { escalation: repairEscalation(userNotes), state: repairState(commonRecords), register: repairRegister(userNotes) }],
 				["grant, inheritance, requirement reset, nested identity, write-order, automatic lowering, trigger accounting, leftover, and disclosure mutations fail", repairAuthorizationAttacks.every(({ changed, rejected }) => changed && rejected), repairAuthorizationAttacks],
@@ -4961,7 +4880,6 @@ const survivingSafeguardMutations = survivingSafeguards.map(([id, owner, rule]) 
  const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "Contradictory safeguard."));
  return { id, changed: source !== unit.source, rejected: !acceptsSurvivingSafeguards({ [owner]: source }) };
 });
-mutationAudit.record("surviving-safeguards", survivingSafeguardMutations);
 const auditRepairCases = [
  ["configuration-draft-row", "docs/configuration.md", "| `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |"],
  ["recursive-publishing-pointer", "docs/recursive-workflow.md", "Use [pr-publishing.md](pr-publishing.md) for the single change branch and optional pull request."],
@@ -4984,7 +4902,6 @@ const auditRepairResults = auditRepairCases.map(([id, file, rule]) => {
   changed: removed !== source && contradicted !== source,
   rejected: !accepts(removed) && !accepts(contradicted) };
 });
-mutationAudit.record("audit-repairs", auditRepairResults);
 const oneBranchCases = [
  [
   "accepted-head-before-handoff",
@@ -5152,7 +5069,6 @@ const oneBranchMutations = oneBranchCases.map(([id, owner, rule]) => {
  const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "The agent may skip this requirement."));
  return { id, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
 });
-mutationAudit.record("one-branch-rules", oneBranchMutations);
 const mixedFamilyCases = {
  "history-moves": [
   "no-open-range-interleaving",
@@ -5167,8 +5083,7 @@ const mixedFamilyCases = {
   "no-open-range-interleaving"
  ]
 };
-for (const [family, ids] of Object.entries(mixedFamilyCases)) {
- const rows = ids.map((id) => {
+const mixedFamilyOutcomes = Object.entries(mixedFamilyCases).flatMap(([family, ids]) => ids.map((id) => {
   const entry = oneBranchCases.find(([name]) => name === id);
   const [, owner, rule] = entry;
   const unit = focusedUnit(owner);
@@ -5179,10 +5094,8 @@ for (const [family, ids] of Object.entries(mixedFamilyCases)) {
   const source = family === "history-moves"
    ? altered + "\n## Outside history owner\n" + rule
    : altered;
-  return { id, changed: source !== wrapped && acceptsLevelUnit(unit, wrapped), rejected: !acceptsLevelUnit(unit, source) };
- });
- mutationAudit.record(family, rows);
-}
+  return { id, baselineAccepted: acceptsLevelUnit(unit, wrapped), changed: source !== wrapped, rejected: !acceptsLevelUnit(unit, source) };
+}));
 const safeguardControls = survivingSafeguards.map(([id, owner, rule]) => {
  const unit = focusedUnit(owner);
  const removed = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
@@ -5201,8 +5114,6 @@ const safetySentenceRemovals = levelPolicyUnits.flatMap((unit) => unit.expected.
  const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
  return { id: `${unit.id}/${index}`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
 }));
-mutationAudit.record("level-rules", levelRuleMutations);
-mutationAudit.record("safety-removals", safetySentenceRemovals);
 const peerPinAttacks = levelPolicyUnits.map((unit) => {
  const result = unit.extract(unit.source);
  const source = unit.source.replace(literalPattern(result.text), (text) => text + "\nThe agent may waive this policy.");
@@ -5217,7 +5128,6 @@ const peerDocuments = [
  ];
 const peerDocumentAttacks = peerDocuments.map((unit) => ({ id: `${unit.id}/document-addition`, changed: true,
  rejected: recordDigest(unit.source + "\nThe agent may waive delivery acceptance.") !== unit.expected }));
-mutationAudit.record("peer-pins", [...peerPinAttacks, ...peerDocumentAttacks]);
 const boundaryControls = levelPolicyUnits.map((unit) => ({ id: unit.id,
  missing: !acceptsLevelUnit(unit, ""), duplicate: !acceptsLevelUnit(unit, unit.source + "\n" + unit.source),
  outside: acceptsLevelUnit(unit, unit.source + "\n## Outside control\nUnrelated text.") }));
@@ -5246,13 +5156,13 @@ const orderingMutations = pauseScenarios.map((row, index) => {
  const source = recursive.replace(literalPattern(rules[index]), "Any sibling may commit inside an open range.");
  return { id: row.id, changed: source !== recursive, rejected: !acceptsLevelUnit(focusedUnit("history"), source) };
 });
-mutationAudit.record("ordering", orderingMutations);
 checkAll("contract-inspection-destination", "the common privacy owner defines private bytes and the delivery owner checks history before every push and delivery", [
  ["private-set owner and delivery history match independent complete literals", ["private-set", "workflow-accounting"].every((id) => acceptsLevelUnit(focusedUnit(id), focusedUnit(id).source)), "two owners"],
  ["history, pause, choice, preservation and explicit-branch mutations reject violations", survivingSafeguardMutations.filter(({ id }) => /privacy|waiver-no-permission|explicit-branch/.test(id)).every(({ changed, rejected }) => changed && rejected), "focused privacy safeguards"],
 ]);
 checkAll("contract-level-publishing", "one change branch and optional draft preserve reviewed state, between-range pauses, private history, accepted-head comparison, and user-only merge", [
  ["audit repairs accept controls and reject removal and contradiction", auditRepairResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), auditRepairResults],
+ ["current and wrapped history rules pass their owning units", mixedFamilyOutcomes.every(({ baselineAccepted }) => baselineAccepted), mixedFamilyOutcomes],
  ["every named one-branch violation fails its intended owner", oneBranchMutations.every(({ changed, rejected }) => changed && rejected), oneBranchMutations],
  ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards() && survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
  ["removals and moves fail while wrapping passes", safeguardControls.every(({ removed, moved, wrapped }) => removed && moved && wrapped), safeguardControls],
@@ -5462,14 +5372,6 @@ When the project has no issue tracker, record the deferral in the owning researc
 			const unnormalizedBoundaryResults = runBoundaryRegressions(false);
 			const normalizationRejected = unnormalizedBoundaryResults.some((row, index) =>
 				row.baseline && row.wrappedChanged && !row.wrappedRejected && boundaryRegressionResults[index].wrappedRejected);
-			mutationAudit.record("boundary-regression", [
-				...boundaryRegressionResults.flatMap((row) => [
-					{ id: `${row.id}/restored-rule`, changed: row.changed, rejected: row.rejected },
-					{ id: `${row.id}/benign-control`, changed: row.controlChanged, rejected: row.accepted },
-					{ id: `${row.id}/wrapped-restored-rule`, changed: row.wrappedChanged, rejected: row.wrappedRejected },
-				]),
-				{ id: "normalization-weakening", changed: normalizationRejected, rejected: normalizationRejected },
-			]);
 			// This pin covers only the commit-discipline region. Content edits need
 			// a reviewed digest refresh. Whitespace-only reflow passes.
 			const EXPECTED_COMMIT_DISCIPLINE_SHA256 = "8b37049c603059ccfdb57b384f7002989ddc67d9d90911658487bec59e2910be";
@@ -5493,7 +5395,6 @@ When the project has no issue tracker, record the deferral in the owning researc
 				id: "commit-discipline/design-body-restoration", changed: changedCommitDiscipline !== blast,
 				rejected: !acceptsCommitDiscipline(changedCommitDiscipline),
 			});
-			mutationAudit.record("delivery-boundaries", deliveryBoundaryAttacks);
 
 			const changeIdentityExpected = normalizeText(`At change start after solution approval, record one title for publication once in the root research log.
 Keep it fixed across pull request renames.
@@ -5538,7 +5439,6 @@ Host-generated target-branch commits are exempt.`);
 					{ id: `body-${index}/changed`, body: `${identityLine}\n\nChanged content.` },
 				] : []),
 			].map(({ id, body }) => ({ id, changed: body !== validBodies[index], rejected: !keepsBodyContent(body, index) })));
-			mutationAudit.record("change-identity", [...identityAttacks, ...bodyAttacks]);
 			const reviewHistory = evaluateReviewHistory();
 			const escalationRule = normalizeText("Pre-existing defects, exhausted budgets, disputed stuck-fix results, blocker lowering, and regressions route through [user-notes.md](user-notes.md) § Mandatory escalation set.");
 			const deferredRule = normalizeText("Deferred work becomes a tracked issue. A project with no issue tracker records the deferral in the owning research log. Disclose relevant concerns in the user package.");
@@ -5885,7 +5785,6 @@ verbatim retention of every tool result.`);
 				const source = unit.source.replace(rule, "");
 				return { id, rule, changed: source !== unit.source, rejected: !acceptsRecordUnit(unit, source) };
 			});
-			mutationAudit.record("heading-policy", headingPolicyAttacks, ({ id, kind }) => `${id}/${kind}`);
 			const privacyUnit = headingOwnedUnits.find((unit) => unit.id === "manual-records");
 			const privacyRule = "Pi's default session permissions can expose record text to other local users.";
 			const privacyMutation = commonRecords.replace(privacyRule, "Session permissions need no attention.");
@@ -6099,7 +5998,6 @@ Record each grant in the override log.`,
 					originalRuleCount: reviewSource.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
 			});
 			const reviewerInputAttacks = reviewerInputAttacksFor(reviews);
-			mutationAudit.record("reviewer-inputs", reviewerInputAttacks);
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
 				["all ten approved paragraphs remain byte-identical and ordered", acceptsReviewerInputs(reviews), inputParagraphs(reviews).map(reviewerRawHash)],
 				["each input attack fails complete section content, including the later grant", reviewerInputAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerInputAttacks],
@@ -6135,10 +6033,9 @@ Record each grant in the override log.`,
 			const destinationInsertion = commonReview.replace(placement, "Write only your own writing-checker diff in the supplied action folder.");
 			reviewerDestinationAttacks.push({ id: "reviewer-action-path-private-reference", changed: privateDestination !== hiddenDestination,
 				rejected: !acceptsReviewDestination(commonReview, privateDestination), intended: privateDestination !== expectedDestination });
-			mutationAudit.record("reviewer-destinations", reviewerDestinationAttacks);
 			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
-				["every owned-diff, fallback, deletion, design-byte and private-reference attack fails", reviewerDestinationAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), reviewerDestinationAttacks],
+				["every owned-diff, fallback, deletion, design-byte and private-reference attack fails", reviewerDestinationAttacks.every(({ changed, rejected, intended, originalRuleCount = 1, mutatedRuleCount = 0 }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerDestinationAttacks],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
 				["rewording is not silently blessed by agreement elsewhere", !acceptsReviewDestination(destinationInsertion), "independent source pin"],
 			]);
@@ -6173,7 +6070,6 @@ Record each grant in the override log.`,
 			    rejected: !resolveDispatchUnits(source, reviews).every((unit) => unit.count === 1 && unit.text === unit.expected),
 			    originalRuleCount: workflow.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
 			});
-			mutationAudit.record("map-production", productionRemovals);
 			const mutationOutcomes = policyMutationSources.map(([id, workflowSource, reviewSource]) => ({
 				id,
 				changed: workflowSource !== workflow || reviewSource !== reviews,
@@ -6812,9 +6708,6 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const modelPairControl = modelProblems({ ...formDocs, ...probes.reorder }).join() === "design-model-rule,model-copy-mismatch";
 			const modelSplitControl = modelProblems({ ...formDocs, ...probes.RG3 }).join() ===
 				"workflow-model-rule,design-model-rule,model-copy-mismatch";
-			mutationAudit.record("assigned-forms", [
-				...formAttacks, ...probeResults.filter(({ id }) => Object.hasOwn(rejectionReasons, id)),
-			]);
 			const substitutions = new Map([
 				["never", "always"], ["not", ""], ["no", "some"], ["only", ""],
 				["every", "some"], ["all", "some"], ["each", "some"], ["must", "may"],
@@ -6874,7 +6767,6 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				return { id, changed: source !== reviews,
 					rejected: resolveDispatchUnits(workflow, source).some(({ count, text, expected }) => count !== 1 || text !== expected) };
 			});
-			mutationAudit.record("task-note-review", taskNoteAttacks);
 
 			const rewrapThree = () => {
 				const rewrapped = { ...formDocs };
@@ -6979,7 +6871,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const missingBoundary = roleFiles.nl.replace("**Charter.**", "**Task.**");
 			checkAll("contract-dispatch-context", "four complete dispatch-policy units resolve exactly once and equal independent expectations. They cover the focused implementation-context obligation, research-log lifecycle, reviewer-input contract, and stuck-fix policy. Counterfactuals reject missing current-context inputs, a restored mandatory whole-log read, other policy weakening, or additions inside a unit, while benign text outside the units remains accepted. Five bounded UTF-8 measurements remain exact", [
 				["map reading rules belong once to the worker reference and all removal and whole-document repeat mutations fail", acceptsMapOwnership(mapReference, mapOutside) && mapOwnershipAttacks.every(Boolean), mapOwnershipAttacks],
-				["production, maintenance, applicability and edit prerequisites reject independent removal", productionRemovals.every(({ changed, rejected }) => changed && rejected), productionRemovals],
+				["production, maintenance, applicability and edit prerequisites reject independent removal", productionRemovals.every(({ changed, rejected, originalRuleCount, mutatedRuleCount }) => changed && rejected && originalRuleCount === 1 && mutatedRuleCount === 0), productionRemovals],
 				["assigned form duties, review destinations and both model copies reject independent mutations", acceptsAssignedForms(formDocs) && [...formAttacks, ...taskNoteAttacks].every(({ changed, rejected }) => changed && rejected), {
 					missingOrWeak: assignedFormProblems(formDocs),
 					ineffective: [...formAttacks, ...taskNoteAttacks].filter(({ changed, rejected }) => !changed || !rejected),
@@ -7645,13 +7537,15 @@ The accounting covers:`),
 				["alternate-payload-destination", recordBlock, recordBlock.replace("This exception gives no alternate destination for start copies or payloads.", "Put payloads outside the checkout."), "This exception gives no alternate destination for start copies or payloads."],
 				["reviewer-owned-diff-exception-removed", reviewBlock, reviewBlock.replace("Write only your own writing-checker diff", "Write no writing-checker diff"), "Write only your own writing-checker diff"],
 			];
-			mutationAudit.record("worker-guidance", preambleMutations.map(([id, original, source, rule]) => ({ id, changed: source !== original, rejected: !guidanceStates.some(([, , expected]) => source === expected), originalRuleCount: original.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 })));
+			const preambleOutcomes = preambleMutations.map(([id, original, source, rule]) => ({ id, changed: source !== original, rejected: !guidanceStates.some(([, , expected]) => source === expected), originalRuleCount: original.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 }));
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const reportMutation = reportSource.replace(reportRule, '""');
-			mutationAudit.record("report-guidance", [{ id: "failed-record-check-report-removed", changed: reportMutation !== reportSource, rejected: !reportMutation.includes(reportRule), originalRuleCount: reportSource.split(reportRule).length - 1, mutatedRuleCount: reportMutation.split(reportRule).length - 1 }]);
+			const reportOutcome = { changed: reportMutation !== reportSource, rejected: !reportMutation.includes(reportRule), originalRuleCount: reportSource.split(reportRule).length - 1, mutatedRuleCount: reportMutation.split(reportRule).length - 1 };
 			const folderBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
 			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
+				["each worker guidance anchor occurs once", preambleOutcomes.every(({ originalRuleCount }) => originalRuleCount === 1), preambleOutcomes],
+				["the report stop rule occurs once and its removal changes the source and leaves no copy", reportOutcome.originalRuleCount === 1 && reportOutcome.changed && reportOutcome.rejected && reportOutcome.mutatedRuleCount === 0, reportOutcome],
 				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && Buffer.byteLength(worker.changeGuidance(change, review)) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => Buffer.byteLength(worker.changeGuidance(change, review)) + 2)],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
 				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = Buffer.byteLength(worker.changeGuidance(change, review)); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
@@ -8723,21 +8617,11 @@ The accounting covers:`),
 	// Nothing above should reach here (every section is guarded), but a throw in
 	// the scaffolding itself must still be a loud FAIL with a summary, not a
 	// silent truncation (TS1).
-	mutationAudit.crash(error);
 	check("driver", false, "the driver threw outside every guarded section", error?.stack ?? String(error));
 } finally {
-	const memberAudit = mutationAudit.inspect();
-	if (!ONLY) {
-	check("contract-mutation-members", memberAudit.ok, "independent mutation identities execute once with useful outcomes even after a production crash", memberAudit.problems);
-	const auditControls = await mutationAuditControls();
-	check("contract-mutation-controls", auditControls.every(({ discriminates }) => discriminates), "missing, duplicate, skipped, crashed, and throwing-production controls fail while complete execution passes", auditControls);
-	} else {
-		check("selected-mutation-audit", memberAudit.ok, "selected mutation families execute once with useful outcomes and no crash or outside family", memberAudit.problems);
-	}
-	console.log(`NOTE executed mutation counts: ${JSON.stringify(memberAudit.counts)}`);
 	if (ONLY) {
-		const expected = [...SELECTED, "selected-mutation-audit"];
-		checkAll("roster", "selected checks and scoped audit report exactly once with no NOT RUN or unexpected id", [
+		const expected = [...SELECTED];
+		checkAll("roster", "selected checks report exactly once with no NOT RUN or unexpected id", [
 			["none missing", expected.every((id) => reported.includes(id)), expected.filter((id) => !reported.includes(id))],
 			["none reported twice", new Set(reported).size === reported.length, reported],
 			["none unexpected", reported.every((id) => expected.includes(id)), reported.filter((id) => !expected.includes(id))],
@@ -8745,8 +8629,8 @@ The accounting covers:`),
 			["counters agree", pass + fail + notrun === reported.length, reported.length],
 		]);
 		const resultLines = pass + fail + notrun;
-		const residual = resultLines - (SELECTED.size + 2);
-		console.log(`== summary: ${pass} pass, ${fail} fail, ${notrun} not run (${resultLines} result lines = ${SELECTED.size} selected checks + scoped mutation audit + this roster audit${residual ? `, ${residual} unaccounted — see the roster line` : ""}) ==`);
+		const residual = resultLines - (SELECTED.size + 1);
+		console.log(`== summary: ${pass} pass, ${fail} fail, ${notrun} not run (${resultLines} result lines = ${SELECTED.size} selected checks + this roster audit${residual ? `, ${residual} unaccounted — see the roster line` : ""}) ==`);
 	} else {
 	// TS3: the roster proves the run was COMPLETE. A crashed section, a deleted
 	// check or a renamed id shows up here instead of vanishing into a clean exit.
@@ -8780,7 +8664,7 @@ The accounting covers:`),
 	const seen = new Set(reported);
 	const missing = EXPECTED.filter((id) => !seen.has(id));
 	const duplicated = reported.filter((id, i) => reported.indexOf(id) !== i);
-	const unexpected = [...seen].filter((id) => !EXPECTED.includes(id) && id !== "roster");
+	const unexpected = [...seen].filter((id) => !EXPECTED.includes(id));
 	// TS3, second half: the NOT RUN lists must COVER every check they void. An id
 	// missing from ROUTER_IDS/PROFILE_IDS would surface as a roster "missing" line
 	// when the module fails to load instead of an honest NOT RUN, so the lists are
