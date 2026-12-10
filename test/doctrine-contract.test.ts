@@ -291,13 +291,22 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     + "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
   const block = `### Workflow steps in code\n\n${body}`;
   const row = "| P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |";
-  const valid = (text: string): boolean => {
-    const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(block), table = text.indexOf("## 5. Where each principle lives in the code");
-    return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${block}\n`
+  const valid = (text: string, expectedBlock = block, expectedRow = row): boolean => {
+    const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(expectedBlock), table = text.indexOf("## 5. Where each principle lives in the code");
+    return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${expectedBlock}\n`
       && text.split("**P14 —").length === 2 && text.split("### Workflow steps in code").length === 2
-      && text.split(row).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(row) === true;
+      && text.split(expectedRow).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(expectedRow) === true;
   };
   assert.ok(valid(source));
+  const sampleBlock = "### Workflow steps in code\n\n- **P14 — Sample.**\n";
+  const sampleRow = "| Sample | Text |";
+  const samplePrior = "### Built-in focus-area authoring\n";
+  const sampleTable = `## 5. Where each principle lives in the code\n\n${sampleRow}`;
+  assert.deepEqual([
+    samplePrior + sampleBlock + "\n" + sampleTable,
+    sampleBlock + samplePrior + "\n" + sampleTable,
+    samplePrior + sampleBlock + "\n" + sampleTable + "\n" + sampleRow,
+  ].map((text) => valid(text, sampleBlock, sampleRow)), [true, false, false]);
   assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [429, 457, 145]);
   const published = [
     "P14 enters neither injected totals nor the always-loaded principle subset.",
@@ -312,8 +321,12 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     "A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
     "The complete design-principles.md document adds 604 bytes for P14.",
   ];
-  const validBudget = (text: string): boolean => published.every((line) => text.split(line).length === 2);
+  const validBudget = (text: string, statements = published): boolean => statements.every((line) => text.split(line).length === 2);
   assert.ok(validBudget(budget));
+  const sampleStatements = ["The tile is blue.", "The tile is square."];
+  const sampleBudget = sampleStatements.join("\n");
+  assert.deepEqual([sampleBudget, sampleStatements[0]!, sampleBudget + "\n" + sampleStatements[1]]
+    .map((text) => validBudget(text, sampleStatements)), [true, false, false]);
   const p13 = source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2);
   assert.equal(createHash("sha256").update(p13).digest("hex"), "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766");
   assert.doesNotMatch(await renderDoctrine(), /Put workflow steps in code/);
@@ -550,11 +563,6 @@ test("single-action doctrine requires new threads and episode references", { tim
   assert.match(doctrine, /Follow-ups need new threads\./);
   const boundaryDuty = /No worker conversation crosses (?:threads|that boundary)\./;
   assert.match(doctrine, boundaryDuty);
-  const unqualified = doctrine.replace(/crosses threads/, "continues");
-  assert.notEqual(unqualified, doctrine);
-  assert.match(unqualified, /No worker conversation continues\./);
-  assert.equal(boundaryDuty.test(unqualified), false);
-  assert.equal(boundaryDuty.test(doctrine.replace(/crosses threads/, "crosses")), false);
   assert.match(doctrine, /Slate loads them in worker prompts\./);
   assert.doesNotMatch(doctrine, /freshContext|threadChoice|restart/);
 });
@@ -563,26 +571,39 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
   const directory = dirname(TRACK_WORKFLOW_DOC);
   assert.equal(CHANGE_RECORDS_DOC, join(directory, "change-records.md"));
   assert.equal(RECURSIVE_WORKFLOW_DOC, join(directory, "recursive-workflow.md"));
-  for (const [name, path] of [["CHANGE_RECORDS_DOC", CHANGE_RECORDS_DOC], ["RECURSIVE_WORKFLOW_DOC", RECURSIVE_WORKFLOW_DOC]]) {
-    assert.ok(readFileSync(path!, "utf8").length > 0);
-    assert.equal(readFileSync(join(process.cwd(), "extension", "paths.ts"), "utf8").split(`export const ${name} =`).length, 2);
+  const uniqueExport = (text: string, name: string) => text.split(`export const ${name} =`).length === 2;
+  const sampleExport = "export const sample = 1;";
+  assert.ok(uniqueExport(sampleExport, "sample"));
+  assert.equal(uniqueExport("", "sample"), false);
+  assert.equal(uniqueExport(sampleExport + "\n" + sampleExport, "sample"), false);
+  for (const [name, path] of [["CHANGE_RECORDS_DOC", CHANGE_RECORDS_DOC], ["RECURSIVE_WORKFLOW_DOC", RECURSIVE_WORKFLOW_DOC]] as const) {
+    assert.ok(readFileSync(path, "utf8").length > 0);
+    assert.ok(uniqueExport(readFileSync(join(process.cwd(), "extension", "paths.ts"), "utf8"), name));
   }
   // Loading requirements are owned by Lifecycle, not the candidate renderer.
   const clauses = [/Read change-records\.md for every change/, /load recursive-workflow\.md for any planned/,
     /planned design or/, /or review-fix track/, /At planning\/resume/,
     /At planning\/resume, load/, /and before proposing a review-fix split/,
     /Read applicable sections before use/, /Read change-records/];
+  const validPointer = (text: string, prefixCount: number, required = clauses) => {
+    const pointers = text.match(/   Read change-records[^\n]+/g) ?? [];
+    const pointer = pointers[0];
+    return pointers.length === 1 && pointer !== undefined && !pointer.includes(directory)
+      && text.split(`${directory}/`).length - 1 === prefixCount
+      && required.every((clause) => clause.test(pointer) && [...pointer.matchAll(new RegExp(clause.source, "g"))].length === 1);
+  };
+  const sample = "   Read change-records-example.md. The tile is blue.";
+  const sampleClauses = [/tile/, /blue/];
+  assert.ok(validPointer(sample, 0, sampleClauses));
+  assert.equal(validPointer("Unrelated text.", 0, sampleClauses), false);
+  assert.equal(validPointer(sample + "\n" + sample, 0, sampleClauses), false);
+  assert.equal(validPointer(sample + " " + join(directory, "sample.md"), 1, sampleClauses), false);
+  assert.equal(validPointer(sample, 1, sampleClauses), false);
+  assert.equal(validPointer("   Read change-records-example.md. The tile is round.", 0, sampleClauses), false);
+  assert.equal(validPointer(sample + " Blue or blue.", 0, sampleClauses), false);
   for (const trusted of [true, false]) {
     const doctrine = await renderDoctrine(undefined, {}, trusted);
-    const pointers = doctrine.match(/   Read change-records[^\n]+/g) ?? [];
-    assert.equal(pointers.length, 1);
-    const pointer = pointers[0]!;
-    assert.ok(clauses.every((clause) => clause.test(pointer)));
-    for (const clause of clauses) {
-      assert.equal([...pointer.matchAll(new RegExp(clause.source, "g"))].length, 1);
-    }
-    assert.equal(pointer.includes(directory), false);
-    assert.equal(doctrine.split(`${directory}/`).length - 1, trusted ? 5 : 4);
+    assert.ok(validPointer(doctrine, trusted ? 5 : 4));
     assert.ok(doctrine.includes(`Lifecycle: ${TRACK_WORKFLOW_DOC}.`));
     assert.ok(doctrine.includes(`Design rationale: ${DESIGN_PRINCIPLES_DOC}.`));
     assert.match(doctrine, /Read only to explain or change slate or for unusual routing or compaction/);

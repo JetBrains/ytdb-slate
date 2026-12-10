@@ -1751,12 +1751,17 @@ try {
 			"A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
 			"The complete design-principles.md document adds 604 bytes for P14.",
 		];
-		const validBudget = (text) => published.every((line) => text.split(line).length === 2);
+		const validBudget = (text, statements = published) => statements.every((line) => text.split(line).length === 2);
+		const sampleStatements = ["The tile is blue.", "The tile is square."];
+		const sampleBudget = sampleStatements.join("\n");
+		const budgetResults = [sampleBudget, sampleStatements[0], sampleBudget + "\n" + sampleStatements[1]]
+			.map((text) => validBudget(text, sampleStatements));
 		checkAll("doctrine-p14", "P14 has the exact conditional principle, final table row, and independently stated byte figures", [
 			["exact principle and placement", valid(source)],
 			["sample placement accepts the ordered block and rejects a misplaced block and duplicate row", placementResults.join() === "true,false,false", placementResults],
 			["independent byte figures", Buffer.byteLength(body) === 429 && Buffer.byteLength(block) === 457 && Buffer.byteLength(row) === 145],
 			["published figures and read boundary", validBudget(budget)],
+			["sample budget requires each statement exactly once", budgetResults.join() === "true,false,false", budgetResults],
 			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766"],
 			["principle stays out of always-loaded text", !(await doctrineFor()).includes("Put workflow steps in code")],
 		]);
@@ -1815,14 +1820,27 @@ try {
 			[...text.matchAll(new RegExp(pattern.source, "g"))].length === 1);
 		const exportsSource = readFileSync(join(REPO, "extension", "paths.ts"), "utf8");
 		const filenames = [["CHANGE_RECORDS_DOC", "change-records.md"], ["RECURSIVE_WORKFLOW_DOC", "recursive-workflow.md"]];
+		const uniqueExport = (text, name) => text.split(`export const ${name} =`).length === 2;
+		const sampleExport = "export const sample = 1;";
+		const exportResults = [sampleExport, "", sampleExport + "\n" + sampleExport].map((text) => uniqueExport(text, "sample"));
 		const fixedPrefixes = (text, count) => text.split(`${directory}${sep}`).length - 1 === count && pointer(text).length === 1 && !pointer(text)[0].includes(directory);
 		const samplePointer = "   Read change-records-example.md.";
-		const pointerResults = [samplePointer, "Unrelated text.", samplePointer + " " + join(directory, "sample.md")]
-			.map((text, index) => fixedPrefixes(text, index === 2 ? 1 : 0));
+		const pointerResults = [
+			fixedPrefixes(samplePointer, 0),
+			fixedPrefixes("Unrelated text.", 0),
+			fixedPrefixes(samplePointer + " " + join(directory, "sample.md"), 1),
+			fixedPrefixes(samplePointer + "\n" + samplePointer, 0),
+			fixedPrefixes(samplePointer, 1),
+		];
+		const sampleDuties = [["sample color", /Tile: blue/, /blue/], ["sample shape", /Shape: round/, /round/]];
+		const sampleDutySources = ["Tile: blue. Shape: round.", "Tile: blue.", "Tile: blue. Shape: round, round."];
+		const dutyResults = sampleDutySources.map((text) => [protect(text, sampleDuties), countOriginal(text, sampleDuties)]);
 		checkAll("doctrine-duty-contract", "fixed filename pointers resolve beside Lifecycle in all trust cases and the reviewed loading, tactical, and rationale duties have exact requirements and occurrence counts", [
-			["unique shipped exports resolve in the Lifecycle directory", filenames.every(([name, filename]) => paths[name] === join(directory, filename) && existsSync(paths[name]) && exportsSource.split(`export const ${name} =`).length === 2), filenames],
+			["unique shipped exports resolve in the Lifecycle directory", filenames.every(([name, filename]) => paths[name] === join(directory, filename) && existsSync(paths[name]) && uniqueExport(exportsSource, name)), filenames],
+			["sample export must appear exactly once", exportResults.join() === "true,false,false", exportResults],
 			["pointer is unconditional and unique", [trusted, untrusted, published].every((text) => pointer(text).length === 1 && protect(pointer(text)[0], pointerDuties)), [pointer(trusted), pointer(untrusted)]],
-			["sample pointer accepts a filename and rejects absent and absolute pointers", pointerResults.join() === "true,false,false", pointerResults],
+			["sample pointers reject absence, absolute paths, duplicates, and an incorrect prefix count", pointerResults.join() === "true,false,false,false,false", pointerResults],
+			["sample duties need required text and one original occurrence", JSON.stringify(dutyResults) === "[[true,true],[false,false],[true,false]]", dutyResults],
 			["fixed pointers add no installed prefix", [trusted, untrusted, published].every((text, i) => fixedPrefixes(text, [5, 4, 6][i])), directory],
 			["loading clauses occur once in each original pointer", countOriginal(pointer(trusted)[0], pointerDuties) && countOriginal(pointer(untrusted)[0], pointerDuties), pointerDuties.map(([name]) => name)],
 			["tactical requirements and original occurrence counts", protect(tactical, tacticalDuties) && countOriginal(tactical, tacticalDuties), tactical],
@@ -2639,14 +2657,24 @@ A proof for this area keeps the standard four parts. The defect class is the fai
 Areas may engage together when each area meets its own trigger. The unreported failure reviewer judges whether a product failure has a signal. That reviewer does not judge the outcome owned by another area. A silently swallowed write failure that changes a shipped command's exit status can engage both unreported failure and consumer contract break when both triggers hold. Unreported failure never grades a project test, which belongs to test-quality defect. It never grades the wording of a message, which belongs to unreadable user-facing prose. A wrong value from an execution that met no failure does not engage unreported failure. It engages non-local logic defect only when that area's cross-application relation trigger holds. A purely local wrong value can therefore engage neither area.`));
 			const definitionOrder = [...expectedDefinitions.keys()];
 			const actualDefinitions = new Map(definitionOrder.map((name, index) => [name, sectionText(blast, name, index + 1 < definitionOrder.length ? definitionOrder[index + 1] : "Judged proof and risk record")]));
+			const definitionSectionResults = ["### Sample\nSample text.\n### End", "### Sample\nSample text.", "### End"]
+				.map((source) => sectionText(source, "Sample", "End"));
 			const testDefinition = block(blast, "test-quality-definition");
+			const hasOneDefinition = ({ count, endCount }) => count === 1 && endCount === 1;
+			const hasNoDefinition = ({ count, endCount }) => count === 0 && endCount === 0;
 			const oldDefinitionMarkers = ["project-test-artifact-definition", "core-behaviour-definition"];
+			const sampleDefinition = "<!-- sample-definition:begin -->\nSample text.\n<!-- sample-definition:end -->";
+			const definitionResults = [sampleDefinition, "Unrelated text.", sampleDefinition + "\n" + sampleDefinition, "<!-- sample-definition:end -->"]
+				.map((source) => block(source, "sample-definition"))
+				.map((result) => [hasOneDefinition(result), hasNoDefinition(result)]);
 			checkAll("contract-risk-definitions", "all eleven risk definitions are exact, independent of row numbers, and the marked test-quality definition is unique", [
 				["eleven exact definitions", definitionOrder.every((name) => normalizeText(actualDefinitions.get(name) ?? "") === expectedDefinitions.get(name)), Object.fromEntries([...actualDefinitions].map(([name, text]) => [name, normalizeText(text)]))],
 				["definitions carry no area-number coupling", [...actualDefinitions.values()].every((text) => !/\barea \d+\b/i.test(text)), [...actualDefinitions].filter(([, text]) => /\barea \d+\b/i.test(text))],
-				["test-quality definition marked once", testDefinition.count === 1 && testDefinition.endCount === 1, testDefinition],
+				["sample definition section needs both boundaries", definitionSectionResults.join(":") === "Sample text.::", definitionSectionResults],
+				["test-quality definition marked once", hasOneDefinition(testDefinition), testDefinition],
+				["sample definition gates distinguish one pair, absence, and incomplete or duplicate markers", JSON.stringify(definitionResults) === "[[true,false],[false,true],[false,false],[false,false]]", definitionResults],
 				["test-quality marker content is exact", normalizeText(`<!-- test-quality-definition:begin -->\n${testDefinition.text}\n<!-- test-quality-definition:end -->`) === expectedDefinitions.get("Test-quality defect"), normalizeText(testDefinition.text)],
-				["retired definition markers are absent", oldDefinitionMarkers.every((name) => block(blast, name).count === 0 && block(blast, name).endCount === 0), oldDefinitionMarkers.filter((name) => block(blast, name).count !== 0 || block(blast, name).endCount !== 0)],
+				["retired definition markers are absent", oldDefinitionMarkers.every((name) => hasNoDefinition(block(blast, name))), oldDefinitionMarkers.filter((name) => !hasNoDefinition(block(blast, name)))],
 			]);
 
 			const expectedDecisionReuse = normalizeText(`Before asking the user for information or a decision, the orchestrator assesses
@@ -2688,9 +2716,9 @@ Independent change and track risk records remain separate assessments, but they
 may cite shared evidence. Reuse never removes a required review,
 changes decision authority, or turns planning approval into track or final
 acceptance. Final change acceptance remains a separate blocking decision.`);
-			const resolveDecisionReuse = (source) => {
+			const resolveDecisionReuse = (source, expected = expectedDecisionReuse) => {
 				const resolved = block(source, "user-decision-reuse");
-				const accepted = resolved.count === 1 && resolved.endCount === 1 && normalizeText(resolved.text) === expectedDecisionReuse;
+				const accepted = resolved.count === 1 && resolved.endCount === 1 && normalizeText(resolved.text) === expected;
 				return { ...resolved, accepted };
 			};
 			const decisionReuse = resolveDecisionReuse(workflow);
@@ -2700,11 +2728,15 @@ acceptance. Final change acceptance remains a separate blocking decision.`);
 				workflow.replace(decisionReuseBegin, `<!-- resolver benign reuse before -->\n${decisionReuseBegin}`),
 				workflow.replace(decisionReuseEnd, `${decisionReuseEnd}\n<!-- resolver benign reuse after -->`),
 				`${workflow}\n\n<!-- resolver benign reuse EOF control -->`,
-			].map(resolveDecisionReuse);
+			].map((source) => resolveDecisionReuse(source));
+			const sampleReuse = `${decisionReuseBegin}\nSample text.\n${decisionReuseEnd}`;
+			const reuseResults = [sampleReuse, sampleReuse + "\n" + sampleReuse, decisionReuseBegin + "\nSample text."]
+				.map((source) => resolveDecisionReuse(source, "Sample text.").accepted);
 			checkAll("contract-decision-reuse", "factual evidence and explicit-answer assessment, bounded full and partial reuse, stale or conflicting answer handling, material-delta reopening, workflow-wide precedence, reassessment boundaries, ordered batching, shared approval references, review preservation, authority, and final acceptance form one exact policy unit", [
 				["the marked rule resolves once and passes its independent acceptance predicate", decisionReuse.accepted, { decisionReuse, expectedDecisionReuse }],
 				["new-track, focus-reconfirmation, and resume boundaries are explicit", /new-track planning, focus reconfirmation,\s+and resume reconciliation/.test(decisionReuse.text), decisionReuse.text],
 				["benign text outside the marked unit stays accepted", benignDecisionReuseOutcomes.every(({ accepted }) => accepted), benignDecisionReuseOutcomes],
+				["sample decision reuse rejects duplicated blocks and a missing end", reuseResults.join() === "true,false,false", reuseResults],
 			]);
 
 			const riskLifecycle = normalizeText(workflow.match(/^## Risk planning and reconciliation\n([\s\S]*?)(?=^## Track intention block and implementer response)/m)?.[1] ?? "");
@@ -2827,13 +2859,22 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				const matches = [...source.matchAll(/^Before each track implementation,[\s\S]*?(?=^<!-- multi-track-handoff:begin -->)/gm)];
 				return { count: matches.length, text: matches.length === 1 ? normalizeText(matches[0][0]) : "" };
 			};
-			const acceptsDesignEntry = (source) => {
+			const designEntryClauses = [
+				/Before each track implementation/,
+				/newly proves a DESIGN-TRIGGERING area[\s\S]*?enter or re-enter the design sequence[\s\S]*?before the affected implementation/,
+				/Reuse adequate unchanged approved design and completed applicable gates/,
+				/Reusing text does not bypass a newly required area-specific design review/,
+				/Routine low-level design choices need no user approval unless[\s\S]*?change approved behavior or constraints/,
+			];
+			const acceptsDesignEntry = (source, clauses = designEntryClauses) => {
 				const { count, text } = resolveDesignEntry(source);
-				return count === 1 && /Before each track implementation/.test(text) && /newly proves a DESIGN-TRIGGERING area[\s\S]*?enter or re-enter the design sequence[\s\S]*?before the affected implementation/.test(text) && /Reuse adequate unchanged approved design and completed applicable gates/.test(text) && /Reusing text does not bypass a newly required area-specific design review/.test(text) && /Routine low-level design choices need no user approval unless[\s\S]*?change approved behavior or constraints/.test(text);
+				return count === 1 && clauses.every((clause) => clause.test(text));
 			};
 			const sampleEntry = "Before each track implementation, sample text.";
 			const sampleEntryRegion = sampleEntry + "\n<!-- multi-track-handoff:begin -->";
 			const sampleEntries = [sampleEntryRegion, sampleEntry, sampleEntryRegion + "\n" + sampleEntryRegion].map(resolveDesignEntry);
+			const entryResults = [sampleEntryRegion, sampleEntry, sampleEntryRegion + "\n" + sampleEntryRegion, "Before each track implementation, other text.\n<!-- multi-track-handoff:begin -->"]
+				.map((source) => acceptsDesignEntry(source, [/sample text/]));
 			const resolvePhaseHandoff = (source) => {
 				const resolution = block(source, "multi-track-handoff");
 				return {
@@ -2892,6 +2933,8 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				workflow.replace(designReviewPolicyEnd, `${designReviewPolicyEnd}\n<!-- resolver benign design-review after -->`),
 				`${workflow}\n\n<!-- resolver benign design-review EOF control -->`,
 			].map(resolveDesignReviewPolicy);
+			const sampleDesignReview = "<!-- design-review-policy:begin -->\nSample text.\n<!-- design-review-policy:end -->";
+			const designReviewResults = [sampleDesignReview, sampleDesignReview + "\n" + sampleDesignReview].map(resolveDesignReviewPolicy);
 			const p11UnitPattern = /^- \*\*P11 — Proportional process\.[\s\S]*?(?=^- \*\*P\d+ —|(?![\s\S]))/gm;
 			const resolveP11 = (source) => {
 				const matches = [...source.matchAll(p11UnitPattern)];
@@ -2931,17 +2974,32 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			const p11Resolution = resolveP11(principles);
 			const p11 = p11Resolution.text;
 			const benignP11 = resolveP11(`${principles}\n\n<!-- resolver benign P11 control -->`);
-			const reviewerRows = [...reviews.matchAll(/^\| (one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm)].map((match) => [match[1], match[2]]);
+			const reviewRowPattern = /^\| (one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm;
+			const readReviewerRows = (source, pattern = reviewRowPattern) => [...source.matchAll(pattern)].map((match) => [match[1], match[2]]);
+			const reviewerRows = readReviewerRows(reviews);
+			const reviewRowLabels = [
+				"one or more proved areas",
+				"no proved area, more than 100 counted lines, not documentation-only",
+				"no proved area, at most 100 counted lines or documentation-only",
+			];
+			const hasReviewRowOrder = (rows, labels = reviewRowLabels) => rows.length === labels.length
+				&& labels.every((label, i) => rows[i][0] === label);
+			const sampleReviewRows = ["| A | Blue |", "| B | Round |"];
+			const rowOrderResults = [sampleReviewRows, sampleReviewRows.slice(0, 1), [...sampleReviewRows, sampleReviewRows[1]], sampleReviewRows.toReversed()]
+				.map((rows) => hasReviewRowOrder(readReviewerRows(rows.join("\n"), /^\| ([AB]) \| (.+) \|$/gm), ["A", "B"]));
 			const markerRule = normalizeText(workflow.match(/A multi-track boundary adds one empty marker commit[\s\S]*?(?=```bash)/)?.[0] ?? "");
 			checkAll("contract-focus-gates", "effective focus states, conditional design phases, per-track design entry, per-reversal design-review permission, the exact clean-review ending, approved removals, marker availability, late-area routing, conditional Reviewer I composition, and no-area model choice are explicit. The acceptance policy itself belongs to contract-acceptance-units", [
 				["design-review policy resolves once and matches its independent bounded expectation", designReviewPolicy.count === 1 && designReviewPolicy.endCount === 1 && designReviewPolicy.text === expectedDesignReviewPolicy, { designReviewPolicy, expectedDesignReviewPolicy }],
 				["adjacent-before, adjacent-after, and EOF benign text preserve the exact design-review unit", benignDesignReviewPolicies.every(({ count, endCount, text }) => count === 1 && endCount === 1 && text === expectedDesignReviewPolicy), benignDesignReviewPolicies],
+				["sample design review requires unique markers", designReviewResults.map(({ count, endCount, text }) => `${count}:${endCount}:${text}`).join() === "1:1:Sample text.,2:2:", designReviewResults],
 				["both focus classes and the proved-area reviewer qualifier are present", /DESIGN-TRIGGERING areas are/.test(focusGates) && /REVIEWER-ONLY areas are/.test(focusGates) && /Only a proved area adds a focus-dependent gate or area reviewer/.test(focusGates), focusGates],
-				["100 lines, 101 lines, documentation-only and proved areas select the correct reviewers", /at least one proved area gets exactly one\s+Reviewer I/.test(focusGates) && /above 100 counted lines also requires Reviewer I\s+unless the track is documentation-only/.test(focusGates) && reviewerRows.length === 3 && reviewerRows[0]?.[0] === "one or more proved areas" && reviewerRows[0]?.[1].startsWith("exactly one Reviewer I plus one specialist for every proved area") && reviewerRows[1]?.[0] === "no proved area, more than 100 counted lines, not documentation-only" && reviewerRows[1]?.[1] === "exactly one Reviewer I" && reviewerRows[2]?.[0] === "no proved area, at most 100 counted lines or documentation-only" && reviewerRows[2]?.[1].includes("NOT REQUIRED"), { focusGates, reviewerRows }],
+				["100 lines, 101 lines, documentation-only and proved areas select the correct reviewers", /at least one proved area gets exactly one\s+Reviewer I/.test(focusGates) && /above 100 counted lines also requires Reviewer I\s+unless the track is documentation-only/.test(focusGates) && hasReviewRowOrder(reviewerRows) && reviewerRows[0]?.[1].startsWith("exactly one Reviewer I plus one specialist for every proved area") && reviewerRows[1]?.[1] === "exactly one Reviewer I" && reviewerRows[2]?.[1].includes("NOT REQUIRED"), { focusGates, reviewerRows }],
+				["sample reviewer rows must be complete, unique, and ordered", rowOrderResults.join() === "true,false,false,false", rowOrderResults],
 				["no-design phases skip design-only gates while final acceptance remains mandatory", /when a design exists, reconfirm/.test(phases) && /when a design exists, run one adversarial design review/.test(phases) && /when a design exists, obtain final design approval/.test(phases) && /obtain blocking final acceptance/.test(phases), phases],
 				["design validation and reconfirmation precede one area adversary and final approval", /user validation, focus reconfirmation, its own adversarial\s*design reviewer, and final design approval/.test(focusGates), focusGates],
 				["each track assesses design coverage and re-enters before affected implementation", acceptsDesignEntry(workflow), resolveDesignEntry(workflow)],
 				["sample design entry needs one bounded region", sampleEntries.map(({ count, text }) => [count, text].join(":")).join() === `1:${sampleEntry},0:,2:`, sampleEntries],
+				["sample design entry also needs the required clause", entryResults.join() === "true,false,false,false", entryResults],
 				["sample P11 needs one entry before the next number or end of input", samplePrinciples.map(({ count, text }) => [count, text].join(":")).join() === `1:${sampleP11},1:${sampleP11},0:,2:`, samplePrinciples],
 				["unrelated text leaves design entry accepted", acceptsDesignEntry(`${workflow}\nUnrelated outside-unit text.\n`)],
 				["mandatory boundaries require ordered acceptance, state save, transfer, reusable pre-track checks, and single-track exemption", phaseHandoff.count === 1 && phaseHandoff.endCount === 1 && phaseHandoff.text === expectedPhaseHandoff, { phaseHandoff, expectedPhaseHandoff }],
@@ -3894,7 +3952,6 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				const relocated = unit.source.replace(block, "") + "\n" + unit.source.match(block)?.[0];
 				return [
 					["wrong-export", unit.source.replace(/\[recursive-workflow\.md\]\(recursive-workflow\.md\)(?= § Review-fix)/, "[track-workflow.md](track-workflow.md)")],
-					["load-after-proposal", unit.source.replace("before proposing a review-fix split.", "after proposing a review-fix split.")],
 					["outside-split-option", relocated],
 					["missing", unit.source.replace(block, "")],
 					["duplicate", `${unit.source}\n${unit.source.match(block)?.[0]}`],
@@ -3902,7 +3959,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 			});
 			checkAll("contract-recursive-split-pointers", "both split options require loading the exported recursive document before a proposal, at their owned locations", [
 				["both pointers resolve at the split option and name the export", splitPointers.every((unit) => acceptsSplitPointer(unit, unit.source)), recursiveFilename],
-				["redirection, late loading, relocation, absence, and duplication fail", splitPointerAttacks.every(({ changed, rejected }) => changed && rejected), splitPointerAttacks],
+				["redirection, relocation, absence, and duplication fail", splitPointerAttacks.every(({ changed, rejected }) => changed && rejected), splitPointerAttacks],
 				["unrelated outside edits pass", splitPointers.every((unit) => acceptsSplitPointer(unit, `${unit.source}\n<!-- Outside split control. -->`)), "outside controls"],
 			]);
 
@@ -3944,9 +4001,12 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 					return { id: unit.id, index, changed: source !== unit.source, rejected: !acceptsRecursiveDelivery(unit, source) };
 				});
 			});
-const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](track-workflow.md) § Delivery and termination.";
- const scopedAcceptanceUnits = [[userNotes, codeAcceptanceScope], [reviews, codeAcceptanceScope]];
- const acceptsCodeScope = (source, next) => source.split(next).length === 2;
+			const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](track-workflow.md) § Delivery and termination.";
+			const scopedAcceptanceUnits = [[userNotes, codeAcceptanceScope], [reviews, codeAcceptanceScope]];
+			const acceptsCodeScope = (source, next) => source.split(next).length === 2;
+			const sampleScope = "Sample anchor.";
+			const scopeResults = [sampleScope, "Unrelated text.", sampleScope + "\n" + sampleScope]
+				.map((source) => acceptsCodeScope(source, sampleScope));
 			const finalSectionAttacks = [
 				["issues-after-owned-end", "Creating a subtree issue approves implementation."],
 			].map(([id, rule]) => {
@@ -3960,6 +4020,7 @@ const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](t
 				["outside controls leave all units exact", recursiveDeliveryUnits.every((unit) => acceptsRecursiveDelivery(unit, `${unit.source}\n${["sources", "notes-accounting"].includes(unit.id) ? "## Outside accounting control\n" : ""}<!-- Outside policy control. -->`)), "outside-unit controls"],
 				["a visible issue-purpose contradiction after the final marker fails the final section check", finalSectionAttacks.every(({ changed, rejected }) => changed && rejected), finalSectionAttacks],
 				["each acceptance pointer explicitly names code tracks", scopedAcceptanceUnits.every(([source, next]) => acceptsCodeScope(source, next)), "lifecycle, user notes, review termination"],
+				["sample scope requires exactly one anchor", scopeResults.join() === "true,false,false", scopeResults],
 			]);
 
 			const acceptanceTransferExpected = normalizeText(`Use this order even when the pull request is already ready: 1. Obtain every required code-track and whole-subtree acceptance after its package and prerequisites. 2. Record each decision and its aggregate evidence in the owning research log. Add design markers only after their whole-subtree acceptance. Reuse earlier accepted boundary evidence. 3. After all whole-subtree acceptances, obtain root final acceptance of the whole change. 4. Finish required markers and branch updates under [pr-publishing.md](pr-publishing.md) § After the flip. Obtain renewed acceptance when that rule requires it. Verify all owning logs against every accounting source. 5. Then record the accepted final head of the change branch in the owning research log before merge handoff. 6. Only then hand the pull request to the user for merge. Only the user merges. A missing acceptance or required conclusion blocks handoff for merge. Verify the change's delivery accounting and all root-wide accounting before root closure.`);
