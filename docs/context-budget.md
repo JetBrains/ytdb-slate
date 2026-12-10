@@ -186,6 +186,11 @@ directory prefix and keeps each filename.
 > rendered characters = portable characters + embedded path count × installed
 > documentation-directory length
 
+The formula counts only shipped document paths. The project fixture uses the
+relative label `.pi/issue-workflow.md`. For a trusted session that loads the
+project configuration, add the length of the project root path plus its trailing
+separator once. Slate uses the absolute path as the issue rule label.
+
 The logical-model runtime limit and doctrine regression budgets have different
 jobs. The runtime accepts a logical section at exactly 19,400 portable characters
 and 105 lines. It rejects 19,401 characters or 106 lines. The five-percent reserve
@@ -233,7 +238,8 @@ has an open change, one direct source folder, and a legacy root log. Its
 five-percent requirement is `ceil(11,707 × 1.05) = 12,293`.
 The 26,300 whole-doctrine ceiling exceeds it. The table pins all eight
 combinations of the three workflow options with the capped worker roster. The
-dogfood row reads the actual project configuration. A change to `.pi/slate.json` requires a fresh render.
+dogfood row reads the actual project configuration. Render the doctrine again
+when `.pi/slate.json` or `.pi/issue-workflow.md` changes.
 
 The four routing-enabled rows from 26,029 through 26,169 are
 boundary-composition controls. The 26,046 and 26,120 rows keep the

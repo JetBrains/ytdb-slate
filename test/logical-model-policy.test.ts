@@ -69,6 +69,20 @@ test("project configuration selects the exact approved logical defaults", () => 
   assert.deepEqual(resolution.policy?.compressor, [{ model: "sol-6.2", effort: "low" }]);
 });
 
+test("project adapter configuration matches the approved settings", () => {
+  const config = JSON.parse(readFileSync(join(process.cwd(), ".pi", "mcp-adapter.json"), "utf8"));
+  assert.deepEqual(config, {
+    settings: {
+      allowInstall: false,
+      hostConfigDiscovery: "off",
+      deferWithMissingMetadata: true,
+      directTools: false,
+      namespaceProxyTools: false,
+      semanticSearch: false,
+    },
+  });
+});
+
 test("configured project prompt documents exist and contain text", () => {
   const root = process.cwd();
   const config = JSON.parse(readFileSync(join(root, ".pi", "slate.json"), "utf8"));
