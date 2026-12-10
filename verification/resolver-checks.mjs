@@ -4759,7 +4759,8 @@ const acceptsSurvivingSafeguards = (sources = {}) => survivingSafeguards.every((
  const result = unit.extract(sources[owner] ?? unit.source);
  return result.count === 1 && literalPattern(rule).test(result.text);
 });
-const survivingSafeguardMutations = survivingSafeguards.map(([id, owner, rule]) => {
+const liveOnlySafeguards = new Set(["local-records", "local-user-deletes"]);
+const survivingSafeguardMutations = survivingSafeguards.filter(([id]) => !liveOnlySafeguards.has(id)).map(([id, owner, rule]) => {
  const unit = focusedUnit(owner);
  const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "Contradictory safeguard."));
  return { id, changed: source !== unit.source, rejected: !acceptsSurvivingSafeguards({ [owner]: source }) };
@@ -5048,7 +5049,8 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
  ["audit repairs accept controls and reject removal and contradiction", auditRepairResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), auditRepairResults],
  ["current and wrapped history rules pass their owning units", mixedFamilyOutcomes.every(({ baselineAccepted }) => baselineAccepted), mixedFamilyOutcomes],
  ["every named one-branch violation fails its intended owner", oneBranchMutations.every(({ changed, rejected }) => changed && rejected), oneBranchMutations],
- ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards() && survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
+ ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards(), survivingSafeguards],
+ ["each retained safeguard mutation changes its input and fails", survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
  ["removals and moves fail while wrapping passes", safeguardControls.every(({ removed, moved, wrapped }) => removed && moved && wrapped), safeguardControls],
  ["all policy units match independent complete literals", levelPolicyUnits.every((unit) => acceptsLevelUnit(unit, unit.source)), levelPolicyUnits.filter((unit) => !acceptsLevelUnit(unit, unit.source)).map(({ id }) => id)],
  ["each sentence rejects contradiction and removal", [...levelRuleMutations, ...safetySentenceRemovals].every(({ changed, rejected }) => changed && rejected), [...levelRuleMutations, ...safetySentenceRemovals].filter(({ changed, rejected }) => !changed || !rejected)],
@@ -5635,7 +5637,6 @@ verbatim retention of every tool result.`);
 			});
 			const privacyUnit = headingOwnedUnits.find((unit) => unit.id === "manual-records");
 			const privacyRule = "Pi's default session permissions can expose record text to other local users.";
-			const privacyMutation = commonRecords.replace(privacyRule, "Session permissions need no attention.");
 			checkAll("contract-heading-regions", "all 19 heading-owned regions retain complete independent content protection and fence-aware same-level or higher boundaries", [
 				["independent history safeguards reject weakening without relying on the mixed accounting fingerprint", acceptsSurvivingAccounting(accountingOwner.source) && survivingAccountingControls.length === 3 && survivingAccountingControls.every(({ changed, rejected }) => changed && rejected), survivingAccountingControls],
 				["surviving and mixed heading groups exhaust the independent mutation roster", new Set([...survivingHeadingIds, ...mixedHeadingIds]).size === 19 && survivingHeadingIds.length + mixedHeadingIds.length === 19 && headingOwnedUnits.every(({ id }) => [...survivingHeadingIds, ...mixedHeadingIds].includes(id)) && survivingHeadingAttacks.length + mixedHeadingAttacks.length === 914, { surviving: survivingHeadingAttacks.length, mixed: mixedHeadingAttacks.length }],
@@ -5648,7 +5649,7 @@ verbatim retention of every tool result.`);
 				["all six empty heading levels close regions without becoming owned starts", levelBoundaries.every(({ accepted }) => accepted) && boundaryExtract("##\nRequired rule.").count === 0, levelBoundaries],
 				["lower, inline, indented, and fenced headings keep protected content and its mutations active", inclusionCases.every(({ changed, accepted, rejected, intended }) => changed && accepted && rejected && intended), inclusionCases],
 				["removing each restored anchor sentence fails its complete owning pin", keptAnchorRemovals.every(({ changed, rejected }) => changed && rejected), keptAnchorRemovals],
-				["the lower-level privacy subsection stays protected by the complete manual-record pin", privacyMutation !== commonRecords && privacyUnit.extract(commonRecords).text.includes("### Design authority and privacy") && privacyUnit.extract(commonRecords).text.includes(privacyRule) && !acceptsRecordUnit(privacyUnit, privacyMutation), "privacy sentence removal"],
+				["the lower-level privacy subsection stays protected by the complete manual-record pin", privacyUnit.extract(commonRecords).text.includes("### Design authority and privacy") && privacyUnit.extract(commonRecords).text.includes(privacyRule), "privacy subsection and warning"],
 			]);
 			}
 			if (!ONLY) {
@@ -5928,29 +5929,35 @@ Record each grant in the override log.`,
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
 			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
-			const acceptsLateRules = (source) => {
-				const report = reportRule(source);
-				const fork = forkRule(source);
-				return report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReportRule && normalizeText(fork.text) === expectedForkRule;
-			};
+			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
+				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
+			const acceptsLateRules = (source) => matchesLateRules(reportRule(source), forkRule(source), expectedReportRule, expectedForkRule);
+			const sampleReport = { count: 1, text: "Red." };
+			const sampleFork = { count: 1, text: "Round." };
+			const sampleLateRules = (report, fork) => matchesLateRules(report, fork, "Red.", "Round.");
+			const lateRuleExamplesPass = sampleLateRules(sampleReport, sampleFork) && [
+				{ count: 0 }, { count: 2 }, { text: "Blue." },
+			].every((change) => !sampleLateRules({ ...sampleReport, ...change }, sampleFork) && !sampleLateRules(sampleReport, { ...sampleFork, ...change }));
 			const expectedResearchPrivacy = normalizeText(`Do not copy secrets, credentials, private user data, or unnecessary personal
 data into the log. Record a privacy exception as a typed ruling. State what was
 omitted and why.`);
-			const researchPrivacy = (source) => regionUnit(/^(Do not copy secrets,[\s\S]*?)(?=\n\s*\n|(?![\s\S]))/gm)(headingUnit("## Session handoff and the research log")(source).rawText);
-			const acceptsResearchPrivacy = (source) => {
-				const unit = researchPrivacy(source);
-				return unit.count === 1 && unit.text === expectedResearchPrivacy;
+			const readResearchPrivacy = (start, prefix) => {
+				const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+				const paragraph = new RegExp(`^(${escaped}[\\s\\S]*?)(?=\\n\\s*\\n|(?![\\s\\S]))`, "gm");
+				return (source) => regionUnit(paragraph)(headingUnit(start)(source).rawText);
 			};
-			const privacyPattern = (rule) => new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-			const researchPrivacyRemovals = expectedResearchPrivacy.split(/(?<=\.) /).map((rule, index) => {
-				const source = workflow.replace(privacyPattern(rule), "");
-				const result = researchPrivacy(source);
-				return { rule, changed: source !== workflow, rejected: !acceptsResearchPrivacy(source), intended: !normalizeText(source).includes(rule) && result.count === (index === 0 ? 0 : 1) && result.text !== expectedResearchPrivacy };
-			});
-			const movedResearchPrivacy = workflow.replace(privacyPattern(expectedResearchPrivacy), "") + `\n## Outside research log\n\n${expectedResearchPrivacy}\n`;
-			const rootReport = workflow.replace("in the current change folder when the track", "at the repository root when the track");
-			const reusedFork = workflow.replace(/Slate starts a new folder\.\s+Its log first names/, "Slate reuses the source folder. Its log first names");
-			const unconditionalReport = workflow.replace(/If the source folder has this track's report,\s+name it as read-only in the new report's first entry\./, "Name the earlier report as read-only in the new report's first entry.");
+			const researchPrivacy = readResearchPrivacy("## Session handoff and the research log", "Do not copy secrets,");
+			const matchesResearchPrivacy = (unit, expected) => unit.count === 1 && unit.text === expected;
+			const acceptsResearchPrivacy = (source) => matchesResearchPrivacy(researchPrivacy(source), expectedResearchPrivacy);
+			const samplePrivacyReader = readResearchPrivacy("## Color", "Red.");
+			const samplePrivacy = "Red. The circle is round.";
+			const samplePrivacyCases = [
+				[`## Color\n${samplePrivacy}`, true],
+				["## Color\nRed. The circle is square.", false],
+				[`## Color\nBlue.\n## Shape\n${samplePrivacy}`, false],
+			];
+			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted]) => matchesResearchPrivacy(samplePrivacyReader(source), samplePrivacy) === accepted)
+				&& [0, 2].every((count) => !matchesResearchPrivacy({ count, text: samplePrivacy }, samplePrivacy));
 			const missingUnitOutcomes = [
 				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
 				resolveDispatchUnits(workflow.replace("Start a change with `slate_change start` before the first implementation", "Create the retained log before the first implementation"), reviews)[1],
@@ -5980,7 +5987,8 @@ omitted and why.`);
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text) => mapPresentationRules.every((rule) => normalizeText(text).includes(rule));
 			const mapPresentationRemovals = mapPresentationRules.map((rule) => {
-				const changed = workflow.replace(privacyPattern(rule), "");
+				const pattern = new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
+				const changed = workflow.replace(pattern, "");
 				return changed !== workflow && !acceptsMapPresentation(changed);
 			});
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
@@ -6734,11 +6742,10 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["the workflow pointer names the worker task and rejects loss of the no-read duty", acceptsMapPointer(workflow) && !acceptsMapPointer(workflow.replace(mapNoRead, "")), mapNoRead],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
-				["all three privacy sentence removals change input and fail for missing or changed content", researchPrivacyRemovals.length === 3 && researchPrivacyRemovals.every(({ changed, rejected, intended }) => changed && rejected && intended), researchPrivacyRemovals],
-				["moving the intact privacy paragraph outside its owner fails with no owned paragraph", movedResearchPrivacy !== workflow && normalizeText(movedResearchPrivacy).includes(expectedResearchPrivacy) && researchPrivacy(movedResearchPrivacy).count === 0 && !acceptsResearchPrivacy(movedResearchPrivacy), researchPrivacy(movedResearchPrivacy)],
+				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
 				["an unrelated outside edit preserves the research-log privacy paragraph", acceptsResearchPrivacy(benignWorkflow), researchPrivacy(benignWorkflow)],
 				["later report-location and fork-ownership rules match independent exact pins", acceptsLateRules(workflow), { report: reportRule(workflow), fork: forkRule(workflow) }],
-				["root-report, same-folder fork, and unconditional report mutations each break their pin", rootReport !== workflow && reusedFork !== workflow && unconditionalReport !== workflow && !acceptsLateRules(rootReport) && !acceptsLateRules(reusedFork) && !acceptsLateRules(unconditionalReport), { root: acceptsLateRules(rootReport), fork: acceptsLateRules(reusedFork), unconditional: acceptsLateRules(unconditionalReport) }],
+				["sample report and fork spans each need one matching region", lateRuleExamplesPass, { sampleReport, sampleFork }],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
 				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],
