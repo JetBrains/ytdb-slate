@@ -36,7 +36,7 @@
 # trigger is the ordinary `pull_request`, never `pull_request_target`.
 #
 # The verification ladder (`verification/run-ladder.sh`) stays outside CI on
-# purpose (issue #24). It takes ~3 minutes of mostly wall-clock waiting on
+# purpose (issue SLA-24). It takes ~3 minutes of mostly wall-clock waiting on
 # timing-sensitive rungs, needs GNU coreutils, and rewrites a throwaway pi agent
 # directory. Several rungs report NOT RUN rather than PASS when the machine is
 # slow, which would make it a flaky required check. It stays a manual,

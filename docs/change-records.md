@@ -213,5 +213,5 @@ Design/map/plan identity: § Manual records and safe writes.
 Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.
 Records can appear in saved worker sessions and command text.
 Pi's default session permissions can expose record text to other local users.
-[Issue #499](https://github.com/JetBrains/ytdb-slate/issues/499) tracks private runtime-folder permissions.
+[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions.
 

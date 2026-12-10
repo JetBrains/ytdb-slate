@@ -1032,7 +1032,7 @@ test("safe-write attack generation uses a constant selected-parser call count", 
   assert.equal(bounded(mutant.lexerCalls), false, "a selected-parser call per attack must fail the guard");
 });
 
-test("active owner predicates reject the count-preserving issue 587 relocation", () => {
+test("active owner predicates reject the count-preserving issue SLA-587 relocation", () => {
   const clauses = safeWriteDuties[0][1];
   const changed = { ...dutySources, C: dutySources.C.replace(clauses[0], "") + "\n## Outside owner\n" + clauses[0] };
   assert.equal(changed.C.split(clauses[0]).length, dutySources.C.split(clauses[0]).length);

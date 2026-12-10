@@ -239,7 +239,7 @@ export const safeWriteDuties = [
  ["S35",["Ignore `tmp/` as record, accounting, fork or reusable evidence.","Reviewers never list `tmp/` or read another action's folder.","Slate creates the root research log."]],
  ["S36",["Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.","Use [track-workflow.md](track-workflow.md) for retention and [review-rules.md](review-rules.md) § Reviewer input contract for reviewer access."]],
  ["S37",["These duties provide no extension access boundary, hash-checked publication, durable sync, automatic status backups or interprocess single-writer enforcement."]],
- ["S38",["The **private set** is all paths under `slate-changes/`, saved-session text and private reasoning.","Umask limits private creation permissions.","Same-user processes can still access folders.","**Private bytes** come from that set.","A write approves no design and grants no completion or gate authority.","Design/map/plan identity: § Manual records and safe writes.","Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.","[Issue #499](https://github.com/JetBrains/ytdb-slate/issues/499) tracks private runtime-folder permissions."]],
+ ["S38",["The **private set** is all paths under `slate-changes/`, saved-session text and private reasoning.","Umask limits private creation permissions.","Same-user processes can still access folders.","**Private bytes** come from that set.","A write approves no design and grants no completion or gate authority.","Design/map/plan identity: § Manual records and safe writes.","Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.","[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions."]],
  ["S39",["Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.","Edit tasks name the eligible stored-bytes hash, verified preserved-copy path and checked entries.","Only designs/plans need pre-write bindings. Maps need stored agreement with their writer's reported payload hash before checked logging.","Pause if creation or edit is absent."]],
  ["S40",["Records can appear in saved worker sessions and command text.","Pi's default session permissions can expose record text to other local users."]]
 ];
@@ -597,7 +597,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const { digest } = await import(pathToFileURL(join(repo, "verification/markdown-hashes.ts")).href);
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
-  ["docs/change-records.md", "9a76907f1a1b81bc05b379a982a9e4b68e4f03006df2758b7640ff7f3edfe13c"],
+  ["docs/change-records.md", "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec"],
   ["docs/safe-record-write.md", "73dda64d2fa284c45ddb61cecae1156f8f5f384e078ea0ca186e10e32e6581bd"],
   ["docs/record-write-recovery.md", "a8a7a5f753092bb4ad98f57fd3241c6c318be13c7d67d8766baaa4148c57f89a"],
  ]);
@@ -667,7 +667,7 @@ export function acceptsDutyRoster(duties = safeWriteDuties) {
  return createHash("sha256").update(JSON.stringify(duties)).digest("hex") === acceptedDutyHash;
 }
 const acceptedDutyWords = [["S01",[12,10,20,11,6,15,12,17,7,9,8,6,10]],["S02",[9,11,7,12,10]],["S03",[18,4,16,19,9,8,11,8,11,5]],["S04",[7,6,10,10,5,7,9,14]],["S05",[20,6,10,8,3]],["S06",[9]],["S07",[9,7,12,12]],["S08",[7,7]],["S09",[9,12,16,6,5]],["S10",[4]],["S11",[12,11,15]],["S12",[13,10,8,5,6]],["S13",[28]],["S14",[28,18,15,19]],["S15",[14]],["S16",[15,9,9,9,14]],["S17",[9,19]],["S18",[6,7]],["S19",[17,12,15,14,17,14,9,30,28,18,21,13,12,12,25,13,23,16,21,33]],["S20",[10]],["S21",[20]],["S22",[3,9,10,13,16,9,13,8,12]],["S23",[17,14]],["S24",[17,14,8]],["S25",[20]],["S26",[10,10,8,6,7,6,6,3,3,6]],["S27",[10,7,6,9]],["S28",[8,12,8,10,15,8,17,24,10,14,13,12,11,13,11,10,51,9,13,11,7,8,22,9,3,9,7,12,9,13,8,17,13,10,19,13,6,18,20,17,8,19,11,22,17,6,9]],["S29",[8,13]],["S30",[14,15,19,12,8,13,15,18,19,27,18,6,4,10,27,6,19,10]],["S31",[5,14,11,6,20,7,10]],["S32",[15]],["S33",[9]],["S34",[15,25]],["S35",[9,9,6]],["S36",[13,13]],["S37",[18]],["S38",[13,5,6,6,12,8,7,6]],["S39",[12,13,18,7]],["S40",[10,12]]];
-const acceptedDutyHash = "2599ce71fea142ae61c04903a44bf1853d28605565f0ce02d11c24c33d15512f";
+const acceptedDutyHash = "8fd9f1e1016e25dcbb841a8b44fcc4e720854c8087a35eb8ed11a9de2a9e1c00";
 export const safeWriteMutationIds = acceptedDutyWords.flatMap(([id, counts]) =>
  counts.flatMap((count, clause) => [...outsideKinds.map((kind) => `${id}/${clause}/${kind}`),
   ...Array.from({ length: count }, (_, word) => `${id}/${clause}/${word}`),

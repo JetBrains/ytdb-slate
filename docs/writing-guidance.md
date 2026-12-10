@@ -257,7 +257,7 @@ The scope exclusion has manual copies in this guide, resolver fixtures,
 `AGENTS.md` carries equivalent scope prose. Update applicable copies together.
 
 The check counts literal occurrences and cannot detect a generated copy, while
-issue 317 tracks the general solution.
+issue SLA-317 tracks the general solution.
 
 `extension/mode.ts` renders the shared exports directly.
 `extension/worker.ts` imports the full and short guidance forms.
