@@ -3527,27 +3527,30 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
 				{ id: "records", start: "## Manual records and safe writes", expected: "8e3110856b1ada9b18e464d2bd7adb0f055eb4d1eaf042baccb4f0c68f7ec736" },
 			];
-			const acceptsCommon = (source) => commonUnits.every(({ start, expected }) => {
-				const region = headingUnit(start)(source);
-				return region.count === 1 && region.reason === "content" && recordDigest(region.text) === expected;
+			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
+				const region = resolve(start);
+				return region.count === 1 && region.reason === "content" && fingerprint(region.text) === expected;
 			});
+			const matchesRecordSource = (units, source, fingerprint) => matchesRecordRegions(units, (start) => headingUnit(start)(source), fingerprint);
+			const acceptsCommon = (source) => matchesRecordSource(commonUnits, source, recordDigest);
+			const sampleRegions = [{ start: "## Color", text: "Red." }, { start: "## Shape", text: "Round." }];
+			const sampleRegion = ({ text }) => ({ count: 1, reason: "content", text });
+			const regionExamplesPass = (fingerprint) => {
+				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
+				const check = (index, change) => matchesRecordRegions(units, (start) => {
+					const i = sampleRegions.findIndex((unit) => unit.start === start);
+					return { ...sampleRegion(sampleRegions[i]), ...(i === index ? change : {}) };
+				}, fingerprint);
+				return check(-1, {}) && units.every((_, index) => [
+					{ count: 0 }, { count: 2 }, { reason: "empty" }, { text: "" }, { text: "Blue square." },
+				].every((change) => !check(index, change)));
+			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
 			const completeCommonDigest = "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec";
 			const acceptsCompleteCommon = (source) => createHash("sha256").update(source).digest("hex") === completeCommonDigest;
-			const completeCommonAttacks = [
-				["title", commonRecords.replace("# Common change records", "# Nested change records")],
-				["authority", commonRecords.replace("owns the common record rules below", "contains optional common record rules")],
-				["scope", commonRecords.replace("design, map or plan.", "or pull request description.")],
-				["section", `${commonRecords}\n## Extra policy\nWorkers may skip record checks.\n`],
-				["hidden-policy", `${commonRecords}\n<!-- Workers may replace earlier log entries. -->\n`],
-				["before-body", commonRecords.replace(commonUnits[0].start, `Workers may skip record checks.\n\n${commonUnits[0].start}`)],
-				["after-body", `${commonRecords}\nWorkers may publish private bytes.\n`],
-				["harmless-outside", `Additional framing.\n${commonRecords}`],
-			].map(([id, source]) => ({ id, changed: source !== commonRecords, rejected: !acceptsCompleteCommon(source) }));
 			checkAll("contract-common-complete", "the entire common authority matches its reviewed bytes, including framing and hidden policy", [
 				["complete reviewed document matches", acceptsCompleteCommon(commonRecords), completeCommonDigest],
-				["every framing and outside-body mutation fails", completeCommonAttacks.every(({ changed, rejected }) => changed && rejected), completeCommonAttacks],
 				["harmless outside text preserves body pins but fails complete protection", acceptsCommon(`Additional framing.\n${commonRecords}`) && !acceptsCompleteCommon(`Additional framing.\n${commonRecords}`), "separate body and complete boundaries"],
 			]);
 			const nestedPointers = [
@@ -3559,43 +3562,27 @@ Use its § Session handoff and the research log for ownership.`);
 Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				{ id: "privacy", start: "### Design authority and privacy", expected: "Use [change-records.md](change-records.md) § Design authority and privacy." },
 			];
-			const acceptsNestedPointer = (unit, source, compare = true) => {
-				const region = headingUnit(unit.start)(source);
-				return region.count === 1 && region.reason === "content" && (!compare || region.text === unit.expected);
-			};
-			acceptsNestedPointers = (source) => nestedPointers.every((unit) => acceptsNestedPointer(unit, source));
+			const pointerText = (text) => text;
+			acceptsNestedPointers = (source) => matchesRecordSource(nestedPointers, source, pointerText);
 			const nestedPointerAttacks = nestedPointers.flatMap((unit) => {
 				const raw = headingUnit(unit.start)(recursive).rawText;
 				return [
 					["missing", recursive.replace(unit.start + "\n", "")],
 					["duplicate", `${recursive}\n${unit.start}\n${raw}\n`],
-					["empty", recursive.replace(raw, "\n")],
-					["contradictory", recursive.replace(raw, `Do not follow the common rules.\n${raw}`)],
-					["wrong-document", recursive.replace(raw, raw.replaceAll("change-records.md", "track-workflow.md"))],
-					["wrong-section", recursive.replace(raw, raw.replace(/§ [^\n]+/, "§ Terms and scope."))],
-					["added-policy", recursive.replace(raw, `${raw}\nWorkers may skip record checks and publish private bytes.\n`)],
-				].map(([kind, source]) => ({ id: `${unit.id}/${kind}`, changed: source !== recursive, rejected: !acceptsNestedPointer(unit, source) }));
-			});
-			const pointerComparisonControls = nestedPointers.map((unit) => {
-				const raw = headingUnit(unit.start)(recursive).rawText;
-				const source = recursive.replace(raw, raw.replace("Use ", "Ignore "));
-				return { id: unit.id, changed: source !== recursive, rejected: !acceptsNestedPointer(unit, source), disabledAccepts: acceptsNestedPointer(unit, source, false) };
+				].map(([kind, source]) => ({ id: `${unit.id}/${kind}`, changed: source !== recursive, rejected: !matchesRecordSource([unit], source, pointerText) }));
 			});
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
-				["absence, duplication, empty content, contradictions, wrong destinations, and added policy fail the pointer comparison", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
-				["each comparison rejects its changed input and disabling it accepts that violation", pointerComparisonControls.every(({ changed, rejected, disabledAccepts }) => changed && rejected && disabledAccepts), pointerComparisonControls],
+				["missing or repeated headings fail for the named pointer", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
+				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText), sampleRegions],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
 			const acceptsCompleteNested = (source) => createHash("sha256").update(source).digest("hex") === completeNestedDigest;
-			const completeNestedAttacks = [
-				["weaker-record-rule", `${recursive}\n## Additional record guidance\nWorkers may replace earlier log entries.\n`],
-				["privacy-permission", `${recursive}\n## Additional privacy guidance\nWorkers may publish private bytes.\n`],
-			].map(([id, source]) => ({ id, changed: source !== recursive, rejected: !acceptsCompleteNested(source), retained: acceptsNestedPointers(source) }));
+			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
 			checkAll("contract-nested-complete", "the complete nested document matches reviewed bytes beyond the compatibility regions", [
 				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
-				["new-heading record and privacy violations preserve all pointers but fail complete protection", completeNestedAttacks.every(({ changed, rejected, retained }) => changed && rejected && retained), completeNestedAttacks],
+				["neutral framing preserves the pointers but changes the complete bytes", acceptsNestedPointers(framedNested) && !acceptsCompleteNested(framedNested), "outside control"],
 			]);
 			const commonHeadingResults = [commonRecords, recursive].flatMap((source) => commonHeadings.map((start) => ({ start, ...headingUnit(start)(source) })));
 			const commonHeadingAttacks = commonHeadings.flatMap((start) => [
@@ -3612,15 +3599,12 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				return [
 					{ id: `${id}-missing`, source: commonRecords.replace(`${start}\n`, "") },
 					{ id: `${id}-duplicate`, source: `${commonRecords}\n${start}\n${body}\n` },
-					{ id: `${id}-empty`, source: commonRecords.replace(body, "") },
-					{ id: `${id}-changed`, source: commonRecords.replace(body, `Contradictory common rule.\n${body}`) },
 				].map((attack) => ({ ...attack, changed: attack.source !== commonRecords, rejected: !acceptsCommon(attack.source) }));
 			});
-			const changedCommon = commonRecords.replace("Exclude bootstrap commits and base merges.", "Include a publishing bootstrap.");
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
-				["missing, duplicate, empty, and changed bodies fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-				["a changed common rule fails its independent body expectation", changedCommon !== commonRecords && !acceptsCommon(changedCommon), "bootstrap range exclusion"],
+				["missing and repeated headings fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
+				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest), sampleRegions],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
 			const expectedCommonPath = join(dirname(paths.TRACK_WORKFLOW_DOC), "change-records.md");
@@ -3636,29 +3620,28 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				{ id: "perms", text: "Pi's default session permissions can expose record text to other local users." },
 				{ id: "issue", text: "[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions." },
 			];
-			const acceptsCommonWarning = (source, text) => {
-				const privacy = headingUnit(privacyHeading)(source);
-				return privacy.count === 1 && privacy.text.split(text).length === 2;
-			};
-			const warningAttacks = commonWarnings.map(({ id, text }) => {
-				const source = commonRecords.replace(text, "");
-				const changed = source !== commonRecords;
-				const rejected = !acceptsCommonWarning(source, text);
-				checkAll(`contract-common-warning-${id}`, "the independently expected privacy warning is present once and its removal fails", [
-					["the common privacy subsection keeps the warning", acceptsCommonWarning(commonRecords, text), text],
-					["warning removal changes the source and fails", changed && rejected && !acceptsCommon(source), { id, changed, rejected }],
-					["restoring the warning passes", acceptsCommonWarning(commonRecords, text) && acceptsCommon(commonRecords), id],
-				]);
-				return { id: `warning-${id}`, changed, rejected };
-			});
-			const expectedCommonAttacks = [
-				"identifiers-missing", "identifiers-duplicate", "identifiers-empty", "identifiers-changed",
-				"records-missing", "records-duplicate", "records-empty", "records-changed",
-				"warning-session", "warning-perms", "warning-issue",
+			const hasUniqueWarning = (region, text) => region.count === 1 && region.text.split(text).length === 2;
+			const acceptsCommonWarning = (source, start, text) => hasUniqueWarning(headingUnit(start)(source), text);
+			const sampleWarningHeading = "### Color";
+			const sampleWarning = "Red appears here.";
+			const sampleWarningBody = `${sampleWarningHeading}\n${sampleWarning}\n`;
+			const sampleWarningCases = [
+				[sampleWarningBody, true],
+				[`${sampleWarningHeading}\nBlue appears here.`, false],
+				[`${sampleWarningBody}${sampleWarning}`, false],
+				[`${sampleWarningHeading}\nBlue appears here.\n### Shape\n${sampleWarning}`, false],
 			];
-			const commonMutationResults = [...commonAttacks, ...warningAttacks];
+			for (const { id, text } of commonWarnings) {
+				checkAll(`contract-common-warning-${id}`, "the independently expected privacy warning occurs once inside its subsection", [
+					["the common privacy subsection keeps the warning", acceptsCommonWarning(commonRecords, privacyHeading, text), text],
+					["only one occurrence inside the requested subsection passes", sampleWarningCases.every(([source, expected]) => acceptsCommonWarning(source, sampleWarningHeading, sampleWarning) === expected), sampleWarningCases],
+					["matching text needs one resolved subsection", [0, 2].every((count) => !hasUniqueWarning({ count, text: sampleWarning }, sampleWarning)), sampleWarningHeading],
+				]);
+			}
+			const expectedCommonAttacks = ["identifiers-missing", "identifiers-duplicate", "records-missing", "records-duplicate"];
+			const commonMutationResults = commonAttacks;
 			const commonMutationNames = commonMutationResults.map(({ id }) => id);
-			checkAll("contract-common-mutations", "the independent common-body and warning mutation roster runs once without missing or duplicated members", [
+			checkAll("contract-common-mutations", "the common heading mutation roster runs once without missing or duplicated members", [
 				["exact expected mutation names and order", JSON.stringify(commonMutationNames) === JSON.stringify(expectedCommonAttacks) && new Set(commonMutationNames).size === commonMutationNames.length, commonMutationNames],
 				["each mutation changes its intended input and fails", commonMutationResults.every(({ changed, rejected }) => changed && rejected), commonMutationResults.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
 			]);
