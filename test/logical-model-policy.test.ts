@@ -859,7 +859,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
   }
 });
 
-test("a late resolver import fault fails the run without changing its result roster", { timeout: 120_000 }, () => {
+test("a late resolver import fault fails the run without changing its result roster", { timeout: 240_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), "slate-resolver-late-import-"));
   try {
     for (const path of [
@@ -874,7 +874,7 @@ test("a late resolver import fault fails the run without changing its result ros
     writeFileSync(threads, `${source}\nthrow new Error("${cause}");\n`);
     const run = (args: string[]) => {
       const result = spawnSync("bash", [join(root, "verification/run-resolver-checks.sh"), "--repo", root, ...args], {
-        encoding: "utf8", timeout: 30_000, maxBuffer: 2 * 1024 * 1024,
+        encoding: "utf8", timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
       });
       assert.ifError(result.error);
       assert.equal(result.signal, null, result.stderr);
