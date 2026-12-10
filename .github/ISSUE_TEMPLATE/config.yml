@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Slate issues in YouTrack
+    url: https://youtrack.jetbrains.com/projects/SLA/issues
+    about: Report and track Slate issues in YouTrack.

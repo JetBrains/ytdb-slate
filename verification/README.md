@@ -1075,7 +1075,7 @@ exact current production renders are:
 | canonical maximal baseline with all workflow options | 6 | 11279 | 85 |
 | maximal baseline with an open change | 6 | 11477 | 86 |
 | maximal baseline with source and legacy root log | 6 | 11707 | 88 |
-| dogfood config and extension roster | 6 | 10404 | 84 |
+| dogfood config, extension roster and issue rule | 6 | 11079 | 90 |
 | 19,400-character policy plus draft, source and legacy log | 6 | 26046 | 86 |
 | same policy plus draft and deferred issues, source and legacy log | 6 | 26120 | 87 |
 | same policy plus routing recommendations, source and legacy log | 5 | 26029 | 86 |
@@ -1091,8 +1091,11 @@ The short reviewer writing form remains 543 bytes, with a 4016-byte permitted re
 
 The capped worker baseline has two units and four tools. Each unit label has 128
 characters. Each tool name has 64 characters. Each description has 140
-characters. The dogfood fixture reads `.pi/slate.json` and represents its two
-configured extension units.
+characters. The dogfood fixture reads `.pi/slate.json` and represents its three
+configured extension units. The fixed roster includes the Model Context Protocol
+(MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
+project issue rule into the temporary project and uses its relative path as the
+label. The measurement does not bound tools from personal server settings.
 
 The canonical 11,279-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
@@ -1162,7 +1165,7 @@ Publishing-off ordinary maxima are 188,381 bytes in phases 2–4 and 240,410 in 
 Publishing-off ordinary required limits are 79,389 bytes in phase 1, 115,341 in phases 2–4 and 139,693 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The five percent reserve does not apply to these seven increases. All other stored phase limits stay fixed.
-Research measures 79,213 required and 152,300 maximum bytes.
+Research measures 79,210 required and 152,301 maximum bytes.
 The separate research reservation is 79,410 required and 152,344 maximum bytes.
 Independent classification-start literals bound every phase and session coordinate by 566 required and 3,061 maximum added bytes.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
@@ -1171,7 +1174,7 @@ Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14
 Common plus narrow is limited to 17,287 bytes, or 21,053 with maps.
 Common plus full is limited to 26,587 bytes, or 30,353 with maps.
 The map reference measures 3,726 bytes. The design reference measures 3,369 bytes against its 3,369-byte limit per full author read.
-The tightest stored margin is 17 bytes. The tightest historical share margin is 13 bytes.
+The tightest stored margin is 16 bytes. The tightest historical share margin is 12 bytes.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
@@ -1831,8 +1834,8 @@ lab   = /tmp/slate-loadcheck.example
 CHECK L4                               PASS — the canary observed all three dispatch tools registered: thread, threads, episode
 CHECK L6                               PASS — /slate is registered and attributed to /home/you/src/main-as-source/extension/index.ts — inside the checkout under test, so this run exercised the working tree and not an installed release
 CHECK T2                               PASS — the trusted config emitted no sanitizer warning
-CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 3 top-level key(s): orchestratorModeDefault, workflow, workerExtensions
-CHECK T5                               PASS — /home/you/src/main-as-source/.pi/settings.json carries exactly one local package entry, spelled "../../main", and no registry entry for ytdb-slate (3 package entry/entries in total)
+CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 5 top-level key(s): orchestratorModeDefault, workflow, workerExtensions, doctrineExtraPath, workerPromptDocs
+CHECK T5                               PASS — /home/you/src/main-as-source/.pi/settings.json carries exactly one local package entry, spelled "../../main", and no registry entry for ytdb-slate (4 package entry/entries in total)
 
 CHECK roster                           PASS — all 13 selected check(s) reported exactly once (13 result line(s) before this audit)
 == summary: 14 pass, 0 fail (14 result lines = 13 selected checks + this roster audit) ==

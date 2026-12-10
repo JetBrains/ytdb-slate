@@ -126,7 +126,7 @@ Slate limits which extensions worker threads can load and which project settings
 
 Plans:
 
-1. Exact design guarantees, reasoning, and review against the approved design ([#402](https://github.com/JetBrains/ytdb-slate/issues/402), [#403](https://github.com/JetBrains/ytdb-slate/issues/403), [#404](https://github.com/JetBrains/ytdb-slate/issues/404)).
+1. Exact design guarantees, reasoning, and review against the approved design ([SLA-402](https://youtrack.jetbrains.com/issue/SLA-402), [SLA-403](https://youtrack.jetbrains.com/issue/SLA-403), [SLA-404](https://youtrack.jetbrains.com/issue/SLA-404)).
 2. Asynchronous threads, a detailed cost breakdown, and a read-only view of thread execution.
 3. Remote development on your infrastructure through one browser application, from a laptop, desktop or phone, with notifications when an agent needs attention.
 
@@ -158,6 +158,8 @@ Project additions extend the shipped rules without replacing them. `doctrineExtr
 ## Community
 
 Join the [Slate Zulip community](https://youtrackdb.zulipchat.com/#narrow/channel/634235-slate) to share what you are building, ask for help, or discuss the project.
+
+Report a defect or request a feature in the [Slate issue tracker](https://youtrack.jetbrains.com/projects/SLA/issues) in YouTrack.
 
 ## License
 

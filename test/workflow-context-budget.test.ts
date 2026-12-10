@@ -385,7 +385,7 @@ const formDelta = (key: string, side: number) => {
     + (nesting === "nested" || side === 1 && Number(phase) >= 7 ? 4 : 0);
 };
 const phaseTotals = Object.fromEntries(Object.entries(classificationStart)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + [342, 3058][side]! + workflowDoctrineDelta + formDelta(key, side))]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + workflowDoctrineDelta + formDelta(key, side))]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -420,7 +420,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
   const common = total([["CHANGE_RECORDS_DOC", 1, "worker", "worker", ["Manual records and safe writes"]]]);
   const worker = source("SAFE_RECORD_WRITE_DOC"), introEnd = worker.indexOf("## Command contract");
   const narrow = bytes(worker.slice(0, introEnd)) + total([["SAFE_RECORD_WRITE_DOC", 1, "worker", "worker", ["Record preparation and recovery execution"]]]);
-  assert.equal(common, 12085);
+  assert.equal(common, 12082);
   assert.equal(bytes(worker), 14480);
   assert.equal(narrow, 5200);
   assert.equal(bytes(source("RECORD_WRITE_RECOVERY_DOC")), 4191);
@@ -429,7 +429,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
   const combined = [common + narrow + map, common + bytes(worker) + map];
   assert.equal(design, 3369);
   assert.equal(map, 3726);
-  assert.deepEqual(combined, [21011, 30291]);
+  assert.deepEqual(combined, [21008, 30288]);
   const cases = [[common, 12088], [narrow, 5200], [bytes(worker), 14500], [common + narrow, 17287],
     [combined[0], 21053], [common + bytes(worker), 26587], [combined[1], 30353], [design, 3369],
     [combined[0]! + 1925, 22979], [combined[1]! + 1925, 32279],
@@ -568,7 +568,7 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "The five percent reserve does not apply to these seven increases. All other phase limits stay fixed.",
     "The classification and recovery allowance applies independently to each required and maximum row.",
     "Research candidate ceilings are 79,410 required and 152,344 maximum bytes.",
-    "Actual research totals are 79,213 required and 152,300 maximum bytes.",
+    "Actual research totals are 79,210 required and 152,301 maximum bytes.",
     "Each phase and session row permits at most 566 required and 3,061 maximum bytes above the classification and recovery start. No sibling saving transfers.",
     "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom. Unused share moves only by recorded user decision.",
     "",
@@ -638,7 +638,7 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "The orchestrator never reads it, including on worker failure. Count worker",
     "reads again on each repeat. Worker reads, record text and composed drafts",
     "are separate costs outside the fixed orchestrator rows.",
-    "The safe-write section is 12,085 bytes and includes privacy rules.",
+    "The safe-write section is 12,082 bytes and includes privacy rules.",
     "Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals.",
     "Whole applicable designs supplied to reviewers are excluded costs that repeat across reviewers and fix-gate rounds.",
     "Several maps can exceed fixed-row headroom. These totals do not bound the whole conversation.",
@@ -771,7 +771,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 79213, maximumBytes: 152300, proposed: [83174, 159915] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 79210, maximumBytes: 152301, proposed: [83171, 159917] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -808,7 +808,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   }
   assert.equal(dirname(paths.MAPS_DOC), dirname(paths.TRACK_WORKFLOW_DOC));
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
-  assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 12085);
+  assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 12082);
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals."));
   const protectedHashes: Record<string, string> = {
     "MAPS_DOC": "d99c8f7c89106038dafecb7c75f53d3a46d97bd9348bef2f15d41f19e000cfbd",

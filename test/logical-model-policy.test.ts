@@ -58,13 +58,37 @@ test("project configuration selects the exact approved logical defaults", () => 
   assert.deepEqual(config, {
     orchestratorModeDefault: true,
     workflow: { draftPRs: true, routingRecommendations: true },
-    workerExtensions: ["pi-smart-fetch", "pi-web-search"],
+    workerExtensions: ["pi-smart-fetch", "pi-web-search", "pi-mcp-adapter"],
+    doctrineExtraPath: ".pi/issue-workflow.md",
+    workerPromptDocs: [".pi/worker-mcp-guidance.md"],
   });
   assert.equal(Object.hasOwn(config, "router"), false);
   const resolution = resolve(config);
   assert.deepEqual(resolution.policy?.ordinary.map(({ source: _source, ...row }) => plain(row)),
     COMPLETE_DEFAULTS.map(({ source: _source, ...row }) => row));
   assert.deepEqual(resolution.policy?.compressor, [{ model: "sol-6.2", effort: "low" }]);
+});
+
+test("project adapter configuration matches the approved settings", () => {
+  const config = JSON.parse(readFileSync(join(process.cwd(), ".pi", "mcp-adapter.json"), "utf8"));
+  assert.deepEqual(config, {
+    settings: {
+      allowInstall: false,
+      hostConfigDiscovery: "off",
+      deferWithMissingMetadata: true,
+      directTools: false,
+      namespaceProxyTools: false,
+      semanticSearch: false,
+    },
+  });
+});
+
+test("configured project prompt documents exist and contain text", () => {
+  const root = process.cwd();
+  const config = JSON.parse(readFileSync(join(root, ".pi", "slate.json"), "utf8"));
+  for (const path of [config.doctrineExtraPath, ...config.workerPromptDocs]) {
+    assert.ok(readFileSync(join(root, path), "utf8").trim(), `${path} is blank`);
+  }
 });
 
 test("documented add and replace JSON examples resolve through production policy", () => {

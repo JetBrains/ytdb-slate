@@ -15,9 +15,9 @@ A verifiable design guarantee will have six parts:
 5. **Suitable evidence.** Use a short logical argument for a simple rule. Use an abstract model check for a complex protocol. For a performance claim, measure a stated workload.
 6. **Limits and open questions.** Separate established facts from assumptions and planned checks. Do not present an unresolved assumption as a proved guarantee.
 
-The design will match the proved focus areas. A **non-local logic defect** is a wrong or missing result caused by a relation that two or more places must keep. A reader cannot settle the relation by checking each changed place alone. This definition is more precise than a general judgment that code is complex. [Issue #402](https://github.com/JetBrains/ytdb-slate/issues/402) tracks design work for that area.
+The design will match the proved focus areas. A **non-local logic defect** is a wrong or missing result caused by a relation that two or more places must keep. A reader cannot settle the relation by checking each changed place alone. This definition is more precise than a general judgment that code is complex. [Issue SLA-402](https://youtrack.jetbrains.com/issue/SLA-402) tracks design work for that area.
 
-Code reviewers will check for established code practices and avoid patterns that cause defects ([#403](https://github.com/JetBrains/ytdb-slate/issues/403)). They will report differences between the approved design and the implementation to the user ([#404](https://github.com/JetBrains/ytdb-slate/issues/404)).
+Code reviewers will check for established code practices and avoid patterns that cause defects ([SLA-403](https://youtrack.jetbrains.com/issue/SLA-403)). They will report differences between the approved design and the implementation to the user ([SLA-404](https://youtrack.jetbrains.com/issue/SLA-404)).
 
 ## Larger changes
 

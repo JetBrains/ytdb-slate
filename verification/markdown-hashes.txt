@@ -1,20 +1,24 @@
-935472976b6c7a95a769e139da6c5bf9bc05a4b8e43481277d7ead15ba8f1e77  AGENTS.md
+47d960b4f0d70022588a4309552cc77343b17eb72c42cc805a57766b4ab674d3  .pi/issue-workflow.md
+
+7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
+
+9b183153db99475b83f1303b6a08ebb17919376522b288c69ab83e32901d242d  AGENTS.md
 
 735a7c6acc14ae4a6f81b89d0b0b10d8c8880ae9d576dbe6068f8e4e8a213a03  CHANGELOG.md
 
 2a8eaddb9765889e2ffdfd2977f5e5c9f40e6a2db0e8d8e0e5a5f685cc0f3f5e  README-GUIDELINES.md
 
-c1c7b98c8fba58bbb22492caf4a00757ab2f3fb5bb8139df97ff71c9d37bf702  README.md
+292eceac1f9d43b3cd16156bca77d637562a73c1173c80c3f171c8963e74f64e  README.md
 
 997674ef7441686720a0bb6d4b8071442c28c1404ee3c2337f86664bb1869a03  RELEASING.md
 
 c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-radius.md
 
-9a76907f1a1b81bc05b379a982a9e4b68e4f03006df2758b7640ff7f3edfe13c  docs/change-records.md
+25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec  docs/change-records.md
 
 c3819aec43b401eb3554c269e838bea74aad8b74745692cbdd7171116953e099  docs/configuration.md
 
-72423f9a0b849d2ec4e33cb74a127217da6f00486ff62fdde30d7b0d88532f2f  docs/context-budget.md
+895e468f6ce0a8c3eeca91e21bc3d7da5f017f5406e3916e0c3d00c3b216a51d  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
@@ -62,7 +66,7 @@ a527dcd58276be7808e0a284add5f1dc08036ee9a522db85a4d5aeab3dd7b2f2  docs/review-pe
 
 e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-rules.md
 
-6d747d45d7b680b7d7c91ff6158cd8d312c520ab2ae19ded16f4e2d6c77aa675  docs/roadmap.md
+7bd17c9809de63ef28ff69393afd58a956ce362025341ffa6f65b6493e1ffcdd  docs/roadmap.md
 
 73dda64d2fa284c45ddb61cecae1156f8f5f384e078ea0ca186e10e32e6581bd  docs/safe-record-write.md
 
@@ -72,17 +76,7 @@ e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-ru
 
 f18298e3a2b41c6c77fb92e7410618df557e494374e4392b5085a626d00f01c8  docs/user-notes.md
 
-6badcd0cf13d9c27491b339a73f14d68f23d6297ff373b56690eae258817f8fc  docs/writing-guidance.md
-
-66bc810df6425aafe09fbfaea92ef4eaa14a9259c174cddcd05802ef3d66cd54  issues/001-user-supplied-model-profiles.md
-
-076fbabc02d2d73088898506c1ad0223a28bfe79c92b60e3c0d482afb09604d7  issues/002-per-action-cost-attribution.md
-
-9a03f5c91112fd88dbe0efb30fd8dfc866f1b0b524324189d52daf1a35c62747  issues/003-citation-subject-rendering-repair.md
-
-94bdc360b3da6cae4dbdc0751f8bc1e6d66071fe5983cc393207fdeea487b4df  issues/004-router-warning-remedies.md
-
-5443d181e293957d1e4d6517ef5f028c4c333ba1f8912ee17162e033d0603efc  issues/README.md
+7e5e2e0b31ad4eb532d1c31ebb5d328d2125e72fdede4a0b2a462e9682ccda75  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
@@ -98,4 +92,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-0416f463114a791b306723315717b58ca7362cc665cd2970e3b07febcd5ab05f  verification/README.md
+e1d41a2257b94a6d921a7150d67ee28e24b50ac61b066cdef28cf613da8ab500  verification/README.md

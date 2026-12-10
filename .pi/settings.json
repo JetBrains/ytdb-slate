@@ -5,6 +5,7 @@
   "packages": [
     "../../main",
     "npm:pi-smart-fetch@0.3.23",
-    "npm:pi-web-search@1.7.0"
+    "npm:pi-web-search@1.7.0",
+    "npm:pi-mcp-adapter@7.0.1"
   ]
 }
