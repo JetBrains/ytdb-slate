@@ -1174,7 +1174,7 @@ Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14
 Common plus narrow is limited to 17,287 bytes, or 21,053 with maps.
 Common plus full is limited to 26,587 bytes, or 30,353 with maps.
 The map reference measures 3,726 bytes. The design reference measures 3,369 bytes against its 3,369-byte limit per full author read.
-The tightest stored margin is 17 bytes. The tightest historical share margin is 13 bytes.
+The tightest stored margin is 16 bytes. The tightest historical share margin is 12 bytes.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
