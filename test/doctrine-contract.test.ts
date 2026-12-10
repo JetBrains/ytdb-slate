@@ -1227,9 +1227,9 @@ const policies: Record<string, Record<string, string>> = {
 
 const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.every((phrase) => text.includes(phrase));
 const laterPolicyCases: Readonly<Record<string, readonly string[]>> = {
-  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility", "successorSource", "handoff", "retainedPrivacy"],
+  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility", "handoff", "retainedPrivacy"],
   "track-workflow": ["focusedContext", "workerDepth", "mapMaintenance", "mapEditFields", "designDispatch", "boundedContext", "factualContext", "baselineDispatch", "singleBaseline", "recordedBaseline", "unresolvedHistory", "migrationRange", "migrationBytes", "migrationHash", "migrationCorrection"],
-  "delivery-packages": ["discovery", "facts"],
+  "delivery-packages": ["discovery", "facts", "earlierNode"],
 };
 for (const [file, rules] of Object.entries(policies)) {
   for (const [name, rule] of Object.entries(rules)) {
@@ -1370,7 +1370,9 @@ test("artifact summaries preserve record triggers and standalone exceptions", ()
       : "That section names the exceptions for standalone designs and maps.";
     const accepts = (text: string) => hasPolicyPhrases(text, [...triggerRules, rule]);
     assert.ok(accepts(source), file);
-    assert.equal(accepts(source.replace(rule, "Every track requires every record.")), false, rule);
+    for (const changedRule of [triggerRules[2]!, rule]) {
+      assert.equal(accepts(source.replace(changedRule, "Every track requires every record.")), false, changedRule);
+    }
   }
   const source = normalize(read("design-principles"));
   const exceptions = "The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions for authors of future rules.";

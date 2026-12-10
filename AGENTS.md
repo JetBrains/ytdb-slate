@@ -298,14 +298,19 @@ this change are:
   One repeated writer-field generation call does not feed a verdict.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
-  delivery references, heading regions, and context limits. Named safeguard
-  violations exclude the two local delivery record duties. All 53 safeguards
-  still have current owner checks and line wrapping controls. Five history moves,
+  delivery references, heading regions, and context limits. Identifier, code range
+  and marker cases cover the agreement relation, bounded units, the identifier
+  pointer, the common body and the displayed marker command. Delivery cases include
+  the change to track design authority and the earlier node check. Named violations
+  cover 51 of 53 safeguards and exclude the two local delivery record duties.
+  All 53 safeguards have current owner checks and line wrapping controls. Five history moves,
   three wrapped ordering edits, and four ordering replacements do not feed a
   verdict.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
   inputs and perspectives, user decision presentation, maps, worker guidance,
-  and remaining workflow-change cases. Nine worker-guidance edits do not
+  and remaining workflow-change cases. Map and dispatch cases cover interrupted
+  edits, the same-attempt report check, report destinations and the roles that
+  may log hashes or check successor records. Nine worker-guidance edits do not
   feed a verdict.
 
 The `worker-preamble` check audits five shell launch cases against an explicit

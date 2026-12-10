@@ -3424,8 +3424,8 @@ Use its § Session handoff and the research log for ownership.`);
 					&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
 			};
 			const allRelationsAgree = (results) => results.every(({ agrees }) => agrees);
-			const recursiveSummaryResults = (recursiveSource, workflowSource, reviewSource = reviews, deliverySource = deliveryPackages, commonSource = commonRecords) => {
-				return sharedRecursiveRules.map(({ id, rules, summaryRules = rules, extract, document = "workflow", owner = markedUnit("recursive-planning-policy") }) => {
+			const recursiveSummaryResults = (recursiveSource, workflowSource, reviewSource = reviews, deliverySource = deliveryPackages, commonSource = commonRecords, relations = sharedRecursiveRules) => {
+				return relations.map(({ id, rules, summaryRules = rules, extract, document = "workflow", owner = markedUnit("recursive-planning-policy") }) => {
 					const owningUnit = owner({ workflow: workflowSource, reviews: reviewSource, delivery: deliverySource }[document]);
 					const summary = extract(commonRelationIds.has(id) ? commonSource : recursiveSource);
 					return summaryRelation(id, rules, summaryRules, owningUnit, summary);
@@ -3446,11 +3446,20 @@ Use its § Session handoff and the research log for ownership.`);
 					[`summary count ${count}`, ownerSample, { ...summarySample, count }],
 				]),
 			].map(([id, owner, summary]) => ({ id, rejected: !allRelationsAgree([validRelation, sampleRelation(owner, summary)]) }));
+			const sampleCommonRelation = sharedRecursiveRules.find(({ id }) => id === "canonical-grammar");
+			const sampleCommonRelations = [{ ...sampleCommonRelation, rules: ["Red."], summaryRules: ["Round."] }];
+			const sampleSummaryResults = (ownerText, summaryText) => recursiveSummaryResults(
+				"## Identifiers, code ranges, and design markers\nSquare.\n",
+				`<!-- marker-identity-policy:begin -->\n${ownerText}\n<!-- marker-identity-policy:end -->\n`,
+				undefined, undefined, `## Identifiers, code ranges, and design markers\n${summaryText}\n`, sampleCommonRelations);
+			const commonRelationExamplesPass = sampleCommonRelation !== undefined && allRelationsAgree(sampleSummaryResults("Red.", "Round."))
+				&& !allRelationsAgree(sampleSummaryResults("Blue.", "Round."))
+				&& !allRelationsAgree(sampleSummaryResults("Red.", "Square."));
 			const acceptsRecursivePrefix = (source) => {
 				const result = recursivePrefix(source);
 				return result.count === 1 && result.text === recursivePrefixExpected;
 			};
-			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => !["loading", "nested", "records"].includes(id) && !commonRelationIds.has(id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
+			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => !["loading", "nested", "records"].includes(id) && (!commonRelationIds.has(id) || id === "canonical-grammar")).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
 				const sideRule = side === "summary" ? summaryRules[index] : rule;
 				const commonSide = side === "summary" && commonRelationIds.has(id);
 				const source = side === "summary" ? (commonSide ? commonRecords : recursive) : { workflow, reviews, delivery: deliveryPackages }[document];
@@ -3485,7 +3494,8 @@ Use its § Session handoff and the research log for ownership.`);
 				["the complete implemented recursive prefix matches an independent expectation", acceptsRecursivePrefix(recursive), recursivePrefix(recursive)],
 				["loading, gates, records, repair budgets, child titles, and attribution agree with their owners", recursiveSummariesAgree(recursive, workflow), sharedRecursiveRules.map(({ id, rules }) => ({ id, rules: rules.length }))],
 				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
-				["resume, repair, and child attribution agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
+				["the common summary and its owner must both supply the expected phrases", commonRelationExamplesPass, "fabricated marker owner and identifier section"],
+				["marker grammar, resume, repair, and child attribution agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
 				["contradictory level, budget, migration, and glossary edits fail", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],
@@ -3509,7 +3519,7 @@ Use its § Session handoff and the research log for ownership.`);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
 			if (!ONLY) {
-			const recordUnitAttacks = recursiveRecordUnits.filter(({ id }) => !["identifiers-ranges", "tool-records-and-recovery", "marker-identity"].includes(id)).flatMap((unit) => {
+			const recordUnitAttacks = recursiveRecordUnits.filter(({ id }) => id !== "tool-records-and-recovery").flatMap((unit) => {
 				const text = unit.extract(unit.source).text;
 				const rawPattern = new RegExp(text.slice(0, 70).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
 				const changed = unit.source.replace(rawPattern, "Contradictory record policy.");
@@ -3573,11 +3583,18 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				return [
 					["missing", recursive.replace(unit.start + "\n", "")],
 					["duplicate", `${recursive}\n${unit.start}\n${raw}\n`],
+					...(unit.id === "identifiers" ? [
+						["empty", recursive.replace(raw, "\n")],
+						["contradictory", recursive.replace(raw, `Do not follow the common rules.\n${raw}`)],
+						["wrong-document", recursive.replace(raw, raw.replaceAll("change-records.md", "track-workflow.md"))],
+						["wrong-section", recursive.replace(raw, raw.replace(/§ [^\n]+/, "§ Terms and scope."))],
+						["added-policy", recursive.replace(raw, `${raw}\nWorkers may skip record checks and publish private bytes.\n`)],
+					] : []),
 				].map(([kind, source]) => ({ id: `${unit.id}/${kind}`, changed: source !== recursive, rejected: !matchesRecordSource([unit], source, pointerText) }));
 			});
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
-				["missing or repeated headings fail for the named pointer", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
+				["missing or repeated headings and invalid identifier pointers fail", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
 				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText, acceptsNestedPointers), sampleRegions],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
@@ -3603,11 +3620,17 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				return [
 					{ id: `${id}-missing`, source: commonRecords.replace(`${start}\n`, "") },
 					{ id: `${id}-duplicate`, source: `${commonRecords}\n${start}\n${body}\n` },
+					...(id === "identifiers" ? [
+						{ id: `${id}-empty`, source: commonRecords.replace(body, "") },
+						{ id: `${id}-changed`, source: commonRecords.replace(body, `Contradictory common rule.\n${body}`) },
+					] : []),
 				].map((attack) => ({ ...attack, changed: attack.source !== commonRecords, rejected: !acceptsCommon(attack.source) }));
 			});
+			const changedCommon = commonRecords.replace("Exclude bootstrap commits and base merges.", "Include a publishing bootstrap.");
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
-				["missing and repeated headings fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
+				["missing and repeated headings and invalid identifier bodies fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
+				["a changed common rule fails its independent body expectation", changedCommon !== commonRecords && !acceptsCommon(changedCommon), "bootstrap range exclusion"],
 				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest, acceptsCommon), sampleRegions],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
@@ -3801,20 +3824,32 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				return phrases.every((phrase) => source.includes(phrase));
 			});
 			const authoritySources = { common: commonRecords, publishing, delivery: deliveryPackages, nested: recursive };
-			const readersAgree = (sources) => authoritativeReaders(sources, authorityRules);
+			const readersAgree = (sources, rules = authorityRules) => authoritativeReaders(sources, rules);
 			const publishingAuthorityEdit = publishing.replace("read the current authoritative root design", "read a copied design in the log");
+			const deliveryAuthorityEdit = deliveryPackages.replace("and authoritative `track-<number>-design.md`", "");
 			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
 			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
-			const authorityExamplesPass = authoritativeReaders(sampleViews, sampleAuthority) && Object.entries(sampleAuthority).every(([id, phrases]) =>
-				phrases.every((phrase) => !authoritativeReaders({ ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, sampleAuthority)));
+			const authorityExamplesPass = readersAgree(sampleViews, sampleAuthority) && Object.entries(sampleAuthority).every(([id, phrases]) =>
+				phrases.every((phrase) => !readersAgree({ ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, sampleAuthority)));
 			const canonicalMarkerCommand = "git commit --allow-empty -m 'Track <path-number> complete: <short name>' -m 'Change: <change title>'";
-			const acceptsMarkerCommand = (source, expected) => {
+			const acceptsMarkerCommand = (source, expected = canonicalMarkerCommand) => {
 				const visible = source.replace(/<!--[\s\S]*?-->/g, "");
 				const fences = [...visible.matchAll(/^```bash\n([\s\S]*?)\n```/gm)];
 				const displayed = fences.filter((match) => match[1] === expected);
 				const commands = [...visible.replace(/\\\r?\n/g, " ").matchAll(/git commit\b[^\n]*Track[^\n]*complete:[^\n]*/g)];
 				return displayed.length === 1 && commands.length === 1 && commands[0][0] === expected;
 			};
+			const markerCommandAttacks = [
+				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track NN complete: <short name>"'),
+				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 07 complete: <short name>"'),
+				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 1.03 complete: <short name>"'),
+				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty \\\n-m "Track NN complete: <short name>"') + `\n<!-- ${canonicalMarkerCommand} -->`,
+				workflow.replace(canonicalMarkerCommand, `<!-- ${canonicalMarkerCommand} -->`),
+				`${workflow}\n${canonicalMarkerCommand}`,
+				workflow.replace(" -m 'Change: <change title>'", ""),
+				workflow.replace(" -m 'Change: <change title>'", " -m 'Intent: Mark completion.\\n\\nChange: <change title>'"),
+				workflow.replace(canonicalMarkerCommand, canonicalMarkerCommand.replaceAll("'", '"')),
+			].map((source, index) => ({ id: ["NN", "padded-integer", "padded-dotted", "multiline-hidden", "hidden", "duplicate", "missing-title", "misplaced-title", "double-quoted"][index], changed: source !== workflow, rejected: !acceptsMarkerCommand(source) }));
 			const sampleCommand = "git commit -m 'Track sample complete: red circle'";
 			const commandFence = (command) => `\`\`\`bash\n${command}\n\`\`\``;
 			const commandDisplay = commandFence(sampleCommand);
@@ -3848,7 +3883,9 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
 				["each required phrase must occur in its own view", authorityExamplesPass, sampleAuthority],
 				["the publishing authority change fails and outside edits pass", publishingAuthorityEdit !== publishing && !readersAgree({ ...authoritySources, publishing: publishingAuthorityEdit }) && readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "publishing and outside controls"],
+				["removing the track design authority fails", deliveryAuthorityEdit !== deliveryPackages && !readersAgree({ ...authoritySources, delivery: deliveryAuthorityEdit }), "delivery-authority"],
 				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
+				["numeric padding, multiline padding, hidden canonical text, and duplicate commands fail", markerCommandAttacks.every(({ changed, rejected }) => changed && rejected), markerCommandAttacks],
 				["sample commands need one visible display and one matching command", markerExamples.every(([source, expected, accepted]) => acceptsMarkerCommand(source, expected) === accepted), markerExamples],
 				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
 			]);
@@ -5950,6 +5987,14 @@ Record each grant in the override log.`,
 			];
 			const lateRuleExamplesPass = lateRuleExamples.every(([source, expected]) =>
 				acceptsLateRules(source, "Red.", "Round.", readSampleReport, readSampleFork) === expected);
+			const reportFrame = "For each code track, the implementer creates\nRed.\nTracks are contiguous\n";
+			const forkText = "Use [change-records.md](change-records.md) § Manual records and safe writes for append-only samples.";
+			const forkFrame = `${forkText}\n### Handoff summary\n`;
+			const lateRuleSourceExamplesPass = [
+				[reportFrame + forkFrame, true],
+				[reportFrame + forkFrame.replace("samples.", "colors."), false],
+				[reportFrame.replace("Red.", "Blue.") + forkFrame, false],
+			].every(([source, accepted]) => acceptsLateRules(source, "Red.", forkText) === accepted);
 			const expectedResearchPrivacy = normalizeText(`Do not copy secrets, credentials, private user data, or unnecessary personal
 data into the log. Record a privacy exception as a typed ruling. State what was
 omitted and why.`);
@@ -5971,6 +6016,11 @@ omitted and why.`);
 			];
 			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted]) => acceptsResearchPrivacy(source, samplePrivacy, samplePrivacyReader) === accepted)
 				&& [0, 2].every((count) => !matchesResearchPrivacy({ count, text: samplePrivacy }, samplePrivacy));
+			const privacyFrame = "## Session handoff and the research log\n";
+			const privacyText = "Do not copy secrets, or the red circle.";
+			const researchPrivacySourceExamplesPass = acceptsResearchPrivacy(privacyFrame + privacyText, privacyText)
+				&& !acceptsResearchPrivacy(privacyFrame + "Blue.\n## Shape\n" + privacyText, privacyText)
+				&& !acceptsResearchPrivacy(privacyFrame + privacyText.replace("red", "blue"), privacyText);
 			const missingUnitOutcomes = [
 				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
 				resolveDispatchUnits(workflow.replace("Start a change with `slate_change start` before the first implementation", "Create the retained log before the first implementation"), reviews)[1],
@@ -6755,10 +6805,10 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["the workflow pointer names the worker task and rejects loss of the no-read duty", acceptsMapPointer(workflow) && !acceptsMapPointer(workflow.replace(mapNoRead, "")), mapNoRead],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
-				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
+				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass && researchPrivacySourceExamplesPass, samplePrivacyCases],
 				["an unrelated outside edit preserves the research-log privacy paragraph", acceptsResearchPrivacy(benignWorkflow), researchPrivacy(benignWorkflow)],
 				["later report-location and fork-ownership rules match independent exact pins", acceptsLateRules(workflow), { report: reportRule(workflow), fork: forkRule(workflow) }],
-				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass, lateRuleExamples],
+				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass && lateRuleSourceExamplesPass, lateRuleExamples],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
 				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],
