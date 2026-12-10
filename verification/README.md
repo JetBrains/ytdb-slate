@@ -929,9 +929,10 @@ counts that result and reports any difference from the expected total. Exit 0
 means no import or check failed and the roster passed. Exit 1 means an
 import, check or roster audit failed, or `--strict` found a `NOT RUN` result.
 A deferred import loads a module that only some checks need. A failed deferred
-import reports its cause without adding a `CHECK` line. The affected checks
-still report their own results, including any `NOT RUN` results. Exit 2 means
-the wrapper refused to start.
+import reports its cause without adding a `CHECK` line. The run reports results
+for every check it reaches, including `NOT RUN` results. A startup import failure
+stops the run before the check bodies. The run then reports the driver failure
+and the roster result. Exit 2 means the wrapper refused to start.
 
 Generated rule mutations run without a global count. Some outcomes affect
 their own check or appear in diagnostics. Some outcomes have no assertion.

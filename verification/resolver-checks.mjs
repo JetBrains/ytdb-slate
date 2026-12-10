@@ -101,13 +101,28 @@ const paths = await startupImport(() => jiti.import(`${REPO}/extension/paths.ts`
 // A deferred import failure is fatal without adding a result to the roster.
 // The calling checks still report their own verdicts, including NOT RUN.
 let deferredImportFailed = false;
+function describeImportError(error) {
+	for (const key of ["stack", "message"]) {
+		try {
+			const value = error?.[key];
+			if (value != null) return String(value);
+		} catch {
+			// Try the next description if property access or conversion fails.
+		}
+	}
+	try {
+		return String(error);
+	} catch {
+		return "<unprintable thrown value>";
+	}
+}
 async function tryImport(rel) {
 	if (ONLY) return {};
 	try {
 		return { module: await jiti.import(`${REPO}/${rel}`) };
 	} catch (error) {
 		deferredImportFailed = true;
-		console.error(`resolver-checks.mjs: could not load ${rel}: ${error?.stack ?? String(error)}`);
+		console.error(`resolver-checks.mjs: could not load ${rel}: ${describeImportError(error)}`);
 		return { error };
 	}
 }

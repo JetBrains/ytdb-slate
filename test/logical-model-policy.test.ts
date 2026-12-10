@@ -870,7 +870,8 @@ test("a late resolver import fault fails the run without changing its result ros
     symlinkSync(join(REPOSITORY_ROOT, "node_modules"), join(root, "node_modules"), "junction");
     const threads = join(root, "extension/threads.ts");
     const cause = "threads top-level sentinel";
-    writeFileSync(threads, `${readFileSync(threads, "utf8")}\nthrow new Error("${cause}");\n`);
+    const source = readFileSync(threads, "utf8");
+    writeFileSync(threads, `${source}\nthrow new Error("${cause}");\n`);
     const run = (args: string[]) => {
       const result = spawnSync("bash", [join(root, "verification/run-resolver-checks.sh"), "--repo", root, ...args], {
         encoding: "utf8", timeout: 30_000, maxBuffer: 2 * 1024 * 1024,
@@ -888,6 +889,14 @@ test("a late resolver import fault fails the run without changing its result ros
       assert.match(result.stdout, /^CHECK +roster +PASS\b[^\n]*\n== summary: \d+ pass, 0 fail, 1 not run, 2 excluded\b/m);
     }
 
+    writeFileSync(threads, `${source}\nthrow { stack: Symbol("threads stack sentinel") };\n`);
+    const nonError = run(["--exclude", "doctrine-original-base,doctrine-original-controls"]);
+    assert.equal(nonError.status, 1, nonError.stdout + nonError.stderr);
+    assert.match(nonError.stderr, /^resolver-checks\.mjs: could not load extension\/threads\.ts: Symbol\(threads stack sentinel\)$/m);
+    assert.match(nonError.stdout, /^CHECK +worker-reminder-compression +NOT RUN\b/m);
+    assert.match(nonError.stdout, /^CHECK +roster +PASS\b[^\n]*\n== summary: \d+ pass, 0 fail, 1 not run, 2 excluded\b/m);
+
+    writeFileSync(threads, `${source}\nthrow new Error("${cause}");\n`);
     const selected = run(["--only", "contract-delivery-packages,contract-heading-regions,contract-review-history"]);
     assert.equal(selected.status, 0, selected.stdout + selected.stderr);
     assert.doesNotMatch(selected.stderr, /threads top-level sentinel/);

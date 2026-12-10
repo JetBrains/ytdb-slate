@@ -252,9 +252,11 @@ scan, and the scan does not make the brands tamper-proof.
 Run it with `bash verification/run-resolver-checks.sh --repo . --strict`. Exit 0
 means no import or check failed and the result roster passed. Exit 1 means a
 failed import, check or result roster, or a strict `NOT RUN` result. A failed
-deferred import prints its cause without adding a result line. Affected checks
-still report their own results, including any `NOT RUN` results. Exit 2 means
-the wrapper refused to start. Full runs report each expected name once. With `--exclude`,
+deferred import prints its cause without adding a result line. The run reports
+results for every check it reaches, including `NOT RUN` results. A startup
+import failure stops the run before the check bodies. The run then reports
+the driver failure and the roster result. Exit 2 means the wrapper refused
+to start. Full runs report each expected name once. With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
 follows all other results and is included in the summary.
