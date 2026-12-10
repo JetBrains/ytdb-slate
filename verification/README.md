@@ -1165,7 +1165,7 @@ Publishing-off ordinary maxima are 188,381 bytes in phases 2–4 and 240,410 in 
 Publishing-off ordinary required limits are 79,389 bytes in phase 1, 115,341 in phases 2–4 and 139,693 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The five percent reserve does not apply to these seven increases. All other stored phase limits stay fixed.
-Research measures 79,213 required and 152,300 maximum bytes.
+Research measures 79,210 required and 152,301 maximum bytes.
 The separate research reservation is 79,410 required and 152,344 maximum bytes.
 Independent classification-start literals bound every phase and session coordinate by 566 required and 3,061 maximum added bytes.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
