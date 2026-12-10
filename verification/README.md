@@ -933,9 +933,26 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
+A clean full run reports 244 expected checks plus the `roster` audit for 245
+result lines. Excluding both original-base checks reports 243 passes and two
+exclusions in the same 245 lines.
 
-Generated rule mutations run without a global count. Some outcomes affect
-their own check or appear in diagnostics. Some outcomes have no assertion.
+Generated rule mutations run without a global count. Their remaining owners in
+this change are:
+
+- Track 3: record policy, ownership, safe writes, source boundaries, writer fields,
+  and common record guidance. Six common-guidance edits and a repeated writer-field
+  generation call do not feed a verdict.
+- Track 4: branch and level history, acceptance and transfer order, publishing
+  and migration order, handoff and pause order, forbidden review history,
+  delivery references, heading regions, and context limits. Five history moves,
+  three wrapped ordering edits, and four ordering replacements do not feed a
+  verdict.
+- Track 5: assigned forms, dispatch, repair and review authority, reviewer
+  inputs and perspectives, user decision presentation, maps, worker guidance,
+  and remaining workflow-change cases. Nine worker-guidance edits do not
+  feed a verdict.
+
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch
 safeguard. The original scripts must still pass their launch checks.
@@ -1001,6 +1018,14 @@ with orchestrator mode enabled. They cover the trust gate, blocked policy,
 provider-free table, sanitation, positional numbering, excluded source data,
 exact portable sizes, and growth bounds. A headless load smoke test does not
 enter orchestrator mode and does not replace these checks.
+
+Current policy checks pin doctrine duties, the two design principles, risk
+definitions, fact and decision reuse, the risk lifecycle, focus gates, review
+and size rules, publishing activation, nested planning, and acceptance units.
+They check original occurrence counts, independent text, the live rendered
+doctrine, and its published size figures. Fabricated text exercises boundary
+rejection in the retained readers. Neutral outside text checks acceptance
+unit isolation.
 
 ## Delivery-document reference boundary
 
@@ -1300,7 +1325,8 @@ Re-run the strict suite after changes to active logical-model modules,
 `mode.ts`, `paths.ts`, worker-extension doctrine, state sanitizers, base-model
 tracking, episode headers, writing or reminder modules, worker prompt wiring, or
 any workflow contract read by the harness. Track-size or draft-publishing rule
-changes require the strict suite because mutation checks pin those policy units.
+changes require the strict suite because it compares the bounded units with
+independent expectations.
 A model-switch or handoff change can
 also require the full ladder. The package and writing checks remain separate
 nets.

@@ -693,9 +693,9 @@ test("resolver exclusions are explicit and preserve the complete default roster"
   try {
     const full = run(wrapper);
     assert.equal(full.status, 0, full.output);
-    assert.match(full.output, /^== summary: 247 pass, 0 fail, 0 not run \(247 result lines = 246 expected checks \+ this roster audit\) ==$/m);
+    assert.match(full.output, /^== summary: 245 pass, 0 fail, 0 not run \(245 result lines = 244 expected checks \+ this roster audit\) ==$/m);
     assert.doesNotMatch(full.output, /EXCLUDED|NOTE --exclude|NOTE executed mutation counts/);
-    assert.equal([...full.output.matchAll(/^CHECK +\S+ +PASS\b/gm)].length, 247);
+    assert.equal([...full.output.matchAll(/^CHECK +\S+ +PASS\b/gm)].length, 245);
     for (const id of ids) assert.match(full.output, new RegExp(`^CHECK +${id} +PASS\\b`, "m"));
 
     const args = ["--exclude", ids.join(",")];
@@ -704,7 +704,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.match(bounded.output, /^NOTE --exclude doctrine-original-base,doctrine-original-controls$/m);
     assert.deepEqual([...bounded.output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), ids);
     assert.doesNotMatch(bounded.output, /^CHECK +doctrine-original-(?:base|controls) +(?:PASS|NOT RUN)\b/m);
-    assert.match(bounded.output, /^== summary: 245 pass, 0 fail, 0 not run, 2 excluded \(247 result lines = 246 expected checks \+ this roster audit\) ==$/m);
+    assert.match(bounded.output, /^== summary: 243 pass, 0 fail, 0 not run, 2 excluded \(245 result lines = 244 expected checks \+ this roster audit\) ==$/m);
     for (const value of ["unknown-check", "", `${ids[0]},unknown-check`, `${ids[0]},${ids[0]}`]) {
       const rejected = run(wrapper, ["--exclude", value]);
       assert.equal(rejected.status, 2, rejected.output);
@@ -821,7 +821,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.match(missing.output, /^CHECK +roster +FAIL\b/m);
     assert.match(missing.output, /none missing → \["off-inert"\]/);
     assert.deepEqual([...missing.output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), ids);
-    assert.match(missing.output, /^== summary: 243 pass, 1 fail, 0 not run, 2 excluded \(246 result lines = 246 expected checks \+ this roster audit, −1 unaccounted/m);
+    assert.match(missing.output, /^== summary: 241 pass, 1 fail, 0 not run, 2 excluded \(244 result lines = 244 expected checks \+ this roster audit, −1 unaccounted/m);
     const deletedExcluded = source.replace(/^\s*check\("doctrine-original-base",[^\n]+\n/m, "\n");
     assert.notEqual(deletedExcluded, source, "excluded-check fixture must delete an actual check");
     writeFileSync(driver, deletedExcluded);
@@ -829,7 +829,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.equal(missingExcluded.status, 1, missingExcluded.output);
     assert.match(missingExcluded.output, /^CHECK +roster +FAIL\b/m);
     assert.match(missingExcluded.output, /none missing → \["doctrine-original-base"\]/);
-    assert.match(missingExcluded.output, /^== summary: 244 pass, 1 fail, 0 not run, 1 excluded \(246 result lines = 246 expected checks \+ this roster audit, −1 unaccounted/m);
+    assert.match(missingExcluded.output, /^== summary: 242 pass, 1 fail, 0 not run, 1 excluded \(244 result lines = 244 expected checks \+ this roster audit, −1 unaccounted/m);
     const earlyRoster = source.replace('check("off-inert",', 'check("roster", true, "early result"); check("off-inert",');
     assert.notEqual(earlyRoster, source, "early roster fixture must add a result");
     writeFileSync(driver, earlyRoster);

@@ -256,7 +256,10 @@ deferred import prints its cause without adding a result line. The run reports
 results for every check it reaches, including `NOT RUN` results. A startup
 import failure stops the run before the check bodies. The run then reports
 the driver failure and the roster result. Exit 2 means the wrapper refused
-to start. Full runs report each expected name once. With `--exclude`,
+to start. Full runs report each expected name once. A clean full run reports
+244 expected checks plus the `roster` audit for 245 result lines. Excluding both
+original-base checks reports 243 passes and two exclusions in the same 245 lines.
+With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
 follows all other results and is included in the summary.
@@ -275,8 +278,30 @@ proves only its requested checks. Compliant history cases require acceptance by 
 The clean comparisons match selected verdicts against the clean run with the two
 original-base checks excluded.
 
-Generated rule mutations run without a global count. Some outcomes affect
-their own check or appear in diagnostics. Some outcomes have no assertion.
+Current policy checks pin doctrine duties, the two design principles, risk
+definitions, fact and decision reuse, the risk lifecycle, focus gates, review
+and size rules, publishing activation, nested planning, and acceptance units.
+They check original occurrence counts, independent text, the live rendered
+doctrine, and its published size figures. Fabricated text exercises boundary
+rejection in the retained readers. Neutral outside text checks acceptance
+unit isolation.
+
+Generated rule mutations run without a global count. Their remaining owners in
+this change are:
+
+- Track 3: record policy, ownership, safe writes, source boundaries, writer fields,
+  and common record guidance. Six common-guidance edits and a repeated writer-field
+  generation call do not feed a verdict.
+- Track 4: branch and level history, acceptance and transfer order, publishing
+  and migration order, handoff and pause order, forbidden review history,
+  delivery references, heading regions, and context limits. Five history moves,
+  three wrapped ordering edits, and four ordering replacements do not feed a
+  verdict.
+- Track 5: assigned forms, dispatch, repair and review authority, reviewer
+  inputs and perspectives, user decision presentation, maps, worker guidance,
+  and remaining workflow-change cases. Nine worker-guidance edits do not
+  feed a verdict.
+
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
 Re-run the resolver suite after a change to any covered production module,
