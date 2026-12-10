@@ -1227,7 +1227,7 @@ const policies: Record<string, Record<string, string>> = {
 
 const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.every((phrase) => text.includes(phrase));
 const laterPolicyCases: Readonly<Record<string, readonly string[]>> = {
-  "change-records": ["mapFamilies", "compatibility", "handoff"],
+  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility", "successorSource", "handoff", "retainedPrivacy"],
   "track-workflow": ["focusedContext", "workerDepth", "mapMaintenance", "mapEditFields", "designDispatch", "boundedContext", "factualContext", "baselineDispatch", "singleBaseline", "recordedBaseline", "unresolvedHistory", "migrationRange", "migrationBytes", "migrationHash", "migrationCorrection"],
   "delivery-packages": ["discovery", "facts"],
 };
@@ -1267,7 +1267,7 @@ test("record policy names copy, identity, adoption and migration duties", (t) =>
   const cases = [
     ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry.", undefined],
     ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use", "Every multi-track code track uses"],
-    ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps.", undefined],
+    ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps.", "Fixers change only assigned maps."],
     ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.", undefined],
     ["change-records", "successor logs before checking", "then logs it.", undefined],
     ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance.", undefined],
@@ -1293,7 +1293,7 @@ test("record policy names copy, identity, adoption and migration duties", (t) =>
     ["change-records", "new track in recorded change", "Track opening is not migration.", "Opening another track migrates the change."],
     ["change-records", "source hash beyond read boundary", "Later entries supply no identity.", undefined],
     ["change-records", "code node changed to design", "authoritative only for a code node whose owning log names it current", undefined],
-    ["change-records", "map edit changes approval", "Map changes grant no approval and change no design identity.", undefined],
+    ["change-records", "map edit changes approval", "Map changes grant no approval and change no design identity.", "Map edits approve a new design."],
     ["change-records", "recorded filename evidence preserved until migration", "`versions/` whole bytes must match filename hashes.", "excluding all version-folder filename hashes even without migration"],
     ["change-records", "source hash inside read boundary required", "against that identity", undefined],
     ["track-workflow", "migration exact line range", "record the exact source line range and full hash", "record an approximate source region without a hash"],
@@ -1338,7 +1338,17 @@ test("shared design and map duties stay in their measured owners", () => {
       : file === "safe-record-write" ? "## Record preparation and recovery execution\n" : "# Record-write recovery\n";
     const end = file === "change-records" ? "### Design authority and privacy\n" : "## Outside owner\n";
     for (const [key, rule] of Object.entries(policies[file]!)) {
-      assert.equal(recordBody(source, start, end).split(rule).length - 1, 1, key);
+      const owned = recordBody(source, start, end);
+      assert.equal(owned.split(rule).length - 1, 1, key);
+      if (!laterPolicyCases[file]?.includes(key)) continue;
+      for (const outside of ["preface", "following"]) {
+        const without = owned.replace(rule, "");
+        const moved = outside === "preface"
+          ? rule + "\n" + start + without + "\n" + end
+          : start + without + "\n" + end + rule;
+        assert.ok(normalize(moved).includes(rule), "the rule remains in the document");
+        assert.equal(recordBody(moved, start, end).includes(rule), false, `${file}/${key}: moved into ${outside}`);
+      }
     }
   }
   const start = "## Color\n", end = "## Shape\n", phrase = "A red circle.";
@@ -1355,14 +1365,17 @@ const triggerRules = [
 test("artifact summaries preserve record triggers and standalone exceptions", () => {
   for (const file of ["track-workflow", "recursive-workflow"]) {
     const source = normalize(read(file));
-    const rules = [...triggerRules, file === "track-workflow"
+    const rule = file === "track-workflow"
       ? "Standalone designs and maps use the artifact exceptions in [design-principles.md](design-principles.md) P11."
-      : "That section names the exceptions for standalone designs and maps."];
-    assert.ok(hasPolicyPhrases(source, rules), file);
+      : "That section names the exceptions for standalone designs and maps.";
+    const accepts = (text: string) => hasPolicyPhrases(text, [...triggerRules, rule]);
+    assert.ok(accepts(source), file);
+    assert.equal(accepts(source.replace(rule, "Every track requires every record.")), false, rule);
   }
   const source = normalize(read("design-principles"));
   const exceptions = "The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions for authors of future rules.";
   assert.ok(source.includes(exceptions));
+  assert.equal(source.replace(exceptions, exceptions.replace("maps", "every report")).includes(exceptions), false);
   assert.ok(source.includes("It does not remove or condition current required artifacts, including the per-track implementer report."));
   const rule = "Mandatory multi-track handoffs under [track-workflow.md](track-workflow.md) § Confirmation gate are the sole unconditional-handoff exception.";
   assert.ok(source.includes(rule), rule);

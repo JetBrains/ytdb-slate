@@ -944,7 +944,9 @@ this change are:
   One repeated writer-field generation call does not feed a verdict.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
-  delivery references, heading regions, and context limits. Five history moves,
+  delivery references, heading regions, and context limits. Named safeguard
+  violations exclude the two local delivery record duties. All 53 safeguards
+  still have current owner checks and line wrapping controls. Five history moves,
   three wrapped ordering edits, and four ordering replacements do not feed a
   verdict.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
@@ -1029,8 +1031,10 @@ unit isolation.
 Record checks compare the common and nested documents with independent digests.
 A digest is a value computed from text or file bytes.
 Other checks compare bounded sections and count occurrences of named clauses.
-Fabricated inputs exercise the same checks for record agreement, required
-regions, warning placement, source authority, and report and map methods.
+Fabricated resolver inputs exercise record agreement, required regions,
+warning placement, source authority, report location, and fork ownership.
+The tests in `test/workflow-changes.test.ts` check report and map methods
+with fabricated clauses and rendered task text.
 
 ## Delivery-document reference boundary
 
@@ -1058,7 +1062,7 @@ approved guarantee.
 
 `test/delivery-reference-contract.test.ts` runs disposable mutations through the
 real strict resolver wrapper. The clean case runs the full suite with
-`--exclude doctrine-original-base,doctrine-original-controls`. The 76 changed
+`--exclude doctrine-original-base,doctrine-original-controls`. The 75 changed
 package and heading cases and 34 forbidden history cases select their target
 check with `--only`. Each rejected selected case requires exit 1 and its target
 failure. Each selected case requires the exact report identifiers, roster PASS

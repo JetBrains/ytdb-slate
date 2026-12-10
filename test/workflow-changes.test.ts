@@ -356,12 +356,13 @@ function assertReportMethod(task: string, groups: readonly (readonly [string, re
   }
 }
 
-test("method clauses occur once and report groups keep their order", () => {
-  const group = [["sample", ["Red.", "Round."]]] as const;
-  assertReportMethod("Red. Round.", group);
-  assert.throws(() => assertReportMethod("Red.", group), /sample guidance/);
-  assert.throws(() => assertReportMethod("Round. Red.", group), /sample guidance/);
-  assert.throws(() => assertReportMethod("Red. Round. Red.", group), /sample sentence must appear once/);
+test("method clauses occur once and clauses within each report group stay in order", () => {
+  const groups = [["first", ["Red.", "Round."]], ["later", ["Blue.", "Square."]]] as const;
+  assertReportMethod("Red. Round. Blue. Square.", groups);
+  assert.throws(() => assertReportMethod("Red. Blue. Square.", groups), /first guidance/);
+  assert.throws(() => assertReportMethod("Red. Round.", groups), /later guidance/);
+  assert.throws(() => assertReportMethod("Red. Round. Square. Blue.", groups), /later guidance/);
+  assert.throws(() => assertReportMethod("Red. Round. Blue. Square. Blue.", groups), /later sentence must appear once/);
   const clauses = ["Red.", "Round."];
   assertMapMethod("Red. Round.", clauses);
   assert.throws(() => assertMapMethod("Red.", clauses), /Round/);
@@ -402,10 +403,18 @@ test("implementer receives its report path and approved method with and without 
     if (source) assert.ok(task!.includes("If an assigned map exists only in the source folder, pause map writing until a record-only worker creates its successor copy. Do not create a replacement map from scratch."));
     const originalTask = task!;
     assert.ok(readFileSync(CHANGE_RECORDS_DOC, "utf8").includes("Implementers write only their own reports and assigned implementation maps."));
-    for (const rule of mapRules.slice(0, 5)) {
+    assert.throws(() => assertReportMethod(originalTask.replace("assigned implementation maps", "assigned maps")));
+    for (const rule of [...mapRules.slice(0, 5), mapRules[6], mapRules[7]]) {
       const mutated = originalTask.replace(rule, "");
       assert.notEqual(mutated, originalTask);
       assert.throws(() => { assertReportMethod(mutated); assertMapMethod(mutated); });
+    }
+    const pause = mapRules[6];
+    for (const field of ["destination", "creation or edit", "read-only sources", "write and check methods", "write and ", "check methods", "eligible stored-bytes hash", "verified preserved-copy path"]) {
+      assert.throws(() => assertMapMethod(originalTask.replace(pause, pause.replace(field, ""))), field);
+    }
+    for (const rule of [mapRules[7]]) for (const word of rule.match(/\S+/g)!) {
+      assert.throws(() => assertMapMethod(originalTask.replace(rule, rule.replace(word, ""))), word);
     }
     for (const duty of ["affected statements", "named commit", "even if no statement changes", "committed source", "at implementation end", "Manual records and safe writes"]) {
       assert.throws(() => assertMapMethod(originalTask.replace(duty, "")), duty);

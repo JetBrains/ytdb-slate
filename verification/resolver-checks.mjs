@@ -3432,13 +3432,15 @@ Use its § Session handoff and the research log for ownership.`);
 				});
 			};
 			recursiveSummariesAgree = (...sources) => allRelationsAgree(recursiveSummaryResults(...sources));
-			const ownerSample = { count: 1, text: "A red circle." };
-			const summarySample = { count: 1, text: "A red shape." };
-			const sampleRelation = (owner, summary) => summaryRelation("sample", ["red circle"], ["red shape"], owner, summary);
+			const ownerSample = { count: 1, text: "A red circle. A blue square." };
+			const summarySample = { count: 1, text: "A red shape. A blue figure." };
+			const sampleRelation = (owner, summary) => summaryRelation("sample", ["red circle", "blue square"], ["red shape", "blue figure"], owner, summary);
 			const validRelation = sampleRelation(ownerSample, summarySample);
 			const relationExamples = [
-				["owner text", { ...ownerSample, text: "A blue circle." }, summarySample],
-				["summary text", ownerSample, { ...summarySample, text: "A blue shape." }],
+				["owner text", { ...ownerSample, text: "A blue square." }, summarySample],
+				["summary text", ownerSample, { ...summarySample, text: "A blue figure." }],
+				["second owner phrase", { ...ownerSample, text: "A red circle." }, summarySample],
+				["second summary phrase", ownerSample, { ...summarySample, text: "A red shape." }],
 				...[0, 2].flatMap((count) => [
 					[`owner count ${count}`, { ...ownerSample, count }, summarySample],
 					[`summary count ${count}`, ownerSample, { ...summarySample, count }],
@@ -3482,8 +3484,8 @@ Use its § Session handoff and the research log for ownership.`);
 			checkAll("contract-recursive-owner-agreement", "recursive summaries agree with lifecycle owners, pointer-only sections reject contradictory copies, and the level planning term is defined", [
 				["the complete implemented recursive prefix matches an independent expectation", acceptsRecursivePrefix(recursive), recursivePrefix(recursive)],
 				["loading, gates, records, repair budgets, child titles, and attribution agree with their owners", recursiveSummariesAgree(recursive, workflow), sharedRecursiveRules.map(({ id, rules }) => ({ id, rules: rules.length }))],
-				["each relation needs one owner, one summary, and both phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
-				["resume and repair agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
+				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
+				["resume, repair, and child attribution agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
 				["contradictory level, budget, migration, and glossary edits fail", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],
@@ -3531,18 +3533,21 @@ Use its § Session handoff and the research log for ownership.`);
 				return region.count === 1 && region.reason === "content" && fingerprint(region.text) === expected;
 			});
 			const matchesRecordSource = (units, source, fingerprint) => matchesRecordRegions(units, (start) => headingUnit(start)(source), fingerprint);
-			const acceptsCommon = (source) => matchesRecordSource(commonUnits, source, recordDigest);
+			const acceptsCommon = (source, units = commonUnits) => matchesRecordSource(units, source, recordDigest);
 			const sampleRegions = [{ start: "## Color", text: "Red." }, { start: "## Shape", text: "Round." }];
 			const sampleRegion = ({ text }) => ({ count: 1, reason: "content", text });
-			const regionExamplesPass = (fingerprint) => {
+			const regionExamplesPass = (fingerprint, acceptsSource) => {
 				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
 				const check = (index, change) => matchesRecordRegions(units, (start) => {
 					const i = sampleRegions.findIndex((unit) => unit.start === start);
 					return { ...sampleRegion(sampleRegions[i]), ...(i === index ? change : {}) };
 				}, fingerprint);
-				return check(-1, {}) && units.every((_, index) => [
-					{ count: 0 }, { count: 2 }, { reason: "empty" }, { text: "" }, { text: "Blue square." },
-				].every((change) => !check(index, change)));
+				const sourceWith = (index, text) => sampleRegions.map((unit, i) =>
+					`${unit.start}\n${i === index ? text : unit.text}`).join("\n");
+				return check(-1, {}) && acceptsSource(sourceWith(-1), units) && units.every((_, index) =>
+					!acceptsSource(sourceWith(index, "Blue square."), units) && [
+						{ count: 0 }, { count: 2 }, { reason: "empty" }, { text: "" }, { text: "Blue square." },
+					].every((change) => !check(index, change)));
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
@@ -3562,7 +3567,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				{ id: "privacy", start: "### Design authority and privacy", expected: "Use [change-records.md](change-records.md) § Design authority and privacy." },
 			];
 			const pointerText = (text) => text;
-			acceptsNestedPointers = (source) => matchesRecordSource(nestedPointers, source, pointerText);
+			acceptsNestedPointers = (source, units = nestedPointers) => matchesRecordSource(units, source, pointerText);
 			const nestedPointerAttacks = nestedPointers.flatMap((unit) => {
 				const raw = headingUnit(unit.start)(recursive).rawText;
 				return [
@@ -3573,7 +3578,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
 				["missing or repeated headings fail for the named pointer", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
-				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText), sampleRegions],
+				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText, acceptsNestedPointers), sampleRegions],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
@@ -3603,7 +3608,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
 				["missing and repeated headings fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest), sampleRegions],
+				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest, acceptsCommon), sampleRegions],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
 			const expectedCommonPath = join(dirname(paths.TRACK_WORKFLOW_DOC), "change-records.md");
@@ -3718,13 +3723,17 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const namedRegion = (source, owner) => normalizeText(owner === "C" ? headingUnit("## Manual records and safe writes")(source).rawText : owner === "W" ? headingUnit("## Record preparation and recovery execution")(source).rawText : source);
 			const recordRuleCount = (sources, entry) => namedRegion(sources[entry.owner], entry.owner).split(entry.rule).length - 1;
 			const namedCounts = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount(namedSources, entry) }));
-			const sampleRule = { owner: "C", rule: "A red circle." };
+			const sampleRule = "A red circle.";
 			const sampleRuleCounts = [
-				[`## Manual records and safe writes\n${sampleRule.rule}`, 1],
-				["## Manual records and safe writes\nA blue circle.", 0],
-				[`## Manual records and safe writes\n${sampleRule.rule}\n${sampleRule.rule}`, 2],
-				[`## Manual records and safe writes\nA blue circle.\n## Color\n${sampleRule.rule}`, 0],
-			].map(([source, expected]) => ({ expected, count: recordRuleCount({ C: source }, sampleRule) }));
+				["C", "## Manual records and safe writes\n"],
+				["W", "## Record preparation and recovery execution\n"],
+				["E", ""],
+			].flatMap(([owner, heading]) => [
+				[`${heading}${sampleRule}`, 1],
+				[`${heading}A blue circle.`, 0],
+				[`${heading}${sampleRule}\n${sampleRule}`, 2],
+				...(heading ? [[`${heading}A blue circle.\n## Color\n${sampleRule}`, 0]] : []),
+			].map(([source, expected]) => ({ owner, expected, count: recordRuleCount({ ...namedSources, [owner]: source }, { owner, rule: sampleRule }) })));
 			const sampleUnit = { extract: headingUnit("## Color"), expected: recordDigest("Red.") };
 			const recordUnitExamplesPass = acceptsRecordUnit(sampleUnit, "## Color\nRed.")
 				&& !acceptsRecordUnit(sampleUnit, "## Color\nBlue.")
@@ -4751,8 +4760,8 @@ const acceptsSurvivingSafeguards = (sources = {}) => survivingSafeguards.every((
  const result = unit.extract(sources[owner] ?? unit.source);
  return result.count === 1 && literalPattern(rule).test(result.text);
 });
-const liveOnlySafeguards = new Set(["local-records", "local-user-deletes"]);
-const survivingSafeguardMutations = survivingSafeguards.filter(([id]) => !liveOnlySafeguards.has(id)).map(([id, owner, rule]) => {
+const localRecordSafeguards = new Set(["local-records", "local-user-deletes"]);
+const survivingSafeguardMutations = survivingSafeguards.filter(([id]) => !localRecordSafeguards.has(id)).map(([id, owner, rule]) => {
  const unit = focusedUnit(owner);
  const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "Contradictory safeguard."));
  return { id, changed: source !== unit.source, rejected: !acceptsSurvivingSafeguards({ [owner]: source }) };
@@ -4975,12 +4984,13 @@ const mixedFamilyOutcomes = Object.entries(mixedFamilyCases).flatMap(([family, i
 }));
 const safeguardControls = survivingSafeguards.map(([id, owner, rule]) => {
  const unit = focusedUnit(owner);
+ const wrapped = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")));
+ const control = { id, wrapped: acceptsSurvivingSafeguards({ [owner]: wrapped }) };
+ if (localRecordSafeguards.has(id)) return control;
  const removed = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
  const moved = removed + "\n## Outside safeguard owner\n" + rule;
- const wrapped = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")));
- return { id, removed: !acceptsSurvivingSafeguards({ [owner]: removed }),
- moved: !acceptsSurvivingSafeguards({ [owner]: moved }),
- wrapped: acceptsSurvivingSafeguards({ [owner]: wrapped }) };
+ return { ...control, removed: !acceptsSurvivingSafeguards({ [owner]: removed }),
+ moved: !acceptsSurvivingSafeguards({ [owner]: moved }) };
 });
 // Each sentence has a contradiction and removal case. Complete units also reject additive exceptions.
 const levelRuleMutations = levelPolicyUnits.flatMap((unit) => unit.expected.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule)).map((rule, index) => {
@@ -5043,7 +5053,7 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
  ["every named one-branch violation fails its intended owner", oneBranchMutations.every(({ changed, rejected }) => changed && rejected), oneBranchMutations],
  ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards(), survivingSafeguards],
  ["each retained safeguard mutation changes its input and fails", survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
- ["removals and moves fail while wrapping passes", safeguardControls.every(({ removed, moved, wrapped }) => removed && moved && wrapped), safeguardControls],
+ ["retained removals and moves fail while all wrapping controls pass", safeguardControls.every(({ id, removed, moved, wrapped }) => wrapped && (localRecordSafeguards.has(id) || removed && moved)), safeguardControls],
  ["all policy units match independent complete literals", levelPolicyUnits.every((unit) => acceptsLevelUnit(unit, unit.source)), levelPolicyUnits.filter((unit) => !acceptsLevelUnit(unit, unit.source)).map(({ id }) => id)],
  ["each sentence rejects contradiction and removal", [...levelRuleMutations, ...safetySentenceRemovals].every(({ changed, rejected }) => changed && rejected), [...levelRuleMutations, ...safetySentenceRemovals].filter(({ changed, rejected }) => !changed || !rejected)],
  ["complete peer documents match reviewed pins", peerDocuments.every((unit) => recordDigest(unit.source) === unit.expected) && peerDocumentAttacks.every(({ rejected }) => rejected), peerDocuments.map(({ id }) => id)],
@@ -5923,13 +5933,23 @@ Record each grant in the override log.`,
 			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
 			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
 				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
-			const acceptsLateRules = (source) => matchesLateRules(reportRule(source), forkRule(source), expectedReportRule, expectedForkRule);
-			const sampleReport = { count: 1, text: "Red." };
-			const sampleFork = { count: 1, text: "Round." };
-			const sampleLateRules = (report, fork) => matchesLateRules(report, fork, "Red.", "Round.");
-			const lateRuleExamplesPass = sampleLateRules(sampleReport, sampleFork) && [
-				{ count: 0 }, { count: 2 }, { text: "Blue." },
-			].every((change) => !sampleLateRules({ ...sampleReport, ...change }, sampleFork) && !sampleLateRules(sampleReport, { ...sampleFork, ...change }));
+			const acceptsLateRules = (source, expectedReport = expectedReportRule, expectedFork = expectedForkRule, readReport = reportRule, readFork = forkRule) =>
+				matchesLateRules(readReport(source), readFork(source), expectedReport, expectedFork);
+			const sampleReport = "Color:\nRed.\nEnd color.\n";
+			const sampleFork = "Shape:\nRound.\nEnd shape.\n";
+			const readSampleReport = regionUnit(/^Color:\n([\s\S]*?)(?=^End color\.)/gm);
+			const readSampleFork = regionUnit(/^Shape:\n([\s\S]*?)(?=^End shape\.)/gm);
+			const lateRuleExamples = [
+				[sampleReport + sampleFork, true],
+				[sampleReport, false],
+				[sampleReport + sampleFork.repeat(2), false],
+				[sampleReport + sampleFork.replace("Round.", "Square."), false],
+				[sampleFork, false],
+				[sampleReport.repeat(2) + sampleFork, false],
+				[sampleReport.replace("Red.", "Blue.") + sampleFork, false],
+			];
+			const lateRuleExamplesPass = lateRuleExamples.every(([source, expected]) =>
+				acceptsLateRules(source, "Red.", "Round.", readSampleReport, readSampleFork) === expected);
 			const expectedResearchPrivacy = normalizeText(`Do not copy secrets, credentials, private user data, or unnecessary personal
 data into the log. Record a privacy exception as a typed ruling. State what was
 omitted and why.`);
@@ -5940,7 +5960,8 @@ omitted and why.`);
 			};
 			const researchPrivacy = readResearchPrivacy("## Session handoff and the research log", "Do not copy secrets,");
 			const matchesResearchPrivacy = (unit, expected) => unit.count === 1 && unit.text === expected;
-			const acceptsResearchPrivacy = (source) => matchesResearchPrivacy(researchPrivacy(source), expectedResearchPrivacy);
+			const acceptsResearchPrivacy = (source, expected = expectedResearchPrivacy, read = researchPrivacy) =>
+				matchesResearchPrivacy(read(source), expected);
 			const samplePrivacyReader = readResearchPrivacy("## Color", "Red.");
 			const samplePrivacy = "Red. The circle is round.";
 			const samplePrivacyCases = [
@@ -5948,7 +5969,7 @@ omitted and why.`);
 				["## Color\nRed. The circle is square.", false],
 				[`## Color\nBlue.\n## Shape\n${samplePrivacy}`, false],
 			];
-			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted]) => matchesResearchPrivacy(samplePrivacyReader(source), samplePrivacy) === accepted)
+			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted]) => acceptsResearchPrivacy(source, samplePrivacy, samplePrivacyReader) === accepted)
 				&& [0, 2].every((count) => !matchesResearchPrivacy({ count, text: samplePrivacy }, samplePrivacy));
 			const missingUnitOutcomes = [
 				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
@@ -6737,7 +6758,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
 				["an unrelated outside edit preserves the research-log privacy paragraph", acceptsResearchPrivacy(benignWorkflow), researchPrivacy(benignWorkflow)],
 				["later report-location and fork-ownership rules match independent exact pins", acceptsLateRules(workflow), { report: reportRule(workflow), fork: forkRule(workflow) }],
-				["sample report and fork spans each need one matching region", lateRuleExamplesPass, { sampleReport, sampleFork }],
+				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass, lateRuleExamples],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
 				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],

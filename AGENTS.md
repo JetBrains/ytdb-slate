@@ -286,8 +286,10 @@ doctrine, and its published size figures. Fabricated text exercises boundary
 rejection in the retained readers. Neutral outside text checks acceptance
 unit isolation.
 Record checks compare current document digests, bounded sections, and clause counts
-against independent expectations. Fabricated inputs exercise the same predicates
-for agreement, unique sections, source authority, and report and map methods.
+against independent expectations. Fabricated resolver inputs exercise agreement,
+unique sections, source authority, report location, and fork ownership.
+The native tests in `test/workflow-changes.test.ts` check report and map methods
+with fabricated clauses and rendered task text.
 
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
@@ -296,7 +298,9 @@ this change are:
   One repeated writer-field generation call does not feed a verdict.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
-  delivery references, heading regions, and context limits. Five history moves,
+  delivery references, heading regions, and context limits. Named safeguard
+  violations exclude the two local delivery record duties. All 53 safeguards
+  still have current owner checks and line wrapping controls. Five history moves,
   three wrapped ordering edits, and four ordering replacements do not feed a
   verdict.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
