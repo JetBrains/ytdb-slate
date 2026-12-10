@@ -859,6 +859,46 @@ test("resolver exclusions are explicit and preserve the complete default roster"
   }
 });
 
+test("a late resolver import fault fails the run without changing its result roster", { timeout: 120_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), "slate-resolver-late-import-"));
+  try {
+    for (const path of [
+      ".pi/issue-workflow.md", ".pi/slate.json", "AGENTS.md", "README.md", "docs", "extension", "package.json", "test", "verification",
+    ]) {
+      cpSync(join(REPOSITORY_ROOT, path), join(root, path), { recursive: true });
+    }
+    symlinkSync(join(REPOSITORY_ROOT, "node_modules"), join(root, "node_modules"), "junction");
+    const threads = join(root, "extension/threads.ts");
+    const cause = "threads top-level sentinel";
+    writeFileSync(threads, `${readFileSync(threads, "utf8")}\nthrow new Error("${cause}");\n`);
+    const run = (args: string[]) => {
+      const result = spawnSync("bash", [join(root, "verification/run-resolver-checks.sh"), "--repo", root, ...args], {
+        encoding: "utf8", timeout: 30_000, maxBuffer: 2 * 1024 * 1024,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.signal, null, result.stderr);
+      return result;
+    };
+
+    for (const options of [[], ["--strict"]]) {
+      const result = run([...options, "--exclude", "doctrine-original-base,doctrine-original-controls"]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /^resolver-checks\.mjs: could not load extension\/threads\.ts: Error: threads top-level sentinel$/m);
+      assert.match(result.stdout, /^CHECK +worker-reminder-compression +NOT RUN\b/m);
+      assert.match(result.stdout, /^CHECK +roster +PASS\b[^\n]*\n== summary: \d+ pass, 0 fail, 1 not run, 2 excluded\b/m);
+    }
+
+    const selected = run(["--only", "contract-delivery-packages,contract-heading-regions,contract-review-history"]);
+    assert.equal(selected.status, 0, selected.stdout + selected.stderr);
+    assert.doesNotMatch(selected.stderr, /threads top-level sentinel/);
+    assert.deepEqual([...selected.stdout.matchAll(/^CHECK +(\S+) +PASS\b/gm)].map((match) => match[1]), [
+      "contract-review-history", "contract-heading-regions", "contract-delivery-packages", "roster",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the active logical-model graph equals the exact reviewed edge roster", () => {
   const result = scanLogicalModelImports("extension");
   assert.ok(result.files.length > 20);

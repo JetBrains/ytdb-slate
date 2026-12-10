@@ -98,14 +98,16 @@ const jiti = await startupImport(() => createJiti(import.meta.url), needsPaths);
 const we = await startupImport(() => jiti.import(`${REPO}/extension/worker-extensions.ts`));
 const mode = await startupImport(() => jiti.import(`${REPO}/extension/mode.ts`));
 const paths = await startupImport(() => jiti.import(`${REPO}/extension/paths.ts`), needsPaths);
-// The router and the profile table are imported defensively: a missing or broken
-// module of either must not take the rest of the suite down with it. It becomes
-// one loud FAIL plus explicit NOT RUN lines for the checks it voids.
+// A deferred import failure is fatal without adding a result to the roster.
+// The calling checks still report their own verdicts, including NOT RUN.
+let deferredImportFailed = false;
 async function tryImport(rel) {
 	if (ONLY) return {};
 	try {
 		return { module: await jiti.import(`${REPO}/${rel}`) };
 	} catch (error) {
+		deferredImportFailed = true;
+		console.error(`resolver-checks.mjs: could not load ${rel}: ${error?.stack ?? String(error)}`);
 		return { error };
 	}
 }
@@ -8712,5 +8714,5 @@ The accounting covers:`),
 	}
 	// process.exitCode, never process.exit: the latter can truncate piped stdout
 	// before the summary above is flushed.
-	process.exitCode = fail > 0 || (STRICT && notrun > 0) ? 1 : 0;
+	process.exitCode = deferredImportFailed || fail > 0 || (STRICT && notrun > 0) ? 1 : 0;
 }

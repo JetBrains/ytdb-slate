@@ -901,7 +901,7 @@ A missing or mismatched installation reports the remedy `npm ci --ignore-scripts
 The resolver wrapper checks these prerequisites before running checks and refuses with exit 2.
 The in-suite parser contract remains a second check.
 
-Its 40 safe-write duties contain 226 independently owned clauses across the common, worker and exception documents.
+The safe-write checks cover 40 duties with 226 independently owned clauses across the common, worker and exception documents.
 Active-owner checks exercise their parser and ownership controls without the complete-byte guard.
 The common rules require command retention before design, map and plan edits.
 Each write attempt needs checked operation and attempt entries.
@@ -926,9 +926,12 @@ bash verification/run-resolver-checks.sh --repo . --strict
 The wrapper reports one `CHECK` line per expected name. A final `roster` audit
 checks the names and counters before it reports its own result. The summary
 counts that result and reports any difference from the expected total. Exit 0
-means no check failed and the roster passed. Exit 1 means a check or the roster
-failed, or `--strict` found a `NOT RUN` result. Exit 2 means the wrapper refused
-to start. The summary gives the live counts.
+means no import or check failed and the roster passed. Exit 1 means an
+import, check or roster audit failed, or `--strict` found a `NOT RUN` result.
+A deferred import loads a module that only some checks need. A failed deferred
+import reports its cause without adding a `CHECK` line. The affected checks
+still report their own results, including any `NOT RUN` results. Exit 2 means
+the wrapper refused to start.
 
 Generated rule mutations run without a global count. Some outcomes affect
 their own check or appear in diagnostics. Some outcomes have no assertion.
@@ -963,9 +966,10 @@ History selection shares the full escalation check's history assertion. The
 assertion fails on an empty document set. A section crash reports a failure
 without stopping independent sections. A driver crash also reports a failure.
 The final `roster` audit requires each requested name exactly once and rejects
-unexpected names and `NOT RUN` results even without `--strict`. The selected
-summary counts only the requested results and the roster audit. A passing
-selected run proves only that the requested checks passed.
+unexpected names and `NOT RUN` results even without `--strict`. The expected
+selected total is one result per requested check plus one roster audit result.
+The summary counts all reported results, including unexpected names and crash
+results. A passing selected run proves only that the requested checks passed.
 
 ## Current coverage
 

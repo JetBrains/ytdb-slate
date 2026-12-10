@@ -250,9 +250,11 @@ aliases, or type flow. A passing typecheck cannot replace this bounded source
 scan, and the scan does not make the brands tamper-proof.
 
 Run it with `bash verification/run-resolver-checks.sh --repo . --strict`. Exit 0
-means no check failed and the result roster passed. Exit 1 means a failed check,
-a failed result roster or a strict `NOT RUN` result. Exit 2 means the wrapper
-refused to start. Full runs report each expected name once. With `--exclude`,
+means no import or check failed and the result roster passed. Exit 1 means a
+failed import, check or result roster, or a strict `NOT RUN` result. A failed
+deferred import prints its cause without adding a result line. Affected checks
+still report their own results, including any `NOT RUN` results. Exit 2 means
+the wrapper refused to start. Full runs report each expected name once. With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
 follows all other results and is included in the summary.
@@ -264,9 +266,10 @@ selectable list. Unknown, empty, duplicate or repeated selections, `roster`,
 and any combination with `--exclude` refuse with exit 2. History selection shares
 the full escalation check's history assertion and rejects an empty document
 set. The selected result roster rejects missing, duplicate, unexpected or
-`NOT RUN` results even without `--strict`. The summary counts the selected
-results and the final roster audit. A selected pass proves only its requested
-checks. Compliant history cases require acceptance by every non-excluded check.
+`NOT RUN` results even without `--strict`. The expected selected total is one
+result per requested check plus one roster audit result. The summary counts all
+reported results, including unexpected names and crash results. A selected pass
+proves only its requested checks. Compliant history cases require acceptance by every non-excluded check.
 The clean comparisons match selected verdicts against the clean run with the two
 original-base checks excluded.
 
