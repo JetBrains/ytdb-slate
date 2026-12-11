@@ -276,22 +276,27 @@ result per requested check plus one roster audit result. The summary counts all
 reported results, including unexpected names and crash results. A selected pass
 proves only its requested checks.
 
-`contract-review-history` scans current Markdown under `docs/` and checks
-independent accepted and rejected sentences, both plain and wrapped, with
-the same scanner. `contract-heading-regions` checks the ordered roster and
-independent digests of 19 current regions. It checks accounting phrases
-separately from the digest. Fabricated owners exercise the same heading reader
-and record comparison for missing, duplicate, empty, and different content.
-Fabricated accounting inputs exercise the same presence check with a phrase
-missing or outside the owner.
+`contract-review-history` uses the same scanner for current Markdown under
+`docs/` and for fabricated inputs. It checks accepted and rejected inputs as
+written and with line wrapping. One rejected input places a forbidden rule
+after a benign sentence in a later section of the second document.
+
+`contract-heading-regions` checks the ordered list and independent digests of
+19 current regions. It checks accounting phrases separately from the digest.
+Fabricated owners exercise the heading reader and record comparison for missing,
+duplicate, and empty regions. Boundary examples use the same reader and compare
+normalized text directly. Only the full resolver suite runs the fabricated
+record digest mismatch in `contract-recursive-records`. Fabricated accounting
+inputs exercise the presence check with a phrase missing or outside the owner.
 
 `contract-delivery-packages` compares current documents with independent
 expectations for the package digest and markers, ordered headings and labels,
 acceptance pointer, exact default template, disabled accounting, loading unit,
 and literal filename contexts. Fabricated inputs use the same package contract,
 template, accounting and loading readers and comparisons. Reference examples
-keep the loading unit valid to reach the exact context comparison. A fabricated
-nested document exercises the same recursive discovery as the current inputs.
+keep the loading unit valid to reach the exact context comparison. One example
+adds an unlisted reference in a second document. A fabricated nested document
+exercises the same recursive discovery as the current inputs.
 
 `npm test` runs `test/delivery-reference-contract.test.ts` in the native process
 of `verification/run-tests.sh`. The file invokes the resolver wrapper on
@@ -360,8 +365,10 @@ this change are:
   verdict.
 - Track 9: publishing and migration order, recorded-workflow compatibility,
   recursive delivery, acceptance and transfer order, and context limits.
-  Delivery cases in the full escalation check include the change to track
-  design authority and the earlier node check.
+  `contract-recursive-records` checks the current earlier-node rule and rejects
+  removal of track design authority. `npm test` runs the earlier-node removal
+  and replacement cases in `test/doctrine-contract.test.ts` in the native process
+  of `verification/run-tests.sh`.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
   inputs and perspectives, user decision presentation, maps, worker guidance,
   and remaining workflow-change cases. Map and dispatch cases cover interrupted

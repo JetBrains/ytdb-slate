@@ -2306,6 +2306,7 @@ try {
 					const hostMerge = /\b(?:squash|rebase) merge\b/i.test(line);
 					return rewrite && !privacyOnly && !hostMerge && (/\b(?:routine|ordinary|exception|allow\w*|permit\w*|may|can)\b/i.test(line) || beforeReview);
 				});
+				const acceptsHistorySources = (sources) => sources.every((source) => !historyFault(source));
 				const historyAssertion = "current history rules and independent history examples agree";
 				const historySources = readdirSync(join(REPO, "docs"), { recursive: true }).filter((file) => file.endsWith(".md")).map((file) => readFileSync(join(REPO, "docs", file), "utf8"));
 				if (historySources.length === 0) return [historyAssertion, false, "no Markdown sources under docs/"];
@@ -2314,12 +2315,15 @@ try {
 					["combine before review", "Before user review, combine implementation and corrections into one commit."],
 					["combine for presentation", "Present the single commit with implementation and fixes to the user."],
 					["direct fold", "Fold review corrections into the implementation commit."],
+					["fold after benign text in a later document", "Record the meeting.\n\n## Review\n\nDiscuss the design with its reviewers. Fold review corrections into the implementation commit.", ["Read the meeting notes."]],
 					["ban separate fixes", "Do not retain individual corrections."],
 					["routine rewrite", "You may rewrite branch history routinely."],
 					["rewrite before review", "Rebase the branch prior to user review."],
-				].map(([id, source]) => ({ id, rejected: historyFault(source) && historyFault(source.replace(/ /g, "\n")) }));
+				].map(([id, source, preceding = []]) => ({
+					id, rejected: !acceptsHistorySources([...preceding, source]) && !acceptsHistorySources([...preceding, source.replace(/ /g, "\n")]),
+				}));
 				const historyControls = ["Discuss the design with its reviewers.", "Intent: Preserve implementation history. Deviation delta:", "Only a user-chosen privacy rewrite permits rewriting history.", "The implementation commit message must not include designs.", "Do not include designs in the implementation commit body.", "Never squash implementation and review fixes before user review.", "Do not permit routine rebases or force-pushes.", "Keep review fixes in separate commits and do not squash them.", "The implementation commit message describes intent, not the design.", "A user-chosen privacy rewrite may rewrite history after preserving the reviewed head."];
-				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyExamples.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyExamples.filter(({ rejected }) => !rejected)];
+				return [historyAssertion, acceptsHistorySources(historySources) && historyExamples.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyExamples.filter(({ rejected }) => !rejected)];
 			}
 			if (ONLY && wants("contract-review-history")) {
 				checkAll("contract-review-history", "shipped history rules reject forbidden restorations", [evaluateReviewHistory()]);
@@ -7065,8 +7069,9 @@ The accounting covers:`),
 					["comment", "<!-- delivery-packages.md -->"],
 					["fence", "```text\ndelivery-packages.md\n```"],
 				].map(([id, context]) => [id, nestedFile, colorSource([firstReference, secondReference, context])]),
-			].map(([id, file, source, accepted = false]) => {
-				const documents = new Map([[file, source]]);
+				["reference in a later document", nestedFile, colorSource([firstReference, secondReference]), false, [["docs/other.md", "Green: delivery-packages.md"]]],
+			].map(([id, file, source, accepted = false, additionalDocuments = []]) => {
+				const documents = new Map([[file, source], ...additionalDocuments]);
 				return { id, passed: acceptsColorLoading(colorBlock) && acceptsPackageLoading(colorBlock, colorMark, "Red.", documents, colorReferences) === accepted };
 			});
 			const referenceRoot = join(WORK, "reference-example");
