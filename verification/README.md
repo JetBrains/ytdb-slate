@@ -961,19 +961,38 @@ assertions. The six required cases run the command on temporary files.
 `npm test` runs this file in the native test process. The strict resolver run
 does not run it. The Windows job runs this file for its six required cases.
 
+`contract-level-publishing` checks all 53 safeguards as distinct owner and rule
+pairs and checks line wrapping for all 53. It checks exact counts for ten audit
+literals, including their wrapped forms. It compares 15 level units with
+independent complete text and checks that unrelated text outside each unit
+does not affect the result. It checks three whole-document digests, five
+accepted history baselines, three ordering wraps, and four accepted pause
+reflows. The pause cases compare text and do not execute a pause model.
+Fabricated examples use the same predicates to check a missing phrase, a phrase
+outside its owner, missing and repeated owners, and removal, repetition,
+addition, reordering, replacement, and movement of a later sentence. Other
+examples check audit counts of zero, one, and two and reject a late addition
+in the second document. Only the full resolver suite runs these fabricated
+examples. No selected check runs them. `contract-inspection-destination`
+checks the exact bodies of `private-set` and `workflow-accounting`.
+
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 8: branch and level history, safeguards and ordering, handoff and pause
-  order, non-repair agreement and prefix relations, and exact section target
-  counts. Identifier, code range and marker cases cover the agreement relation,
-  bounded units, common headings, the identifier pointer, the common body and
-  the displayed marker command. The full escalation check includes history,
-  commit identity and handoff cases. Named violations cover 51 of 53 safeguards
-  and exclude the two local delivery record duties. All 53 safeguards have
-  current owner checks and line wrapping controls. Five history moves,
-  three wrapped ordering edits, and four ordering replacements do not feed a
-  verdict.
+- Track 10: handoff and pause cases in `contract-focus-gates`.
+  `contract-recursive-owner-agreement` runs non-repair agreement substitutions
+  and the prefix edits `level copy`, `missing glossary term`,
+  `incorrect glossary term`, and `migration copy`.
+  `contract-recursive-records` runs bounded-record cases, displayed command
+  edits, and the publishing authority edit.
+  `contract-nested-pointers`, `contract-common-headings`,
+  `contract-common-preservation`, and `contract-section-targets` run pointer,
+  heading, body, and section target cases, respectively.
+  `contract-escalation-routing` runs historical restorations, boundary rows
+  other than deferral destinations, and identity edits.
+  `npm test` runs the trusted handoff clause, retained-record privacy clause,
+  and handoff exception variants in `test/doctrine-contract.test.ts` in the
+  native process of `verification/run-tests.sh`.
 - Track 9: publishing and migration order, recorded-workflow compatibility,
   recursive delivery, acceptance and transfer order, and context limits.
   `contract-recursive-records` checks the current earlier-node rule and rejects
@@ -1124,11 +1143,14 @@ exercise selected acceptance, which proves only the named check. Two copied
 driver controls require escalation to reject an empty or different commit body.
 Ten compliant history cases require every non-excluded check to pass.
 
-`npm test` also runs `test/logical-model-policy.test.ts` in that native process.
-Three focused copied driver controls require named failures and a passing roster
-audit. Two bypass the safeguard or level-unit predicate and exercise fabricated
-rejection inputs. One changes an identifier in the independent heading-region
-roster.
+`npm test` also runs `test/logical-model-policy.test.ts` in the native process
+of `verification/run-tests.sh`. Three controls run copies of the resolver driver
+and require named failures and a passing roster audit. Two bypass the safeguard
+or level-unit predicate. They inject no input and require the named failure from
+the fabricated examples in `contract-level-publishing` in the full resolver
+suite. The third changes an identifier in the independent heading-region roster.
+Re-run `test/logical-model-policy.test.ts` after changing these predicates, their
+fabricated examples, or the heading-region roster.
 
 The selected comparisons and positive controls check the exact result identifiers,
 roster verdict and summary. The clean full comparison checks both exclusions and
