@@ -2307,7 +2307,7 @@ test("a rejected worker opening keeps the accepted pair, both diagnostics, and t
 
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function startFixture(t: TestContext, recovery = false) {
+function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: true) {
   const root = mkdtempSync(join(tmpdir(), "slate-start-"));
   const gates: Array<ReturnType<typeof startGate>> = [];
   const gate = () => { const created = startGate(); gates.push(created); return created; };
@@ -2320,7 +2320,8 @@ function startFixture(t: TestContext, recovery = false) {
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
     closing: async () => {},
   };
-  const manager = new ThreadManager(store, { maxConcurrent: 1 }, undefined, {
+  const workflow = asyncThreadScheduling ? { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling } : undefined;
+  const manager = new ThreadManager(store, { maxConcurrent: 1, workflow }, undefined, {
     ...base,
     async validateRoute(ctx, candidate) {
       if (++validations === 3) {
@@ -2723,9 +2724,11 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.deepEqual(reports, [result.thread.id]);
 });
 
-for (const mode of ["success", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
-  test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${mode}`, { timeout: 3_000 }, async (t) => {
-    const f = startFixture(t);
+for (const scenario of ["success", "success with async scheduling", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
+  test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${scenario}`, { timeout: 3_000 }, async (t) => {
+    const enabled = scenario === "success with async scheduling";
+    const mode = enabled ? "success" : scenario;
+    const f = startFixture(t, false, enabled ? true : undefined);
     const task = f.gate(), closing = f.gate();
     const hasRetainedWork = mode === "failed episode with retained work";
     const failsWithEpisode = mode === "failed episode" || hasRetainedWork;
@@ -2748,7 +2751,9 @@ for (const mode of ["success", "abort before", "abort after", "failed episode", 
     )));
     void result.then(() => { settled = true; }, () => { settled = true; });
     if (mode !== "abort before") {
-      await task.entered;
+      const first = await Promise.race([task.entered.then(() => "worker entered"),
+        result.then(() => "tool returned", (error: Error) => `tool rejected: ${error.message}`)]);
+      assert.equal(first, "worker entered", "the tool dispatches before returning a result");
       await nextTurn();
       assert.equal(settled, false);
       assert.ok(updates.length > 0);

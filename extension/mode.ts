@@ -520,29 +520,36 @@ export function registerSlateMode(
 		},
 	});
 
-	const enforceToolLimit = () => {
+	const getOrchestratorTools = () => {
+		// Both settings select the same tools.
+		void getConfig().workflow?.asyncThreadScheduling;
+		return ORCHESTRATOR_TOOLS;
+	};
+
+	const enforceToolLimit = (allowedTools: string[]) => {
 		const active = pi.getActiveTools();
 		if (savedTools) {
 			const seen = new Set(savedTools);
 			for (const name of active) {
-				if (name !== "slate_change" && !ORCHESTRATOR_TOOLS.includes(name) && !seen.has(name)) {
+				if (name !== "slate_change" && !allowedTools.includes(name) && !seen.has(name)) {
 					savedTools.push(name);
 					seen.add(name);
 				}
 			}
 		}
-		if (active.length !== ORCHESTRATOR_TOOLS.length || ORCHESTRATOR_TOOLS.some((name) => !active.includes(name))) {
-			pi.setActiveTools(ORCHESTRATOR_TOOLS);
+		if (active.length !== allowedTools.length || allowedTools.some((name) => !active.includes(name))) {
+			pi.setActiveTools(allowedTools);
 		}
 	};
 
 	const setMode = (on: boolean, persist: boolean) => {
 		if (on && !store.orchestratorMode) {
 			savedTools = pi.getActiveTools().filter((name) => name !== "slate_change");
-			enforceToolLimit();
+			enforceToolLimit(getOrchestratorTools());
 		} else if (!on && store.orchestratorMode) {
 			const baseline = savedTools ?? pi.getAllTools().map((tool) => tool.name);
-			const extras = pi.getActiveTools().filter((name) => !ORCHESTRATOR_TOOLS.includes(name));
+			const allowedTools = getOrchestratorTools();
+			const extras = pi.getActiveTools().filter((name) => !allowedTools.includes(name));
 			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => name !== "slate_change"));
 			savedTools = undefined;
 		}
@@ -727,7 +734,7 @@ export function registerSlateMode(
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!store.orchestratorMode) return;
-		enforceToolLimit();
+		enforceToolLimit(getOrchestratorTools());
 		const config = getConfig();
 		// Untrusted callers need the loader's home-only view, not a JSON flag.
 		const trusted = permitsSlateConfig(config, ctx.isProjectTrusted());
@@ -751,7 +758,7 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
-		if (store.orchestratorMode && !ORCHESTRATOR_TOOLS.includes(event.toolName)) {
+		if (store.orchestratorMode && !getOrchestratorTools().includes(event.toolName)) {
 			return { block: true, reason: "slate: orchestrator mode does not allow this tool." };
 		}
 		return undefined;
@@ -930,14 +937,15 @@ export function registerSlateMode(
 			const active = pi.getActiveTools();
 			if (active.includes("slate_change")) pi.setActiveTools(active.filter((name) => name !== "slate_change"));
 		} else {
+			const allowedTools = getOrchestratorTools();
 			if (!savedTools) {
 				const active = pi.getActiveTools();
 				// A restricted restored set can include new tools. It is not a pre-mode baseline.
-				if (seededMode || ORCHESTRATOR_TOOLS.some((name) => !active.includes(name))) {
+				if (seededMode || allowedTools.some((name) => !active.includes(name))) {
 					savedTools = active.filter((name) => name !== "slate_change");
 				}
 			}
-			enforceToolLimit();
+			enforceToolLimit(allowedTools);
 		}
 		updateStatus();
 		// Restore, handoff adoption, and mode seeding run before the display choice.

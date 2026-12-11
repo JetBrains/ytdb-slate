@@ -748,11 +748,12 @@ export interface ContextBudgetObject {
 /** Trusted logical-model policy configuration. The resolver validates its closed grammar. */
 export type LogicalRouterConfig = unknown;
 
-/** Optional raw workflow publishing and completion controls. */
+/** Optional raw workflow settings. */
 export interface WorkflowConfig {
 	draftPRs?: boolean;
 	followUpIssues?: boolean;
 	routingRecommendations?: boolean;
+	asyncThreadScheduling?: boolean;
 }
 
 /** Sanitized workflow shape. draftPRs stays unvalidated until issue 164 resolves it. */
@@ -760,6 +761,7 @@ export interface SanitizedWorkflowConfig {
 	draftPRs?: unknown;
 	followUpIssues: boolean;
 	routingRecommendations: boolean;
+	asyncThreadScheduling: boolean;
 }
 
 /** Display a rejected workflow value without letting serialization abort session startup. */
@@ -782,13 +784,13 @@ function quotedWorkflowValue(value: unknown): string {
 
 /** Validate workflow switches while preserving an own draft publishing value. */
 export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void): SanitizedWorkflowConfig {
-	const defaults = { followUpIssues: false, routingRecommendations: false };
+	const defaults = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false };
 	if (raw === undefined) return defaults;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return defaults;
-	const value = raw as { draftPRs?: unknown; followUpIssues?: unknown; routingRecommendations?: unknown };
-	const hasOwn = (key: "draftPRs" | "followUpIssues" | "routingRecommendations") => Object.prototype.hasOwnProperty.call(value, key);
+	const value = raw as Partial<Record<keyof SanitizedWorkflowConfig, unknown>>;
+	const hasOwn = (key: keyof SanitizedWorkflowConfig) => Object.prototype.hasOwnProperty.call(value, key);
 	const draftPRs = hasOwn("draftPRs") ? { draftPRs: value.draftPRs } : {};
-	const booleanValue = (key: "followUpIssues" | "routingRecommendations"): boolean => {
+	const booleanValue = (key: keyof typeof defaults): boolean => {
 		const candidate = hasOwn(key) ? value[key] : undefined;
 		if (candidate === undefined) return false;
 		if (typeof candidate === "boolean") return candidate;
@@ -799,6 +801,7 @@ export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void
 		...draftPRs,
 		followUpIssues: booleanValue("followUpIssues"),
 		routingRecommendations: booleanValue("routingRecommendations"),
+		asyncThreadScheduling: booleanValue("asyncThreadScheduling"),
 	};
 }
 

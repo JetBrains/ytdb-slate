@@ -31,31 +31,31 @@ test("workflow deferred-issue prompt defaults to false when the key is absent", 
 
 test("workflow deferred-issue prompt defaults to false when workflow is absent", () => {
   const { result, warnings } = sanitize(undefined);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
 test("workflow deferred-issue prompt defaults to false when workflow is null", () => {
   const { result, warnings } = sanitize(null);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
 test("workflow deferred-issue prompt defaults to false when workflow is an array", () => {
   const { result, warnings } = sanitize([]);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
 test("workflow deferred-issue prompt defaults to false when workflow is a string", () => {
   const { result, warnings } = sanitize("invalid workflow");
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
 test("workflow deferred-issue prompt defaults to false when workflow is a number", () => {
   const { result, warnings } = sanitize(42);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
@@ -109,7 +109,7 @@ test("workflow deferred-issue prompt contains a deeply nested invalid value", ()
 test("workflow deferred-issue prompt ignores an inherited value", () => {
   const workflow = Object.create({ followUpIssues: true }) as Record<string, unknown>;
   const { result, warnings } = sanitize(workflow);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, []);
 });
 
@@ -117,23 +117,23 @@ test("workflow sanitization drops inherited draftPRs", () => {
   const workflow = Object.create({ draftPRs: true }) as Record<string, unknown>;
   workflow.followUpIssues = false;
   const { result, warnings } = sanitize(workflow);
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.equal(Object.prototype.hasOwnProperty.call(result, "draftPRs"), false);
   assert.deepEqual(warnings, []);
 });
 
 test("workflow routing recommendations accept true and false", () => {
   assert.deepEqual(sanitize({ routingRecommendations: true }), {
-    result: { followUpIssues: false, routingRecommendations: true }, warnings: [],
+    result: { followUpIssues: false, routingRecommendations: true, asyncThreadScheduling: false }, warnings: [],
   });
   assert.deepEqual(sanitize({ routingRecommendations: false }), {
-    result: { followUpIssues: false, routingRecommendations: false }, warnings: [],
+    result: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false }, warnings: [],
   });
 });
 
 test("workflow routing recommendations warn and default invalid values to false", () => {
   const { result, warnings } = sanitize({ routingRecommendations: "yes" });
-  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false });
+  assert.deepEqual(result, { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false });
   assert.deepEqual(warnings, [
     'slate: ignoring workflow.routingRecommendations "yes". Expected true or false. Slate uses false.',
   ]);
@@ -142,12 +142,38 @@ test("workflow routing recommendations warn and default invalid values to false"
 test("workflow routing recommendations ignore an inherited value", () => {
   const workflow = Object.create({ routingRecommendations: true }) as Record<string, unknown>;
   assert.deepEqual(sanitize(workflow), {
-    result: { followUpIssues: false, routingRecommendations: false }, warnings: [],
+    result: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false }, warnings: [],
   });
 });
 
 test("workflow sanitization preserves every own workflow key", () => {
   assert.deepEqual(sanitize({ draftPRs: "unchanged", followUpIssues: true, routingRecommendations: true }), {
-    result: { draftPRs: "unchanged", followUpIssues: true, routingRecommendations: true }, warnings: [],
+    result: { draftPRs: "unchanged", followUpIssues: true, routingRecommendations: true, asyncThreadScheduling: false }, warnings: [],
   });
+});
+
+test("async scheduling defaults to false without a warning", () => {
+  for (const raw of [undefined, {}, Object.create({ asyncThreadScheduling: true })]) {
+    const { result, warnings } = sanitize(raw);
+    assert.equal(result.asyncThreadScheduling, false);
+    assert.deepEqual(warnings, []);
+  }
+});
+
+for (const [invalid, literal] of [[1, "1"], [0, "0"], [null, "null"], [[], "[]"], [{}, "{}"]] as const) {
+  test(`async scheduling rejects ${literal} and warns`, () => {
+    const { result, warnings } = sanitize({ asyncThreadScheduling: invalid });
+    assert.equal(result.asyncThreadScheduling, false, `invalid ${literal} resolves to false`);
+    assert.deepEqual(warnings, [
+      `slate: ignoring workflow.asyncThreadScheduling ${literal}. Expected true or false. Slate uses false.`,
+    ]);
+  });
+}
+
+test("async scheduling rejects a string and warns", () => {
+  const { result, warnings } = sanitize({ asyncThreadScheduling: "true" });
+  assert.equal(result.asyncThreadScheduling, false);
+  assert.deepEqual(warnings, [
+    'slate: ignoring workflow.asyncThreadScheduling "true". Expected true or false. Slate uses false.',
+  ]);
 });

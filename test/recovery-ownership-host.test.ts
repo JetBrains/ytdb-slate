@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,6 +12,7 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
+	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -19,6 +21,8 @@ import {
 	isRetryableAssistantError,
 	type AssistantMessage,
 	type Model,
+	type ProviderStreams,
+	type Tool,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -58,6 +62,101 @@ async function waitUntil(predicate: () => boolean, label: string, ms = 2_000): P
 		await new Promise<void>((resolve) => setImmediate(resolve));
 	}
 }
+
+for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
+`real Pi sends the baseline thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "slate-thread-declaration-"));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "project");
+	const fixture = join(root, "count-registrations.ts");
+	const countPath = join(root, "registrations");
+	mkdirSync(agentDir);
+	mkdirSync(cwd);
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" })) {
+		const previous = process.env[key];
+		process.env[key] = value;
+		t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+	}
+	writeFileSync(fixture, `
+import { appendFileSync } from "node:fs";
+import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
+  if (tool.name === "thread") appendFileSync(${JSON.stringify(countPath)}, "thread\\n");
+  pi.registerTool(tool);
+} });
+`);
+	const model = {
+		provider: "slate-declaration", id: "fixture", name: "fixture", api: "slate-declaration-api", baseUrl: "http://127.0.0.1:9",
+		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
+	} satisfies Model<string>;
+	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+	const requests: { names: string[]; declaration: string }[] = [];
+	const stream: ProviderStreams["stream"] = (selected, context) => {
+		const tools = new Map<string, Tool>();
+		for (const message of context.messages) {
+			if (message.role !== "system") continue;
+			for (const { name } of message.toolsRemoved ?? []) tools.delete(name);
+			for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
+		}
+		requests.push({ names: [...tools.keys()], declaration: JSON.stringify(tools.get("thread")) });
+		const events = createAssistantMessageEventStream();
+		const message: AssistantMessage = {
+			role: "assistant", content: [{ type: "text", text: "done" }], api: selected.api, provider: selected.provider, model: selected.id,
+			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "stop", timestamp: Date.now(),
+		};
+		queueMicrotask(() => { events.push({ type: "done", reason: "stop", message }); events.end(); });
+		return events;
+	};
+	modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+	} } }));
+	const values = [undefined, false, true];
+	const declarations: { value: boolean | undefined; digest: string }[] = [];
+	for (const value of values) {
+		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+			workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
+		}));
+		writeFileSync(countPath, "");
+		requests.length = 0;
+		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
+			settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture],
+				extensionFactories: scenario === "codemode" ? [{
+					name: "official-codemode", factory: createCodemodeExtension({ mode: "on", models: false }),
+				}] : [],
+			},
+		});
+		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd) });
+		try {
+			await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
+			if (scenario === "codemode") {
+				session.setActiveToolsByName(["read", "codemode"]);
+				const names = ["read", "codemode", "thread"];
+				session.setActiveToolsByName(names);
+				assert.deepEqual(session.getActiveToolNames(), names, "Codemode prepares before thread");
+			}
+			await session.prompt("Capture the first request.");
+			assert.equal(readFileSync(countPath, "utf8"), "thread\n", "one registration per Slate factory");
+			assert.equal(requests.length, 1, "the provider received the first request");
+			const request = requests[0]!;
+			const expectedNames = {
+				print: ["read", "bash", "edit", "write", "thread", "threads", "episode"],
+				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "grep", "find", "ls"],
+				codemode: ["read", "codemode", "thread"],
+			};
+			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);
+			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
+		} finally { await session.dispose(); }
+	}
+	// The digests come from the first request at source commit 5a7210c9.
+	const digest = scenario === "codemode"
+		? "3d6f47bffc439493421f9465ad6b5cb5e47797d0823800b4faa3d76acc434679"
+		: "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
+	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+});
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-ownership-host-"));

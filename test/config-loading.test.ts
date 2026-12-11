@@ -3,13 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { loadConfig, mergeConfig, permitsSlateConfig } from "../extension/config.ts";
 import slateExtension from "../extension/index.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { loadPromptDocs } from "../extension/prompt-docs.ts";
 import { TRACK_WORKFLOW_DOC } from "../extension/paths.ts";
-import { sanitizeCacheKeyEnabled, warnRemovedCacheKeyShards } from "../extension/state.ts";
+import { sanitizeCacheKeyEnabled, sanitizeWorkflowConfig, warnRemovedCacheKeyShards } from "../extension/state.ts";
+import { ThreadManager } from "../extension/threads.ts";
 import { sanitizeRequestThrottle, REQUEST_THROTTLE_DEFAULTS } from "../extension/request-throttle.ts";
 
 function fixture(t: test.TestContext) {
@@ -159,16 +160,38 @@ test("untrusted project bytes are ignored even when unreadable or malformed", (t
   }
 });
 
+test("async scheduling uses home and trusted project workflow settings", (t) => {
+  const f = fixture(t);
+  const put = (path: string, value: boolean) => f.put(path, { workflow: { asyncThreadScheduling: value } });
+  const check = (trusted: boolean, expected: boolean, label: string) => {
+    const workflow = sanitizeWorkflowConfig(f.load(trusted).workflow, (warning) => f.warnings.push(warning));
+    assert.equal(workflow.asyncThreadScheduling, expected, label);
+    assert.deepEqual(f.warnings, []);
+  };
+  put(f.project, true);
+  check(false, false, "untrusted project cannot supply the key");
+  put(f.home, true);
+  rmSync(f.project);
+  check(true, true, "home alone in a trusted project");
+  check(false, true, "home alone in an untrusted project");
+  put(f.project, false);
+  check(false, true, "untrusted project cannot override home");
+  check(true, false, "trusted project false overrides home true");
+  put(f.home, false);
+  put(f.project, true);
+  check(true, true, "trusted project true overrides home false");
+});
+
 class Api {
   handlers = new Map<string, Array<(event: any, ctx: ExtensionContext) => any>>();
   commands = new Map<string, any>();
   messages: any[] = [];
   on(name: string, handler: any) { this.handlers.set(name, [...(this.handlers.get(name) ?? []), handler]); }
   registerCommand(name: string, command: any) { this.commands.set(name, command); }
-  registerTool() {}
-  getActiveTools() { return []; }
-  setActiveTools() {}
-  getAllTools() { return []; }
+  registerTool(_tool: ToolDefinition) {}
+  getActiveTools(): string[] { return []; }
+  setActiveTools(_names: string[]) {}
+  getAllTools(): { name: string }[] { return []; }
   getThinkingLevel() { return undefined; }
   appendEntry() {}
   sendMessage(message: any) { this.messages.push(message); }
@@ -179,12 +202,80 @@ class Api {
   }
 }
 
+test("tool decisions read live workflow settings and preserve mode behavior", { timeout: 10000 }, async (t) => {
+  const f = fixture(t);
+  const reads: boolean[] = [];
+  const observed = new WeakSet<object>();
+  const getConfig = ThreadManager.prototype.getConfig;
+  t.mock.method(ThreadManager.prototype, "getConfig", function (this: ThreadManager) {
+    const config = getConfig.call(this);
+    const workflow = config.workflow;
+    if (workflow && !observed.has(workflow)) {
+      observed.add(workflow);
+      const value = workflow.asyncThreadScheduling!;
+      Object.defineProperty(workflow, "asyncThreadScheduling", { get: () => { reads.push(value); return value; } });
+    }
+    return config;
+  });
+  const baseline = ["read", "bash", "thread", "threads", "episode"];
+  const restricted = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
+  const registrations: ToolDefinition[] = [];
+  let active = [...baseline];
+  const api = new Api();
+  api.registerTool = (tool) => { registrations.push(tool); };
+  api.getActiveTools = () => active;
+  api.setActiveTools = (names) => { active = [...names]; };
+  api.getAllTools = () => restricted.map((name) => ({ name }));
+  const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+    ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
+  } as unknown as ExtensionContext;
+  slateExtension(api as unknown as ExtensionAPI);
+  const thread = registrations.find((tool) => tool.name === "thread")!;
+  const loadout = { declared: [], callable: [], registered: [], getExposure: () => "direct" as const,
+    getNamespace: () => undefined, getPromptGuidelines: () => [] };
+  assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, undefined);
+  let baselineDoctrine: unknown;
+  try {
+    for (const value of [undefined, true, false]) {
+      const workflow = { asyncThreadScheduling: value };
+      f.put(f.project, { workflow });
+      await api.emit("session_start", {}, ctx);
+      assert.deepEqual(active, baseline, "active tools on startup outside orchestrator mode");
+      f.put(f.project, { workflow, orchestratorModeDefault: true });
+      reads.length = 0;
+      await api.emit("session_start", {}, ctx);
+      assert.deepEqual(reads, [value ?? false], "active tools read the current value at startup");
+      assert.deepEqual(active, restricted, "orchestrator active tools");
+      reads.length = 0;
+      assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, undefined);
+      assert.deepEqual(reads, [value ?? false], "description reads the current value at preparation");
+      active = restricted.filter((name) => name !== "grep");
+      const doctrine = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+      assert.deepEqual(active, restricted, `active tools before a request at ${value}`);
+      if (value === undefined) baselineDoctrine = doctrine;
+      else assert.deepEqual(doctrine, baselineDoctrine);
+      assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).some((result) => result?.block === true));
+      assert.ok((await api.emit("tool_call", { toolName: "thread" }, ctx)).every((result) => !result?.block));
+      await api.commands.get("slate").handler("off", ctx);
+      assert.deepEqual(active, baseline, "active tools outside orchestrator mode");
+      assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).every((result) => !result?.block));
+      const commandCtx = { ...ctx, hasUI: false };
+      await api.commands.get("slate").handler("on", commandCtx);
+      assert.deepEqual(active, restricted, `active tools after /slate on at ${value}`);
+      await api.commands.get("slate").handler("off", commandCtx);
+    }
+    assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change"]);
+    assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));
+  } finally { await api.emit("session_shutdown", {}, ctx); }
+});
+
 test("invalid object settings warn and complete real entry startup through either permitted source", { timeout: 10000 }, async (t) => {
   const cases = [
     { cacheKeyEnabled: {} }, { cacheKeyShards: {} },
     { requestThrottle: { enabled: {} } }, { requestThrottle: { maxRequestsPerMinute: {} } },
     { requestThrottle: { baseWaitMs: {} } }, { requestThrottle: { jitterMs: {} } },
-    { requestThrottle: [{}] },
+    { requestThrottle: [{}] }, { workflow: { asyncThreadScheduling: "true" } },
   ];
   for (const trusted of [true, false]) {
     for (const invalid of cases) {
@@ -197,6 +288,7 @@ test("invalid object settings warn and complete real entry startup through eithe
         assert.equal(sanitizeCacheKeyEnabled(parsed.cacheKeyEnabled, warn), true);
         warnRemovedCacheKeyShards(parsed.cacheKeyShards, warn);
         assert.deepEqual(sanitizeRequestThrottle(parsed.requestThrottle, warn), REQUEST_THROTTLE_DEFAULTS);
+        sanitizeWorkflowConfig(parsed.workflow, warn);
         const api = new Api();
         const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
           sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,

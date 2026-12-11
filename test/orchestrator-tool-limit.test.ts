@@ -5,12 +5,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerSlateMode } from "../extension/mode.ts";
-import { SlateStore } from "../extension/state.ts";
+import { sanitizeWorkflowConfig, SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
 const LIMITED = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
 
-function harness(initial: string[], options: { seedDefault?: boolean; registered?: string[] } = {}) {
+function harness(initial: string[], options: { seedDefault?: boolean; registered?: string[]; asyncThreadScheduling?: true } = {}) {
 	const events = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
 	const commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
 	let active = [...initial];
@@ -38,7 +38,8 @@ function harness(initial: string[], options: { seedDefault?: boolean; registered
 	registerSlateMode(
 		api as unknown as ExtensionAPI, store,
 		{ startHandoff: async () => {}, effectiveContextBudget: () => undefined },
-		() => ({ orchestratorModeDefault: options.seedDefault }), () => EMPTY_WORKER_EXTENSION_SET,
+		() => ({ orchestratorModeDefault: options.seedDefault, workflow: sanitizeWorkflowConfig(options, assert.fail) }),
+		() => EMPTY_WORKER_EXTENSION_SET,
 	);
 	const emit = async (name: string, event: unknown = {}) => {
 		const results: unknown[] = [];
@@ -89,8 +90,10 @@ test("real official codemode stays outside the orchestrator tool limit", { timeo
 	} finally { session?.dispose(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("later extension tools stay limited and return when orchestrator mode ends", { timeout: 1000 }, async () => {
-	const f = harness(["read", "bash", "slate_change"]);
+for (const asyncThreadScheduling of [undefined, true] as const) test(
+	`later extension tools stay limited and return when orchestrator mode ends: async scheduling ${asyncThreadScheduling}`,
+	{ timeout: 1000 }, async () => {
+	const f = harness(["read", "bash", "slate_change"], { asyncThreadScheduling });
 	await f.command("on");
 	assert.deepEqual(f.active(), LIMITED);
 	f.on("session_start", () => { f.set([...f.active(), "mcp"]); });

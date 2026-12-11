@@ -230,24 +230,30 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			{ description: "Built-in implementation review only, type reviewer. Reviewer I and Test-quality and structure reviewer each run alone. Other specialists may merge only with matching scope and evidence." },
 		)),
 	});
+	const threadDescription = [
+		"Dispatch one bounded action in a new worker thread and receive an episode",
+		"(a compressed, structured record of its work).",
+		"Every call creates a new thread. Use a short `name` to describe the action.",
+		"See the `type` parameter for the thread-type choices and their meanings.",
+		"Every new thread requires a type.",
+		"Use `context` to inject episodes by id from any thread.",
+		"Independent calls can run in parallel within the global concurrency limit.",
+		"Every call must name a logical `model` and a short `reason` for that selection.",
+		"The active logical policy fixes effort and the permitted physical routes for this action.",
+		"`tools` sets the new thread's worker tool allowlist.",
+		"Slate validates each permitted physical route, its credentials, and the fixed effort before execution.",
+		"A failed action produces one failed episode. Slate compresses any worker response and uses a fixed episode when no response exists.",
+		"File-changing tasks require the track workflow's pre-implementation gates first.",
+	].join(" ");
 	pi.registerTool({
 		name: "thread",
 		label: "Thread",
-		description: [
-			"Dispatch one bounded action in a new worker thread and receive an episode",
-			"(a compressed, structured record of its work).",
-			"Every call creates a new thread. Use a short `name` to describe the action.",
-			"See the `type` parameter for the thread-type choices and their meanings.",
-			"Every new thread requires a type.",
-			"Use `context` to inject episodes by id from any thread.",
-			"Independent calls can run in parallel within the global concurrency limit.",
-			"Every call must name a logical `model` and a short `reason` for that selection.",
-			"The active logical policy fixes effort and the permitted physical routes for this action.",
-			"`tools` sets the new thread's worker tool allowlist.",
-			"Slate validates each permitted physical route, its credentials, and the fixed effort before execution.",
-			"A failed action produces one failed episode. Slate compresses any worker response and uses a fixed episode when no response exists.",
-			"File-changing tasks require the track workflow's pre-implementation gates first.",
-		].join(" "),
+		description: threadDescription,
+		prepareLoadout() {
+			// Keep the registered text without replacing descriptions from other tools.
+			void getManager().getConfig().workflow?.asyncThreadScheduling;
+			return undefined;
+		},
 		promptSnippet: "Dispatch one bounded action to a new worker thread and return a compressed episode",
 		promptGuidelines: [
 			"Use the thread tool to delegate bounded tactical actions to worker threads; dispatch independent actions to different threads in the same message to run them in parallel.",
