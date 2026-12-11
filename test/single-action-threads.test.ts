@@ -9,8 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import * as episodeModule from "../extension/episodes.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import test, { type TestContext } from "node:test";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
@@ -2314,11 +2315,18 @@ function startFixture(t: TestContext, recovery = false) {
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   const base = recovery ? recoveryRuntime() : fixtureRuntime();
   let validations = 0;
-  const hooks = { opening: async () => {}, validation: async () => {}, closing: async () => {} };
+  const hooks = {
+    opening: async () => {},
+    validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
+    closing: async () => {},
+  };
   const manager = new ThreadManager(store, { maxConcurrent: 1 }, undefined, {
     ...base,
     async validateRoute(ctx, candidate) {
-      if (++validations === 3) await hooks.validation();
+      if (++validations === 3) {
+        const rejection = await hooks.validation();
+        if (rejection) return rejection;
+      }
       return base.validateRoute(ctx, candidate);
     },
   });
@@ -2344,6 +2352,7 @@ function startFixture(t: TestContext, recovery = false) {
     requestContracts: Map<string, WorkerRequestContract>;
     openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void }): Promise<{ session: typeof session }>;
     semaphore: { waiters: unknown[]; release(): void };
+    dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
   const prompt = { run: async () => { answer("worker output"); } };
   session.prompt = async () => {
@@ -2359,14 +2368,34 @@ function startFixture(t: TestContext, recovery = false) {
     return { session };
   };
   const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action" };
-  const start = (signal?: AbortSignal) => manager.dispatchWithStart(opts, ctx, signal);
+  const dispatches: Promise<unknown>[] = [];
+  function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
+    dispatches.push(promise.then(() => {}, () => {}));
+    return promise;
+  }
+  const start = (signal?: AbortSignal) => {
+    const dispatch = manager.dispatchWithStart(opts, ctx, signal);
+    joinOnCleanup(dispatch.start);
+    joinOnCleanup(dispatch.terminal);
+    return dispatch;
+  };
   const refuse = () => contract.accept(session.model, "low", undefined, () => assert.fail("refusal reached handoff"));
+  const countStartPublications = () => {
+    const reports: string[] = [];
+    const dispatch = internals.dispatchAction.bind(manager);
+    internals.dispatchAction = (opts, ctx, signal, progress, publish) => dispatch(opts, ctx, signal, progress, (id) => {
+      reports.push(id);
+      publish?.(id);
+    });
+    return reports;
+  };
   t.after(async () => {
     for (const gate of gates) gate.release();
-    try { await settlesWithin(manager.disposeAll(), "start fixture cleanup"); }
+    try { await settlesWithin(Promise.all([manager.disposeAll(), ...dispatches]), "start fixture cleanup"); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
-  return { ctx, store, manager, hooks, session, opts, start, prompt, answer, refuse, internals, gate, entries: () => entries };
+  return { ctx, store, manager, hooks, session, opts, start, prompt, answer, refuse, internals, gate,
+    joinOnCleanup, countStartPublications, entries: () => entries };
 }
 
 function startGate() {
@@ -2383,8 +2412,14 @@ test("split dispatch reports start only after validation and holds its slot thro
   Object.assign(f.hooks, { opening: opening.hold, validation: validation.hold, closing: closing.hold });
   f.prompt.run = async () => { await task.hold(); f.answer("worker output"); };
   const writes = t.mock.method(f.store.episodes, "set");
-  const releases = t.mock.method(f.internals.semaphore, "release");
-  const first = f.start();
+  const dispatchScope = new AsyncLocalStorage<string>();
+  const releaseOwners: Array<string | undefined> = [];
+  const release = f.internals.semaphore.release.bind(f.internals.semaphore);
+  const releases = t.mock.method(f.internals.semaphore, "release", () => {
+    releaseOwners.push(dispatchScope.getStore());
+    release();
+  });
+  const first = dispatchScope.run("first", () => f.start());
   const events: string[] = [];
   void first.start.then(() => events.push("start"));
   void first.terminal.then(() => events.push("terminal"), () => events.push("error"));
@@ -2400,13 +2435,17 @@ test("split dispatch reports start only after validation and holds its slot thro
   assert.equal(f.store.threads.get("t1")?.status, "running");
   assert.deepEqual(events, ["start"]);
   const controller = new AbortController();
-  const waiting = f.start(controller.signal);
+  const waiting = dispatchScope.run("waiter", () => f.start(controller.signal));
+  void waiting.start.then(() => events.push("waiter start decision"));
+  const eventsAtRejection = waiting.terminal.then(() => assert.fail("queued dispatch must reject"), () => {
+    events.push("waiter error");
+    return [...events];
+  });
+  void eventsAtRejection.catch(() => {});
   const queued = t.mock.method(f.store, "save");
   await nextTurn();
   assert.equal(queued.mock.callCount(), 1);
   assert.equal(f.internals.semaphore.waiters.length, 1);
-  void waiting.start.then(() => events.push("waiter start decision"));
-  void waiting.terminal.catch(() => events.push("waiter error"));
   controller.abort();
   task.release();
   await closing.entered;
@@ -2416,19 +2455,25 @@ test("split dispatch reports start only after validation and holds its slot thro
   assert.equal(f.internals.semaphore.waiters.length, 1);
   assert.equal(releases.mock.callCount(), 0);
   closing.release();
-  assert.equal((await first.terminal).episode.status, "ok");
+  const firstResult = await first.terminal;
+  assert.equal(firstResult.episode.status, "ok");
   await assert.rejects(waiting.terminal, /cancelled before the action started/);
+  const observed = await eventsAtRejection;
+  assert.deepEqual(observed.filter((event) => event.startsWith("waiter")), ["waiter start decision", "waiter error"]);
   assert.equal(await waiting.start, undefined);
   assert.equal(f.store.threads.has("t2"), false);
   assert.equal(f.entries(), 1);
   assert.equal(writes.mock.callCount(), 1);
-  assert.equal(opens.mock.calls.filter(({ arguments: [path] }) => String(path).endsWith("/episodes/t1.e1.md")).length, 1);
+  const episodePath = join(fs.realpathSync(f.ctx.cwd), CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "episodes", "t1.e1.md");
+  assert.equal(opens.mock.calls.filter(({ arguments: [path] }) => path === episodePath).length, 1);
   assert.equal(f.store.episodes.size, 1);
   assert.equal(releases.mock.callCount(), 2);
+  assert.deepEqual(releaseOwners, ["first", "waiter"]);
 });
 
 test("split dispatch reports start even when the first prompt throws synchronously", { timeout: 2_000 }, async (t) => {
   const f = startFixture(t);
+  const reports = f.countStartPublications();
   f.session.prompt = () => { throw new Error("synchronous prompt failure"); };
   const { start, terminal } = f.start();
   const result = await terminal;
@@ -2436,9 +2481,10 @@ test("split dispatch reports start even when the first prompt throws synchronous
   assert.equal(f.store.threads.get(result.thread.id), result.thread);
   assert.equal(result.episode.status, "failed");
   assert.equal(result.thread.outcomeReason, "The worker prompt threw without cancellation evidence.");
+  assert.deepEqual(reports, [result.thread.id]);
 });
 
-for (const mode of ["invalid input", "running save", "startup failure", "route mismatch"] as const) {
+for (const mode of ["invalid input", "running save", "startup failure", "route mismatch", "validator rejection"] as const) {
   test(`split dispatch settles no start before terminal: ${mode}`, { timeout: 2_000 }, async (t) => {
     const f = startFixture(t);
     if (mode === "invalid input") f.opts.task = "";
@@ -2450,6 +2496,17 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
       throw new Error("startup failed");
     };
     if (mode === "route mismatch") f.hooks.validation = async () => { f.session.model.id = "wrong"; };
+    if (mode === "validator rejection") f.hooks.validation = async () => {
+      assert.equal(f.session.model.id, "worker");
+      assert.equal(f.session.thinkingLevel, "off");
+      return { ok: false, kind: "unavailable", reason: "final validation refused the configured route" };
+    };
+    let dispatchError: unknown;
+    const dispatch = f.internals.dispatchAction.bind(f.manager);
+    f.internals.dispatchAction = async (...args) => {
+      try { return await dispatch(...args); }
+      catch (error) { dispatchError = error; throw error; }
+    };
     const { start, terminal } = f.start();
     const decisions: Array<string | undefined> = [];
     void start.then((decision) => decisions.push(decision));
@@ -2460,9 +2517,18 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
       assert.match(result.episodeText, /retained startup work/);
       assert.match(result.thread.outcomeReason ?? "", /startup failed/);
     } else {
-      const error = await terminal.catch((error: unknown) => error);
-      assert.deepEqual(decisions, [undefined]);
-      assert.match(String(error), { "invalid input": /task must be a non-empty string/, "running save": /running save failed.*Nothing ran/, "route mismatch": /did not apply physical route/ }[mode]);
+      await assert.rejects(terminal, (error: unknown) => {
+        assert.deepEqual(decisions, [undefined]);
+        assert.ok(error instanceof Error);
+        assert.equal(error, dispatchError);
+        assert.match(String(error), {
+          "invalid input": /task must be a non-empty string/,
+          "running save": /running save failed.*Nothing ran/,
+          "route mismatch": /did not apply physical route/,
+          "validator rejection": /startup stopped before billed work: final validation refused the configured route/,
+        }[mode]);
+        return true;
+      });
       assert.equal(f.store.threads.size, 0);
     }
     assert.equal(await start, undefined);
@@ -2500,6 +2566,51 @@ for (const mode of ["caller", "teardown", "local refusal"] as const) {
   });
 }
 
+function setTeardownFlagWithoutClearingLiveSession(manager: ThreadManager) {
+  // Real teardown sets this flag and clears the live map in the same turn.
+  (manager as unknown as { teardownStarted: boolean }).teardownStarted = true;
+}
+
+for (const mode of ["caller during route capture", "teardown with live session", "replaced live session"] as const) {
+  test(`split dispatch withholds start for ${mode}`, { timeout: 2_000 }, async (t) => {
+    const f = startFixture(t);
+    const controller = new AbortController();
+    const captureEvents: string[] = [];
+    f.hooks.validation = async () => {
+      if (mode === "caller during route capture") {
+        const model = f.session.model;
+        Object.defineProperty(f.session, "model", {
+          configurable: true,
+          get() {
+            Object.defineProperty(f.session, "model", { value: model, writable: true, configurable: true });
+            captureEvents.push("abort");
+            controller.abort();
+            return model;
+          },
+        });
+      } else if (mode === "teardown with live session") {
+        setTeardownFlagWithoutClearingLiveSession(f.manager);
+        assert.equal(f.internals.live.get("t1"), f.session);
+      } else {
+        f.internals.live.set("t1", { ...f.session, async shutdownWorker() {} });
+      }
+    };
+    const prompt = f.session.prompt;
+    f.session.prompt = async () => {
+      captureEvents.push("prompt");
+      if (mode === "teardown with live session") await prompt();
+    };
+    const { start, terminal } = f.start(controller.signal);
+    if (mode === "teardown with live session") {
+      assert.equal((await terminal).episode.status, "ok");
+    } else {
+      await assert.rejects(terminal, mode === "caller during route capture" ? /cancelled by the caller/ : /cancelled during session teardown/);
+    }
+    assert.deepEqual(captureEvents, mode === "caller during route capture" ? ["abort", "prompt"] : ["prompt"]);
+    assert.equal(await start, undefined);
+  });
+}
+
 for (const mode of ["caller", "teardown"] as const) {
   test(`split dispatch enters prompt before start observer requests ${mode}`, { timeout: 2_000 }, async (t) => {
     const f = startFixture(t);
@@ -2509,6 +2620,8 @@ for (const mode of ["caller", "teardown"] as const) {
     const controller = new AbortController();
     let finished = false;
     const { start, terminal } = f.start(controller.signal);
+    let terminalSettled = false;
+    void terminal.then(() => { terminalSettled = true; }, () => { terminalSettled = true; });
     let shutdown: Promise<void> | undefined;
     const observer = start.then((id) => {
       assert.equal(f.entries(), 1);
@@ -2522,6 +2635,7 @@ for (const mode of ["caller", "teardown"] as const) {
     await closing.entered;
     await nextTurn();
     assert.equal(finished, false);
+    assert.equal(terminalSettled, false, "terminal must wait for worker shutdown");
     closing.release();
     await assert.rejects(terminal, mode === "caller" ? /was cancelled by the caller/ : /was cancelled during session teardown/);
     await shutdown;
@@ -2581,15 +2695,7 @@ test("split dispatch keeps its start report when the terminal save fails", { tim
 test("split dispatch keeps the same start decision across recovery", { timeout: 2_000 }, async (t) => {
   const f = startFixture(t, true);
   const recovery = f.gate();
-  const manager = f.manager as unknown as {
-    dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
-  };
-  const original = manager.dispatchAction.bind(manager);
-  const reports: string[] = [];
-  manager.dispatchAction = (opts, ctx, signal, progress, publish) => original(opts, ctx, signal, progress, (id) => {
-    reports.push(id);
-    publish?.(id);
-  });
+  const reports = f.countStartPublications();
   const subscribe = f.session.subscribe;
   let emit!: Parameters<typeof subscribe>[0];
   f.session.subscribe = (listener) => { emit = listener; return subscribe(listener); };
@@ -2617,18 +2723,26 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.deepEqual(reports, [result.thread.id]);
 });
 
-test("registered thread tool waits through the task and keeps progress, results and cancellation", { timeout: 3_000 }, async (t) => {
-  for (const mode of ["success", "abort before", "abort after"]) {
+for (const mode of ["success", "abort before", "abort after", "failed episode"] as const) {
+  test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${mode}`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t);
-    const task = f.gate();
-    f.prompt.run = async () => { await task.hold(); if (mode === "success") f.answer("worker output"); };
+    const task = f.gate(), closing = f.gate();
+    const completesWithEpisode = mode === "success" || mode === "failed episode";
+    if (completesWithEpisode) f.hooks.closing = closing.hold;
+    f.prompt.run = async () => {
+      await task.hold();
+      if (mode === "success") f.answer("worker output");
+      if (mode === "failed episode") f.answer("", "worker refused the task");
+    };
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
     const controller = new AbortController();
     if (mode === "abort before") controller.abort();
     const updates: unknown[] = [];
     let settled = false;
-    const result = tool.execute("call", f.opts, controller.signal, (update) => updates.push(update.details), f.ctx as ExtensionToolContext);
+    const result = f.joinOnCleanup(Promise.resolve(tool.execute(
+      "call", f.opts, controller.signal, (update) => updates.push(update.details), f.ctx as ExtensionToolContext,
+    )));
     void result.then(() => { settled = true; }, () => { settled = true; });
     if (mode !== "abort before") {
       await task.entered;
@@ -2639,14 +2753,21 @@ test("registered thread tool waits through the task and keeps progress, results 
       if (mode === "abort after") controller.abort();
       task.release();
     }
-    if (mode === "success") {
+    if (completesWithEpisode) {
+      await closing.entered;
+      await nextTurn();
+      assert.equal(settled, false, "tool result must wait for worker shutdown");
+      for (const update of updates) assert.partialDeepStrictEqual(update, { done: false, threadId: "t1" });
+      closing.release();
       const output = await result;
-      assert.partialDeepStrictEqual(output.details, { episodeId: "t1.e1", status: "ok" });
-      assert.partialDeepStrictEqual(updates.at(-1), { done: true, threadId: "t1" });
-      assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", /STATUS: OK[\s\S]*worker output/);
+      const status = mode === "success" ? "ok" : "failed";
+      assert.partialDeepStrictEqual(output.details, { episodeId: "t1.e1", status });
+      assert.partialDeepStrictEqual(updates.at(-1), { done: true, threadId: "t1", status });
+      assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
+        mode === "success" ? /STATUS: OK[\s\S]*worker output/ : /STATUS: FAILED[\s\S]*worker refused the task/);
     } else {
       await assert.rejects(result, mode === "abort before" ? /cancelled before the action started/ : /cancelled by the caller/);
       assert.equal(f.entries(), mode === "abort before" ? 0 : 1);
     }
-  }
-});
+  });
+}
