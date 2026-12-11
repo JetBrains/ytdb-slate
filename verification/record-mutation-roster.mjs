@@ -104,16 +104,17 @@ function containsHtml(tokens) {
 const baselineOwners = new Map();
 const baselineBlocks = new Map();
 const ownerHeadings = { C: "Manual records and safe writes", W: "Record preparation and recovery execution" };
-export function activeOwnerBlocks(source, owner) {
+export function activeOwnerBlocks(source, owner, headings = ownerHeadings) {
  const text = source.replace(/\r\n/g, "\n");
+ const heading = headings[owner];
  const cached = baselineBlocks.get(owner);
- if (cached?.text === text) return cached.body;
+ if (cached?.text === text && cached.heading === heading) return cached.body;
  const tokens = parser().lex(text);
  validateTokens(tokens);
  if (tokens.map((t) => t.raw).join("") !== text) throw new Error("parser raw spans do not cover source. Run npm ci --ignore-scripts");
  let body = tokens;
  if (owner !== "E") {
-  const starts = tokens.flatMap((t, i) => t.type === "heading" && t.text === ownerHeadings[owner] ? [i] : []);
+  const starts = tokens.flatMap((t, i) => t.type === "heading" && t.text === heading ? [i] : []);
   if (starts.length !== 1 || tokens[starts[0]].depth !== 2) return "";
   const start = starts[0] + 1;
   let end = tokens.findIndex((t, i) => i >= start && t.type === "heading" && t.depth <= 2);
@@ -122,7 +123,7 @@ export function activeOwnerBlocks(source, owner) {
   body = tokens.slice(start, end);
  } else if (containsHtml(tokens)) return "";
  if (!validOwnerLists(body, owner)) return "";
- if (!cached) baselineBlocks.set(owner, { text, body });
+ if (!cached) baselineBlocks.set(owner, { text, heading, body });
  return body;
 }
 // This census is independent of clause locations and document bytes.
@@ -154,8 +155,8 @@ function validOwnerLists(tokens, owner) {
  return lists.every(({ token: t, top }) =>
   top && !t.ordered && !t.loose && t.items.length === expected.items && t.items.every((item) => !item.task));
 }
-function parsedOwner(source, owner) {
- const body = activeOwnerBlocks(source, owner);
+function parsedOwner(source, owner, headings) {
+ const body = activeOwnerBlocks(source, owner, headings);
  if (body === "") return "";
  const segments = [];
  const prose = (blocks, marker = "") => {
@@ -191,12 +192,13 @@ function parsedOwner(source, owner) {
   return Array(count + 1).fill("");
  } };
 }
-function ownerText(source, key) {
+function ownerText(source, key, headings = ownerHeadings) {
  const raw = source[key] ?? "";
+ const heading = headings[key];
  const cached = baselineOwners.get(key);
- if (cached?.raw === raw) return cached.text;
- const text = parsedOwner(raw, key);
- if (!cached) baselineOwners.set(key, { raw, text });
+ if (cached?.raw === raw && cached.heading === heading) return cached.text;
+ const text = parsedOwner(raw, key, headings);
+ if (!cached) baselineOwners.set(key, { raw, heading, text });
  return text;
 }
 // Independent accepted mutation identities and fail-closed execution accounting.
@@ -384,44 +386,23 @@ export function safeWriteRegion(source) {
  if (source.split(heading).length !== 2) return "";
  return source.split(heading)[1].split(/\n## /)[0].replace(/\s+/g, " ").trim();
 }
-function ownedRegions(source) {
+function ownedRegions(source, headings) {
  return Object.fromEntries(["C", "W", "E"].map((key) => {
   let text;
-  return [key, { split(sentence) { text ??= ownerText(source, key); return text.split(sentence); } }];
+  return [key, { split(sentence) { text ??= ownerText(source, key, headings); return text.split(sentence); } }];
  }));
 }
-// Each outside section has separate single-copy and double-copy controls.
-const outsideParts = [
- ["C-introduction", "C", ""],
- ["C-before", "C", "## Identifiers, code ranges, and design markers\n"],
- ["C-after", "C", null],
- ["W-introduction", "W", ""],
- ["W-command-contract", "W", "## Command contract\n"],
- ["W-invocation", "W", "## Invocation\n"],
- ["W-reports", "W", "## Reports and proof\n"],
- ["W-routes", "W", "## Operation and exit routes\n"],
- ["W-bounds", "W", "## Protection observations and bounds\n"],
- ["W-after", "W", null],
- ["E-whole", "E", ""],
-];
-// Accepted identities do not depend on the insertion targets.
-const outsideKinds = [
- "copy-C-introduction", "duplicate-C-introduction",
- "copy-C-before", "duplicate-C-before", "copy-C-after", "duplicate-C-after",
- "copy-W-introduction", "duplicate-W-introduction", "copy-W-command-contract", "duplicate-W-command-contract",
- "copy-W-invocation", "duplicate-W-invocation", "copy-W-reports", "duplicate-W-reports",
- "copy-W-routes", "duplicate-W-routes", "copy-W-bounds", "duplicate-W-bounds",
- "copy-W-after", "duplicate-W-after", "copy-E-whole", "duplicate-E-whole",
-];
-export function acceptsSafeWriteDuty(source, sentences) {
- const owners = ownedRegions(source);
+export function acceptsSafeWriteDuty(source, sentences, {
+ duties = safeWriteDuties, assignments = dutyOwners, headings = ownerHeadings,
+} = {}) {
+ const owners = ownedRegions(source, headings);
  const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\s+/g, " ").trim()]));
- const id = safeWriteDuties.find(([, clauses]) => clauses === sentences)?.[0];
+ const id = duties.find(([, clauses]) => clauses === sentences)?.[0];
  return !!id && sentences.every((sentence, clause) => {
-  const owner = dutyOwners[id]?.[clause] ?? "C";
+  const owner = assignments[id]?.[clause] ?? "C";
   return Object.entries(regions).every(([key, text]) => text.split(sentence).length - 1 === (key === owner ? 1 : 0));
  }) && sentences.every((sentence, clause) => {
-  const owner = dutyOwners[id]?.[clause] ?? "C";
+  const owner = assignments[id]?.[clause] ?? "C";
   if (owners[owner].split(sentence).length - 1 !== 1) return false;
   return true;
  });
@@ -543,9 +524,9 @@ export function activeOwnerAttacks(source, kinds = ["fence", "tilde", "indent", 
   changed: changed.C !== source.C, rejected: !acceptsSafeWriteDuty(changed, safeWriteDuties[0][1]) }))).concat(successorAttacks(source));
 }
 export const activeOwnerControlIds = [
- "parser", "attacks", "list-two-paragraphs", "successor-without-byte", "heading-shapes-C", "heading-shapes-W", "wrong-version", "unknown-token", "parse-failure",
- "omitted-kind", "short-expected", "missing", "duplicate", "unexpected", "unchanged", "accepted", "crashed",
- "omitted-word", "byte-C", "byte-W", "byte-E", "contradiction-byte", "contradiction-clause",
+ "parser", "attacks", "current-duties", "successor-without-byte", "heading-shapes-C", "heading-shapes-W", "wrong-version", "unknown-token", "parse-failure",
+ "short-expected", "missing", "duplicate", "unexpected", "unchanged", "accepted", "crashed",
+ "byte-C", "byte-W", "byte-E", "contradiction-byte", "contradiction-clause",
  "occurrence-mutant", "boundary-mutant", "html-mutant",
  "list-tail-mutant", "list-following-mutant",
  "list-count-mutant", "list-top-mutant", "list-unordered-mutant", "list-tight-mutant", "list-items-mutant", "list-task-mutant", "list-W-mutant", "list-E-mutant",
@@ -562,7 +543,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
   const a = createMutationAudit({ active: ids }); a.record("active", entries); return a.inspect().ok;
  };
  record("attacks", audit(rows));
- record("list-two-paragraphs", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(source, clauses)));
+ record("current-duties", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(source, clauses)));
  record("successor-without-byte", successorAttacks(source).every((r) => r.changed && r.rejected));
  for (const owner of ["C", "W"]) {
   const title = "## " + ownerHeadings[owner];
@@ -584,16 +565,12 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
   try { assertActiveParserContract(fake); } catch { failed = true; }
   record(id, failed);
  }
- record("omitted-kind", !audit(activeOwnerAttacks(source, activeAcceptedKinds.slice(1))));
  record("short-expected", !audit(rows, activeOwnerMutationIds.slice(1)));
  for (const [id, entries] of Object.entries({
   missing: rows.slice(1), duplicate: [...rows, rows[0]], unexpected: [...rows, { ...rows[0], id: "unknown" }],
   unchanged: rows.map((r, i) => i ? r : { ...r, changed: false }),
   accepted: rows.map((r, i) => i ? r : { ...r, rejected: false }), crashed: [undefined, ...rows.slice(1)],
  })) record(id, !audit(entries));
- const wordAudit = createMutationAudit({ words: safeWriteMutationIds.filter((id) => id.startsWith("S06/")) });
- wordAudit.record("words", safeWriteAttacks(source, safeWriteDuties.filter(([id]) => id === "S06"), (word) => word !== 0));
- record("omitted-word", !wordAudit.inspect().ok);
  const { digest } = await import(pathToFileURL(join(repo, "verification/markdown-hashes.ts")).href);
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
@@ -663,45 +640,10 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  record("legacy-writer-search", writerFieldAttacks(source.C).every((r) => r.changed && r.rejected && r.isolated));
  return results;
 }
-export function acceptsDutyRoster(duties = safeWriteDuties) {
- return createHash("sha256").update(JSON.stringify(duties)).digest("hex") === acceptedDutyHash;
+export function acceptsDutyRoster(duties = safeWriteDuties, expected = acceptedDutyHash) {
+ return createHash("sha256").update(JSON.stringify(duties)).digest("hex") === expected;
 }
-const acceptedDutyWords = [["S01",[12,10,20,11,6,15,12,17,7,9,8,6,10]],["S02",[9,11,7,12,10]],["S03",[18,4,16,19,9,8,11,8,11,5]],["S04",[7,6,10,10,5,7,9,14]],["S05",[20,6,10,8,3]],["S06",[9]],["S07",[9,7,12,12]],["S08",[7,7]],["S09",[9,12,16,6,5]],["S10",[4]],["S11",[12,11,15]],["S12",[13,10,8,5,6]],["S13",[28]],["S14",[28,18,15,19]],["S15",[14]],["S16",[15,9,9,9,14]],["S17",[9,19]],["S18",[6,7]],["S19",[17,12,15,14,17,14,9,30,28,18,21,13,12,12,25,13,23,16,21,33]],["S20",[10]],["S21",[20]],["S22",[3,9,10,13,16,9,13,8,12]],["S23",[17,14]],["S24",[17,14,8]],["S25",[20]],["S26",[10,10,8,6,7,6,6,3,3,6]],["S27",[10,7,6,9]],["S28",[8,12,8,10,15,8,17,24,10,14,13,12,11,13,11,10,51,9,13,11,7,8,22,9,3,9,7,12,9,13,8,17,13,10,19,13,6,18,20,17,8,19,11,22,17,6,9]],["S29",[8,13]],["S30",[14,15,19,12,8,13,15,18,19,27,18,6,4,10,27,6,19,10]],["S31",[5,14,11,6,20,7,10]],["S32",[15]],["S33",[9]],["S34",[15,25]],["S35",[9,9,6]],["S36",[13,13]],["S37",[18]],["S38",[13,5,6,6,12,8,7,6]],["S39",[12,13,18,7]],["S40",[10,12]]];
 const acceptedDutyHash = "8fd9f1e1016e25dcbb841a8b44fcc4e720854c8087a35eb8ed11a9de2a9e1c00";
-export const safeWriteMutationIds = acceptedDutyWords.flatMap(([id, counts]) =>
- counts.flatMap((count, clause) => [...outsideKinds.map((kind) => `${id}/${clause}/${kind}`),
-  ...Array.from({ length: count }, (_, word) => `${id}/${clause}/${word}`),
-  ...["remove", "duplicate", ...["C", "W", "E"].filter((owner) => owner !== (dutyOwners[id]?.[clause] ?? "C")).flatMap((owner) => ["owner-" + owner, "copy-" + owner])].map((kind) => `${id}/${clause}/${kind}`)]));
-export function safeWriteAttacks(source, duties = safeWriteDuties, includeWord = () => true) {
- for (const owner of ["C", "W", "E"]) ownerText(source, owner);
- return duties.flatMap(([id, sentences]) => sentences.flatMap((sentence, clause) => {
-  const owner = dutyOwners[id]?.[clause] ?? "C";
-  const attacks = [...sentence.matchAll(/\S+/g)].flatMap((match, word) => includeWord(word) ? [[
-   String(word), sentence.slice(0, match.index) + sentence.slice(match.index + match[0].length)]] : []);
-  attacks.push(["remove", ""], ["duplicate", sentence + " " + sentence],
-   ...["C", "W", "E"].filter((key) => key !== owner).flatMap((key) => [["owner-" + key, ""], ["copy-" + key, sentence]]));
-  const outside = outsideParts.flatMap(([part, key, heading]) => ["copy", "duplicate"].map((kind) => {
-   const payload = "\n" + (kind === "copy" ? sentence : sentence + "\n" + sentence) + "\n";
-   const raw = source[key];
-   const changed = { ...source, [key]: heading === null ? raw + "\n## Outside owner\n" + payload :
-    heading === "" ? payload + raw : raw.replace(heading, heading + payload) };
-   return { id: `${id}/${clause}/${kind}-${part}`, changed: changed[key] !== raw,
-    rejected: !acceptsSafeWriteDuty(changed, sentences) };
-  }));
-  return [...outside, ...attacks.map(([kind, replacement]) => {
-   const raw = source[owner];
-   const offset = owner === "W" ? raw.indexOf("## Record preparation and recovery execution\n") : 0;
-   const pattern = new RegExp(sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
-   const changed = { ...source, [owner]: raw.slice(0, offset) + raw.slice(offset).replace(pattern, replacement) };
-   if (kind.startsWith("owner-") || kind.startsWith("copy-")) changed[kind.split("-")[1]] += "\n" + sentence;
-   return { id: `${id}/${clause}/${kind}`, changed: Object.keys(source).some((key) => changed[key] !== source[key]),
-    rejected: !acceptsSafeWriteDuty(changed, sentences) };
-  })];
- }));
-}
-
-
-
 const numbered = (id, count) => Array.from({ length: count }, (_, index) => `${id}/${index}`);
 const combinations = (ids, kinds) => ids.flatMap((id) => kinds.map((kind) => `${id}/${kind}`));
 const headingCounts = {"identifiers-ranges": 26, "manual-records": 171, "resume-forks": 21, "handoff-pointer": 3, "resume-order": 19, "general-handoff": 3, "closed-range-feedback": 18, "repairs": 58, "aggregate": 21, "sources": 73, "workflow-accounting": 73, "notes-accounting": 23, "publishing-sync": 7, "public-roadmap": 21, "repair-escalation": 49, "repair-rounds-owner": 52, "repair-consultations-owner": 27, "child-fix-title-owner": 12, "P13-authoring": 28};

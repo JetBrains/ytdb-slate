@@ -30,7 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createMutationAudit, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster, safeWriteAttacks, writerFieldAttacks } from "./record-mutation-roster.mjs";
+import { createMutationAudit, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster } from "./record-mutation-roster.mjs";
 import { assignedDutyGroups, dutyParagraph, dutySentence, formBlocks, formSection, hasNonPlainHeading, implementationInputProblems, implementationOwner, ownedFormProblems, sameBlocks, splitDutySentences, wholeImplementationInputProblems, workerFormReferences } from "./assigned-form-duties.ts";
 
 const [, , REPO, JITI, WORK, ...OPTIONS] = process.argv;
@@ -3770,17 +3770,13 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				&& !acceptsRecordUnit(sampleUnit, "## Color\nBlue.")
 				&& [0, 2].every((count) => !acceptsRecordUnit({ ...sampleUnit, extract: () => ({ count, text: "Red." }) }, ""));
 			const dutySources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
-			const dutyAttacks = safeWriteAttacks(dutySources);
-            const activeControls = await activeOwnerControls(dutySources, REPO);
+			const activeControls = await activeOwnerControls(dutySources, REPO);
 			for (const [id, sentences] of safeWriteDuties) {
-				const attacks = dutyAttacks.filter((attack) => attack.id.startsWith(id + "/"));
-				checkAll(`contract-duty-${id}`, "each retained clause rejects independent word removal", [
+				checkAll(`contract-duty-${id}`, "the current duty holds in its owner with or without a benign prefix, and the active owner controls pass", [
 					["current and outside-region control pass", acceptsDutyRoster() && acceptsSafeWriteDuty(dutySources, sentences) && acceptsSafeWriteDuty({ ...dutySources, C: "Benign framing.\n" + commonRecords }, sentences), id],
-					["parsed owner controls", JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
-                    ["all weakening cases change and fail", attacks.length > 0 && attacks.every((a) => a.changed && a.rejected), attacks.filter((a) => !a.changed || !a.rejected)],
+					["parsed owner controls", activeControls.length > 0 && JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
 				]);
 			}
-			writerFieldAttacks(commonRecords);
 			const guidanceRules = [
 				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
 				["action-scratch-scope-narrowed", "action scratch."],

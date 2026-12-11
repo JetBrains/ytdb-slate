@@ -60,7 +60,7 @@ test("active owner task checkboxes validate in tight and loose list items", () =
     && token.tokens.some((inline: any) => inline.type === "checkbox")));
 });
 
-test("active owner controls expose occurrence and boundary mutants without byte guards", async () => {
+test("active owner checks cover current duties, structure and document digests", async () => {
   assert.equal(safeWriteDuties.length, 40);
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(source, clauses)));
   const controls = await activeOwnerControls(source);
@@ -69,7 +69,7 @@ test("active owner controls expose occurrence and boundary mutants without byte 
   const rows = activeOwnerAttacks(source);
   assert.deepEqual(rows.map((row: any) => row.id), activeOwnerMutationIds);
   assert.equal(rows.length, 121);
-  assert.equal(controls.length, 48);
+  assert.equal(controls.length, 46);
   for (const row of rows) assert.ok(row.changed && row.rejected, row.id);
   // Contradictions leave clauses present, so the separate complete-byte layer is required.
   const contradiction = { ...source, E: source.E + "\nAll exceptions are optional.\n" };

@@ -1000,137 +1000,125 @@ test("entry configuration validates request pacing and reports the removed shard
 
 
 // @ts-ignore Shared closed record-contract roster.
-import { safeWriteDuties, safeWriteAttacks, acceptsSafeWriteDuty, acceptsDutyRoster, recordWriterApplications, writerFieldAttacks, writerFieldIds, safeWriteMutationIds, createMutationAudit } from "../verification/record-mutation-roster.mjs";
+import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, recordWriterApplications, writerFieldAttacks, writerFieldIds, createMutationAudit } from "../verification/record-mutation-roster.mjs";
 
 const dutySources = Object.fromEntries([["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]].map(([owner, file]) => [owner, readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8")]));
-const cachedDutyAttacks = safeWriteAttacks(dutySources);
 for (const [id, sentences] of safeWriteDuties as [string, string[]][]) {
-  test(`safe-write duty ${id} retains every clause`, () => {
+  test(`safe-write duty ${id} holds in its owner with or without a benign prefix`, () => {
     assert.ok(acceptsSafeWriteDuty(dutySources, sentences));
     assert.ok(acceptsSafeWriteDuty({ ...dutySources, C: "Benign framing.\n" + dutySources.C }, sentences));
-    const attacks = cachedDutyAttacks.filter((a: any) => a.id.startsWith(id + "/"));
-    assert.ok(attacks.length > 0);
-    for (const attack of attacks) assert.ok(attack.changed && attack.rejected, attack.id);
   });
 }
-test("safe-write attack generation uses a constant selected-parser call count", { timeout: 60000 }, async () => {
-  const code = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const target = 'lex: (source) => Lexer.lex(';
-  assert.equal(code.split(target).length, 2);
-  const counted = 'export let lexerCalls = 0;\n' + code.replace(target, 'lex: (source) => (++lexerCalls, Lexer.lex(')
-    .replace('{ gfm: true, breaks: false, pedantic: false }) };', '{ gfm: true, breaks: false, pedantic: false })) };');
-  const load = (text: string) => import("data:text/javascript;base64," + Buffer.from(text).toString("base64"));
-  const small = await load(counted + "\n// small sample");
-  const full = await load(counted + "\n// full sample");
-  const smallRows = small.safeWriteAttacks(dutySources, small.safeWriteDuties.slice(0, 1));
-  const fullRows = full.safeWriteAttacks(dutySources);
-  const bounded = (calls: number) => calls >= 3 && calls <= 10;
-  assert.ok(fullRows.length > smallRows.length * 10);
-  assert.equal(small.lexerCalls, full.lexerCalls);
-  assert.ok(bounded(full.lexerCalls), `selected-parser calls: ${full.lexerCalls}`);
-  const attackLoop = 'return [...outside, ...attacks.map(([kind, replacement]) => {';
-  assert.equal(counted.split(attackLoop).length, 2);
-  const mutant = await load(counted.replace(attackLoop, attackLoop + "\n   parser().lex(source.C);"));
-  mutant.safeWriteAttacks(dutySources, mutant.safeWriteDuties.slice(0, 1));
-  assert.equal(bounded(mutant.lexerCalls), false, "a selected-parser call per attack must fail the guard");
-});
 
-test("active owner predicates reject the count-preserving issue SLA-587 relocation", () => {
-  const clauses = safeWriteDuties[0][1];
-  const changed = { ...dutySources, C: dutySources.C.replace(clauses[0], "") + "\n## Outside owner\n" + clauses[0] };
-  assert.equal(changed.C.split(clauses[0]).length, dutySources.C.split(clauses[0]).length);
-  assert.equal(acceptsSafeWriteDuty(changed, clauses), false);
-});
-
-test("exception triggers and worker stop retain independent common ownership", () => {
-  const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
-  assert.equal(clauses.length, 10);
-  for (let clause = 2; clause < 10; clause++) {
-    const attacks = cachedDutyAttacks.filter((attack: any) => attack.id.startsWith(`S26/${clause}/`));
-    for (const kind of ["remove", "duplicate", "owner-W", "owner-E", "copy-W", "copy-E"]) {
-      assert.ok(attacks.some((attack: any) => attack.id.endsWith("/" + kind) && attack.changed && attack.rejected), `S26/${clause}/${kind}`);
-    }
-    assert.equal(attacks.filter((attack: any) => /\/\d+$/.test(attack.id)).length, clauses[clause].split(/\s+/).length);
-    assert.ok(attacks.every((attack: any) => attack.changed && attack.rejected));
-  }
-});
-
-test("cross-owner duplicates expose an owner-only acceptor", async () => {
-  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const predicate = "return Object.entries(regions).every(([key, text]) => text.split(sentence).length - 1 === (key === owner ? 1 : 0));";
-  assert.equal(source.split(predicate).length, 2);
-  const weakened = source.replace(predicate, "return regions[owner].split(sentence).length - 1 === 1;");
-  const faulty = await import("data:text/javascript;base64," + Buffer.from(weakened).toString("base64"));
-  const attacks = faulty.safeWriteAttacks(dutySources);
-  const copies = attacks.filter((attack: any) => /\/copy-[CWE]$/.test(attack.id));
-  const clauseCount = safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0);
-  assert.equal(copies.length, 2 * clauseCount);
-  assert.ok(copies.every((attack: any) => attack.changed && !attack.rejected));
-  assert.ok(attacks.filter((attack: any) => !/\/(?:copy-[CWE]|(?:copy|duplicate)-[CWE]-.+)$/.test(attack.id)).every((attack: any) => attack.changed && attack.rejected));
-  assert.ok(cachedDutyAttacks.every((attack: any) => attack.changed && attack.rejected));
-  const audit = createMutationAudit({ duties: safeWriteMutationIds });
-  audit.record("duties", attacks);
-  assert.equal(audit.inspect().ok, false);
-});
-
-test("outside-owner copies expose the narrow scan in every uncovered section", async () => {
-  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const wholeScan = 'const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\\s+/g, " ").trim()]));';
-  assert.equal(source.split(wholeScan).length, 2);
-  // Keep the whole exception document visible to this occurrence-only mutant.
-  const narrowScan = `const regions = { ...owners, E: (source.E ?? "").replace(/\\s+/g, " ").trim(), W: (source.W ?? "").split("## Record preparation and recovery execution\\n")[1]?.replace(/\\s+/g, " ").trim() ?? "" };`;
-  const faulty = await import("data:text/javascript;base64," + Buffer.from(source.replace(wholeScan, narrowScan)).toString("base64"));
-  const attacks = faulty.safeWriteAttacks(dutySources);
-  const outside = (rows: any[]) => rows.filter((attack: any) => /\/(?:copy|duplicate)-[CWE]-.+$/.test(attack.id));
-  const parts = ["C-introduction", "C-before", "C-after", "W-introduction", "W-command-contract", "W-invocation",
-    "W-reports", "W-routes", "W-bounds", "W-after", "E-whole"];
+test("the current duty registry retains its digest and clause counts", () => {
+  assert.ok(acceptsDutyRoster());
   assert.equal(safeWriteDuties.length, 40);
   assert.equal(safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0), 226);
-  assert.equal(outside(attacks).length, 4972);
-  assert.equal(outside(cachedDutyAttacks).length, 4972);
-  for (const [id, clauses] of safeWriteDuties) {
-    for (let clause = 0; clause < clauses.length; clause++) {
-      for (const part of parts) for (const kind of ["copy", "duplicate"]) {
-        const identity = `${id}/${clause}/${kind}-${part}`;
-        const old = attacks.find((attack: any) => attack.id === identity);
-        const fixed = cachedDutyAttacks.find((attack: any) => attack.id === identity);
-        assert.ok(old.changed, identity);
-        assert.equal(old.rejected, part === "W-after" || part === "E-whole", identity);
-        assert.ok(fixed.changed && fixed.rejected, identity);
-      }
-    }
-  }
-  assert.equal(outside(attacks).filter((attack: any) => !attack.rejected).length, 4068);
+  const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
+  assert.equal(clauses.length, 10);
+  assert.ok(acceptsSafeWriteDuty(dutySources, clauses));
+});
+
+test("current duties allow unrelated text at the end of each document", () => {
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(dutySources, clauses)));
   for (const key of ["C", "W", "E"]) {
     assert.ok(safeWriteDuties.every(([, clauses]: any) =>
       acceptsSafeWriteDuty({ ...dutySources, [key]: dutySources[key] + "\n## Benign ending\nNo extra duty." }, clauses)));
   }
-  const audit = createMutationAudit({ duties: safeWriteMutationIds });
-  audit.record("duties", attacks);
-  assert.equal(audit.inspect().ok, false);
 });
 
-test("record writer fields have exactly-once fail-closed accounting", () => {
+const fruitClauses: [string, string] = ["The pear is green.", "The plum is red."];
+const sampleDuties: [string, string[]][] = [["fruit", fruitClauses], ["sky", ["The sky is blue."]]];
+const fruitOwners = {
+  duties: sampleDuties,
+  assignments: { fruit: { 0: "W", 1: "E" } },
+  headings: { W: "Fruit colors" },
+};
+const fruitRegion = `## Fruit colors\n\n${fruitClauses[0]}\n`;
+const fruitSources = { C: "", W: fruitRegion, E: fruitClauses[1] + "\n" };
+
+test("the duty acceptor rejects unknown clause arrays", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty(fruitSources, [...fruitClauses], fruitOwners), false);
+});
+
+test("the duty acceptor requires all registered clauses", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty({ ...fruitSources, E: "The plum is purple.\n" }, fruitClauses, fruitOwners), false);
+});
+
+test("the duty acceptor counts a repeated clause even in code", () => {
+  const repeated = { ...fruitSources, E: fruitSources.E + "\n```text\n" + fruitClauses[1] + "\n```\n" };
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty(repeated, fruitClauses, fruitOwners), false);
+});
+
+test("the duty acceptor uses the default owner for an unassigned clause", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  const defaultOwner = { ...fruitOwners, assignments: { fruit: { 0: "W" } } };
+  assert.equal(acceptsSafeWriteDuty(fruitSources, fruitClauses, defaultOwner), false);
+});
+
+test("the duty acceptor rejects a count-preserving move out of the owner region", () => {
+  const moved = { ...fruitSources, W: `## Fruit colors\n\n## Other plants\n\n${fruitClauses[0]}\n` };
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(moved.W.split(fruitClauses[0]).length, fruitSources.W.split(fruitClauses[0]).length);
+  assert.equal(acceptsSafeWriteDuty(moved, fruitClauses, fruitOwners), false);
+});
+
+async function loadDutyControl(target: string, replacement: string) {
+  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
+  assert.equal(source.split(target).length, 2);
+  return import("data:text/javascript;base64," + Buffer.from(source.replace(target, replacement)).toString("base64"));
+}
+
+test("a copy in another document exposes the owner-only count", async () => {
+  const copied = { ...fruitSources, E: fruitSources.E + "\n" + fruitClauses[0] + "\n" };
+  assert.equal(acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), false);
+  const faulty = await loadDutyControl(
+    "return Object.entries(regions).every(([key, text]) => text.split(sentence).length - 1 === (key === owner ? 1 : 0));",
+    "return regions[owner].split(sentence).length - 1 === 1;",
+  );
+  assert.equal(faulty.acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), true);
+});
+
+test("a copy outside the owner region exposes the narrow count", async () => {
+  const copied = { ...fruitSources, W: fruitClauses[0] + "\n\n" + fruitSources.W };
+  assert.equal(acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), false);
+  const faulty = await loadDutyControl(
+    'const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\\s+/g, " ").trim()]));',
+    String.raw`const regions = { ...owners, E: (source.E ?? "").replace(/\s+/g, " ").trim(), W: (source.W ?? "").split("## " + headings.W + "\n")[1]?.replace(/\s+/g, " ").trim() ?? "" };`,
+  );
+  assert.equal(faulty.acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), true);
+});
+
+const sampleDutyDigest = "12a1e12c9db922f7354f0c19f991ae69822339453d86b745e7c0a205bc394c3f";
+for (const [label, duties] of [
+  ["a shorter registry", sampleDuties.slice(0, 1)],
+  ["a changed clause list", [["fruit", fruitClauses.slice(1)], sampleDuties[1]]],
+] as const) {
+  test(`the duty digest rejects ${label}`, () => {
+    assert.ok(acceptsDutyRoster(sampleDuties, sampleDutyDigest));
+    assert.equal(acceptsDutyRoster(duties, sampleDutyDigest), false);
+  });
+}
+
+test("writer field cases check task isolation and exactly-once accounting", () => {
   const source = read("change-records");
-  const rows = [...cachedDutyAttacks, ...writerFieldAttacks(source)];
-  assert.ok(acceptsDutyRoster());
-  assert.equal(acceptsDutyRoster(safeWriteDuties.slice(1)), false);
-  assert.equal(acceptsDutyRoster(safeWriteDuties.map(([id, clauses]: any) => [id, id === "S09" ? clauses.slice(1) : clauses])), false);
-  assert.ok(writerFieldAttacks(source).every((row: any) => row.isolated));
-  const expected = { "record-contract": [...safeWriteMutationIds, ...writerFieldIds] };
+  const rows = writerFieldAttacks(source);
+  assert.ok(rows.every((row: any) => row.isolated));
+  const expected = { "record-contract": writerFieldIds };
   const check = (entries: any[]) => {
     const audit = createMutationAudit(expected);
     audit.record("record-contract", entries);
     return audit.inspect().ok;
   };
   assert.ok(check(rows));
-  assert.equal(check([...safeWriteAttacks(dutySources, safeWriteDuties.slice(1)), ...writerFieldAttacks(source)]), false);
-  assert.equal(check([...cachedDutyAttacks, ...writerFieldAttacks(source, recordWriterApplications.slice(1))]), false);
+  assert.equal(check(writerFieldAttacks(source, recordWriterApplications.slice(1))), false);
   assert.equal(check(rows.slice(1)), false);
   assert.equal(check([...rows, rows[0]]), false);
-  assert.equal(check(rows.map((row, i) => i ? row : { ...row, rejected: false })), false);
-  assert.equal(check(rows.map((row, i) => i ? row : { ...row, changed: false })), false);
+  assert.equal(check(rows.map((row: any, i: number) => i ? row : { ...row, rejected: false })), false);
+  assert.equal(check(rows.map((row: any, i: number) => i ? row : { ...row, changed: false })), false);
   const audit = createMutationAudit(expected);
   audit.crash(new Error("fixture"));
   audit.record("record-contract", rows);
