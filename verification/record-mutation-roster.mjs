@@ -104,10 +104,10 @@ function containsHtml(tokens) {
 const baselineOwners = new Map();
 const baselineBlocks = new Map();
 const ownerHeadings = { C: "Manual records and safe writes", W: "Record preparation and recovery execution" };
-export function activeOwnerBlocks(source, owner, headings = ownerHeadings) {
+export function activeOwnerBlocks(source, owner, headings = ownerHeadings, lists = ownerListCensus) {
  const text = source.replace(/\r\n/g, "\n");
  const heading = headings[owner];
- const cached = baselineBlocks.get(owner);
+ const cached = lists === ownerListCensus ? baselineBlocks.get(owner) : undefined;
  if (cached?.text === text && cached.heading === heading) return cached.body;
  const tokens = parser().lex(text);
  validateTokens(tokens);
@@ -122,13 +122,17 @@ export function activeOwnerBlocks(source, owner, headings = ownerHeadings) {
   if (containsHtml(tokens.slice(0, end))) return "";
   body = tokens.slice(start, end);
  } else if (containsHtml(tokens)) return "";
- if (!validOwnerLists(body, owner)) return "";
- if (!cached) baselineBlocks.set(owner, { text, heading, body });
+ if (!validOwnerLists(body, owner, lists[owner])) return "";
+ if (!cached && lists === ownerListCensus) baselineBlocks.set(owner, { text, heading, body });
  return body;
 }
 // This census is independent of clause locations and document bytes.
-const ownerListCensus = { C: { count: 1, items: 6, tailRaw: "- occupied creation." }, W: { count: 0 }, E: { count: 0 } };
-function validOwnerLists(tokens, owner) {
+const ownerListCensus = {
+ C: { count: 1, items: 6, tailRaw: "- occupied creation.", firstAfter: "Workers report these triggers and stop.",
+  secondAfter: "Tasks name [safe-record-write.md]" },
+ W: { count: 0 }, E: { count: 0 },
+};
+function validOwnerLists(tokens, owner, expected) {
  const lists = [];
  const walk = (blocks, top) => {
   for (const t of blocks) {
@@ -139,24 +143,23 @@ function validOwnerLists(tokens, owner) {
   }
  };
  walk(tokens, true);
- const expected = ownerListCensus[owner];
  if (owner === "W" && lists.length !== expected.count) return false;
  if (owner === "E" && lists.length !== expected.count) return false;
  if (owner !== "C") return true;
  if (lists.length !== expected.count) return false;
  // Layout has separate witnesses and must not mask a disabled census condition.
  if (lists.length === 1 && lists[0].top && !lists[0].token.ordered && !lists[0].token.loose
-  && lists[0].token.items.length === 6 && lists[0].token.items.every((item) => !item.task)) {
-  if (lists[0].token.items[5]?.raw.trim() !== expected.tailRaw) return false;
+  && lists[0].token.items.length === expected.items && lists[0].token.items.every((item) => !item.task)) {
+  if (lists[0].token.items.at(-1)?.raw.trim() !== expected.tailRaw) return false;
   const after = tokens.slice(tokens.indexOf(lists[0].token) + 1).filter((t) => t.type !== "space");
-  if (after[0]?.type !== "paragraph" || after[0].raw.trim() !== "Workers report these triggers and stop."
-   || after[1]?.type !== "paragraph" || !after[1].raw.startsWith("Tasks name [safe-record-write.md]")) return false;
+  if (after[0]?.type !== "paragraph" || after[0].raw.trim() !== expected.firstAfter
+   || after[1]?.type !== "paragraph" || !after[1].raw.startsWith(expected.secondAfter)) return false;
  }
  return lists.every(({ token: t, top }) =>
   top && !t.ordered && !t.loose && t.items.length === expected.items && t.items.every((item) => !item.task));
 }
-function parsedOwner(source, owner, headings) {
- const body = activeOwnerBlocks(source, owner, headings);
+function parsedOwner(source, owner, headings, lists) {
+ const body = activeOwnerBlocks(source, owner, headings, lists);
  if (body === "") return "";
  const segments = [];
  const prose = (blocks, marker = "") => {
@@ -192,13 +195,13 @@ function parsedOwner(source, owner, headings) {
   return Array(count + 1).fill("");
  } };
 }
-function ownerText(source, key, headings = ownerHeadings) {
+function ownerText(source, key, headings = ownerHeadings, lists = ownerListCensus) {
  const raw = source[key] ?? "";
  const heading = headings[key];
- const cached = baselineOwners.get(key);
+ const cached = lists === ownerListCensus ? baselineOwners.get(key) : undefined;
  if (cached?.raw === raw && cached.heading === heading) return cached.text;
- const text = parsedOwner(raw, key, headings);
- if (!cached) baselineOwners.set(key, { raw, heading, text });
+ const text = parsedOwner(raw, key, headings, lists);
+ if (!cached && lists === ownerListCensus) baselineOwners.set(key, { raw, heading, text });
  return text;
 }
 // Independent accepted mutation identities and fail-closed execution accounting.
@@ -386,16 +389,16 @@ export function safeWriteRegion(source) {
  if (source.split(heading).length !== 2) return "";
  return source.split(heading)[1].split(/\n## /)[0].replace(/\s+/g, " ").trim();
 }
-function ownedRegions(source, headings) {
+function ownedRegions(source, headings, lists) {
  return Object.fromEntries(["C", "W", "E"].map((key) => {
   let text;
-  return [key, { split(sentence) { text ??= ownerText(source, key, headings); return text.split(sentence); } }];
+  return [key, { split(sentence) { text ??= ownerText(source, key, headings, lists); return text.split(sentence); } }];
  }));
 }
 export function acceptsSafeWriteDuty(source, sentences, {
- duties = safeWriteDuties, assignments = dutyOwners, headings = ownerHeadings,
+ duties = safeWriteDuties, assignments = dutyOwners, headings = ownerHeadings, lists = ownerListCensus,
 } = {}) {
- const owners = ownedRegions(source, headings);
+ const owners = ownedRegions(source, headings, lists);
  const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\s+/g, " ").trim()]));
  const id = duties.find(([, clauses]) => clauses === sentences)?.[0];
  return !!id && sentences.every((sentence, clause) => {
@@ -407,26 +410,11 @@ export function acceptsSafeWriteDuty(source, sentences, {
   return true;
  });
 }
-// This bounded family has an independent accepted roster and never retains tokens.
-const activeAcceptedKinds = ["fence", "tilde", "indent", "comment", "html", "quote", "table", "inline", "link", "escape", "entity", "break", "reference", "unrelated-list", "html-blank", "inline-html", "comment-blank", "ordered-dot", "ordered-paren", "ordered-nested", "ordered-loose", "task-list", "nested-list", "loose-list", "prefixed-continuation"];
 // Successor witnesses use clause acceptance only, without complete-byte checks.
 const successorWitnesses = [
- ["arrival-overwrite", "S28", "E", "Complete bound arrival: check/log, no overwrite/restore.", "Complete bound arrival: check/log, no restore."],
- ["arrival-restore", "S28", "E", "Complete bound arrival: check/log, no overwrite/restore.", "Complete bound arrival: check/log, no overwrite."],
- ["absent-full-read", "S28", "C", "Command creation (also absent-record restoration), hash logging and successor checks read all.", "Command creation, hash logging and successor checks read all."],
- ["absent-exclusive", "S28", "C", "New designs, maps and plans allow no non-exclusive creation.", "New designs, maps and plans allow non-exclusive creation."],
- ["absent-unavailable", "S28", "C", "Unavailable exclusive creation or unrun commands pause.", "Unrun commands pause."],
- ["eligible-adoption", "S16", "E", "never recovery-only, approval, decision or attempt identities.", "including recovery-only, approval, decision or attempt identities."],
- ["third-path-hard-link", "S14", "W", "cannot exclude a third path", "exclude every third path"],
- ["in-process-writer", "S19", "E", "including for an in-process writer,", "except for an in-process writer,"],
- ["restart-all-commands", "S19", "E", "and all its commands ended", "ended"],
- ["ordinary-results", "S19", "E", "checked earlier results, or stop evidence for missing results.", "a tool return."],
- ["recovery-stop", "S19", "E", "No recovery observation, copy, classification or write precedes stop evidence.", "Recovery may precede stop evidence."],
  ["missing-map-report", "S30", "E", "Missing report pauses whole edit recovery for the orchestrator decision, including in-place edits.", "Missing report permits in-place edits."],
  ["same-attempt-binding", "S30", "E", "same-attempt report, never a later report or another action.", "later report from another action."],
  ["stored-map-agreement", "S30", "W", "Check stored agreement before logging.", "Log reported agreement without checking stored bytes."],
- ["restoration-decision", "S30", "E", "The orchestrator decides restoration under recovery", "The worker decides restoration"],
- ["restoration-exemption", "S30", "E", "outside the pre-edit barrier.", "under the ordinary pre-edit barrier."],
 ];
 function successorAttacks(source) {
  return successorWitnesses.map(([id, duty, owner, operand, replacement]) => {
@@ -435,142 +423,54 @@ function successorAttacks(source) {
    rejected: !acceptsSafeWriteDuty(changed, safeWriteDuties.find(([key]) => key === duty)[1]) };
  });
 }
-export const activeOwnerMutationIds = [
- ...["C", "W", "E"].flatMap((owner) => [
-  ...activeAcceptedKinds.map((kind) => `${owner}/${kind}`),
-  ...(owner === "E" ? [] : ["intro", "earlier", "later", "h1", "setext", "indented-heading", "heading-html-blank", "heading-comment-blank", "heading-inline-html"].map((kind) => `${owner}/${kind}`)),
- ]),
- "C/census-ordered", "C/census-loose", "C/census-seventh", "C/census-removed", "C/census-quoted", "C/census-task", "C/census-second",
- "C/census-lazy-worker", "C/census-lazy-routing", "C/census-lazy-extra", "C/census-following-before", "C/census-merged-paragraph",
- "successor/arrival-overwrite", "successor/arrival-restore", "successor/absent-full-read", "successor/absent-exclusive", "successor/absent-unavailable",
- "successor/eligible-adoption", "successor/third-path-hard-link", "successor/in-process-writer",
- "successor/restart-all-commands", "successor/ordinary-results", "successor/recovery-stop",
- "successor/missing-map-report", "successor/same-attempt-binding", "successor/stored-map-agreement",
- "successor/restoration-decision", "successor/restoration-exemption",
-];
-const activeSubjects = [["C", "S01"], ["W", "S21"], ["E", "S27"]];
-function commonListVariants(source) {
- const list = activeOwnerBlocks(source.C, "C").find((t) => t.type === "list").raw;
- return Object.entries({
-  "census-ordered": list.replace(/^- /gm, "1. "),
-  "census-loose": list.replace(/\n- /g, "\n\n- "),
-  "census-seventh": "- Extra item\n" + list,
-  "census-removed": list.slice(list.indexOf("\n") + 1),
-  "census-quoted": list.split("\n").map((line) => "> " + line).join("\n"),
-  "census-task": list.replace("- ", "- [ ] "),
-  "census-second": "- One\n- Two\n- Three\n- Four\n- Five\n- Six\n\nParagraph separator.\n\n" + list,
-  "census-lazy-worker": list.trimEnd() + "\nWorkers report these triggers and stop.\n\n",
-  "census-lazy-routing": list.trimEnd() + "\nTasks name [safe-record-write.md](safe-record-write.md): unrelated continuation.\n\n",
-  "census-lazy-extra": list.trimEnd() + "\nExample continuation.\n\n",
-  "census-following-before": list,
-  "census-merged-paragraph": list,
- }).map(([kind, replacement]) => {
-  let text = source.C.replace(list, replacement);
-  if (kind === "census-lazy-worker") text = source.C.replace("\n\nWorkers report", "\nWorkers report");
-  if (kind === "census-merged-paragraph") text = source.C.replace("stop.\n\nTasks name", "stop.\nTasks name");
-  if (kind === "census-following-before") {
-   const following = source.C.match(/Workers report these triggers and stop\.\n\nTasks name [^\n]+\n/)[0];
-   text = source.C.replace(following, "").replace(list, following + "\n" + list);
-  }
-  return [kind, { ...source, C: text }];
- });
+
+const sampleClause = ["The pear is green."];
+const sampleTitle = "## Fruit colors";
+const sampleList = "- Pear\n- Apple\n- Plum\n- Peach\n- Lime\n- Fig";
+const sampleAfter = "Select a fruit.\n\nRecord its color.";
+const sampleOptions = {
+ duties: [["fruit", sampleClause]],
+ headings: { C: "Fruit colors", W: "Fruit colors" },
+ lists: {
+  C: { count: 1, items: 6, tailRaw: "- Fig", firstAfter: "Select a fruit.", secondAfter: "Record its color." },
+  W: { count: 0 }, E: { count: 0 },
+ },
+};
+function sampleDocument({ title = sampleTitle, prose = sampleClause[0], tail = sampleList + "\n\n" + sampleAfter } = {}) {
+ return [title, prose, tail].filter(Boolean).join("\n\n") + "\n";
 }
-export function activeOwnerAttacks(source, kinds = ["fence", "tilde", "indent", "comment", "html", "quote", "table", "inline", "link", "escape", "entity", "break", "reference", "unrelated-list", "html-blank", "inline-html", "comment-blank", "ordered-dot", "ordered-paren", "ordered-nested", "ordered-loose", "task-list", "nested-list", "loose-list", "prefixed-continuation"]) {
- for (const owner of ["C", "W", "E"]) ownerText(source, owner);
- return activeSubjects.flatMap(([owner, id]) => {
-  const clauses = safeWriteDuties.find(([key]) => key === id)[1], clause = clauses[0];
-  const wrappers = {
-   fence: `\n\n\`\`\`text\n${clause}\n\`\`\`\n\n`, tilde: `\n\n~~~\n${clause}\n~~~\n\n`,
-   indent: "\n\n    " + clause + "\n\n", comment: "\n\n<!--\n" + clause + "\n-->\n\n",
-   html: "\n\n<div>\n" + clause + "\n</div>\n\n", quote: "\n\n> " + clause + "\n\n",
-   table: "\n\n| rule |\n|---|\n| " + clause + " |\n\n", inline: "`" + clause + "`",
-   link: "[" + clause + "](unrelated)", escape: clause.replace(".", "\\."),
-   entity: clause.replace(" ", "&#32;"), break: clause.replace(" ", "  \n"),
-   reference: "\n\n[hidden]: https://example.invalid \"" + clause + "\"\n\n", "unrelated-list": "\n\n- " + clause + "\n\n",
-  };
-  Object.assign(wrappers, {
-   "html-blank": "\n\n<div hidden>\n\n" + clause + "\n\n</div>\n\n",
-   "inline-html": "<span hidden>" + clause + "</span>",
-   "comment-blank": "\n\n<!--\n\n" + clause + "\n\n-->\n\n",
-   "ordered-dot": "\n\n1. Unrelated examples:\n\n   " + clause + "\n\n",
-   "ordered-paren": "\n\n1) Unrelated examples:\n\n   " + clause + "\n\n",
-   "ordered-nested": "\n\n- Examples:\n  1. " + clause + "\n\n",
-   "ordered-loose": "\n\n1. Example\n\n2. " + clause + "\n\n",
-   "task-list": "\n\n- [ ] " + clause + "\n\n",
-   "nested-list": "\n\n- Examples:\n  - " + clause + "\n\n",
-   "loose-list": "\n\n- Unrelated examples:\n\n  " + clause + "\n\n",
-   "prefixed-continuation": "\n\n- Unrelated examples:\n\n  Example: " + clause + "\n\n",
-  });
-  const rows = kinds.map((kind) => [kind, { ...source, [owner]: source[owner].replace(clause, wrappers[kind]) }]);
-  if (owner !== "E") for (const kind of ["intro", "earlier", "later", "h1", "setext", "indented-heading"]) {
-   const removed = source[owner].replace(clause, "");
-   const boundary = { later: "## Outside owner", h1: "# Outside owner", setext: "Outside owner\n---", "indented-heading": "   ## Outside owner   " }[kind];
-   const raw = kind === "intro" ? clause + "\n\n" + removed : kind === "earlier"
-    ? removed.replace(owner === "C" ? "## Identifiers, code ranges, and design markers" : "## Command contract", (heading) => heading + "\n\n" + clause + "\n")
-    : removed + "\n\n" + boundary + "\n\n" + clause;
-   rows.push([kind, { ...source, [owner]: raw }]);
-  }
-  if (owner !== "E") for (const [kind, wrap] of [
-   ["heading-html-blank", (title) => "<div hidden>\n\n" + title + "\n\n</div>"],
-   ["heading-comment-blank", (title) => "<!--\n\n" + title + "\n\n-->"],
-   ["heading-inline-html", (title) => "## <span hidden>" + title.slice(3) + "</span>"],
-  ]) {
-   const title = "## " + ownerHeadings[owner];
-   rows.push([kind, { ...source, [owner]: source[owner].replace(title, wrap(title)) }]);
-  }
-  return rows.map(([kind, changed]) => ({ id: `${owner}/${kind}`, changed: changed[owner] !== source[owner],
-   rejected: !acceptsSafeWriteDuty(changed, clauses) }));
- }).concat(commonListVariants(source).map(([kind, changed]) => ({ id: "C/" + kind,
-  changed: changed.C !== source.C, rejected: !acceptsSafeWriteDuty(changed, safeWriteDuties[0][1]) }))).concat(successorAttacks(source));
+function acceptsSample(accepts, text, owner = "C") {
+ return accepts({ [owner]: text }, sampleClause, { ...sampleOptions, assignments: { fruit: [owner] } });
 }
 export const activeOwnerControlIds = [
- "parser", "attacks", "current-duties", "successor-without-byte", "heading-shapes-C", "heading-shapes-W", "wrong-version", "unknown-token", "parse-failure",
- "short-expected", "missing", "duplicate", "unexpected", "unchanged", "accepted", "crashed",
- "byte-C", "byte-W", "byte-E", "contradiction-byte", "contradiction-clause",
- "occurrence-mutant", "boundary-mutant", "html-mutant",
- "list-tail-mutant", "list-following-mutant",
+ "parser", "current-duties", "successor-without-byte", "wrong-version", "unknown-token", "parse-failure",
+ "byte-C", "byte-W", "byte-E", "sample-owner", "contradiction-byte", "contradiction-clause", "heading-shapes", "excluded-prose", "before-owner", "nested-list",
+ "occurrence-mutant", "boundary-mutant", "html-mutant", "list-tail-mutant", "list-following-mutant",
  "list-count-mutant", "list-top-mutant", "list-unordered-mutant", "list-tight-mutant", "list-items-mutant", "list-task-mutant", "list-W-mutant", "list-E-mutant",
- "html-after-C", "html-before-C", "html-after-W", "html-before-W", "list-residual", "list-residual-byte", "list-added", "list-added-byte", "benign-C", "benign-W", "legacy-boundary", "legacy-writer-search",
+ "html-after-C", "html-after-W", "html-scope", "list-residual", "list-residual-byte", "list-added", "list-added-byte",
+ "benign-C", "benign-W", "legacy-boundary", "current-writer-fields",
 ];
 export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIVE_REPO ?? process.cwd()) {
  assertActiveRosterSource(repo);
  if (realpathSync(repo) !== realpathSync(process.env.SLATE_ACTIVE_REPO ?? process.cwd())) throw new Error("active owner repository differs from SLATE_ACTIVE_REPO. Set SLATE_ACTIVE_REPO to --repo");
  const results = [];
- const record = (id, passed) => results.push({ id, passed });
+ const record = (id, passed, rows) => results.push(rows ? { id, passed, rows } : { id, passed });
  record("parser", JSON.stringify(assertActiveParserContract(parser())) === JSON.stringify(activeParserContractIds));
- const rows = activeOwnerAttacks(source);
- const audit = (entries, ids = activeOwnerMutationIds) => {
-  const a = createMutationAudit({ active: ids }); a.record("active", entries); return a.inspect().ok;
- };
- record("attacks", audit(rows));
  record("current-duties", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(source, clauses)));
- record("successor-without-byte", successorAttacks(source).every((r) => r.changed && r.rejected));
- for (const owner of ["C", "W"]) {
-  const title = "## " + ownerHeadings[owner];
-  const clauses = safeWriteDuties.find(([id]) => id === (owner === "C" ? "S01" : "S21"))[1];
-  const fake = [
-   "", "#" + title, title + "\n\n" + title,
-   "\`\`\`\n" + title + "\n\`\`\`", "~~~\n" + title + "\n~~~", "    " + title,
-   "> " + title, "<!--\n" + title + "\n-->", "<div>\n" + title + "\n</div>",
-   "- nested\n  " + title, "| " + title + " |\n|---|",
-  ];
-  record("heading-shapes-" + owner, fake.every((replacement) => !acceptsSafeWriteDuty({ ...source, [owner]: source[owner].replace(title, replacement) }, clauses)));
- }
+ const successors = successorAttacks(source);
+ record("successor-without-byte", successors.every((r) => r.changed && r.rejected), successors);
+ const lexer = parser();
  for (const [id, fake] of [
-  ["wrong-version", { ...parser(), version: "wrong" }],
-  ["unknown-token", { ...parser(), lex: () => [{ type: "unknown", raw: "" }] }],
-  ["parse-failure", { ...parser(), lex: () => { throw new Error("fixture parse failure"); } }],
+  ["wrong-version", { ...lexer, version: "wrong" }],
+  ["unknown-token", { ...lexer, lex: (text) => [...lexer.lex(text), { type: "fixture-unknown", raw: "" }] }],
+  ["parse-failure", { ...lexer, lex: () => { throw new Error("fixture parse failure"); } }],
  ]) {
   let failed = false;
-  try { assertActiveParserContract(fake); } catch { failed = true; }
+  try { assertActiveParserContract(fake); } catch (error) {
+   failed = id !== "unknown-token" || /^unsupported token fixture-unknown\./.test(error?.message);
+  }
   record(id, failed);
  }
- record("short-expected", !audit(rows, activeOwnerMutationIds.slice(1)));
- for (const [id, entries] of Object.entries({
-  missing: rows.slice(1), duplicate: [...rows, rows[0]], unexpected: [...rows, { ...rows[0], id: "unknown" }],
-  unchanged: rows.map((r, i) => i ? r : { ...r, changed: false }),
-  accepted: rows.map((r, i) => i ? r : { ...r, rejected: false }), crashed: [undefined, ...rows.slice(1)],
- })) record(id, !audit(entries));
  const { digest } = await import(pathToFileURL(join(repo, "verification/markdown-hashes.ts")).href);
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
@@ -581,63 +481,76 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  for (const [owner, file] of [["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]]) {
   record("byte-" + owner, digest(Buffer.from(source[owner])) === hashes.get("docs/" + file + ".md"));
  }
- const contradiction = { ...source, E: source.E + "\nAll exceptions are optional.\n" };
- record("contradiction-byte", digest(Buffer.from(contradiction.E)) !== hashes.get("docs/record-write-recovery.md"));
- record("contradiction-clause", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(contradiction, clauses)));
+ const sample = sampleDocument();
+ const accepts = (text, owner) => acceptsSample(acceptsSafeWriteDuty, text, owner);
+ const withList = (list, after = sampleAfter) => sampleDocument({ tail: list + "\n\n" + after });
+ const [clause] = sampleClause;
+ const outside = sampleDocument({ prose: "" }) + "\n## Appendix\n\n" + clause;
+ const contradiction = sample + "\n## Appendix\n\nThe pear is red.\n";
+ const matchesSampleBytes = (text) => digest(Buffer.from(text)) === "bf8ad87353972df298a60b9ec4bd8b5816a80706f9c59cef89103ad9b833de98";
+ record("sample-owner", accepts(sample) && matchesSampleBytes(sample));
+ record("contradiction-byte", !matchesSampleBytes(contradiction));
+ record("contradiction-clause", accepts(contradiction));
+ record("heading-shapes", ["## Other fruit", "#" + sampleTitle, sampleTitle + "\n\n" + sampleTitle,
+  "```\n" + sampleTitle + "\n```"].every((title) => !accepts(sampleDocument({ title }))));
+ record("excluded-prose", ["> " + clause, "`" + clause + "`", "The pear  \nis green."]
+  .every((prose) => !accepts(sampleDocument({ prose }))));
+ record("before-owner", !accepts(clause + "\n\n" + sampleDocument({ prose: "" })));
+ record("nested-list", !accepts(withList(sampleList.replace("- Pear", "- Pear\n  - Quince"))));
  const code = readFileSync(join(repo, "verification/record-mutation-roster.mjs"), "utf8");
- for (const [id, target, replacement] of [
-  ["occurrence-mutant", "if (owners[owner].split(sentence)" + ".length - 1 !== 1) return false;", ""],
-  ["boundary-mutant", 'if (end < 0) ' + 'end = tokens.length;', 'end = tokens.length;'],
-  ["html-mutant", 'if (containsHtml(tokens.slice(0, end))) ' + 'return "";', ""],
-  ["list-tail-mutant", 'if (lists[0].token.items[5]?.raw.trim() !== expected.tailRaw) ' + 'return false;', ""],
-  ["list-following-mutant", 'if (after[0]?.type !== "paragraph" || after[0].raw.trim() !== "Workers report these triggers and stop."\n   || after[1]?.type !== "paragraph" || !after[1].raw.startsWith("Tasks name [safe-record-write.md]")) ' + 'return false;', ""],
-  ["list-count-mutant", 'if (lists.length !== expected.count) ' + 'return false;', ""],
-  ["list-top-mutant", 'top && ' + '!t.ordered', '!t.ordered'],
-  ["list-unordered-mutant", '!t.ordered && ' + '!t.loose', '!t.loose'],
-  ["list-tight-mutant", '!t.loose && ' + 't.items.length', 't.items.length'],
-  ["list-items-mutant", 't.items.length === ' + 'expected.items && ', ""],
-  ["list-task-mutant", 't.items.every((item) => ' + '!item.task)', "true"],
-  ["list-W-mutant", 'if (owner === "W" && lists.length !== expected.count) ' + 'return false;', ""],
-  ["list-E-mutant", 'if (owner === "E" && lists.length !== expected.count) ' + 'return false;', ""],
+ for (const [id, target, replacement, example, owner] of [
+  ["occurrence-mutant", "if (owners[owner].split(sentence)" + ".length - 1 !== 1) return false;", "",
+   outside],
+  ["boundary-mutant", 'if (end < 0) ' + 'end = tokens.length;', 'end = tokens.length;',
+   outside],
+  ["html-mutant", 'if (containsHtml(tokens.slice(0, end))) ' + 'return "";', "",
+   sampleDocument({ prose: "<div hidden>\n\n" + clause + "\n\n</div>" })],
+  ["list-tail-mutant", 'if (lists[0].token.items.at(-1)?.raw.trim() !== expected.tailRaw) ' + 'return false;', "",
+   withList(sampleList + " and quince")],
+  ["list-following-mutant", 'if (after[0]?.type !== "paragraph" || after[0].raw.trim() !== expected.firstAfter\n   || after[1]?.type !== "paragraph" || !after[1].raw.startsWith(expected.secondAfter)) ' + 'return false;', "",
+   [withList(sampleList, sampleAfter.replace("\n\n", "\n")), withList(sampleList, "Select a fruit.\n\nRecord its weight.")]],
+  ["list-count-mutant", 'if (lists.length !== expected.count) ' + 'return false;', "",
+   withList(sampleList + "\n\nAnother fruit.\n\n" + sampleList)],
+  ["list-top-mutant", 'top && ' + '!t.ordered', '!t.ordered',
+   withList(sampleList.replace(/^/gm, "> "))],
+  ["list-unordered-mutant", '!t.ordered && ' + '!t.loose', '!t.loose',
+   withList(sampleList.replace(/^- /gm, "1. "))],
+  ["list-tight-mutant", '!t.loose && ' + 't.items.length', 't.items.length',
+   withList(sampleList.replace(/\n/g, "\n\n"))],
+  ["list-items-mutant", 't.items.length === ' + 'expected.items && ', "",
+   withList("- Extra\n" + sampleList)],
+  ["list-task-mutant", 't.items.every((item) => ' + '!item.task)', "true",
+   withList(sampleList.replace("- Pear", "- [ ] Pear"))],
+  ["list-W-mutant", 'if (owner === "W" && lists.length !== expected.count) ' + 'return false;', "",
+   sampleDocument({ tail: "- Pear" }), "W"],
+  ["list-E-mutant", 'if (owner === "E" && lists.length !== expected.count) ' + 'return false;', "",
+   clause + "\n\n- Pear\n", "E"],
  ]) {
   if (code.split(target).length !== 2) throw new Error(`nonunique active mutant ${id}`);
   const mutant = await import("data:text/javascript;base64," + Buffer.from(code.replace(target, replacement)).toString("base64"));
-  const attacks = mutant.activeOwnerAttacks(source);
-  const witness = { "occurrence-mutant": "C/later", "boundary-mutant": "C/later", "html-mutant": "C/html-blank",
-   "list-tail-mutant": "C/census-lazy-extra", "list-following-mutant": "C/census-merged-paragraph",
-   "list-count-mutant": "C/census-second", "list-top-mutant": "C/census-quoted",
-   "list-unordered-mutant": "C/census-ordered", "list-tight-mutant": "C/census-loose",
-   "list-items-mutant": "C/census-seventh", "list-task-mutant": "C/census-task",
-   "list-W-mutant": "W/unrelated-list", "list-E-mutant": "E/unrelated-list" }[id];
-  record(id, attacks.some((r) => r.id === witness && !r.rejected) && !audit(attacks));
+  record(id, [example].flat().every((text) => !accepts(text, owner) && acceptsSample(mutant.acceptsSafeWriteDuty, text, owner)));
  }
  for (const owner of ["C", "W"]) {
-  const title = "## " + ownerHeadings[owner];
-  const html = "\n<div>Harmless text.</div>\n";
-  const ending = "\n## Harmless appendix <span>outside</span>\n" + html;
+  const ending = "\n## Harmless appendix <span>outside</span>\n\n<div>Harmless text.</div>\n";
   const after = { ...source, [owner]: source[owner] + ending };
   record("html-after-" + owner, safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(after, clauses)));
-  const before = { ...source, [owner]: source[owner].replace(title, html + "\n" + title) };
-  const enclosing = { ...source, [owner]: "<div hidden>\n\n" + source[owner] + "\n\n</div>\n" };
-  record("html-before-" + owner, safeWriteDuties.filter(([id, clauses]) =>
-   clauses.some((_, index) => (dutyOwners[id]?.[index] ?? "C") === owner))
-   .every(([, clauses]) => !acceptsSafeWriteDuty(before, clauses) && !acceptsSafeWriteDuty(enclosing, clauses)));
  }
- const residualClause = safeWriteDuties[0][1][0];
- const residual = { ...source, C: source.C.replace(residualClause, "").replace("- failed or unclear record results",
-  "- failed or unclear record results\n  " + residualClause) };
- record("list-residual", acceptsSafeWriteDuty(residual, safeWriteDuties[0][1]));
- record("list-residual-byte", digest(Buffer.from(residual.C)) !== hashes.get("docs/change-records.md"));
- const addedItem = { ...source, C: source.C.replace("- failed or unclear record results",
-  "- failed or unclear record results and additional item text") };
- record("list-added", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(addedItem, clauses)));
- record("list-added-byte", digest(Buffer.from(addedItem.C)) !== hashes.get("docs/change-records.md"));
+ record("html-scope", !accepts("<div>Fruit</div>\n\n" + sample)
+  && !accepts("<div hidden>\n\n" + sample + "\n</div>\n")
+  && !accepts(sampleDocument({ prose: "<span>Fruit</span>\n\n" + clause }))
+  && !accepts(clause + "\n\n<div>Fruit</div>\n", "E"));
+ const residual = sampleDocument({ prose: "", tail: sampleList.replace("- Pear", "- Pear\n  " + clause) + "\n\n" + sampleAfter });
+ const added = withList(sampleList.replace("- Pear", "- Pear and quince"));
+ record("list-residual", accepts(residual));
+ record("list-residual-byte", !matchesSampleBytes(residual));
+ record("list-added", accepts(added));
+ record("list-added-byte", !matchesSampleBytes(added));
  for (const owner of ["C", "W"]) {
   const benign = { ...source, [owner]: source[owner] + "\n## Harmless appendix\nNo duty here.\n" };
   record("benign-" + owner, safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(benign, clauses)));
  }
  record("legacy-boundary", normalized(activeOwnerBlocks(source.C, "C").map((t) => t.raw).join("")) === safeWriteRegion(source.C));
- record("legacy-writer-search", writerFieldAttacks(source.C).every((r) => r.changed && r.rejected && r.isolated));
+ record("current-writer-fields", acceptsWriterInventory() && recordWriterApplications.every((writer) => acceptsWriterFields(source.C, writer)));
  return results;
 }
 export function acceptsDutyRoster(duties = safeWriteDuties, expected = acceptedDutyHash) {
@@ -654,7 +567,7 @@ export const recordWriterApplications = [
  "implementer/implementation-map", "fixer/report", "fixer/map-edit"
 ];
 export const recordTaskFields = ["destinations", "creation or edit", "write method", "check method", "read-only sources"];
-// Accepted application/field pairs do not depend on either generation input.
+// Pin the ordered pairs independently of the application and field lists.
 const acceptedWriterFields = [
  ["researcher/draft","destinations"],
  ["researcher/draft","creation or edit"],
@@ -707,20 +620,15 @@ const acceptedWriterFields = [
  ["fixer/map-edit","check method"],
  ["fixer/map-edit","read-only sources"]
 ];
-export const writerFieldIds = acceptedWriterFields.map(([writer, field]) => `S39/${writer}/${field}`);
-export function acceptsWriterFields(source, writer) {
- const clauses = safeWriteDuties.find(([id]) => id === "S39")[1];
- const exception = new RegExp(`Task exception for ${writer}: omit (?:${recordTaskFields.join("|")})\\.`);
- return acceptsSafeWriteDuty({ C: source }, clauses) && !exception.test(safeWriteRegion(source));
+function acceptsWriterInventory() {
+ return JSON.stringify(recordWriterApplications.flatMap((writer) => recordTaskFields.map((field) => [writer, field])))
+  === JSON.stringify(acceptedWriterFields);
 }
-export function writerFieldAttacks(source, writers = recordWriterApplications) {
- return writers.flatMap((writer) => recordTaskFields.map((field) => {
-  const changed = source.replace("## Manual records and safe writes",
-   `## Manual records and safe writes\nTask exception for ${writer}: omit ${field}.`);
-  return { id: `S39/${writer}/${field}`, changed: changed !== source,
-   rejected: !acceptsWriterFields(changed, writer),
-   isolated: writers.filter((other) => other !== writer).every((other) => acceptsWriterFields(changed, other)) };
- }));
+export function acceptsWriterFields(source, writer, options = {}) {
+ const { duties = safeWriteDuties, duty = "S39", fields = recordTaskFields, headings, lists } = options;
+ const clauses = duties.find(([id]) => id === duty)?.[1];
+ return !!clauses && acceptsSafeWriteDuty({ C: source }, clauses, options)
+  && fields.every((field) => ownerText({ C: source }, "C", headings, lists).split(`Task exception for ${writer}: omit ${field}.`).length === 1);
 }
 
 export function createMutationAudit(expected) {

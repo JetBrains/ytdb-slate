@@ -1000,7 +1000,7 @@ test("entry configuration validates request pacing and reports the removed shard
 
 
 // @ts-ignore Shared closed record-contract roster.
-import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, recordWriterApplications, writerFieldAttacks, writerFieldIds, createMutationAudit } from "../verification/record-mutation-roster.mjs";
+import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, acceptsWriterFields, createMutationAudit } from "../verification/record-mutation-roster.mjs";
 
 const dutySources = Object.fromEntries([["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]].map(([owner, file]) => [owner, readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8")]));
 for (const [id, sentences] of safeWriteDuties as [string, string[]][]) {
@@ -1103,26 +1103,55 @@ for (const [label, duties] of [
   });
 }
 
-test("writer field cases check task isolation and exactly-once accounting", () => {
-  const source = read("change-records");
-  const rows = writerFieldAttacks(source);
-  assert.ok(rows.every((row: any) => row.isolated));
-  const expected = { "record-contract": writerFieldIds };
-  const check = (entries: any[]) => {
-    const audit = createMutationAudit(expected);
-    audit.record("record-contract", entries);
+test("writer omissions apply only to listed fields of the named writer inside the parsed owner", () => {
+  const clause = ["The pear is green."];
+  const options = {
+    duties: [["fruit", clause]],
+    duty: "fruit",
+    headings: { C: "Fruit colors" },
+    lists: { C: { count: 1, items: 1, tailRaw: "- Pear", firstAfter: "Choose a fruit.", secondAfter: "Record its color." } },
+    fields: ["color"],
+  };
+  const heading = "## Fruit colors";
+  const clean = heading + "\n\n" + clause[0] + "\n\n- Pear\n\nChoose a fruit.\n\nRecord its color.\n";
+  const omission = "Task exception for picker: omit color.";
+  const inside = clean.replace(heading, heading + "\n\n" + omission);
+  const decoy = "\n## Appendix\n\nThe label is `" + heading + "`.\n";
+  const accepts = (text: string, writer = "picker") => acceptsWriterFields(text, writer, options);
+  assert.equal(accepts(clean), true, "clean");
+  assert.equal(accepts(inside), false, "inside");
+  assert.equal(accepts(inside + decoy), false, "inside with decoy");
+  assert.equal(accepts(clean + decoy), true, "decoy alone");
+  assert.equal(accepts(clean + "\n## Appendix\n\n" + omission + "\n"), true, "outside");
+  assert.equal(accepts(inside, "sorter"), true, "other writer");
+  assert.equal(accepts(inside.replace("omit color", "omit price")), true, "unlisted field");
+  assert.equal(accepts(clean.replace(clause[0]!, "")), false, "missing duty");
+});
+
+test("the audit rejects missing, unexpected, duplicate, incomplete, reordered and crashed results", () => {
+  const a = { id: "pear", changed: true, rejected: true };
+  const b = { ...a, id: "plum" };
+  const inspect = (rows: (typeof a | undefined)[], ids: string[] = ["pear", "plum"]) => {
+    const audit = createMutationAudit({ fruit: ids });
+    audit.record("fruit", rows);
     return audit.inspect().ok;
   };
-  assert.ok(check(rows));
-  assert.equal(check(writerFieldAttacks(source, recordWriterApplications.slice(1))), false);
-  assert.equal(check(rows.slice(1)), false);
-  assert.equal(check([...rows, rows[0]]), false);
-  assert.equal(check(rows.map((row: any, i: number) => i ? row : { ...row, rejected: false })), false);
-  assert.equal(check(rows.map((row: any, i: number) => i ? row : { ...row, changed: false })), false);
-  const audit = createMutationAudit(expected);
+  assert.equal(inspect([a, b]), true);
+  assert.equal(inspect([a]), false, "missing");
+  const withExtraFamily = createMutationAudit({ fruit: ["pear"] });
+  withExtraFamily.record("fruit", [a]);
+  withExtraFamily.record("colors", [b]);
+  assert.equal(withExtraFamily.inspect().ok, false, "unexpected family");
+  assert.equal(inspect([a, b], ["pear"]), false, "unexpected row");
+  assert.equal(inspect([a, a], ["pear", "pear"]), false, "duplicate");
+  assert.equal(inspect([{ ...a, changed: false }, b]), false, "unchanged");
+  assert.equal(inspect([{ ...a, rejected: false }, b]), false, "accepted");
+  assert.equal(inspect([b, a]), false, "reordered");
+  assert.equal(inspect([undefined], ["<crashed>"]), false, "crashed row");
+  const audit = createMutationAudit({ fruit: ["pear"] });
+  audit.record("fruit", [a]);
   audit.crash(new Error("fixture"));
-  audit.record("record-contract", rows);
-  assert.equal(audit.inspect().ok, false);
+  assert.equal(audit.inspect().ok, false, "reported crash");
 });
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
