@@ -3417,10 +3417,10 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "child-attribution", document: "delivery", owner: regionUnit(/^## Track package\n([\s\S]*?)(?=^## Change package\n)/gm), rules: ["Do not count accepted child work as new implementation."], extract: regionUnit(/^## Packages, attribution, and issues\n([\s\S]*)/gm) },
 			];
 			const commonRelationIds = new Set(["status-trigger", "canonical-grammar", "repair-records", "append-only"]);
-			const summaryRelation = (id, rules, summaryRules, owningUnit, summary) => {
+			const summaryRelation = (id, rules, summaryRules, owningUnit, summary, ownerDigest = protectedRepairOwners[id], summaryDigest = protectedRepairSummary) => {
 				const bounded = owningUnit.count === 1 && summary.count === 1;
 				return { id, bounded, agrees: bounded
-					&& (!protectedRepairOwners[id] || (agreementDigest(owningUnit.text) === protectedRepairOwners[id] && agreementDigest(summary.text) === protectedRepairSummary))
+					&& (!ownerDigest || (agreementDigest(owningUnit.text) === ownerDigest && agreementDigest(summary.text) === summaryDigest))
 					&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
 			};
 			const allRelationsAgree = (results) => results.every(({ agrees }) => agrees);
@@ -3434,8 +3434,15 @@ Use its § Session handoff and the research log for ownership.`);
 			recursiveSummariesAgree = (...sources) => allRelationsAgree(recursiveSummaryResults(...sources));
 			const ownerSample = { count: 1, text: "A red circle. A blue square." };
 			const summarySample = { count: 1, text: "A red shape. A blue figure." };
-			const sampleRelation = (owner, summary) => summaryRelation("sample", ["red circle", "blue square"], ["red shape", "blue figure"], owner, summary);
+			const sampleRelation = (owner, summary, ...digests) =>
+				summaryRelation("sample", ["red circle", "blue square"], ["red shape", "blue figure"], owner, summary, ...digests);
 			const validRelation = sampleRelation(ownerSample, summarySample);
+			const sampleDigests = [agreementDigest(ownerSample.text), agreementDigest(summarySample.text)];
+			const digestRelationExamples = [
+				["matching digests", ownerSample, summarySample, true],
+				["different owner digest", { ...ownerSample, text: ownerSample.text + " Green." }, summarySample, false],
+				["different summary digest", ownerSample, { ...summarySample, text: summarySample.text + " Green." }, false],
+			].map(([id, owner, summary, expected]) => ({ id, expected, observed: sampleRelation(owner, summary, ...sampleDigests).agrees }));
 			const relationExamples = [
 				["owner text", { ...ownerSample, text: "A blue square." }, summarySample],
 				["summary text", ownerSample, { ...summarySample, text: "A blue figure." }],
@@ -3494,6 +3501,7 @@ Use its § Session handoff and the research log for ownership.`);
 				["the complete implemented recursive prefix matches an independent expectation", acceptsRecursivePrefix(recursive), recursivePrefix(recursive)],
 				["loading, gates, records, repair budgets, child titles, and attribution agree with their owners", recursiveSummariesAgree(recursive, workflow), sharedRecursiveRules.map(({ id, rules }) => ({ id, rules: rules.length }))],
 				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
+				["a protected sample relation needs both digests even when its phrases agree", digestRelationExamples.every(({ expected, observed }) => expected === observed), digestRelationExamples],
 				["the common summary and its owner must both supply the expected phrases", commonRelationExamplesPass, "fabricated marker owner and identifier section"],
 				["marker grammar, resume, repair, and child attribution agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
@@ -5990,11 +5998,11 @@ Record each grant in the override log.`,
 			const reportFrame = "For each code track, the implementer creates\nRed.\nTracks are contiguous\n";
 			const forkText = "Use [change-records.md](change-records.md) § Manual records and safe writes for append-only samples.";
 			const forkFrame = `${forkText}\n### Handoff summary\n`;
-			const lateRuleSourceExamplesPass = [
-				[reportFrame + forkFrame, true],
-				[reportFrame + forkFrame.replace("samples.", "colors."), false],
-				[reportFrame.replace("Red.", "Blue.") + forkFrame, false],
-			].every(([source, accepted]) => acceptsLateRules(source, "Red.", forkText) === accepted);
+			const lateRuleSourceResults = [
+				["matching-report-and-fork", reportFrame + forkFrame, true],
+				["different-fork", reportFrame + forkFrame.replace("samples.", "colors."), false],
+				["different-report", reportFrame.replace("Red.", "Blue.") + forkFrame, false],
+			].map(([id, source, expected]) => ({ id, expected, observed: acceptsLateRules(source, "Red.", forkText) }));
 			const expectedResearchPrivacy = normalizeText(`Do not copy secrets, credentials, private user data, or unnecessary personal
 data into the log. Record a privacy exception as a typed ruling. State what was
 omitted and why.`);
@@ -6013,14 +6021,19 @@ omitted and why.`);
 				[`## Color\n${samplePrivacy}`, true],
 				["## Color\nRed. The circle is square.", false],
 				[`## Color\nBlue.\n## Shape\n${samplePrivacy}`, false],
+				[`## Color\n${samplePrivacy}\n\nBlue.`, true],
+				["## Color\nRedx The circle is round.", false, "Redx The circle is round."],
 			];
-			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted]) => acceptsResearchPrivacy(source, samplePrivacy, samplePrivacyReader) === accepted)
+			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted, expected = samplePrivacy]) =>
+				acceptsResearchPrivacy(source, expected, samplePrivacyReader) === accepted)
 				&& [0, 2].every((count) => !matchesResearchPrivacy({ count, text: samplePrivacy }, samplePrivacy));
 			const privacyFrame = "## Session handoff and the research log\n";
 			const privacyText = "Do not copy secrets, or the red circle.";
-			const researchPrivacySourceExamplesPass = acceptsResearchPrivacy(privacyFrame + privacyText, privacyText)
-				&& !acceptsResearchPrivacy(privacyFrame + "Blue.\n## Shape\n" + privacyText, privacyText)
-				&& !acceptsResearchPrivacy(privacyFrame + privacyText.replace("red", "blue"), privacyText);
+			const researchPrivacySourceResults = [
+				["matching-paragraph", privacyFrame + privacyText, true],
+				["paragraph-outside-section", privacyFrame + "Blue.\n## Shape\n" + privacyText, false],
+				["different-paragraph", privacyFrame + privacyText.replace("red", "blue"), false],
+			].map(([id, source, expected]) => ({ id, expected, observed: acceptsResearchPrivacy(source, privacyText) }));
 			const missingUnitOutcomes = [
 				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
 				resolveDispatchUnits(workflow.replace("Start a change with `slate_change start` before the first implementation", "Create the retained log before the first implementation"), reviews)[1],
@@ -6805,10 +6818,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["the workflow pointer names the worker task and rejects loss of the no-read duty", acceptsMapPointer(workflow) && !acceptsMapPointer(workflow.replace(mapNoRead, "")), mapNoRead],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
-				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass && researchPrivacySourceExamplesPass, samplePrivacyCases],
+				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
+				["the default privacy reader accepts only matching sample paragraphs in the requested section", researchPrivacySourceResults.every(({ expected, observed }) => expected === observed), researchPrivacySourceResults],
 				["an unrelated outside edit preserves the research-log privacy paragraph", acceptsResearchPrivacy(benignWorkflow), researchPrivacy(benignWorkflow)],
 				["later report-location and fork-ownership rules match independent exact pins", acceptsLateRules(workflow), { report: reportRule(workflow), fork: forkRule(workflow) }],
-				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass && lateRuleSourceExamplesPass, lateRuleExamples],
+				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass, lateRuleExamples],
+				["the default report and fork readers need both matching sample regions", lateRuleSourceResults.every(({ expected, observed }) => expected === observed), lateRuleSourceResults],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
 				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],

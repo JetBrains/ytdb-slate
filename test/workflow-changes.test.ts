@@ -443,7 +443,9 @@ test("implementer receives its report path and approved method with and without 
   };
   const duplicate = "payload" + "payload";
   assert.equal(duplicate, ["payload", "payload"].join(""), "reconstructed concatenation alone accepts a duplicate retry");
-  assert.throws(() => resultAfterUnclearAppend(task!, 2));
+  assert.doesNotThrow(() => resultAfterUnclearAppend(task!, 1));
+  assert.throws(() => resultAfterUnclearAppend("The circle is red.", 1), /generated .* guidance must match the approved method/);
+  assert.throws(() => resultAfterUnclearAppend(task!, 2), /an unclear append cannot be retried/);
   assert.deepEqual(guidanceBytes, [1925, 2479], "portable production-rendered guidance bytes, source absent and present");
   const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
   const format = (bytes: number) => bytes.toLocaleString("en-US");
