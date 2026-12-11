@@ -2723,16 +2723,19 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.deepEqual(reports, [result.thread.id]);
 });
 
-for (const mode of ["success", "abort before", "abort after", "failed episode"] as const) {
+for (const mode of ["success", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
   test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${mode}`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t);
     const task = f.gate(), closing = f.gate();
-    const completesWithEpisode = mode === "success" || mode === "failed episode";
+    const hasRetainedWork = mode === "failed episode with retained work";
+    const failsWithEpisode = mode === "failed episode" || hasRetainedWork;
+    const completesWithEpisode = mode === "success" || failsWithEpisode;
     if (completesWithEpisode) f.hooks.closing = closing.hold;
     f.prompt.run = async () => {
       await task.hold();
       if (mode === "success") f.answer("worker output");
-      if (mode === "failed episode") f.answer("", "worker refused the task");
+      if (hasRetainedWork) f.answer("completed worker output");
+      if (failsWithEpisode) f.answer("", "worker refused the task");
     };
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
@@ -2765,6 +2768,9 @@ for (const mode of ["success", "abort before", "abort after", "failed episode"] 
       assert.partialDeepStrictEqual(updates.at(-1), { done: true, threadId: "t1", status });
       assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
         mode === "success" ? /STATUS: OK[\s\S]*worker output/ : /STATUS: FAILED[\s\S]*worker refused the task/);
+      if (hasRetainedWork) {
+        assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", /completed worker output/);
+      }
     } else {
       await assert.rejects(result, mode === "abort before" ? /cancelled before the action started/ : /cancelled by the caller/);
       assert.equal(f.entries(), mode === "abort before" ? 0 : 1);
