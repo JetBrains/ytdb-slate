@@ -692,6 +692,9 @@ describe("safe record command", { timeout: 60000 }, () => {
 		const expected = [["red", "blue"], ["blue", "red"]];
 		requireRoutes(table(header, paint, draw), operations, expected);
 		assert.throws(() => table(header, draw, paint), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint, draw, draw), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint, draw, "| fold | blue | red |"), { message: /^route operation order and count\n/ });
 		assert.throws(() => table(header, header, paint, draw), { message: /^route header count\n/ });
 		assert.throws(() => table("| Operation | 1 open | 1 open | 2 shut |", paint, draw), { message: /^route exit labels\n/ });
 		assert.throws(() => table(header, "| paint | red |", draw), { message: "route row width or class" });

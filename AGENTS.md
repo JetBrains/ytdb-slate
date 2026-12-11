@@ -312,7 +312,9 @@ comment in both supported line endings. A copied source with a shifted comment
 end supplies a rejection control. `readRouteTable` checks the ordered operations,
 exit labels, and valid rows. `requireRoutes` checks every cell against an
 independent matrix. Neutral examples exercise rejection through the same
-assertions. The test file runs the command on temporary files in six required cases.
+assertions. The six required cases run the command on temporary files.
+`npm test` runs this file in the native test process. The strict resolver run
+does not run it. The Windows job runs this file for its six required cases.
 
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
