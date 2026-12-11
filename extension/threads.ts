@@ -378,11 +378,41 @@ export class ThreadManager {
 		return this.live.has(threadId) ? this.failoverLive.get(threadId) : undefined;
 	}
 
-	async dispatch(
+	dispatch(
 		opts: DispatchOptions,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
 		onProgress?: (p: DispatchProgress) => void,
+	): Promise<DispatchResult> {
+		return this.dispatchAction(opts, ctx, signal, onProgress);
+	}
+
+	dispatchWithStart(
+		opts: DispatchOptions,
+		ctx: ExtensionContext,
+		signal: AbortSignal | undefined,
+		onProgress?: (p: DispatchProgress) => void,
+	): { start: Promise<string | undefined>; terminal: Promise<DispatchResult> } {
+		let resolve!: (id: string | undefined) => void;
+		const start = new Promise<string | undefined>((accept) => { resolve = accept; });
+		const terminal = (async () => {
+			try {
+				return await this.dispatchAction(opts, ctx, signal, onProgress, resolve);
+			} finally {
+				resolve(undefined);
+			}
+		})();
+		// Mark the rejection as handled without changing the promise the caller receives.
+		void terminal.catch(() => {});
+		return { start, terminal };
+	}
+
+	private async dispatchAction(
+		opts: DispatchOptions,
+		ctx: ExtensionContext,
+		signal: AbortSignal | undefined,
+		onProgress?: (p: DispatchProgress) => void,
+		publishStart?: (id: string) => void,
 	): Promise<DispatchResult> {
 		// There is NO pause guard here, on purpose. A paused orchestrator must still
 		// dispatch workers, because it saves the project state in the research log
@@ -449,7 +479,7 @@ export class ThreadManager {
 			}
 			throw error;
 		}
-		return await this.runDispatch(thread, accepted, prompt, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, temporary, folderGuidance, actionMessage);
+		return await this.runDispatch(thread, accepted, prompt, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, temporary, folderGuidance, actionMessage, publishStart);
 	}
 
 	private createThread(opts: DispatchOptions, sessionId: string): ThreadRecord {
@@ -689,6 +719,7 @@ export class ThreadManager {
 		temporary?: ActionTemporary,
 		changeGuidance?: string,
 		actionMessage?: ReturnType<typeof actionTemporaryMessage>,
+		publishStart?: (id: string) => void,
 	): Promise<DispatchResult> {
 		const episodeId = slateEpisodeId(thread.id)!;
 		// Enroll synchronously before the semaphore can suspend this action. Manager
@@ -711,7 +742,7 @@ export class ThreadManager {
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
-				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display);
+				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display, publishStart);
 			} finally {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
@@ -758,6 +789,7 @@ export class ThreadManager {
 		changeGuidance?: string,
 		actionMessage?: ReturnType<typeof actionTemporaryMessage>,
 		display = new ActionDisplayProgress(),
+		publishStart?: (id: string) => void,
 	): Promise<DispatchResult> {
 		const usage: UsageStats = { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 };
 		let workerCostUsd: number | undefined;
@@ -1132,6 +1164,10 @@ export class ThreadManager {
 			let thrown: { error: unknown } | undefined;
 			try {
 				captureExecutionReports = true;
+				if (publishStart && !signal?.aborted && !this.teardownStarted &&
+					this.live.get(thread.id) === session && requestContract.refusal() === undefined) {
+					publishStart(thread.id);
+				}
 				const promptRun = session.prompt(prompt);
 				// COMMIT POINT: prompt execution has started. A caller may no longer
 				// roll this dispatch back or repeat its action on another thread.
