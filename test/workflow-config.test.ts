@@ -160,6 +160,16 @@ test("async scheduling defaults to false without a warning", () => {
   }
 });
 
+for (const [invalid, literal] of [[1, "1"], [0, "0"], [null, "null"], [[], "[]"], [{}, "{}"]] as const) {
+  test(`async scheduling rejects ${literal} and warns`, () => {
+    const { result, warnings } = sanitize({ asyncThreadScheduling: invalid });
+    assert.equal(result.asyncThreadScheduling, false, `invalid ${literal} resolves to false`);
+    assert.deepEqual(warnings, [
+      `slate: ignoring workflow.asyncThreadScheduling ${literal}. Expected true or false. Slate uses false.`,
+    ]);
+  });
+}
+
 test("async scheduling rejects a string and warns", () => {
   const { result, warnings } = sanitize({ asyncThreadScheduling: "true" });
   assert.equal(result.asyncThreadScheduling, false);

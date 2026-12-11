@@ -12,6 +12,7 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
+	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -62,7 +63,8 @@ async function waitUntil(predicate: () => boolean, label: string, ms = 2_000): P
 	}
 }
 
-test("real Pi sends the baseline thread declaration on the first request", { timeout: 12000 }, async (t) => {
+for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
+`real Pi sends the baseline thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-thread-declaration-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
@@ -111,26 +113,49 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
 	} } }));
-	for (const value of [undefined, false, true]) {
-		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ workflow: { asyncThreadScheduling: value } }));
+	const values = [undefined, false, true];
+	const declarations: { value: boolean | undefined; digest: string }[] = [];
+	for (const value of values) {
+		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+			workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
+		}));
 		writeFileSync(countPath, "");
 		requests.length = 0;
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
-			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture] },
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture],
+				extensionFactories: scenario === "codemode" ? [{
+					name: "official-codemode", factory: createCodemodeExtension({ mode: "on", models: false }),
+				}] : [],
+			},
 		});
 		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd) });
 		try {
-			await session.bindExtensions({ mode: "print" });
+			await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
+			if (scenario === "codemode") {
+				session.setActiveToolsByName(["read", "codemode"]);
+				const names = ["read", "codemode", "thread"];
+				session.setActiveToolsByName(names);
+				assert.deepEqual(session.getActiveToolNames(), names, "Codemode prepares before thread");
+			}
 			await session.prompt("Capture the first request.");
 			assert.equal(readFileSync(countPath, "utf8"), "thread\n", "one registration per Slate factory");
 			assert.equal(requests.length, 1, "the provider received the first request");
 			const request = requests[0]!;
-			assert.deepEqual(request.names, ["read", "bash", "edit", "write", "thread", "threads", "episode"]);
-			// Hash the first request's thread declaration from source commit 5a7210c9.
-			assert.equal(createHash("sha256").update(request.declaration).digest("hex"), "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341", `thread declaration at ${value}`);
+			const expectedNames = {
+				print: ["read", "bash", "edit", "write", "thread", "threads", "episode"],
+				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "grep", "find", "ls"],
+				codemode: ["read", "codemode", "thread"],
+			};
+			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);
+			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
 		} finally { await session.dispose(); }
 	}
+	// The digests come from the first request at source commit 5a7210c9.
+	const digest = scenario === "codemode"
+		? "3d6f47bffc439493421f9465ad6b5cb5e47797d0823800b4faa3d76acc434679"
+		: "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
+	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
 });
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {

@@ -234,7 +234,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   const thread = registrations.find((tool) => tool.name === "thread")!;
   const loadout = { declared: [], callable: [], registered: [], getExposure: () => "direct" as const,
     getNamespace: () => undefined, getPromptGuidelines: () => [] };
-  assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, { thread: thread.description });
+  assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, undefined);
   let baselineDoctrine: unknown;
   try {
     for (const value of [undefined, true, false]) {
@@ -248,9 +248,11 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
       assert.deepEqual(reads, [value ?? false], "active tools read the current value at startup");
       assert.deepEqual(active, restricted, "orchestrator active tools");
       reads.length = 0;
-      assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, { thread: thread.description });
+      assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, undefined);
       assert.deepEqual(reads, [value ?? false], "description reads the current value at preparation");
+      active = restricted.filter((name) => name !== "grep");
       const doctrine = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+      assert.deepEqual(active, restricted, `active tools before a request at ${value}`);
       if (value === undefined) baselineDoctrine = doctrine;
       else assert.deepEqual(doctrine, baselineDoctrine);
       assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).some((result) => result?.block === true));
@@ -258,6 +260,10 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
       await api.commands.get("slate").handler("off", ctx);
       assert.deepEqual(active, baseline, "active tools outside orchestrator mode");
       assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).every((result) => !result?.block));
+      const commandCtx = { ...ctx, hasUI: false };
+      await api.commands.get("slate").handler("on", commandCtx);
+      assert.deepEqual(active, restricted, `active tools after /slate on at ${value}`);
+      await api.commands.get("slate").handler("off", commandCtx);
     }
     assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change"]);
     assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));

@@ -250,9 +250,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		label: "Thread",
 		description: threadDescription,
 		prepareLoadout() {
-			// Both settings select the registered description.
+			// Keep the registered text without replacing descriptions from other tools.
 			void getManager().getConfig().workflow?.asyncThreadScheduling;
-			return { descriptions: { thread: threadDescription } };
+			return undefined;
 		},
 		promptSnippet: "Dispatch one bounded action to a new worker thread and return a compressed episode",
 		promptGuidelines: [
