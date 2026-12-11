@@ -947,14 +947,21 @@ A clean full run reports 243 expected checks plus the `roster` audit for 244
 result lines. Excluding both original-base checks reports 242 passes and two
 exclusions in the same 244 lines.
 
+`test/safe-record-write.test.ts` checks current proof, precedence, delegation,
+occupant protection, creation hash, interrupted edit, retention history, and
+recovery text against independent expectations. `requireCount` and `requireRules`
+check exact occurrence counts, including zero for forbidden text.
+`requirePresence` checks whole-text presence. `requireBefore` checks precedence
+order. `checkRange` compares both stated source line numbers with the command
+comment in both supported line endings. A copied source with a shifted comment
+end supplies a rejection control. `readRouteTable` checks the ordered operations,
+exit labels, and valid rows. `requireRoutes` checks every cell against an
+independent matrix. Neutral examples exercise rejection through the same
+assertions. The test file runs the command on temporary files in six required cases.
+
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 7: `test/safe-record-write.test.ts` changes reference and common proof
-  clauses, precedence order, the stated command source line range, and the route
-  table. It changes occupant protection, creation hash, interrupted edit, and
-  retention history clauses. It removes words from five recovery clauses. Its full
-  reference checker test adds obsolete precedence and removes recovery delegation.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
   delivery references, heading regions, and context limits. Identifier, code range
