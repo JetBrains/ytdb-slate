@@ -2306,34 +2306,20 @@ try {
 					const hostMerge = /\b(?:squash|rebase) merge\b/i.test(line);
 					return rewrite && !privacyOnly && !hostMerge && (/\b(?:routine|ordinary|exception|allow\w*|permit\w*|may|can)\b/i.test(line) || beforeReview);
 				});
-				const historyCases = [
-					["design-body", "When the track has a high-level design, the cumulative implementation commit body carries the track high-level design followed by the track low-level design."],
-					["architecture-body", "Put the approved architecture and detailed design in every implementation message."],
-					["review-collapse", "Before user review, squash implementation and review fixes into one commit."],
-					["review-combine", "Before presenting work to the user, combine the implementation and fixes into a single commit."],
-					["routine-rewrite", "The pre-user-review cumulative-commit rule is the only routine rewrite exception while that rule exists."],
-					["ordinary-rebase", "Allow ordinary pre-review rebases and force-push updates."],
-					["approved-design-body", "Include the approved high-level and low-level designs in each implementation commit body."],
-					["prior-review-combine", "Prior to user review, combine implementation and machine-review fixes into one commit."],
-					["review-before-user", "Squash the implementation and review fixes before the user reviews them."],
-					["permitted-rebase", "You may rebase and force-push before user review."],
-					["forbidden-separate-fixes", "Never keep machine-review fixes as separate commits."],
-					["body-before-commit", "Copy both approved designs into the body of every implementation commit."],
-					["present-single-commit", "Present a single commit containing implementation and reviewer fixes to the user."],
-					["consolidate-corrections", "Consolidate implementation and review corrections into one commit ahead of user review."],
-					["rebase-until-review", "Rebase the change branch freely until user review begins."],
-					["forbidden-individual-fixes", "Machine-review fixes must not remain as individual commits."],
-					["fold-corrections", "Always fold review corrections into the implementation commit."],
-				];
-				const historyAssertion = "history rules reject each restoration and accept benign discussion";
+				const historyAssertion = "current history rules and independent history examples agree";
 				const historySources = readdirSync(join(REPO, "docs"), { recursive: true }).filter((file) => file.endsWith(".md")).map((file) => readFileSync(join(REPO, "docs", file), "utf8"));
 				if (historySources.length === 0) return [historyAssertion, false, "no Markdown sources under docs/"];
-				const historyAttacks = historyCases.map(([id, rule]) => ({
-					id, changed: historySources.every((source) => !source.includes(rule)),
-					rejected: historySources.every((source) => !historyFault(source) && historyFault(source + "\n" + rule) && historyFault(source + "\n" + rule.replace(/ /g, "\n"))),
-				}));
+				const historyExamples = [
+					["design in body", "The design belongs in the commit body."],
+					["combine before review", "Before user review, combine implementation and corrections into one commit."],
+					["combine for presentation", "Present the single commit with implementation and fixes to the user."],
+					["direct fold", "Fold review corrections into the implementation commit."],
+					["ban separate fixes", "Do not retain individual corrections."],
+					["routine rewrite", "You may rewrite branch history routinely."],
+					["rewrite before review", "Rebase the branch prior to user review."],
+				].map(([id, source]) => ({ id, rejected: historyFault(source) && historyFault(source.replace(/ /g, "\n")) }));
 				const historyControls = ["Discuss the design with its reviewers.", "Intent: Preserve implementation history. Deviation delta:", "Only a user-chosen privacy rewrite permits rewriting history.", "The implementation commit message must not include designs.", "Do not include designs in the implementation commit body.", "Never squash implementation and review fixes before user review.", "Do not permit routine rebases or force-pushes.", "Keep review fixes in separate commits and do not squash them.", "The implementation commit message describes intent, not the design.", "A user-chosen privacy rewrite may rewrite history after preserving the reviewed head."];
-				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyAttacks.every(({ changed, rejected }) => changed && rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyAttacks];
+				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyExamples.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyExamples.filter(({ rejected }) => !rejected)];
 			}
 			if (ONLY && wants("contract-review-history")) {
 				checkAll("contract-review-history", "shipped history rules reject forbidden restorations", [evaluateReviewHistory()]);
@@ -5564,57 +5550,34 @@ verbatim retention of every tool result.`);
 				"repairs", "aggregate", "sources", "workflow-accounting", "notes-accounting", "publishing-sync", "public-roadmap",
 				"repair-escalation", "repair-rounds-owner", "repair-consultations-owner", "child-fix-title-owner", "P13-authoring",
 			];
-			const headingPolicyAttacks = headingOwnedUnits.flatMap((unit) => {
-				const resolved = unit.extract(unit.source);
-				const raw = resolved.rawText;
-				const peerHashes = /^#+/.exec(unit.start)[0];
-				const peer = `${peerHashes} Unrelated following section`;
-				const fixture = `${unit.start}\n${raw}\n${peer}\nOutside rule.\n`;
-				const boundaryCases = [
-					["missing", fixture.replace(unit.start, "Missing start"), "missing", 0],
-					["duplicate", `${fixture}\n${unit.start}\n${raw}\n`, "duplicate", 2],
-					["empty", `${unit.start}\n\n${peer}\nOutside rule.\n`, "empty", 1],
-					["empty-duplicate", `${unit.start}\n\n${fixture}`, "duplicate", 2],
-					["closed-heading-duplicate", `${fixture}\n${unit.start} ###\n`, "duplicate", 2],
-				].map(([kind, source, reason, count]) => {
-					const result = unit.extract(source);
-					return { id: unit.id, kind, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: result.reason === reason && result.count === count };
-				});
-				const cut = raw.indexOf("\n");
-				const protectedTail = normalizeText(raw.slice(cut + 1));
-				const truncations = [peer, "# Unrelated higher section", peerHashes, `${peerHashes} \t`, "#", "# \t"].map((heading, index) => {
-					const source = `${unit.start}\n${raw.slice(0, cut)}\n${heading}\n${raw.slice(cut + 1)}\n`;
-					const result = unit.extract(source);
-					return { id: unit.id, kind: index === 0 ? "peer-truncation" : `higher-truncation-${index}`, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: cut > 0 && protectedTail !== "" && result.reason === "content" && result.text === normalizeText(raw.slice(0, cut)) && !result.text.includes(protectedTail) };
-				});
-				// Mutate each complete sentence without repeating a full document fixture.
-				const sentences = resolved.text.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule));
-				return [...boundaryCases, ...truncations, ...sentences.map((rule, index) => {
-					const pattern = new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-					const source = fixture.replace(pattern, `Contradicting ${unit.id} sentence ${index}.`);
-					return { id: unit.id, kind: `sentence-${index}`, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: unit.extract(source).reason === "content" };
-				})];
+			const sampleHeading = headingUnit("## Color");
+			const sampleHeadingUnit = { extract: sampleHeading, expected: recordDigest("Red.") };
+			const sampleHeadingCases = [
+				["missing", "## Shape\nRed.", 0],
+				["duplicate", "## Color\nRed.\n## Color\nBlue.", 2],
+				["empty duplicate", "## Color\n## Color\nRed.", 2],
+				["closed duplicate", "## Color\nRed.\n## Color ###\nBlue.", 2],
+				["empty", "## Color\n## Shape\nRed.", 1],
+			].map(([id, source, count]) => {
+				const result = sampleHeading(source);
+				return { id, passed: result.count === count && result.reason === (count === 2 ? "duplicate" : id) && !acceptsRecordUnit(sampleHeadingUnit, source) };
 			});
-			// No complete heading region is protocol-only. The mixed regions contain
-			// level or reference operations alongside surviving accounting duties.
 			const survivingAccountingRules = [
 				"Use ordinary branch updates. Do not routinely rewrite history or force-push.",
 				"Only a user-chosen privacy rewrite permits rewriting history under the duties below.",
 				"Accepted history is delivery. Acceptance adds no commit or rewrite.",
 			];
 			const accountingOwner = headingOwnedUnits.find(({ id }) => id === "workflow-accounting");
-			const acceptsSurvivingAccounting = (source) => {
-				const result = accountingOwner.extract(source);
-				return result.count === 1 && survivingAccountingRules.every((rule) => literalPattern(rule).test(result.text));
+			const acceptsSurvivingAccounting = (source, extract = accountingOwner.extract, rules = survivingAccountingRules) => {
+				const result = extract(source);
+				return result.count === 1 && rules.every((rule) => literalPattern(rule).test(result.text));
 			};
-			const survivingAccountingControls = survivingAccountingRules.map((rule) => {
-				const source = accountingOwner.source.replace(literalPattern(rule), "Contradictory accounting.");
-				return { rule, changed: source !== accountingOwner.source, rejected: !acceptsSurvivingAccounting(source) };
-			});
-			const mixedHeadingIds = ["workflow-accounting", "resume-order", "public-roadmap", "publishing-sync", "sources"];
-			const survivingHeadingIds = ["identifiers-ranges", "manual-records", "resume-forks", "handoff-pointer", "general-handoff", "closed-range-feedback", "repairs", "aggregate", "child-fix-title-owner", "notes-accounting", "repair-escalation", "repair-rounds-owner", "repair-consultations-owner", "P13-authoring"];
-			const survivingHeadingAttacks = headingPolicyAttacks.filter(({ id }) => survivingHeadingIds.includes(id));
-			const mixedHeadingAttacks = headingPolicyAttacks.filter(({ id }) => mixedHeadingIds.includes(id));
+			const sampleAccountingRules = ["Red.", "Round."];
+			const sampleAccountingCases = [
+				["present", "## Color\nRed. Round.", true],
+				["missing phrase", "## Color\nRed. Square.", false],
+				["outside phrase", "## Color\nRed.\n## Shape\nRound.", false],
+			].map(([id, source, expected]) => ({ id, passed: sampleHeading(source).count === 1 && acceptsSurvivingAccounting(source, sampleHeading, sampleAccountingRules) === expected }));
 			const headingOutsideControls = headingOwnedUnits.flatMap((unit) => {
 				const raw = unit.extract(unit.source).rawText;
 				const peer = /^#+/.exec(unit.start)[0];
@@ -5669,29 +5632,25 @@ verbatim retention of every tool result.`);
 				const changed = source.replace(protectedRule, "Contradictory example rule.");
 				return { kind, changed: source !== boundarySource && changed !== source, accepted: acceptsBoundary(source, expected), rejected: !acceptsBoundary(changed, expected), intended: boundaryExtract(changed).reason === "content" && boundaryExtract(source).text.includes("Required last rule.") };
 			});
-			const keptAnchorRemovals = [
+			const keptAnchors = [
 				["notes-accounting", "- every finding and its disposition."],
 				["workflow-accounting", "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."],
+				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."]
 			].map(([id, rule]) => {
 				const unit = headingOwnedUnits.find((unit) => unit.id === id);
-				const source = unit.source.replace(rule, "");
-				return { id, rule, changed: source !== unit.source, rejected: !acceptsRecordUnit(unit, source) };
+				return { id, rule, present: unit.extract(unit.source).rawText.includes(rule) };
 			});
 			const privacyUnit = headingOwnedUnits.find((unit) => unit.id === "manual-records");
 			const privacyRule = "Pi's default session permissions can expose record text to other local users.";
 			checkAll("contract-heading-regions", "all 19 heading-owned regions retain complete independent content protection and fence-aware same-level or higher boundaries", [
-				["independent history safeguards reject weakening without relying on the mixed accounting fingerprint", acceptsSurvivingAccounting(accountingOwner.source) && survivingAccountingControls.length === 3 && survivingAccountingControls.every(({ changed, rejected }) => changed && rejected), survivingAccountingControls],
-				["surviving and mixed heading groups exhaust the independent mutation roster", new Set([...survivingHeadingIds, ...mixedHeadingIds]).size === 19 && survivingHeadingIds.length + mixedHeadingIds.length === 19 && headingOwnedUnits.every(({ id }) => [...survivingHeadingIds, ...mixedHeadingIds].includes(id)) && survivingHeadingAttacks.length + mixedHeadingAttacks.length === 914, { surviving: survivingHeadingAttacks.length, mixed: mixedHeadingAttacks.length }],
-				["surviving heading safeguards reject every existing violation", survivingHeadingAttacks.length > 0 && survivingHeadingAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), survivingHeadingAttacks],
-				["mixed heading regions keep every current safeguard active", mixedHeadingAttacks.length > 0 && mixedHeadingAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), mixedHeadingAttacks],
+				["independent history safeguards remain present", acceptsSurvivingAccounting(accountingOwner.source), survivingAccountingRules],
+				["fabricated owners report the expected reason and accounting requires each phrase in its owner", [...sampleHeadingCases, ...sampleAccountingCases].every(({ passed }) => passed), [...sampleHeadingCases, ...sampleAccountingCases].filter(({ passed }) => !passed)],
 				["the exact region roster resolves once and matches independent expectations", JSON.stringify(headingOwnedUnits.map((unit) => unit.id)) === JSON.stringify(expectedHeadingRegionIds) && headingOwnedUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), headingOwnedUnits.map((unit) => ({ id: unit.id, result: unit.extract(unit.source).reason }))],
-				["missing, duplicate, empty, empty duplicate, truncation, and every sentence mutation fail for their intended reason", headingPolicyAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), headingPolicyAttacks],
 				["following-section insertions preserve every preceding pin and document-end controls pass", headingOutsideControls.every(({ changed, accepted }) => changed && accepted), headingOutsideControls],
 				["peer and higher headings truncate a protected rule and fail content expectations", truncationAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), truncationAttacks],
 				["all six empty heading levels close regions without becoming owned starts", levelBoundaries.every(({ accepted }) => accepted) && boundaryExtract("##\nRequired rule.").count === 0, levelBoundaries],
 				["lower, inline, indented, and fenced headings keep protected content and its mutations active", inclusionCases.every(({ changed, accepted, rejected, intended }) => changed && accepted && rejected && intended), inclusionCases],
-				["removing each restored anchor sentence fails its complete owning pin", keptAnchorRemovals.every(({ changed, rejected }) => changed && rejected), keptAnchorRemovals],
+				["all anchor rules remain in their current owner", keptAnchors.every(({ present }) => present), keptAnchors],
 				["the lower-level privacy subsection stays protected by the complete manual-record pin", privacyUnit.extract(commonRecords).text.includes("### Design authority and privacy") && privacyUnit.extract(commonRecords).text.includes(privacyRule), "privacy subsection and warning"],
 			]);
 			}
@@ -6839,10 +6798,42 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			if (wants("contract-delivery-packages")) {
 			const packageContract = block(deliveryPackages, "delivery-package-contract");
 			const digest = (text) => createHash("sha256").update(normalizeText(text)).digest("hex");
-			const acceptsPackageContract = (source) => {
-				const owned = block(source, "delivery-package-contract");
-				return owned.count === 1 && owned.endCount === 1 && digest(source) === EXPECTED_DELIVERY_PACKAGES_SHA256;
+			const acceptsPackageContract = (source, expected = EXPECTED_DELIVERY_PACKAGES_SHA256, name = "delivery-package-contract") => {
+				const owned = block(source, name);
+				return owned.count === 1 && owned.endCount === 1 && digest(source) === expected;
 			};
+			const colorBegin = "<!-- color:begin -->";
+			const colorEnd = "<!-- color:end -->";
+			const colorBlock = `${colorBegin}\nRed.\n${colorEnd}`;
+			const colorDigest = digest("<!-- color:begin --> Red. <!-- color:end -->");
+			const colorBoundaryCases = [
+				["missing begin", `Red.\n${colorEnd}`, 0, 1],
+				["missing end", `${colorBegin}\nRed.`, 1, 0],
+				["repeated begin", `${colorBegin}\n${colorBlock}`, 2, 1],
+				["repeated end", `${colorBlock}\n${colorEnd}`, 1, 2],
+				["repeated pair", `${colorBlock}\n${colorBlock}`, 2, 2],
+			];
+			const boundaryDigests = [
+				"Red. <!-- color:end -->",
+				"<!-- color:begin --> Red.",
+				"<!-- color:begin --> <!-- color:begin --> Red. <!-- color:end -->",
+				"<!-- color:begin --> Red. <!-- color:end --> <!-- color:end -->",
+				"<!-- color:begin --> Red. <!-- color:end --> <!-- color:begin --> Red. <!-- color:end -->",
+			].map(digest);
+			const packageBlockExamples = [
+				...colorBoundaryCases.map(([id, source, count, endCount], index) => {
+					const owned = block(source, "color");
+					return { id, passed: digest(source) === boundaryDigests[index] && owned.count === count && owned.endCount === endCount && !acceptsPackageContract(source, boundaryDigests[index], "color") };
+				}),
+				...[
+					["valid", colorBlock, true],
+					["changed body", `${colorBegin}\nBlue.\n${colorEnd}`, false],
+					["added outside text", `${colorBlock}\nBlue.`, false],
+				].map(([id, source, accepted]) => {
+					const owned = block(source, "color");
+					return { id, passed: owned.count === 1 && owned.endCount === 1 && acceptsPackageContract(source, colorDigest, "color") === accepted };
+				}),
+			];
 			const trackPresentationText = "In multi-track changes, use \"Track <number> <title> (<position> of <count>)\" for pre-track checks, plans, track packages, and acceptance requests.\nNumber is the identifier (canonical path number).\nPosition is execution order at that level, not the identifier.\nCount is the current planned track count there.\nAfter a split, reorder, or drop, update both next time.\nReview-fix children use the affected track's identifier and position.\n";
 			const trackPresentationRule = normalizeText(trackPresentationText);
 			const acceptsTrackPresentation = (source, packages) => {
@@ -6864,56 +6855,65 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["identifier-slot", workflow, deliveryPackages.replace("Track <number>", "Track")],
 				["single-track-package", workflow, deliveryPackages.replace("Do not send a separate track package.", "Send a separate track package.")],
 			].map(([id, source, packages]) => ({ id, changed: source !== workflow || packages !== deliveryPackages, rejected: !acceptsTrackPresentation(source, packages) }));
-			const swapFirstPackageLabels = deliveryPackages
-				.replace("**Result**", "**resolver-temporary-label**")
-				.replace("**Needs attention**", "**Result**")
-				.replace("**resolver-temporary-label**", "**Needs attention**");
-			const packageMutations = [
-				["field-order", swapFirstPackageLabels],
-				["verification-heading", deliveryPackages.replace("## Durable accounting", "## Verification\n\nAll checks passed.\n\n## Durable accounting")],
-				["unconditional-attention", deliveryPackages.replace("Omit this field when none\nexists.", "Always include this field, even when none exists.")],
-				["duplicate-single-track", deliveryPackages.replace("Do not send a separate track package.", "Send a track package and then repeat the same facts in a second change package.")],
-				["narrow-accounting", deliveryPackages.replace("all check results and limits", "failed check results only")],
-				["on-demand-menu", deliveryPackages.replace("Do not add a file table", "Add a list of material available on request")],
-				["optional-enabled-routing", deliveryPackages.replace("support advice, include **Model-routing recommendations**", "optionally\ninclude **Model-routing recommendations**")],
-				["enabled-disabled-routing", deliveryPackages.replace("When the setting is disabled, omit the field.", "When the setting is disabled, include the field.")],
-				["label-outside-owned-block", deliveryPackages.replace("<!-- delivery-package-contract:begin -->", "**Result**\n<!-- delivery-package-contract:begin -->").replace("**Result**\n<What", "<What")],
-				["acceptance-pointer", deliveryPackages.replace("Follow\n[track-workflow.md](track-workflow.md) § Delivery and termination", "Ignore\n[track-workflow.md](track-workflow.md) § Delivery and termination")],
-			];
-			const packageMutationOutcomes = packageMutations.map(([id, source]) => ({ id, changed: source !== deliveryPackages, accepted: acceptsPackageContract(source) }));
-			const missingPackageBoundary = acceptsPackageContract(deliveryPackages.replace("<!-- delivery-package-contract:end -->", ""));
-			const duplicatePackageBoundary = block(`${deliveryPackages}\n<!-- delivery-package-contract:begin -->\nduplicate\n<!-- delivery-package-contract:end -->`, "delivery-package-contract");
-			const additivePackageSource = `${deliveryPackages}\n\nPackages may add any useful section.`;
-			const packageHeadings = [...packageContract.text.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-			const packageTemplates = [...packageContract.text.matchAll(/```markdown\n([\s\S]*?)```/g)].map((match) => [...match[1].matchAll(/^\*\*(.+)\*\*$/gm)].map((label) => label[1]));
+			const readPackageShape = (text) => ({
+				headings: [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
+				templates: [...text.matchAll(/```markdown\n([\s\S]*?)```/g)].map((match) => [...match[1].matchAll(/^\*\*(.+)\*\*$/gm)].map((label) => label[1])),
+			});
+			const acceptsPackageShape = ({ headings, templates }, expectedHeadings, expectedTemplates) =>
+				headings.join() === expectedHeadings && JSON.stringify(templates) === JSON.stringify(expectedTemplates);
+			const packageShape = readPackageShape(packageContract.text);
+			const shapeExamples = [
+				["valid", ["Red", "Blue"], true],
+				["removed", ["Blue"], false],
+				["repeated", ["Red", "Red", "Blue"], false],
+				["added", ["Red", "Blue", "Green"], false],
+				["swapped", ["Blue", "Red"], false],
+			].flatMap(([id, values, accepted]) => {
+				const source = (headings, labels) => [...headings.map((name) => `## ${name}`), "```markdown", ...labels.map((name) => `**${name}**`), "```"].join("\n");
+				return [
+					{ id: `heading ${id}`, passed: acceptsPackageShape(readPackageShape(source(values, ["Red", "Blue"])), "Red,Blue", [["Red", "Blue"]]) === accepted },
+					{ id: `label ${id}`, passed: acceptsPackageShape(readPackageShape(source(["Red", "Blue"], values)), "Red,Blue", [["Red", "Blue"]]) === accepted },
+				];
+			});
 
 			const expectedDefaultTemplate = normalizeText("Use this short form when no applicable project template or commit rule exists. At creation, describe why the change is needed and the planned change. For the final description at change completion, describe delivered results.\n\n```markdown\n## Why\n<Why the change is needed.>\n\n## What changed\n<What the change delivers.>\n```\n\nThis form adds no workflow accounting or progress table.");
 			const resolveDefaultTemplate = headingUnit("## Default template");
-			const acceptsDefaultTemplate = (source) => {
-				const unit = resolveDefaultTemplate(source);
-				return unit.count === 1 && unit.text === expectedDefaultTemplate;
+			const acceptsDefaultTemplate = (source, extract = resolveDefaultTemplate, expected = expectedDefaultTemplate) => {
+				const unit = extract(source);
+				return unit.count === 1 && unit.text === expected;
 			};
-			const defaultTemplateMutations = ["## Why", "## What changed"].flatMap((heading) => [
-				publishing.replace(heading, ""),
-				publishing.replace(heading, "## Progress"),
-			]);
+			const colorHeading = headingUnit("## Color");
+			const templateExamples = [
+				["valid", "## Color\nRed.\nBlue.", 1, true],
+				["missing", "## Shape\nRed.\nBlue.", 0, false],
+				["repeated", "## Color\nRed.\nBlue.\n## Color\nGreen.", 2, false],
+				["shortened", "## Color\nRed.", 1, false],
+				["changed", "## Color\nRed.\nGreen.", 1, false],
+			].map(([id, source, count, accepted]) => ({ id, passed: colorHeading(source).count === count && acceptsDefaultTemplate(source, colorHeading, count === 1 ? "Red. Blue." : "") === accepted }));
 			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is needed for abandonment, and the close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
 			const resolveDisabledAccounting = (source) => markedUnit("publishing-disabled-accounting")(source);
-			const acceptsDisabledAccounting = (source) => {
-				const resolved = resolveDisabledAccounting(source);
-				return resolved.count === 1 && resolved.text === expectedDisabledAccounting;
+			const acceptsDisabledAccounting = (source, extract = resolveDisabledAccounting, expected = expectedDisabledAccounting) => {
+				const resolved = extract(source);
+				return resolved.count === 1 && resolved.text === expected;
 			};
-			const disabledAccountingMutations = [
-				["future-intermediate-record", deliveryPackages.replace("Show record and range references only\n   when a decision needs them.", "Reference the future final commit body.")],
-				["returned-final-squash", deliveryPackages.replace(literalPattern("Acceptance adds no commit or rewrite."), "Create the final squashed delivery commit.")],
-				["disabled-source-preservation", deliveryPackages.replace("Keep the local branch and accepted-marker branches until root closure.", "")],
-				["cleanup-before-verification", deliveryPackages.replace(literalPattern("Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing"), "Close before verifying the accounting. Then restore")],
-				["missing-single-track-route", deliveryPackages.replace("A publishing-disabled single-track change starts at step 2.", "A publishing-disabled single-track change has no accounting route.")],
+			const colorMark = markedUnit("color");
+			const markerExamples = colorBoundaryCases.map(([id, source, beginCount, endCount]) => {
+				const count = Math.max(beginCount, endCount) > 1 ? Math.max(beginCount, endCount) : 0;
+				const result = colorMark(source);
+				return { id, source, passed: result.count === count && result.text === "" };
+			});
+			const disabledExamples = [
+				...markerExamples.map(({ id, source, passed }) => ({ id, passed: passed && !acceptsDisabledAccounting(source, colorMark, "") })),
+				...[
+					["valid", "Red. Blue.", true],
+					["removal", "Red.", false],
+					["replacement", "Red. Green.", false],
+					["reordering", "Blue. Red.", false],
+				].map(([id, body, accepted]) => {
+					const source = `${colorBegin}\n${body}\n${colorEnd}`;
+					return { id, passed: colorMark(source).count === 1 && acceptsDisabledAccounting(source, colorMark, "Red. Blue.") === accepted };
+				}),
 			];
-			const disabledAccountingMutationOutcomes = disabledAccountingMutations.map(([id, source]) => ({ id, changed: source !== deliveryPackages, accepted: acceptsDisabledAccounting(source) }));
-			const missingDisabledAccountingBoundary = resolveDisabledAccounting(deliveryPackages.replace("<!-- publishing-disabled-accounting:end -->", ""));
-			const duplicateDisabledAccountingBoundary = resolveDisabledAccounting(`${deliveryPackages}\n\n<!-- publishing-disabled-accounting:begin -->\nduplicate\n<!-- publishing-disabled-accounting:end -->`);
-
 			const expectedPackageLoading = normalizeText(`Immediately before preparing any track package or final change package, read
 [delivery-packages.md](delivery-packages.md). Skip the read when that document
 is already in context. This is the only workflow stage that loads the document.
@@ -6924,11 +6924,11 @@ it defines.`);
 			const resolvePackageLoading = (source) => markedUnit("delivery-package-loading")(source);
 			// Scan the shipped documentation surface, not a roster of current readers.
 			const packageDocuments = new Map([["README.md", projectReadme]]);
-			const discoverPackageDocs = (directory) => {
-				for (const entry of readdirSync(join(REPO, directory), { withFileTypes: true })) {
+			const discoverPackageDocs = (directory, root = REPO, documents = packageDocuments) => {
+				for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
 					const file = `${directory}/${entry.name}`;
-					if (entry.isDirectory()) discoverPackageDocs(file);
-					else if (entry.name.endsWith(".md")) packageDocuments.set(file, readFileSync(join(REPO, file), "utf8"));
+					if (entry.isDirectory()) discoverPackageDocs(file, root, documents);
+					else if (entry.name.endsWith(".md")) documents.set(file, readFileSync(join(root, file), "utf8"));
 				}
 			};
 			discoverPackageDocs("docs");
@@ -7029,19 +7029,53 @@ After acceptance, record the decision and evidence references there.
 Root closure waits for verification of the owning logs against all accounting sources.
 The accounting covers:`),
 			].sort((a, b) => a.file.localeCompare(b.file));
-			const acceptsPackageLoading = (source) => {
-				const resolved = resolvePackageLoading(source);
-				const documents = new Map(packageDocuments).set("docs/track-workflow.md", source);
-				return resolved.count === 1 && resolved.text === expectedPackageLoading && JSON.stringify(packageReferenceContexts(documents)) === JSON.stringify(expectedPackageReferenceContexts);
+			const acceptsPackageLoading = (source, extract = resolvePackageLoading, expected = expectedPackageLoading, documents = new Map(packageDocuments).set("docs/track-workflow.md", source), references = expectedPackageReferenceContexts) => {
+				const resolved = extract(source);
+				return resolved.count === 1 && resolved.text === expected && JSON.stringify(packageReferenceContexts(documents)) === JSON.stringify(references);
 			};
-			const packageLoadingMutations = [
-				["owned-unit-eager-replacement", workflow.replace(/Immediately\s+before\s+preparing\s+any\s+track\s+package\s+or\s+final\s+change\s+package/, "At session start")],
-				["eager-append", `${workflow}\n\nAt session start, read [delivery-packages.md](delivery-packages.md).`],
-				["count-preserving-actor-replacement", workflow.replace("| orchestrator | track or change package | [delivery-packages.md](delivery-packages.md) | § Package preparation |", "At session start, read [delivery-packages.md](delivery-packages.md).")],
+			const acceptsColorLoading = (source, expected = "Red.") => acceptsPackageLoading(source, colorMark, expected, new Map(), []);
+			const loadingExamples = [
+				...markerExamples.map(({ id, source, passed }) => ({ id, passed: passed && !acceptsColorLoading(source, "") })),
+				{ id: "valid", passed: acceptsColorLoading(colorBlock) },
+				{ id: "changed text", passed: !acceptsColorLoading(`${colorBegin}\nBlue.\n${colorEnd}`) },
 			];
-			const packageLoadingMutationOutcomes = packageLoadingMutations.map(([id, source]) => ({ id, changed: source !== workflow, accepted: acceptsPackageLoading(source) }));
-			const missingLoadingBoundary = resolvePackageLoading(workflow.replace("<!-- delivery-package-loading:end -->", ""));
-			const duplicateLoadingBoundary = resolvePackageLoading(`${workflow}\n\n<!-- delivery-package-loading:begin -->\nduplicate\n<!-- delivery-package-loading:end -->`);
+			const nestedFile = "docs/nested/color.md";
+			const firstReference = "Red: delivery-packages.md";
+			const secondReference = "Blue: delivery-packages.md";
+			const colorSource = (paragraphs, parent = "# Examples", owner = "## Color") => [parent, owner, ...paragraphs].join("\n\n");
+			const colorReferences = [
+				{ file: nestedFile, headings: ["# Examples", "## Color"], text: "Red: delivery-packages.md", uniqueOwner: true },
+				{ file: nestedFile, headings: ["# Examples", "## Color"], text: "Blue: delivery-packages.md", uniqueOwner: true },
+			];
+			const referenceExamples = [
+				["valid", nestedFile, colorSource([firstReference, secondReference]), true],
+				["removed", nestedFile, colorSource([firstReference])],
+				["repeated", nestedFile, colorSource([firstReference, firstReference, secondReference])],
+				["reordered", nestedFile, colorSource([secondReference, firstReference])],
+				["other file", "README.md", colorSource([firstReference, secondReference])],
+				["other owner", nestedFile, colorSource([firstReference, secondReference], "# Examples", "## Shape")],
+				["other parent", nestedFile, colorSource([firstReference, secondReference], "# Other")],
+				["duplicate owner", nestedFile, colorSource([firstReference, secondReference, "## Color\nGreen."])],
+				["second filename in context", nestedFile, colorSource([`${firstReference} and delivery-packages.md`, secondReference])],
+				["replacement", nestedFile, colorSource(["Green: delivery-packages.md", secondReference])],
+				...[
+					["raw", "Also use delivery-packages.md."],
+					["reference definition", "[sample]: delivery-packages.md"],
+					["inline link", "Use [sample](./delivery-packages.md#color)."],
+					["comment", "<!-- delivery-packages.md -->"],
+					["fence", "```text\ndelivery-packages.md\n```"],
+				].map(([id, context]) => [id, nestedFile, colorSource([firstReference, secondReference, context])]),
+			].map(([id, file, source, accepted = false]) => {
+				const documents = new Map([[file, source]]);
+				return { id, passed: acceptsColorLoading(colorBlock) && acceptsPackageLoading(colorBlock, colorMark, "Red.", documents, colorReferences) === accepted };
+			});
+			const referenceRoot = join(WORK, "reference-example");
+			const nestedReferencePath = join(referenceRoot, nestedFile);
+			mkdirSync(dirname(nestedReferencePath), { recursive: true });
+			writeFileSync(nestedReferencePath, colorSource([firstReference, secondReference]));
+			const discoveredReferences = new Map();
+			discoverPackageDocs("docs", referenceRoot, discoveredReferences);
+			const nestedDiscoveryPass = acceptsPackageLoading(colorBlock, colorMark, "Red.", discoveredReferences, colorReferences);
 
 			const workflowFlat = normalizeText(workflow);
 			const publishingFlat = normalizeText(publishing);
@@ -7052,19 +7086,20 @@ The accounting covers:`),
 				["the complete package document and its owned contract resolve once and match the reviewed SHA-256 digest", packageContract.count === 1 && packageContract.endCount === 1 && acceptsPackageContract(deliveryPackages), { count: packageContract.count, endCount: packageContract.endCount, digest: digest(deliveryPackages) }],
 				["track presentations define identifier, title, execution position, current level count, plan updates, and the single-track boundary", acceptsTrackPresentation(workflow, deliveryPackages), trackPresentationRule],
 				["all twenty-five independent presentation removals and boundary counterfactuals change input and fail", trackPresentationMutations.length === 25 && new Set(trackPresentationMutations.map(({ id }) => id)).size === 25 && trackPresentationMutations.every(({ changed, rejected }) => changed && rejected), trackPresentationMutations],
-				["the structural heading and template-label rosters keep the approved order", packageHeadings.join() === "Package preparation,Track package,Track <number> <name> (<position> of <count>),Change package,Change: <name>,Single-track combined package,Durable accounting" && JSON.stringify(packageTemplates) === JSON.stringify([["Intention", "Result", "Needs attention", "Next step"], ["Intention", "Outcome", "Goal status", "Remaining concerns", "Model-routing recommendations", "Decision"]]), { packageHeadings, packageTemplates }],
-				["order, verification, attention, duplication, accounting, menu, routing, ownership, and acceptance-pointer mutations each change the source and fail", packageMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), packageMutationOutcomes],
-				["missing and duplicated package boundaries and additive rules outside the owned block fail closed", !missingPackageBoundary && duplicatePackageBoundary.count === 2 && duplicatePackageBoundary.endCount === 2 && !acceptsPackageContract(additivePackageSource), { missingPackageBoundary, duplicatePackageBoundary, additiveAccepted: acceptsPackageContract(additivePackageSource) }],
+				["the structural heading and template-label rosters keep the approved order", acceptsPackageShape(packageShape, "Package preparation,Track package,Track <number> <name> (<position> of <count>),Change package,Change: <name>,Single-track combined package,Durable accounting", [["Intention", "Result", "Needs attention", "Next step"], ["Intention", "Outcome", "Goal status", "Remaining concerns", "Model-routing recommendations", "Decision"]]), packageShape],
+				["independent heading and label rosters reject differences", shapeExamples.every(({ passed }) => passed), shapeExamples.filter(({ passed }) => !passed)],
 				["the package document delegates acceptance policy to the canonical workflow unit", !Object.values(ACCEPTANCE_FACTS).some((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document)) && packageContract.text.includes("Follow\n[track-workflow.md](track-workflow.md) § Delivery and termination"), Object.values(ACCEPTANCE_FACTS).filter((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document))],
-				["the default template resolves exactly once and rejects removal or replacement of either section", acceptsDefaultTemplate(publishing) && defaultTemplateMutations.every((source) => source !== publishing && !acceptsDefaultTemplate(source)) && !acceptsDefaultTemplate(publishing.replace("## Default template", "## Missing default")) && !acceptsDefaultTemplate(`${publishing}\n## Default template\nDuplicate.`) && acceptsDefaultTemplate(`${publishing}\n<!-- Outside default control. -->`), defaultTemplateMutations.map((source) => ({ changed: source !== publishing, accepted: acceptsDefaultTemplate(source) }))],
+				["the default template resolves exactly once and accepts an outside comment", acceptsDefaultTemplate(publishing) && acceptsDefaultTemplate(`${publishing}\n<!-- Outside default control. -->`), resolveDefaultTemplate(publishing)],
 				["the publishing-disabled accounting unit gives single-track and multi-track packages reachable sources, then verifies delivery and owning-log accounting before cleanup", acceptsDisabledAccounting(deliveryPackages), resolveDisabledAccounting(deliveryPackages)],
-				["future-record, final-squash, preservation, early-cleanup, and missing-single-track counterfactuals each change the accounting sequence and fail", disabledAccountingMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), disabledAccountingMutationOutcomes],
-				["missing and duplicated publishing-disabled accounting boundaries fail closed", missingDisabledAccountingBoundary.count === 0 && missingDisabledAccountingBoundary.text === "" && duplicateDisabledAccountingBoundary.count === 2 && duplicateDisabledAccountingBoundary.text === "", { missingDisabledAccountingBoundary, duplicateDisabledAccountingBoundary }],
 				["publishing, workflow, and note rules match the reachable accounting lifecycle", publishingFlat.includes("Slate adds no required sections, accounting fields, or progress table.") && publishingFlat.includes("Keep progress, decisions, and plan differences in the research log during implementation.") && workflowFlat.includes("Accepted history is delivery. Acceptance adds no commit or rewrite.") && workflowFlat.includes("Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch.") && workflowFlat.includes("Verify the completed history and owning-log accounting separately before root closure.") && userNotesFlat.includes("On both delivery paths, reconcile required conclusions into the owning research log before each package.") && userNotesFlat.includes("Root closure waits for verification of the owning logs against all accounting sources."), { workflow: workflow.match(/With draft publishing,[\s\S]*?(?=\n\nNo release occurs)/)?.[0], publishing: headingUnit("## Keeping the PR in sync")(publishing), userNotes: userNotes.match(/Before final acceptance[\s\S]*?(?=\n\n- every finding)/)?.[0] }],
 				["the workflow loading unit and every literal filename context across README and recursive docs equal independent expectations", acceptsPackageLoading(workflow), { loading: resolvePackageLoading(workflow), contexts: packageReferenceContexts(packageDocuments) }],
-				["owned-unit, appended, and count-preserving actor-table eager-load mutations each change the source and fail", packageLoadingMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), packageLoadingMutationOutcomes],
-				["missing and duplicated loading boundaries fail closed", missingLoadingBoundary.count === 0 && missingLoadingBoundary.text === "" && duplicateLoadingBoundary.count === 2 && duplicateLoadingBoundary.text === "", { missingLoadingBoundary, duplicateLoadingBoundary }],
 				["the exported path resolves to the exact package document without entering mode imports", paths.DELIVERY_PACKAGES_DOC === join(REPO, "docs", "delivery-packages.md") && readFileSync(paths.DELIVERY_PACKAGES_DOC, "utf8") === deliveryPackages && !modeSource.includes("DELIVERY_PACKAGES_DOC"), { path: paths.DELIVERY_PACKAGES_DOC, modeImport: modeSource.includes("DELIVERY_PACKAGES_DOC") }],
+				["independent package block examples distinguish boundary and digest differences", packageBlockExamples.every(({ passed }) => passed), packageBlockExamples.filter(({ passed }) => !passed)],
+				["independent template examples distinguish owner and text differences", templateExamples.every(({ passed }) => passed), templateExamples.filter(({ passed }) => !passed)],
+				["independent disabled accounting examples distinguish boundary and text differences", disabledExamples.every(({ passed }) => passed), disabledExamples.filter(({ passed }) => !passed)],
+				["independent loading examples distinguish boundary and text differences", loadingExamples.every(({ passed }) => passed), loadingExamples.filter(({ passed }) => !passed)],
+				["independent reference examples distinguish context differences", referenceExamples.every(({ passed }) => passed), referenceExamples.filter(({ passed }) => !passed)],
+				["nested Markdown discovery finds the independent references", nestedDiscoveryPass, [...discoveredReferences.keys()]],
 				["former verbose and optional-routing rules are absent from active copies", !/these twelve fields|No empty or no-evidence block|required no placeholder block|requires no placeholder block|Omit the block when|omission is not a failed gate|advice is optional and never edits/i.test(stalePackageRules), stalePackageRules.match(/.{0,80}(?:these twelve fields|no-evidence block|placeholder block|omit the block|omission is not|advice is optional).{0,100}/i)?.[0]],
 			]);
 

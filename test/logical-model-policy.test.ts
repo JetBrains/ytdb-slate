@@ -762,23 +762,39 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.deepEqual([...emptyHistory.output.matchAll(/^CHECK +(\S+) +(\S+) /gm)].map((match) => match.slice(1, 3)), [
       [historyId, "FAIL"], ["roster", "PASS"],
     ]);
-    assert.match(emptyHistory.output, /history rules reject each restoration and accept benign discussion → no Markdown sources under docs\//);
+    assert.match(emptyHistory.output, /current history rules and independent history examples agree → no Markdown sources under docs\//);
     assert.doesNotMatch(emptyHistory.output, /^NOTE executed mutation counts:/m);
     assert.match(emptyHistory.output, /^== summary: 1 pass, 1 fail, 0 not run \(2 result lines = 1 selected checks \+ this roster audit\) ==$/m);
     const driver = join(root, "verification/resolver-checks.mjs");
     const source = readFileSync(driver, "utf8");
-    // Each focused predicate must detect its own violations. Complete document
-    // pins cannot hide a vacuous predicate or missing focused mutation execution.
-    for (const [name, before, after, failed] of [
-      ["surviving predicate", "=> survivingSafeguards.every(", "=> true || survivingSafeguards.every(", "contract-level-publishing"],
-      ["policy-unit predicate", "const acceptsLevelUnit = (unit, source) => {\n const result = unit.extract(source);\n return result.count === 1 && result.text === unit.expected;", "const acceptsLevelUnit = (unit, source) => {\n const result = unit.extract(source);\n return true || result.count === 1 && result.text === unit.expected;", "contract-level-publishing"],
-      ["mixed heading ownership", '"workflow-accounting", "resume-order", "public-roadmap", "publishing-sync", "sources"', '"unknown-heading", "resume-order", "public-roadmap", "publishing-sync", "sources"', "contract-heading-regions"],
+    // Require the named failure in each copied resolver.
+    const levelTarget = 'checkAll("contract-level-publishing",';
+    const levelParts = /checkAll\("contract-level-publishing", "[^"\n]+", \[\n/;
+    const focusedUnit = "const focusedUnit = (id) => levelPolicyUnits.find";
+    const sampleSource = JSON.stringify("## Color\nBlue.");
+    for (const [name, before, after, fixture, failed, reason] of [
+      ["surviving predicate", "=> survivingSafeguards.every(", "=> true || survivingSafeguards.every(", (code: string) => {
+        assert.ok(code.includes(focusedUnit) && code.includes(levelTarget));
+        const sample = `(() => {
+          const rules = survivingSafeguards.splice(0, survivingSafeguards.length, ["color", "sample", "Red."]);
+          try { return !acceptsSurvivingSafeguards() }
+          finally { survivingSafeguards.splice(0, 1, ...rules) }
+        })()`;
+        return code.replace(focusedUnit, 'const focusedUnit = (id) => id === "sample" ? { extract: headingUnit("## Color"), source: ' + sampleSource + ' } : levelPolicyUnits.find')
+          .replace(levelParts, (start) => `${start} ["fabricated safeguard rejection", ${sample}, "color"],\n`);
+      }, "contract-level-publishing", "fabricated safeguard rejection →"],
+      ["policy-unit predicate", "return result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "return true || result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", (code: string) => {
+        assert.ok(code.includes(levelTarget));
+        return code.replace(levelParts, (start) => `${start} ["fabricated policy unit rejection", !acceptsLevelUnit({ extract: headingUnit("## Color"), expected: "Red." }, ${sampleSource}), "color"],\n`);
+      }, "contract-level-publishing", "fabricated policy unit rejection →"],
+      ["mixed heading ownership", 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "manual-records"', 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "color"', (code: string) => code, "contract-heading-regions", "the exact region roster resolves once and matches independent expectations →"],
     ] as const) {
       assert.ok(source.includes(before), name);
-      writeFileSync(driver, source.replace(before, after));
+      writeFileSync(driver, fixture(source.replace(before, after)));
       const result = run(join(root, "verification/run-resolver-checks.sh"), args);
       assert.equal(result.status, 1, name + "\n" + result.output);
       assert.match(result.output, new RegExp(`^CHECK +${failed} +FAIL\\b`, "m"));
+      assert.ok(result.output.includes(reason), result.output);
       assert.match(result.output, /^CHECK +roster +PASS\b/m);
     }
     const target = 'checkAll("contract-delivery-packages",';
