@@ -965,9 +965,10 @@ does not run it. The Windows job runs this file for its six required cases.
 pairs and checks line wrapping for all 53. It checks exact counts for ten audit
 literals, including their wrapped forms. It compares 15 level units with
 independent complete text and checks that unrelated text outside each unit
-does not affect the result. It checks three whole-document digests, five
-accepted history baselines, three ordering wraps, and four accepted pause
-reflows. The pause cases compare text and do not execute a pause model.
+does not affect the result. It checks three whole-document digests. Five history
+rows use two distinct baselines. Three ordering rows use three distinct wrapped
+inputs. Four pause rows use three distinct wrapped inputs. The pause cases
+compare text and do not execute a pause model.
 Fabricated examples use the same predicates to check a missing phrase, a phrase
 outside its owner, missing and repeated owners, and removal, repetition,
 addition, reordering, replacement, and movement of a later sentence. Other
@@ -1006,6 +1007,8 @@ this change are:
   may log hashes or check successor records. Nine worker-guidance edits do not
   feed a verdict. The successor checks change the missing map report rule, the
   same-attempt binding rule, and the stored map agreement rule.
+  `contract-escalation-routing` runs six deferral destination rows and the case
+  that drops the mandatory escalation target.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch

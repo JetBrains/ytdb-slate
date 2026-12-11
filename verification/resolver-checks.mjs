@@ -4813,6 +4813,11 @@ const auditLiterals = [
 ];
 const auditInputs = auditLiterals.map(([, file, rule]) => [readFileSync(join(REPO, file), "utf8"), rule]);
 const auditWraps = auditInputs.map(([source, rule]) => [source.replace(literalPattern(rule), () => wrapRule(rule)), rule]);
+const auditLiteralsAccepted = acceptsAuditLiterals(auditInputs) && acceptsAuditLiterals(auditWraps);
+const failedAuditLiterals = auditLiteralsAccepted ? [] : auditLiterals.flatMap(([id], index) => [
+ ...(!acceptsAuditLiterals([auditInputs[index]]) ? [{ id, form: "current" }] : []),
+ ...(!acceptsAuditLiterals([auditWraps[index]]) ? [{ id, form: "wrapped" }] : []),
+]);
 const auditExamples = [
  ["one occurrence", "Blue.\n\nRed.", true],
  ["missing later occurrence", "Blue.", false],
@@ -4910,7 +4915,7 @@ checkAll("contract-inspection-destination", "the common privacy owner defines pr
  ["private-set owner and delivery history match independent complete literals", ["private-set", "workflow-accounting"].every((id) => acceptsLevelUnit(focusedUnit(id), focusedUnit(id).source)), "two owners"],
 ]);
 checkAll("contract-level-publishing", "one change branch and optional draft preserve reviewed state, between-range pauses, private history, accepted-head comparison, and user-only merge", [
- ["current and wrapped audit literals occur once", acceptsAuditLiterals(auditInputs) && acceptsAuditLiterals(auditWraps), auditLiterals.map(([id]) => id)],
+ ["current and wrapped audit literals occur once", auditLiteralsAccepted, failedAuditLiterals],
  ["fabricated audit literal counts", auditExampleFailures.length === 0, auditExampleFailures],
  ["current and wrapped history rules pass their owning units", historyBaselines.every((unit) => acceptsLevelUnit(unit, unit.source)) &&
   orderingWraps.every(([owner, rule]) => acceptsLevelUnit(focusedUnit(owner), wrapOwnerRule(focusedUnit(owner), rule))), orderingWraps],
