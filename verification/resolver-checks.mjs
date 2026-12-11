@@ -4786,18 +4786,20 @@ const survivingSafeguards = [
  ]
 ];
 const focusedUnit = (id) => levelPolicyUnits.find((unit) => unit.id === id);
-const acceptsSurvivingSafeguards = (sources = {}) => survivingSafeguards.every(([, owner, rule]) => {
- const unit = focusedUnit(owner);
+const acceptsSurvivingSafeguards = (rules, unitFor, sources = {}) => rules.every(([, owner, rule]) => {
+ const unit = unitFor(owner);
  const result = unit.extract(sources[owner] ?? unit.source);
  return result.count === 1 && literalPattern(rule).test(result.text);
 });
-const localRecordSafeguards = new Set(["local-records", "local-user-deletes"]);
-const survivingSafeguardMutations = survivingSafeguards.filter(([id]) => !localRecordSafeguards.has(id)).map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "Contradictory safeguard."));
- return { id, changed: source !== unit.source, rejected: !acceptsSurvivingSafeguards({ [owner]: source }) };
-});
-const auditRepairCases = [
+const wrapRule = (rule) => rule.replace(/ /g, "\n  ");
+const wrapOwnerRule = (unit, rule) => unit.source.replace(literalPattern(unit.extract(unit.source).text),
+ (text) => text.replace(literalPattern(rule), () => wrapRule(rule)));
+const safeguardWraps = survivingSafeguards.map(([id, owner, rule]) => [id,
+ acceptsSurvivingSafeguards(survivingSafeguards, focusedUnit, { [owner]: wrapOwnerRule(focusedUnit(owner), rule) })]);
+
+const acceptsAuditLiterals = (rows) => rows.every(([source, rule]) =>
+ normalizeText(source).split(normalizeText(rule)).length === 2);
+const auditLiterals = [
  ["configuration-draft-row", "docs/configuration.md", "| `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |"],
  ["recursive-publishing-pointer", "docs/recursive-workflow.md", "Use [pr-publishing.md](pr-publishing.md) for the single change branch and optional pull request."],
  ["delivery-host-accepted-head", "docs/delivery-packages.md", "After merge, verify that the host merged the recorded accepted final head."],
@@ -4809,234 +4811,80 @@ const auditRepairCases = [
  ["publishing-rebase-loss", "docs/pr-publishing.md", "A rebase merge reapplies commits and can drop empty markers."],
  ["publishing-accepted-loss", "docs/pr-publishing.md", "Slate accepts those losses."]
 ];
-const auditRepairResults = auditRepairCases.map(([id, file, rule]) => {
- const source = readFileSync(join(REPO, file), "utf8");
- const accepts = (text) => normalizeText(text).split(normalizeText(rule)).length === 2;
- const removed = source.replace(literalPattern(rule), "");
- const contradicted = source.replace(literalPattern(rule), "The agent may skip this requirement.");
- const wrapped = source.replace(literalPattern(rule), rule.replace(/ /g, "\n  "));
- return { id, accepted: accepts(source) && accepts(wrapped),
-  changed: removed !== source && contradicted !== source,
-  rejected: !accepts(removed) && !accepts(contradicted) };
-});
-const oneBranchCases = [
- [
-  "accepted-head-before-handoff",
-  "ready",
-  "Record the accepted final head in the owning research log before merge handoff."
- ],
- [
-  "every-merge-method",
-  "publishing-after-merge",
-  "For every merge method, verify that the source head the host merged equals the recorded accepted final head."
- ],
- [
-  "source-not-target",
-  "publishing-after-merge",
-  "Compare the source head, not the resulting target commit or its parents."
- ],
- [
-  "host-unavailable-pause",
-  "publishing-after-merge",
-  "If the host cannot report the merged head, pause and ask the user."
- ],
- [
-  "later-push-new-acceptance-head",
-  "post-flip",
-  "A commit pushed after acceptance needs renewed acceptance and a new recorded head before merge handoff."
- ],
- [
-  "branch-lifetime",
-  "publishing-after-merge",
-  "Keep the local change branch and every branch holding accepted markers until root closure."
- ],
- [
-  "local-verification-resume",
-  "publishing-after-merge",
-  "Use the local change branch for delivery verification and resume, not the target branch or a host reference."
- ],
- [
-  "migration-evidence",
-  "migration",
-  "Keep existing level pull requests and retained references as evidence."
- ],
- [
-  "migration-no-automatic-delete",
-  "migration",
-  "Never move or delete those references automatically."
- ],
- [
-  "migration-stacked-rewrite-pause",
-  "migration",
-  "A needed stacked rewrite pauses for a user decision."
- ],
- [
-  "migration-leftovers",
-  "migration",
-  "At closure, report leftover references for the user to delete."
- ],
- [
-  "every-push-and-delivery-privacy",
-  "workflow-accounting",
-  "Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch."
- ],
- [
-  "explicit-branch",
-  "workflow-accounting",
-  "Name every pushed branch or reference explicitly."
- ],
- [
-  "forbidden-push-forms",
-  "workflow-accounting",
-  "Forbid untargeted, all-branch, mirror, and matching pushes."
- ],
- [
-  "private-match-pause",
-  "workflow-accounting",
-  "On a match, pause."
- ],
- [
-  "rewrite-or-waiver",
-  "workflow-accounting",
-  "The user chooses rewrite before publication, explicit waiver, or abandonment."
- ],
- [
-  "base-merge-between-ranges",
-  "accepted-history",
-  "Use an ordinary merge of a moved base only for conflicts or required checks, between code-track ranges."
- ],
- [
-  "base-merge-no-owner-title",
-  "accepted-history",
-  "That merge belongs to no track and carries the change title under \u00a7 Commit titles and bodies."
- ],
- [
-  "no-rebase-after-review",
-  "accepted-history",
-  "Do not rebase except for a user-chosen privacy rewrite under the duties below."
- ],
- [
-  "pause-between-ranges",
-  "history",
-  "A subtree may pause for an unfinished sibling dependency only between code-track ranges."
- ],
- [
-  "pause-after-descendants",
-  "history",
-  "It may pause before its first code track or after completed code tracks."
- ],
- [
-  "no-open-range-interleaving",
-  "history",
-  "No code track may leave an open owned range while another track commits."
- ],
- [
-  "late-dependency-replan",
-  "history",
-  "A late dependency inside an open range stops implementation for a user-approved replan."
- ],
- [
-  "merge-advice",
-  "merge-advice",
-  "Recommend merge commits or rebase merges because they preserve separate implementation commits."
- ],
- [
-  "accepted-loss",
-  "merge-advice",
-  "Slate accepts those losses."
- ],
- [
-  "no-required-method-settings",
-  "merge-advice",
-  "Slate requires no method and configures no repository merge setting."
- ],
- [
-  "no-target-marker-or-map",
-  "merge-advice",
-  "Do not require target-branch marker survival or a source-to-target commit mapping."
- ],
- [
-  "remaining-differences",
-  "level-publishing",
-  "Intermediate track packages and review intentions list every remaining difference across documents, prompt guidance, and extension behavior."
- ],
- [
-  "later-owner",
-  "level-publishing",
-  "Name the later owning track for each difference."
- ],
- [
-  "final-agreement",
-  "level-publishing",
-  "Full agreement is required at change end."
- ],
- [
-  "root-acceptance-before-merge",
-  "level-publishing",
-  "Only the user merges after root final acceptance."
- ],
- [
-  "one-draft-change-branch",
-  "level-publishing",
-  "Create one draft pull request for the whole change on one branch."
- ]
+const auditInputs = auditLiterals.map(([, file, rule]) => [readFileSync(join(REPO, file), "utf8"), rule]);
+const auditWraps = auditInputs.map(([source, rule]) => [source.replace(literalPattern(rule), () => wrapRule(rule)), rule]);
+const auditExamples = [
+ ["one occurrence", "Blue.\n\nRed.", true],
+ ["missing later occurrence", "Blue.", false],
+ ["substituted later occurrence", "Blue.\n\nGreen.", false],
+ ["repeated later occurrence", "Blue.\n\nRed.\n\nRed.", false],
 ];
-const oneBranchMutations = oneBranchCases.map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "The agent may skip this requirement."));
- return { id, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
+
+const historyBaselines = ["accepted-history", "accepted-history", "accepted-history", "history", "history"].map(focusedUnit);
+const orderingWraps = [
+ ["history", "A subtree may pause for an unfinished sibling dependency only between code-track ranges."],
+ ["history", "It may pause before its first code track or after completed code tracks."],
+ ["history", "No code track may leave an open owned range while another track commits."],
+];
+const pauseWraps = [
+ ["before-first-range", "It may pause before its first code track or after completed code tracks."],
+ ["after-descendant-ranges", "It may pause before its first code track or after completed code tracks."],
+ ["resume-completed-dependency", "Before resume, read the decision and verify the dependency's completion evidence."],
+ ["open-range-interleaving", "No code track may leave an open owned range while another track commits."],
+];
+const outsideControls = levelPolicyUnits.map((unit) => [unit.id,
+ acceptsLevelUnit(unit, unit.source + "\n## Outside control\nUnrelated text.")]);
+
+const sampleOwners = [
+ {
+  extract: headingUnit("## Color"),
+  frame: (body) => "## Color\n" + body + "\n",
+  outside: "## Outside\n",
+ },
+ {
+  extract: markedUnit("shape"),
+  frame: (body) => "<!-- shape:begin -->\n" + body + "\n<!-- shape:end -->\n",
+  outside: "",
+ },
+];
+const exampleFailures = (cases, accepts) => cases.filter(([, source, expected]) => accepts(source) !== expected)
+ .map(([label]) => label);
+const safeguardExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) => {
+ const units = {
+  color: { extract: headingUnit("## First"), source: "## First\nGreen." },
+  shape: { extract, source: frame("Oval.\n\nRound.") },
+ };
+ const rules = [["first", "color", "Green."], ["second", "shape", "Round."]];
+ const cases = [
+  ["both owners contain their phrase", units.shape.source, true],
+  ["missing later phrase", frame("Oval.\n\nSquare."), false],
+  ["phrase outside later owner", frame("Oval.") + outside + "Round.", false],
+  ["missing later owner", "Oval. Round.", false],
+  ["repeated later owner", units.shape.source + units.shape.source, false],
+ ];
+ return exampleFailures(cases, (source) => acceptsSurvivingSafeguards(rules, (owner) => units[owner], { shape: source }))
+  .map((label) => [index ? "marker" : "heading", label]);
 });
-const mixedFamilyCases = {
- "history-moves": [
-  "no-open-range-interleaving",
-  "late-dependency-replan",
-  "base-merge-between-ranges",
-  "base-merge-no-owner-title",
-  "no-rebase-after-review"
- ],
- "ordering-wrapped": [
-  "pause-between-ranges",
-  "pause-after-descendants",
-  "no-open-range-interleaving"
- ]
-};
-const mixedFamilyOutcomes = Object.entries(mixedFamilyCases).flatMap(([family, ids]) => ids.map((id) => {
-  const entry = oneBranchCases.find(([name]) => name === id);
-  const [, owner, rule] = entry;
-  const unit = focusedUnit(owner);
-  const wrapped = family === "ordering-wrapped"
-   ? unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")))
-   : unit.source;
-  const altered = wrapped.replace(literalPattern(unit.extract(wrapped).text), (text) => text.replace(literalPattern(rule), "This requirement is optional."));
-  const source = family === "history-moves"
-   ? altered + "\n## Outside history owner\n" + rule
-   : altered;
-  return { id, baselineAccepted: acceptsLevelUnit(unit, wrapped), changed: source !== wrapped, rejected: !acceptsLevelUnit(unit, source) };
-}));
-const safeguardControls = survivingSafeguards.map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const wrapped = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")));
- const control = { id, wrapped: acceptsSurvivingSafeguards({ [owner]: wrapped }) };
- if (localRecordSafeguards.has(id)) return control;
- const removed = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
- const moved = removed + "\n## Outside safeguard owner\n" + rule;
- return { ...control, removed: !acceptsSurvivingSafeguards({ [owner]: removed }),
- moved: !acceptsSurvivingSafeguards({ [owner]: moved }) };
+const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) => {
+ const accepted = frame("Red.\n\nRound.\n\nStill.");
+ const unit = { extract, expected: "Red. Round. Still." };
+ const cases = [
+  ["complete owner text", accepted, true],
+  ["wrapped owner text", frame("Red.\n  Round.\n  Still."), true],
+  ["text outside owner", accepted + outside + "Green.", true],
+  ["missing owner", "Red. Round. Still.", false],
+  ["repeated owner", accepted + accepted, false],
+  ["removed later sentence", frame("Red.\n\nRound."), false],
+  ["repeated later sentence", frame("Red.\n\nRound.\n\nStill. Still."), false],
+  ["added later sentence", frame("Red.\n\nRound.\n\nStill.\n\nGreen."), false],
+  ["reordered later sentences", frame("Red.\n\nStill.\n\nRound."), false],
+  ["changed later sentence", frame("Red.\n\nRound.\n\nBlue."), false],
+  ["moved later sentence outside", frame("Red.\n\nRound.") + outside + "Still.", false],
+ ];
+ return exampleFailures(cases, (source) => acceptsLevelUnit(unit, source))
+  .map((label) => [index ? "marker" : "heading", label]);
 });
-// Each sentence has a contradiction and removal case. Complete units also reject additive exceptions.
-const levelRuleMutations = levelPolicyUnits.flatMap((unit) => unit.expected.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule)).map((rule, index) => {
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), `Contradicting ${unit.id} rule ${index}.`));
- return { id: `${unit.id}/${index}`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-}));
-const safetySentenceRemovals = levelPolicyUnits.flatMap((unit) => unit.expected.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule)).map((rule, index) => {
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
- return { id: `${unit.id}/${index}`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-}));
-const peerPinAttacks = levelPolicyUnits.map((unit) => {
- const result = unit.extract(unit.source);
- const source = unit.source.replace(literalPattern(result.text), (text) => text + "\nThe agent may waive this policy.");
- return { id: `${unit.id}/exception`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-});
+
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
 const EXPECTED_TRACK_WORKFLOW_SHA256 = "927a38f9f467be86568c87918b22939b8d4396b25807de9784d3dea7662c1709";
 const peerDocuments = [
@@ -5044,53 +4892,41 @@ const peerDocuments = [
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
 { id: "delivery-packages", source: deliveryPackages, expected: "133f3bb1550bda8ad7245d228e53707ee844658d39100a2f8220b56f3750e982" },
  ];
-const peerDocumentAttacks = peerDocuments.map((unit) => ({ id: `${unit.id}/document-addition`, changed: true,
- rejected: recordDigest(unit.source + "\nThe agent may waive delivery acceptance.") !== unit.expected }));
-const boundaryControls = levelPolicyUnits.map((unit) => ({ id: unit.id,
- missing: !acceptsLevelUnit(unit, ""), duplicate: !acceptsLevelUnit(unit, unit.source + "\n" + unit.source),
- outside: acceptsLevelUnit(unit, unit.source + "\n## Outside control\nUnrelated text.") }));
-// A valid pause may follow completed descendants. An open range never permits another writer.
-const pauseScenarios = [
- { id: "before-first-range", completed: 0, open: false, dependencyDone: false, mayPause: true, mayResume: false },
- { id: "after-descendant-ranges", completed: 2, open: false, dependencyDone: false, mayPause: true, mayResume: false },
- { id: "resume-completed-dependency", completed: 2, open: false, dependencyDone: true, mayPause: true, mayResume: true },
- { id: "open-range-interleaving", completed: 2, open: true, dependencyDone: false, mayPause: false, mayResume: false },
+const acceptsPeerDocuments = (units) => units.every(({ source, expected }) => recordDigest(source) === expected);
+const sampleDocuments = [
+ { source: "Blue.", expected: "2ae2753e675230921e42e120216ac40fad09202a0632543e238a36ef72500708" },
+ { source: "Red.\n\nRound.\n\nStill.", expected: "b946c5b7805c03a8ad67f7a236fc2409c15da61d64f312b14c697ab80805fe49" },
 ];
-const pauseScenarioResults = pauseScenarios.map((row, index) => {
- const unit = focusedUnit("history");
- const rule = index === 3
-  ? "No code track may leave an open owned range while another track commits."
-  : index === 2
-   ? "Before resume, read the decision and verify the dependency's completion evidence."
-   : "It may pause before its first code track or after completed code tracks.";
- const valid = recursive.replace(literalPattern(rule), rule.replace(/ /g, "\n  "));
- const interleaved = valid.replace(literalPattern("No code track may leave an open owned range while another track commits."),
-  "A code track may leave an open owned range while another track commits.");
- return { id: row.id, accepted: acceptsLevelUnit(unit, valid),
-  changed: interleaved !== valid, rejected: !acceptsLevelUnit(unit, interleaved) };
-});
-const orderingMutations = pauseScenarios.map((row, index) => {
- const rules = ["It may pause before its first code track or after completed code tracks.", "Completed descendant ranges need not form one uninterrupted subtree slice.", "Before resume, read the decision and verify the dependency's completion evidence.", "No code track may leave an open owned range while another track commits."];
- const source = recursive.replace(literalPattern(rules[index]), "Any sibling may commit inside an open range.");
- return { id: row.id, changed: source !== recursive, rejected: !acceptsLevelUnit(focusedUnit("history"), source) };
-});
+const [firstDocument, laterDocument] = sampleDocuments;
+const documentExamples = [
+ ["complete documents", sampleDocuments, true],
+ ["added paragraph in later document", [firstDocument, { ...laterDocument, source: laterDocument.source + "\n\nGreen." }], false],
+];
+const auditExampleFailures = exampleFailures(auditExamples, (source) =>
+ acceptsAuditLiterals([["Green.", "Green."], [source, "Red."]]));
+const documentExampleFailures = exampleFailures(documentExamples, acceptsPeerDocuments);
+
 checkAll("contract-inspection-destination", "the common privacy owner defines private bytes and the delivery owner checks history before every push and delivery", [
  ["private-set owner and delivery history match independent complete literals", ["private-set", "workflow-accounting"].every((id) => acceptsLevelUnit(focusedUnit(id), focusedUnit(id).source)), "two owners"],
- ["history, pause, choice, preservation and explicit-branch mutations reject violations", survivingSafeguardMutations.filter(({ id }) => /privacy|waiver-no-permission|explicit-branch/.test(id)).every(({ changed, rejected }) => changed && rejected), "focused privacy safeguards"],
 ]);
 checkAll("contract-level-publishing", "one change branch and optional draft preserve reviewed state, between-range pauses, private history, accepted-head comparison, and user-only merge", [
- ["audit repairs accept controls and reject removal and contradiction", auditRepairResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), auditRepairResults],
- ["current and wrapped history rules pass their owning units", mixedFamilyOutcomes.every(({ baselineAccepted }) => baselineAccepted), mixedFamilyOutcomes],
- ["every named one-branch violation fails its intended owner", oneBranchMutations.every(({ changed, rejected }) => changed && rejected), oneBranchMutations],
- ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards(), survivingSafeguards],
- ["each retained safeguard mutation changes its input and fails", survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
- ["retained removals and moves fail while all wrapping controls pass", safeguardControls.every(({ id, removed, moved, wrapped }) => wrapped && (localRecordSafeguards.has(id) || removed && moved)), safeguardControls],
+ ["current and wrapped audit literals occur once", acceptsAuditLiterals(auditInputs) && acceptsAuditLiterals(auditWraps), auditLiterals.map(([id]) => id)],
+ ["fabricated audit literal counts", auditExampleFailures.length === 0, auditExampleFailures],
+ ["current and wrapped history rules pass their owning units", historyBaselines.every((unit) => acceptsLevelUnit(unit, unit.source)) &&
+  orderingWraps.every(([owner, rule]) => acceptsLevelUnit(focusedUnit(owner), wrapOwnerRule(focusedUnit(owner), rule))), orderingWraps],
+ ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards(survivingSafeguards, focusedUnit), survivingSafeguards],
+ ["all safeguard wrapping controls pass", safeguardWraps.every(([, wrapped]) => wrapped), safeguardWraps],
+ ["fabricated safeguard rejection", safeguardExamples.length === 0, safeguardExamples],
  ["all policy units match independent complete literals", levelPolicyUnits.every((unit) => acceptsLevelUnit(unit, unit.source)), levelPolicyUnits.filter((unit) => !acceptsLevelUnit(unit, unit.source)).map(({ id }) => id)],
- ["each sentence rejects contradiction and removal", [...levelRuleMutations, ...safetySentenceRemovals].every(({ changed, rejected }) => changed && rejected), [...levelRuleMutations, ...safetySentenceRemovals].filter(({ changed, rejected }) => !changed || !rejected)],
- ["complete peer documents match reviewed pins", peerDocuments.every((unit) => recordDigest(unit.source) === unit.expected) && peerDocumentAttacks.every(({ rejected }) => rejected), peerDocuments.map(({ id }) => id)],
- ["additive exceptions fail complete unit protection", peerPinAttacks.every(({ changed, rejected }) => changed && rejected), peerPinAttacks],
- ["missing and duplicate units fail and outside comments pass", boundaryControls.every(({ missing, duplicate, outside }) => missing && duplicate && outside), boundaryControls],
- ["valid pauses and invalid open-range interleaving agree with the owned policy", pauseScenarioResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), pauseScenarioResults],
+ ["fabricated policy unit rejection", levelExamples.length === 0, levelExamples],
+ ["complete peer documents match reviewed pins", acceptsPeerDocuments(peerDocuments), peerDocuments.map(({ id }) => id)],
+ ["fabricated document pin rejection", documentExampleFailures.length === 0, documentExampleFailures],
+ ["text outside policy units passes", outsideControls.every(([, outside]) => outside), outsideControls],
+ ["valid pause reflows match the owned policy", pauseWraps.every(([, rule]) => {
+  const unit = focusedUnit("history");
+  const wrapped = recursive.replace(literalPattern(rule), () => wrapRule(rule));
+  return acceptsLevelUnit(unit, wrapped);
+ }), pauseWraps],
 ]);
 			// The rendered session instructions, through the production doctrine builder.
 			const sessionDoctrine = await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {});

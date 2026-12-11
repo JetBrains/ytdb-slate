@@ -768,29 +768,13 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     const driver = join(root, "verification/resolver-checks.mjs");
     const source = readFileSync(driver, "utf8");
     // Require the named failure in each copied resolver.
-    const levelTarget = 'checkAll("contract-level-publishing",';
-    const levelParts = /checkAll\("contract-level-publishing", "[^"\n]+", \[\n/;
-    const focusedUnit = "const focusedUnit = (id) => levelPolicyUnits.find";
-    const sampleSource = JSON.stringify("## Color\nBlue.");
-    for (const [name, before, after, fixture, failed, reason] of [
-      ["surviving predicate", "=> survivingSafeguards.every(", "=> true || survivingSafeguards.every(", (code: string) => {
-        assert.ok(code.includes(focusedUnit) && code.includes(levelTarget));
-        const sample = `(() => {
-          const rules = survivingSafeguards.splice(0, survivingSafeguards.length, ["color", "sample", "Red."]);
-          try { return !acceptsSurvivingSafeguards() }
-          finally { survivingSafeguards.splice(0, 1, ...rules) }
-        })()`;
-        return code.replace(focusedUnit, 'const focusedUnit = (id) => id === "sample" ? { extract: headingUnit("## Color"), source: ' + sampleSource + ' } : levelPolicyUnits.find')
-          .replace(levelParts, (start) => `${start} ["fabricated safeguard rejection", ${sample}, "color"],\n`);
-      }, "contract-level-publishing", "fabricated safeguard rejection →"],
-      ["policy-unit predicate", "return result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "return true || result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", (code: string) => {
-        assert.ok(code.includes(levelTarget));
-        return code.replace(levelParts, (start) => `${start} ["fabricated policy unit rejection", !acceptsLevelUnit({ extract: headingUnit("## Color"), expected: "Red." }, ${sampleSource}), "color"],\n`);
-      }, "contract-level-publishing", "fabricated policy unit rejection →"],
-      ["mixed heading ownership", 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "manual-records"', 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "color"', (code: string) => code, "contract-heading-regions", "the exact region roster resolves once and matches independent expectations →"],
+    for (const [name, before, after, failed, reason] of [
+      ["surviving predicate", "=> rules.every(([, owner, rule]) => {", "=> true || rules.every(([, owner, rule]) => {", "contract-level-publishing", "fabricated safeguard rejection →"],
+      ["policy-unit predicate", "return result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "return true || result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "contract-level-publishing", "fabricated policy unit rejection →"],
+      ["mixed heading ownership", 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "manual-records"', 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "color"', "contract-heading-regions", "the exact region roster resolves once and matches independent expectations →"],
     ] as const) {
       assert.ok(source.includes(before), name);
-      writeFileSync(driver, fixture(source.replace(before, after)));
+      writeFileSync(driver, source.replace(before, after));
       const result = run(join(root, "verification/run-resolver-checks.sh"), args);
       assert.equal(result.status, 1, name + "\n" + result.output);
       assert.match(result.output, new RegExp(`^CHECK +${failed} +FAIL\\b`, "m"));
