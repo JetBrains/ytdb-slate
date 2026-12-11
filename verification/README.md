@@ -964,16 +964,20 @@ does not run it. The Windows job runs this file for its six required cases.
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 4: branch and level history, acceptance and transfer order, publishing
-  and migration order, handoff and pause order, forbidden review history,
-  delivery references, heading regions, and context limits. Identifier, code range
-  and marker cases cover the agreement relation, bounded units, the identifier
-  pointer, the common body and the displayed marker command. Delivery cases include
-  the change to track design authority and the earlier node check. Named violations
-  cover 51 of 53 safeguards and exclude the two local delivery record duties.
-  All 53 safeguards have current owner checks and line wrapping controls. Five history moves,
+- Track 8: branch and level history, safeguards and ordering, handoff and pause
+  order, non-repair agreement and prefix relations, and exact section target
+  counts. Identifier, code range and marker cases cover the agreement relation,
+  bounded units, common headings, the identifier pointer, the common body and
+  the displayed marker command. The full escalation check includes history,
+  commit identity and handoff cases. Named violations cover 51 of 53 safeguards
+  and exclude the two local delivery record duties. All 53 safeguards have
+  current owner checks and line wrapping controls. Five history moves,
   three wrapped ordering edits, and four ordering replacements do not feed a
   verdict.
+- Track 9: publishing and migration order, recorded-workflow compatibility,
+  recursive delivery, acceptance and transfer order, and context limits.
+  Delivery cases in the full escalation check include the change to track
+  design authority and the earlier node check.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
   inputs and perspectives, user decision presentation, maps, worker guidance,
   and remaining workflow-change cases. Map and dispatch cases cover interrupted
@@ -1088,20 +1092,40 @@ comments and code. It does not resolve aliases, encoded filenames, or eager-read
 instructions that omit the literal filename. Those forms remain outside the
 approved guarantee.
 
-`test/delivery-reference-contract.test.ts` runs disposable mutations through the
-real strict resolver wrapper. The clean case runs the full suite with
-`--exclude doctrine-original-base,doctrine-original-controls`. The 75 changed
-package and heading cases and 34 forbidden history cases select their target
-check with `--only`. Each rejected selected case requires exit 1 and its target
-failure. Each selected case requires the exact report identifiers, roster PASS
-and selected summary. Forbidden history cases also require the history failure
-diagnostic. Accepted selected cases prove only
-target-check acceptance, not whole-suite acceptance of the edit.
+`contract-review-history` scans current Markdown under `docs/` and checks
+independent accepted and rejected sentences, both plain and wrapped, with
+the same scanner. `contract-heading-regions` checks the ordered roster and
+independent digests of 19 current regions. It checks accounting phrases
+separately from the digest. Fabricated owners exercise the same heading reader
+and record comparison for missing, duplicate, empty, and different content.
+Fabricated accounting inputs exercise the same presence check with a phrase
+missing or outside the owner.
 
-The 17 safeguard cases, two resolver-body cases and ten compliant history cases
-run with only the two original-base checks excluded. Compliant history cases
-require all non-excluded checks to pass. Three clean comparison runs match
-selected verdicts against the clean nearly full run. The default resolver run covers both original-base checks.
+`contract-delivery-packages` compares current documents with independent
+expectations for the package digest and markers, ordered headings and labels,
+acceptance pointer, exact default template, disabled accounting, loading unit,
+and literal filename contexts. Fabricated inputs use the same package contract,
+template, accounting and loading readers and comparisons. Reference examples
+keep the loading unit valid to reach the exact context comparison. A fabricated
+nested document exercises the same recursive discovery as the current inputs.
+
+`npm test` runs `test/delivery-reference-contract.test.ts` in the native process
+of `verification/run-tests.sh`. The file invokes the resolver wrapper on
+disposable copies. It compares all three clean selected verdicts with the clean
+full run with both original-base checks excluded. Five positive controls
+exercise selected acceptance, which proves only the named check. Two copied
+driver controls require escalation to reject an empty or different commit body.
+Ten compliant history cases require every non-excluded check to pass.
+
+`npm test` also runs `test/logical-model-policy.test.ts` in that native process.
+Three focused copied driver controls require named failures and a passing roster
+audit. Two bypass the safeguard or level-unit predicate and exercise fabricated
+rejection inputs. One changes an identifier in the independent heading-region
+roster.
+
+The selected comparisons and positive controls check the exact result identifiers,
+roster verdict and summary. The clean full comparison checks both exclusions and
+its full result summary.
 Run this test and the strict resolver suite after changing the scanner,
 its reviewed roster, or a reference-bearing documentation context.
 
@@ -1323,9 +1347,11 @@ A passing test run does not replace this reconciliation.
 Publishing-disabled delivery uses accepted local branch history. Its checks cover
 marker completion, branch preservation, local verification and resume, private
 history inspection, and owning-log verification before closure. The default
-publishing template has no disabled-delivery read assignment. The delivery
-reference tests reject a final squash and deleted preservation duties. They also
-accept the current history rule with harmless line wrapping.
+publishing template has no disabled-delivery read assignment. The full escalation
+check rejects a final-squash rule. The package check compares the current
+preservation duties with independent text and exercises the same reader with
+fabricated input. The native delivery reference test accepts harmless line
+wrapping of the current no-rewrite rule in the selected package check.
 
 On failure, inspect the reported scenario, phase, source ranges, total, limit,
 and excess bytes. Check for a wrong read assignment or unintended growth first.

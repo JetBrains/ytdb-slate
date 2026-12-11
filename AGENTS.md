@@ -73,7 +73,7 @@ The checks write in these places only:
 
 CI is not hermetic beyond that, and it makes no such claim: the install fills the npm cache under `HOME`, like every other install.
 
-The workflow uses a read-only token (`permissions: contents: read`). Four events start it: `pull_request`, `merge_group`, a `push` to `main` or `release/[0-9]*`, and `workflow_dispatch`. It never uses `pull_request_target`. Each Linux job stops after 20 minutes (`timeout-minutes: 20`). Each macOS and Windows job stops after five minutes. `test/delivery-reference-contract.test.ts` uses bounded resolver selection for package, heading and forbidden history cases. The workflow pins each third-party action to a commit SHA. The Linux job matrix pins **Node 22.23.1 and Node 24.18.0**: those are the exact versions on which native TypeScript execution, LCOV, `stripTypeScriptTypes`, physical-line DA emission, directive matching and the full suite were measured. A floating major would take experimental APIs beyond the evidence silently; an exact pin instead costs a manual re-measurement and workflow edit for every accepted Node patch. pi needs node 22.19.0 or later, and the two pins still exercise both current LTS lines.
+The workflow uses a read-only token (`permissions: contents: read`). Four events start it: `pull_request`, `merge_group`, a `push` to `main` or `release/[0-9]*`, and `workflow_dispatch`. It never uses `pull_request_target`. Each Linux job stops after 20 minutes (`timeout-minutes: 20`). Each macOS and Windows job stops after five minutes. `test/delivery-reference-contract.test.ts` compares the package, heading and history selections with the clean full resolver run with both original-base checks excluded. The workflow pins each third-party action to a commit SHA. The Linux job matrix pins **Node 22.23.1 and Node 24.18.0**: those are the exact versions on which native TypeScript execution, LCOV, `stripTypeScriptTypes`, physical-line DA emission, directive matching and the full suite were measured. A floating major would take experimental APIs beyond the evidence silently; an exact pin instead costs a manual re-measurement and workflow edit for every accepted Node patch. pi needs node 22.19.0 or later, and the two pins still exercise both current LTS lines.
 
 The Linux jobs use the version-specific `ubuntu-24.04` runner label. They keep the five checks below and the stable names `Node 22` and `Node 24`. The full suite and patch-coverage gate run only on Linux.
 
@@ -274,9 +274,38 @@ set. The selected result roster rejects missing, duplicate, unexpected or
 `NOT RUN` results even without `--strict`. The expected selected total is one
 result per requested check plus one roster audit result. The summary counts all
 reported results, including unexpected names and crash results. A selected pass
-proves only its requested checks. Compliant history cases require acceptance by every non-excluded check.
-The clean comparisons match selected verdicts against the clean run with the two
-original-base checks excluded.
+proves only its requested checks.
+
+`contract-review-history` scans current Markdown under `docs/` and checks
+independent accepted and rejected sentences, both plain and wrapped, with
+the same scanner. `contract-heading-regions` checks the ordered roster and
+independent digests of 19 current regions. It checks accounting phrases
+separately from the digest. Fabricated owners exercise the same heading reader
+and record comparison for missing, duplicate, empty, and different content.
+Fabricated accounting inputs exercise the same presence check with a phrase
+missing or outside the owner.
+
+`contract-delivery-packages` compares current documents with independent
+expectations for the package digest and markers, ordered headings and labels,
+acceptance pointer, exact default template, disabled accounting, loading unit,
+and literal filename contexts. Fabricated inputs use the same package contract,
+template, accounting and loading readers and comparisons. Reference examples
+keep the loading unit valid to reach the exact context comparison. A fabricated
+nested document exercises the same recursive discovery as the current inputs.
+
+`npm test` runs `test/delivery-reference-contract.test.ts` in the native process
+of `verification/run-tests.sh`. The file invokes the resolver wrapper on
+disposable copies. It compares all three clean selected verdicts with the clean
+full run with both original-base checks excluded. Five positive controls
+exercise selected acceptance, which proves only the named check. Two copied
+driver controls require escalation to reject an empty or different commit body.
+Ten compliant history cases require every non-excluded check to pass.
+
+`npm test` also runs `test/logical-model-policy.test.ts` in that native process.
+Three focused copied driver controls require named failures and a passing roster
+audit. Two bypass the safeguard or level-unit predicate and exercise fabricated
+rejection inputs. One changes an identifier in the independent heading-region
+roster.
 
 Current policy checks pin doctrine duties, the two design principles, risk
 definitions, fact and decision reuse, the risk lifecycle, focus gates, review
@@ -319,16 +348,20 @@ does not run it. The Windows job runs this file for its six required cases.
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 4: branch and level history, acceptance and transfer order, publishing
-  and migration order, handoff and pause order, forbidden review history,
-  delivery references, heading regions, and context limits. Identifier, code range
-  and marker cases cover the agreement relation, bounded units, the identifier
-  pointer, the common body and the displayed marker command. Delivery cases include
-  the change to track design authority and the earlier node check. Named violations
-  cover 51 of 53 safeguards and exclude the two local delivery record duties.
-  All 53 safeguards have current owner checks and line wrapping controls. Five history moves,
+- Track 8: branch and level history, safeguards and ordering, handoff and pause
+  order, non-repair agreement and prefix relations, and exact section target
+  counts. Identifier, code range and marker cases cover the agreement relation,
+  bounded units, common headings, the identifier pointer, the common body and
+  the displayed marker command. The full escalation check includes history,
+  commit identity and handoff cases. Named violations cover 51 of 53 safeguards
+  and exclude the two local delivery record duties. All 53 safeguards have
+  current owner checks and line wrapping controls. Five history moves,
   three wrapped ordering edits, and four ordering replacements do not feed a
   verdict.
+- Track 9: publishing and migration order, recorded-workflow compatibility,
+  recursive delivery, acceptance and transfer order, and context limits.
+  Delivery cases in the full escalation check include the change to track
+  design authority and the earlier node check.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
   inputs and perspectives, user decision presentation, maps, worker guidance,
   and remaining workflow-change cases. Map and dispatch cases cover interrupted
