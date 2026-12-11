@@ -472,6 +472,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
   record(id, failed);
  }
  const { digest } = await import(pathToFileURL(join(repo, "verification/markdown-hashes.ts")).href);
+ const matchesBytes = (text, expected) => digest(Buffer.from(text)) === expected;
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
   ["docs/change-records.md", "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec"],
@@ -479,7 +480,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
   ["docs/record-write-recovery.md", "a8a7a5f753092bb4ad98f57fd3241c6c318be13c7d67d8766baaa4148c57f89a"],
  ]);
  for (const [owner, file] of [["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]]) {
-  record("byte-" + owner, digest(Buffer.from(source[owner])) === hashes.get("docs/" + file + ".md"));
+  record("byte-" + owner, matchesBytes(source[owner], hashes.get("docs/" + file + ".md")));
  }
  const sample = sampleDocument();
  const accepts = (text, owner) => acceptsSample(acceptsSafeWriteDuty, text, owner);
@@ -487,28 +488,39 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const [clause] = sampleClause;
  const outside = sampleDocument({ prose: "" }) + "\n## Appendix\n\n" + clause;
  const contradiction = sample + "\n## Appendix\n\nThe pear is red.\n";
- const matchesSampleBytes = (text) => digest(Buffer.from(text)) === "bf8ad87353972df298a60b9ec4bd8b5816a80706f9c59cef89103ad9b833de98";
+ const matchesSampleBytes = (text) => matchesBytes(text, "bf8ad87353972df298a60b9ec4bd8b5816a80706f9c59cef89103ad9b833de98");
  record("sample-owner", accepts(sample) && matchesSampleBytes(sample));
  record("contradiction-byte", !matchesSampleBytes(contradiction));
  record("contradiction-clause", accepts(contradiction));
  record("heading-shapes", ["## Other fruit", "#" + sampleTitle, sampleTitle + "\n\n" + sampleTitle,
   "```\n" + sampleTitle + "\n```"].every((title) => !accepts(sampleDocument({ title }))));
- record("excluded-prose", ["> " + clause, "`" + clause + "`", "The pear  \nis green."]
-  .every((prose) => !accepts(sampleDocument({ prose }))));
+ record("excluded-prose", [
+  "> " + clause, "`" + clause + "`", "The pear  \nis green.", "Note\\. " + clause,
+  "```\n" + clause + "\n```", "| Color |\n| --- |\n| " + clause + " |",
+  "[" + clause + "](color)", '[note]: https://example.invalid "' + clause + '"',
+ ].every((prose) => !accepts(sampleDocument({ prose }))));
  record("before-owner", !accepts(clause + "\n\n" + sampleDocument({ prose: "" })));
- record("nested-list", !accepts(withList(sampleList.replace("- Pear", "- Pear\n  - Quince"))));
+ const nestedList = withList("- Pear\n  - Quince");
+ const nestedOptions = { ...sampleOptions, lists: { C: { ...sampleOptions.lists.C, count: 2, items: 1 } } };
+ record("nested-list", !acceptsSafeWriteDuty({ C: nestedList }, sampleClause, nestedOptions));
  const code = readFileSync(join(repo, "verification/record-mutation-roster.mjs"), "utf8");
  for (const [id, target, replacement, example, owner] of [
   ["occurrence-mutant", "if (owners[owner].split(sentence)" + ".length - 1 !== 1) return false;", "",
    outside],
   ["boundary-mutant", 'if (end < 0) ' + 'end = tokens.length;', 'end = tokens.length;',
-   outside],
+   [outside, outside.replace("## Appendix", "# Appendix")]],
   ["html-mutant", 'if (containsHtml(tokens.slice(0, end))) ' + 'return "";', "",
    sampleDocument({ prose: "<div hidden>\n\n" + clause + "\n\n</div>" })],
   ["list-tail-mutant", 'if (lists[0].token.items.at(-1)?.raw.trim() !== expected.tailRaw) ' + 'return false;', "",
    withList(sampleList + " and quince")],
   ["list-following-mutant", 'if (after[0]?.type !== "paragraph" || after[0].raw.trim() !== expected.firstAfter\n   || after[1]?.type !== "paragraph" || !after[1].raw.startsWith(expected.secondAfter)) ' + 'return false;', "",
-   [withList(sampleList, sampleAfter.replace("\n\n", "\n")), withList(sampleList, "Select a fruit.\n\nRecord its weight.")]],
+   [
+    sampleDocument({ prose: sampleClause[0] + "\n\n" + sampleAfter, tail: sampleList }),
+    withList(sampleList, sampleAfter.replace("\n\n", "\n")),
+    withList(sampleList, "Wash it.\n\nRecord its color."),
+    withList(sampleList, "Select a fruit."),
+    withList(sampleList, "Select a fruit.\n\nRecord its weight."),
+   ]],
   ["list-count-mutant", 'if (lists.length !== expected.count) ' + 'return false;', "",
    withList(sampleList + "\n\nAnother fruit.\n\n" + sampleList)],
   ["list-top-mutant", 'top && ' + '!t.ordered', '!t.ordered',
@@ -550,7 +562,11 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
   record("benign-" + owner, safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(benign, clauses)));
  }
  record("legacy-boundary", normalized(activeOwnerBlocks(source.C, "C").map((t) => t.raw).join("")) === safeWriteRegion(source.C));
- record("current-writer-fields", acceptsWriterInventory() && recordWriterApplications.every((writer) => acceptsWriterFields(source.C, writer)));
+ const sampleInventory = [["picker", "color"], ["sorter", "size"]];
+ record("current-writer-fields", acceptsWriterInventory()
+  && acceptsWriterInventory(sampleInventory, sampleInventory)
+  && !acceptsWriterInventory([...sampleInventory].reverse(), sampleInventory)
+  && recordWriterApplications.every((writer) => acceptsWriterFields(source.C, writer)));
  return results;
 }
 export function acceptsDutyRoster(duties = safeWriteDuties, expected = acceptedDutyHash) {
@@ -620,15 +636,19 @@ const acceptedWriterFields = [
  ["fixer/map-edit","check method"],
  ["fixer/map-edit","read-only sources"]
 ];
-function acceptsWriterInventory() {
- return JSON.stringify(recordWriterApplications.flatMap((writer) => recordTaskFields.map((field) => [writer, field])))
-  === JSON.stringify(acceptedWriterFields);
+function acceptsWriterInventory(
+ inventory = recordWriterApplications.flatMap((writer) => recordTaskFields.map((field) => [writer, field])),
+ expected = acceptedWriterFields,
+) {
+ return JSON.stringify(inventory) === JSON.stringify(expected);
 }
 export function acceptsWriterFields(source, writer, options = {}) {
  const { duties = safeWriteDuties, duty = "S39", fields = recordTaskFields, headings, lists } = options;
  const clauses = duties.find(([id]) => id === duty)?.[1];
- return !!clauses && acceptsSafeWriteDuty({ C: source }, clauses, options)
-  && fields.every((field) => ownerText({ C: source }, "C", headings, lists).split(`Task exception for ${writer}: omit ${field}.`).length === 1);
+ if (!clauses || !acceptsSafeWriteDuty({ C: source }, clauses, options)) return false;
+ const blocks = activeOwnerBlocks(source, "C", headings, lists);
+ const raw = normalized(blocks.map((token) => token.raw).join(""));
+ return fields.every((field) => !raw.includes(`Task exception for ${writer}: omit ${field}.`));
 }
 
 export function createMutationAudit(expected) {

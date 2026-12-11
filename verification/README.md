@@ -906,10 +906,12 @@ The unknown-token control adds an unsupported token to otherwise valid parser ou
 The safe-write checks cover 40 duties with 226 independently owned clauses across the common, worker and exception documents.
 An independent digest checks the duty registry.
 Fabricated examples exercise the same duty, owner structure, parser and writer field functions used for current input.
-The resolver requires an exact, nonempty roster of 40 passing active-owner controls.
+The resolver requires exactly 40 passing active-owner controls with the declared names in order.
+The driver pins that count independently of the control producer.
 Parser and ownership controls run independently of the complete-byte guards.
-The writer field check requires duty S39 and checks literal omissions for the named writer and listed fields in parsed owner prose.
-That prose excludes code blocks and quotations.
+The writer field check requires duty S39.
+It normalizes whitespace in the raw text of the parsed owner section.
+It searches that text for the literal omission sentence for the named writer and each listed field.
 The check does not detect paraphrases or inspect tasks issued at run time.
 The common rules require command retention before design, map and plan edits.
 Each write attempt needs checked operation and attempt entries.

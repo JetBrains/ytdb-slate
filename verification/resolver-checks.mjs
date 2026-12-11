@@ -3774,7 +3774,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			for (const [id, sentences] of safeWriteDuties) {
 				checkAll(`contract-duty-${id}`, "the current duty holds in its owner with or without a benign prefix, and the active owner controls pass", [
 					["current and outside-region control pass", acceptsDutyRoster() && acceptsSafeWriteDuty(dutySources, sentences) && acceptsSafeWriteDuty({ ...dutySources, C: "Benign framing.\n" + commonRecords }, sentences), id],
-					["parsed owner controls", activeControls.length > 0 && JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
+					["parsed owner controls", activeControls.length === 40 && JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
 				]);
 			}
 			const guidanceRules = [

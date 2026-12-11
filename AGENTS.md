@@ -290,12 +290,13 @@ against independent expectations. Safe-write checks cover 40 duties and 226 clau
 and compare the duty registry with an independent digest. Fabricated examples exercise
 the same duty, owner structure, parser and writer field functions used for current
 input. Copied executable controls require the live check to reject the example and
-the weakened copy to accept it. The resolver requires an exact, nonempty roster of
-40 passing active-owner controls. The unknown-token control adds an unsupported token
+the weakened copy to accept it. The resolver requires exactly 40 passing active-owner controls with the declared
+names in order. The driver pins the count independently of the producer. The unknown-token control adds an unsupported token
 to otherwise valid parser output and checks its diagnostic.
-The writer field check requires duty S39 and checks literal omissions for the named
-writer and listed fields in parsed owner prose. That prose excludes code blocks and
-quotations. The check does not detect paraphrases or inspect tasks issued at run time.
+The writer field check requires duty S39. It searches the raw text of the parsed
+owner section for the literal omission sentence for the named writer and each listed
+field, after normalizing whitespace. The check does not detect paraphrases or inspect
+tasks issued at run time.
 Fabricated resolver inputs exercise agreement, unique sections, source authority,
 report location, and fork ownership.
 The native tests in `test/workflow-changes.test.ts` check report and map methods

@@ -60,9 +60,9 @@ test("active owner task checkboxes validate in tight and loose list items", () =
     && token.tokens.some((inline: any) => inline.type === "checkbox")));
 });
 
-test("the owner caches do not reuse tokens or prose for another list specification", () => {
+test("the owner caches do not reuse tokens or prose for another heading or list specification", () => {
   const clause = ["The pear is green."];
-  const W = "## Fruit colors\n\n" + clause[0] + "\n";
+  const W = "## Fruit colors\n\n" + clause[0] + "\n\n## Plant colors\n\nThe fern is green.\n";
   const headings = { W: "Fruit colors" };
   const lists = { W: { count: 1 } };
   const options = { headings, duties: [["fruit", clause]], assignments: { fruit: ["W"] } };
@@ -70,6 +70,11 @@ test("the owner caches do not reuse tokens or prose for another list specificati
   assert.ok(acceptsSafeWriteDuty({ W }, clause, options));
   assert.equal(activeOwnerBlocks(W, "W", headings, lists), "");
   assert.equal(acceptsSafeWriteDuty({ W }, clause, { ...options, lists }), false);
+  const otherHeading = { W: "Plant colors" };
+  const blocks = activeOwnerBlocks(W, "W", otherHeading);
+  assert.notEqual(blocks, "");
+  assert.match(blocks.map((token: any) => token.raw).join(""), /The fern is green/);
+  assert.equal(acceptsSafeWriteDuty({ W }, clause, { ...options, headings: otherHeading }), false);
 });
 
 test("active owner checks cover current duties, structure and document digests", async () => {

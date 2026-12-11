@@ -1123,6 +1123,16 @@ test("writer omissions apply only to listed fields of the named writer inside th
   assert.equal(accepts(inside + decoy), false, "inside with decoy");
   assert.equal(accepts(clean + decoy), true, "decoy alone");
   assert.equal(accepts(clean + "\n## Appendix\n\n" + omission + "\n"), true, "outside");
+  for (const [label, prose] of [
+    ["bold", "**" + omission + "**"],
+    ["italic", "*" + omission + "*"],
+    ["after a hard break", "Keep this note.  \n" + omission],
+    ["after an escape", "Keep this note\\. " + omission],
+    ["in fenced code", "```\n" + omission + "\n```"],
+    ["in a block quote", "> " + omission],
+  ]) {
+    assert.equal(accepts(clean.replace(heading, heading + "\n\n" + prose)), false, label);
+  }
   assert.equal(accepts(inside, "sorter"), true, "other writer");
   assert.equal(accepts(inside.replace("omit color", "omit price")), true, "unlisted field");
   assert.equal(accepts(clean.replace(clause[0]!, "")), false, "missing duty");
@@ -1146,6 +1156,14 @@ test("the audit rejects missing, unexpected, duplicate, incomplete, reordered an
   assert.equal(inspect([a, a], ["pear", "pear"]), false, "duplicate");
   assert.equal(inspect([{ ...a, changed: false }, b]), false, "unchanged");
   assert.equal(inspect([{ ...a, rejected: false }, b]), false, "accepted");
+  for (const [label, override] of [
+    ["unintended change", { intended: false }],
+    ["unretained change", { retained: false }],
+    ["wrong original count", { originalRuleCount: 2 }],
+    ["wrong mutated count", { mutatedRuleCount: 1 }],
+  ] as const) {
+    assert.equal(inspect([{ ...a, ...override }, b]), false, label);
+  }
   assert.equal(inspect([b, a]), false, "reordered");
   assert.equal(inspect([undefined], ["<crashed>"]), false, "crashed row");
   const audit = createMutationAudit({ fruit: ["pear"] });
