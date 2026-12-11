@@ -884,25 +884,33 @@ The worker and exception owners permit no lists, including nested or quoted list
 A census mismatch rejects every clause of that owner.
 Declared list-item text supplies prose, including the six marked triggers.
 The sixth item ends at `occupied creation.`.
-The worker-stop and task-read clauses must follow the list in a separate paragraph.
+Two ordered paragraphs must follow the list. The worker-stop paragraph comes first, followed by the task-read paragraph.
 Moving other clauses within their owner into the valid list or appending item text can pass ownership.
-The separate complete-byte guard rejects these accepted residual cases.
+Fabricated examples pass the owner check for these cases but fail the separate complete-byte guard.
 Block and inline HTML at or before a region owner's end rejects that owner, including HTML before its heading.
 HTML after the region passes ownership, including HTML in the terminating heading.
 Inline HTML takes the position of its containing block.
 The whole-document exception owner rejects any HTML.
 These rules reject hidden containers, including containers separated by blank lines.
 Whole-document byte guards remain separate from structural ownership checks.
-Count-preserving moves and separate occurrence and boundary cases exercise the structural checks independently of the byte guards.
+Fabricated moves preserve the whole-document count and test the owner boundary independently of the byte guards.
+Each copied executable control requires an exact replacement target. The live check must reject each example and the weakened copy must accept it.
 
 Missing tooling, a mismatched version, unsupported tokens, parse failures and transpilation failures fail visibly with a nonzero result.
 No tooling failure may report an empty successful check set.
 A missing or mismatched installation reports the remedy `npm ci --ignore-scripts`.
 The resolver wrapper checks these prerequisites before running checks and refuses with exit 2.
 The in-suite parser contract remains a second check.
+The unknown-token control adds an unsupported token to otherwise valid parser output and checks its diagnostic.
 
 The safe-write checks cover 40 duties with 226 independently owned clauses across the common, worker and exception documents.
-Active-owner checks exercise their parser and ownership controls without the complete-byte guard.
+An independent digest checks the duty registry.
+Fabricated examples exercise the same duty, owner structure, parser and writer field functions used for current input.
+The resolver requires an exact, nonempty roster of 40 passing active-owner controls.
+Parser and ownership controls run independently of the complete-byte guards.
+The writer field check requires duty S39 and checks literal omissions for the named writer and listed fields in parsed owner prose.
+That prose excludes code blocks and quotations.
+The check does not detect paraphrases or inspect tasks issued at run time.
 The common rules require command retention before design, map and plan edits.
 Each write attempt needs checked operation and attempt entries.
 Plan edits require an eligible root-log identity, verified retention and an orchestrator decision.
@@ -940,8 +948,11 @@ exclusions in the same 244 lines.
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 6: safe-write duties, writer fields, and parser and owner evidence.
-  One repeated writer-field generation call does not feed a verdict.
+- Track 7: `test/safe-record-write.test.ts` changes reference and common proof
+  clauses, precedence order, the stated command source line range, and the route
+  table. It changes occupant protection, creation hash, interrupted edit, and
+  retention history clauses. It removes words from five recovery clauses. Its full
+  reference checker test adds obsolete precedence and removes recovery delegation.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
   delivery references, heading regions, and context limits. Identifier, code range
@@ -957,7 +968,8 @@ this change are:
   and remaining workflow-change cases. Map and dispatch cases cover interrupted
   edits, the same-attempt report check, report destinations and the roles that
   may log hashes or check successor records. Nine worker-guidance edits do not
-  feed a verdict.
+  feed a verdict. The successor checks change the missing map report rule, the
+  same-attempt binding rule, and the stored map agreement rule.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch

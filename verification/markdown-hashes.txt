@@ -2,7 +2,7 @@
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-c98c3ed79dd0f6dd0f39653627d138255b79c8636392dd085dca50c762a3610d  AGENTS.md
+6a107f271afee50a4f513cc997f7499e9fd023c3fcb5b1aea5408d632b40289e  AGENTS.md
 
 735a7c6acc14ae4a6f81b89d0b0b10d8c8880ae9d576dbe6068f8e4e8a213a03  CHANGELOG.md
 
@@ -92,4 +92,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-ac58bdd13055052e1cface9d7f4bc0088685027118d6a0a4571801e7adb08e28  verification/README.md
+62da65b3c430eb7277102db11171fef2f2debc3b4f1cf836348b482b3807817c  verification/README.md

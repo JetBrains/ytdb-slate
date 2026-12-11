@@ -286,16 +286,29 @@ doctrine, and its published size figures. Fabricated text exercises boundary
 rejection in the retained readers. Neutral outside text checks acceptance
 unit isolation.
 Record checks compare current document digests, bounded sections, and clause counts
-against independent expectations. Fabricated resolver inputs exercise agreement,
-unique sections, source authority, report location, and fork ownership.
+against independent expectations. Safe-write checks cover 40 duties and 226 clauses
+and compare the duty registry with an independent digest. Fabricated examples exercise
+the same duty, owner structure, parser and writer field functions used for current
+input. Copied executable controls require the live check to reject the example and
+the weakened copy to accept it. The resolver requires an exact, nonempty roster of
+40 passing active-owner controls. The unknown-token control adds an unsupported token
+to otherwise valid parser output and checks its diagnostic.
+The writer field check requires duty S39 and checks literal omissions for the named
+writer and listed fields in parsed owner prose. That prose excludes code blocks and
+quotations. The check does not detect paraphrases or inspect tasks issued at run time.
+Fabricated resolver inputs exercise agreement, unique sections, source authority,
+report location, and fork ownership.
 The native tests in `test/workflow-changes.test.ts` check report and map methods
 with fabricated clauses and rendered task text.
 
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 6: safe-write duties, writer fields, and parser and owner evidence.
-  One repeated writer-field generation call does not feed a verdict.
+- Track 7: `test/safe-record-write.test.ts` changes reference and common proof
+  clauses, precedence order, the stated command source line range, and the route
+  table. It changes occupant protection, creation hash, interrupted edit, and
+  retention history clauses. It removes words from five recovery clauses. Its full
+  reference checker test adds obsolete precedence and removes recovery delegation.
 - Track 4: branch and level history, acceptance and transfer order, publishing
   and migration order, handoff and pause order, forbidden review history,
   delivery references, heading regions, and context limits. Identifier, code range
@@ -311,7 +324,8 @@ this change are:
   and remaining workflow-change cases. Map and dispatch cases cover interrupted
   edits, the same-attempt report check, report destinations and the roles that
   may log hashes or check successor records. Nine worker-guidance edits do not
-  feed a verdict.
+  feed a verdict. The successor checks change the missing map report rule, the
+  same-attempt binding rule, and the stored map agreement rule.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
