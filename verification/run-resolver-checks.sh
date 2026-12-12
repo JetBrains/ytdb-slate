@@ -29,7 +29,7 @@
 # The roster still requires every expected check exactly once.
 #   --only <id,id>  select from contract-review-history, contract-heading-regions,
 #                  and contract-delivery-packages
-# Selection skips unrelated work and audits the selected mutation families.
+# Selection skips unrelated work and audits the requested check results.
 # Selection cannot combine with --exclude. A selected NOT RUN always fails.
 #
 # Exit status: 0 all non-excluded checks passed · 1 a check failed, a check went missing, or

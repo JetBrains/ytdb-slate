@@ -693,9 +693,9 @@ test("resolver exclusions are explicit and preserve the complete default roster"
   try {
     const full = run(wrapper);
     assert.equal(full.status, 0, full.output);
-    assert.match(full.output, /^== summary: 249 pass, 0 fail, 0 not run \(249 result lines = 248 expected checks \+ this roster audit\) ==$/m);
-    assert.doesNotMatch(full.output, /EXCLUDED|NOTE --exclude/);
-    assert.equal([...full.output.matchAll(/^CHECK +\S+ +PASS\b/gm)].length, 249);
+    assert.match(full.output, /^== summary: 244 pass, 0 fail, 0 not run \(244 result lines = 243 expected checks \+ this roster audit\) ==$/m);
+    assert.doesNotMatch(full.output, /EXCLUDED|NOTE --exclude|NOTE executed mutation counts/);
+    assert.equal([...full.output.matchAll(/^CHECK +\S+ +PASS\b/gm)].length, 244);
     for (const id of ids) assert.match(full.output, new RegExp(`^CHECK +${id} +PASS\\b`, "m"));
 
     const args = ["--exclude", ids.join(",")];
@@ -704,7 +704,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.match(bounded.output, /^NOTE --exclude doctrine-original-base,doctrine-original-controls$/m);
     assert.deepEqual([...bounded.output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), ids);
     assert.doesNotMatch(bounded.output, /^CHECK +doctrine-original-(?:base|controls) +(?:PASS|NOT RUN)\b/m);
-    assert.match(bounded.output, /^== summary: 247 pass, 0 fail, 0 not run, 2 excluded \(249 result lines = 248 expected checks \+ this roster audit\) ==$/m);
+    assert.match(bounded.output, /^== summary: 242 pass, 0 fail, 0 not run, 2 excluded \(244 result lines = 243 expected checks \+ this roster audit\) ==$/m);
     for (const value of ["unknown-check", "", `${ids[0]},unknown-check`, `${ids[0]},${ids[0]}`]) {
       const rejected = run(wrapper, ["--exclude", value]);
       assert.equal(rejected.status, 2, rejected.output);
@@ -725,18 +725,18 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     for (const selection of [selectedIds, [...selectedIds].reverse()]) {
       const selected = run(wrapper, ["--only", selection.join(",")], false);
       assert.equal(selected.status, 0, selected.output);
-      assert.deepEqual([...selected.output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [...selectedIds, "selected-mutation-audit", "roster"]);
-      assert.match(selected.output, /^NOTE executed mutation counts: {"heading-policy":914}$/m);
-      assert.match(selected.output, /^== summary: 4 pass, 0 fail, 0 not run \(4 result lines = 2 selected checks \+ scoped mutation audit \+ this roster audit\) ==$/m);
+      assert.deepEqual([...selected.output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [...selectedIds, "roster"]);
+      assert.doesNotMatch(selected.output, /^NOTE executed mutation counts:/m);
+      assert.match(selected.output, /^== summary: 3 pass, 0 fail, 0 not run \(3 result lines = 2 selected checks \+ this roster audit\) ==$/m);
     }
     const historyId = "contract-review-history";
     const mixedIds = [historyId, ...selectedIds];
     for (const selection of [mixedIds, [...mixedIds].reverse()]) {
       const selected = run(wrapper, ["--only", selection.join(",")], false);
       assert.equal(selected.status, 0, selected.output);
-      assert.deepEqual([...selected.output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [...mixedIds, "selected-mutation-audit", "roster"]);
-      assert.match(selected.output, /^NOTE executed mutation counts: {"review-history":17,"heading-policy":914}$/m);
-      assert.match(selected.output, /^== summary: 5 pass, 0 fail, 0 not run \(5 result lines = 3 selected checks \+ scoped mutation audit \+ this roster audit\) ==$/m);
+      assert.deepEqual([...selected.output.matchAll(/^CHECK +(\S+) /gm)].map((match) => match[1]), [...mixedIds, "roster"]);
+      assert.doesNotMatch(selected.output, /^NOTE executed mutation counts:/m);
+      assert.match(selected.output, /^== summary: 4 pass, 0 fail, 0 not run \(4 result lines = 3 selected checks \+ this roster audit\) ==$/m);
     }
     for (const args of [
       ["--only"], ["--only", ""], ["--only", "unknown-check"], ["--only", "roster"],
@@ -760,27 +760,25 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     const emptyHistory = run(join(root, "verification/run-resolver-checks.sh"), ["--only", historyId], false, root);
     assert.equal(emptyHistory.status, 1, emptyHistory.output);
     assert.deepEqual([...emptyHistory.output.matchAll(/^CHECK +(\S+) +(\S+) /gm)].map((match) => match.slice(1, 3)), [
-      [historyId, "FAIL"], ["selected-mutation-audit", "FAIL"], ["roster", "PASS"],
+      [historyId, "FAIL"], ["roster", "PASS"],
     ]);
-    assert.match(emptyHistory.output, /history rules reject each restoration and accept benign discussion → no Markdown sources under docs\//);
-    assert.match(emptyHistory.output, /^NOTE executed mutation counts: \{\}$/m);
-    assert.match(emptyHistory.output, /^== summary: 1 pass, 2 fail, 0 not run \(3 result lines = 1 selected checks \+ scoped mutation audit \+ this roster audit\) ==$/m);
+    assert.match(emptyHistory.output, /current history rules and independent history examples agree → no Markdown sources under docs\//);
+    assert.doesNotMatch(emptyHistory.output, /^NOTE executed mutation counts:/m);
+    assert.match(emptyHistory.output, /^== summary: 1 pass, 1 fail, 0 not run \(2 result lines = 1 selected checks \+ this roster audit\) ==$/m);
     const driver = join(root, "verification/resolver-checks.mjs");
     const source = readFileSync(driver, "utf8");
-    // Each focused predicate must detect its own violations. Complete document
-    // pins cannot hide a vacuous predicate or missing focused mutation execution.
-    for (const [name, before, after, failed] of [
-      ["surviving predicate", "=> survivingSafeguards.every(", "=> true || survivingSafeguards.every(", "contract-level-publishing"],
-      ["policy-unit predicate", "const acceptsLevelUnit = (unit, source) => {\n const result = unit.extract(source);\n return result.count === 1 && result.text === unit.expected;", "const acceptsLevelUnit = (unit, source) => {\n const result = unit.extract(source);\n return true || result.count === 1 && result.text === unit.expected;", "contract-level-publishing"],
-      ["missing surviving mutations", 'mutationAudit.record("surviving-safeguards", survivingSafeguardMutations);', "", "contract-mutation-members"],
-      ["missing one-branch mutations", 'mutationAudit.record("one-branch-rules", oneBranchMutations);', "", "contract-mutation-members"],
-      ["mixed heading ownership", '"workflow-accounting", "resume-order", "public-roadmap", "publishing-sync", "sources"', '"unknown-heading", "resume-order", "public-roadmap", "publishing-sync", "sources"', "contract-heading-regions"],
+    // Require the named failure in each copied resolver.
+    for (const [name, before, after, failed, reason] of [
+      ["surviving predicate", "=> rules.every(([, owner, rule]) => {", "=> true || rules.every(([, owner, rule]) => {", "contract-level-publishing", "fabricated safeguard rejection →"],
+      ["policy-unit predicate", "return result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "return true || result.count === 1 && result.text === unit.expected;\n};\nconst survivingSafeguards", "contract-level-publishing", "fabricated policy unit rejection →"],
+      ["mixed heading ownership", 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "manual-records"', 'const expectedHeadingRegionIds = [\n\t\t\t\t"identifiers-ranges", "color"', "contract-heading-regions", "the exact region roster resolves once and matches independent expectations →"],
     ] as const) {
       assert.ok(source.includes(before), name);
       writeFileSync(driver, source.replace(before, after));
       const result = run(join(root, "verification/run-resolver-checks.sh"), args);
       assert.equal(result.status, 1, name + "\n" + result.output);
       assert.match(result.output, new RegExp(`^CHECK +${failed} +FAIL\\b`, "m"));
+      assert.ok(result.output.includes(reason), result.output);
       assert.match(result.output, /^CHECK +roster +PASS\b/m);
     }
     const target = 'checkAll("contract-delivery-packages",';
@@ -791,10 +789,6 @@ test("resolver exclusions are explicit and preserve the complete default roster"
       ["NOT RUN", target, 'skip("contract-delivery-packages", "control"); void (', selectedIds[1]!, "roster"],
       ["crash", target, 'throw new Error("selected control crash"); ' + target, selectedIds.join(","), "roster"],
       ["driver crash", 'if (startupError) throw startupError;', 'throw new Error("driver control crash");', selectedIds[1]!, "roster"],
-      ["mutation missing", 'mutationAudit.record("heading-policy", headingPolicyAttacks,', 'mutationAudit.record("heading-policy", headingPolicyAttacks.slice(1),', selectedIds[0]!, "selected-mutation-audit"],
-      ["history mutation missing", 'mutationAudit.record("review-history", historyAttacks);', "", historyId, "selected-mutation-audit"],
-      ["mutation outside scope", target, 'mutationAudit.record("outside-control", []); ' + target, selectedIds[1]!, "selected-mutation-audit"],
-      ["mutation incomplete", 'mutationAudit.record("heading-policy", headingPolicyAttacks,', 'mutationAudit.record("heading-policy", headingPolicyAttacks.map((row, i) => i ? row : { ...row, rejected: false }),', selectedIds[0]!, "selected-mutation-audit"],
     ];
     for (const [name, before, after, selection, failedId] of controls) {
       assert.ok(source.includes(before), `${name}: control must change driver code`);
@@ -802,14 +796,11 @@ test("resolver exclusions are explicit and preserve the complete default roster"
       const result = run(join(root, "verification/run-resolver-checks.sh"), ["--only", selection], false);
       assert.equal(result.status, 1, `${name}\n${result.output}`);
       assert.match(result.output, new RegExp(`^CHECK +${failedId} +FAIL\\b`, "m"));
-      if (failedId === "selected-mutation-audit") assert.match(result.output, /^CHECK +roster +PASS\b/m);
       if (name === "crash") {
         assert.match(result.output, /^CHECK +contract-heading-regions +PASS\b/m);
         assert.match(result.output, /^CHECK +doctrine-contracts-crash +FAIL\b/m);
-        assert.match(result.output, /^CHECK +selected-mutation-audit +FAIL\b/m);
       }
       if (name === "driver crash") assert.match(result.output, /^CHECK +driver +FAIL\b/m);
-      if (name === "history mutation missing") assert.match(result.output, /^CHECK +contract-review-history +PASS\b/m);
     }
     for (const [before, after, status] of [
       ['() => jiti.import(`${REPO}/extension/worker-extensions.ts`)', '() => { throw new Error("unneeded import control"); }', 0],
@@ -830,7 +821,7 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.match(missing.output, /^CHECK +roster +FAIL\b/m);
     assert.match(missing.output, /none missing → \["off-inert"\]/);
     assert.deepEqual([...missing.output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), ids);
-    assert.match(missing.output, /^== summary: 245 pass, 1 fail, 0 not run, 2 excluded .*−1 unaccounted/m);
+    assert.match(missing.output, /^== summary: 240 pass, 1 fail, 0 not run, 2 excluded \(243 result lines = 243 expected checks \+ this roster audit, −1 unaccounted/m);
     const deletedExcluded = source.replace(/^\s*check\("doctrine-original-base",[^\n]+\n/m, "\n");
     assert.notEqual(deletedExcluded, source, "excluded-check fixture must delete an actual check");
     writeFileSync(driver, deletedExcluded);
@@ -838,7 +829,80 @@ test("resolver exclusions are explicit and preserve the complete default roster"
     assert.equal(missingExcluded.status, 1, missingExcluded.output);
     assert.match(missingExcluded.output, /^CHECK +roster +FAIL\b/m);
     assert.match(missingExcluded.output, /none missing → \["doctrine-original-base"\]/);
-    assert.match(missingExcluded.output, /^== summary: 246 pass, 1 fail, 0 not run, 1 excluded .*−1 unaccounted/m);
+    assert.match(missingExcluded.output, /^== summary: 241 pass, 1 fail, 0 not run, 1 excluded \(243 result lines = 243 expected checks \+ this roster audit, −1 unaccounted/m);
+    const earlyRoster = source.replace('check("off-inert",', 'check("roster", true, "early result"); check("off-inert",');
+    assert.notEqual(earlyRoster, source, "early roster fixture must add a result");
+    writeFileSync(driver, earlyRoster);
+    const premature = run(join(root, "verification/run-resolver-checks.sh"), args);
+    assert.equal(premature.status, 1, premature.output);
+    assert.match(premature.output, /^CHECK +roster +FAIL\b/m);
+    assert.match(premature.output, /none unexpected → \["roster"\]/);
+
+    const presence = 'presenceAudit.record("harness-presence", presenceMutations';
+    for (const [name, transform] of [
+      ["omitted", ".slice(1)"],
+      ["duplicate", ".concat(presenceMutations[0])"],
+      ["extra", '.concat({ ...presenceMutations[0], id: "unexpected-launch-case" })'],
+      ["ineffective", ".map((row, i) => i ? row : { ...row, original: row.source })"],
+      ["accepted", ".map((row, i) => i ? row : { ...row, source: row.original, original: row.source })"],
+    ] as const) {
+      assert.ok(source.includes(presence), name);
+      writeFileSync(driver, source.replace(presence, presence + transform));
+      const broken = run(join(root, "verification/run-resolver-checks.sh"), args);
+      assert.equal(broken.status, 1, broken.output);
+      assert.match(broken.output, /^CHECK +worker-preamble +FAIL\b/m);
+      assert.match(broken.output, /five independent removal and late-move mutations execute once and fail their launch rows →/);
+      assert.match(broken.output, /^CHECK +roster +PASS\b/m);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a late resolver import fault fails the run without changing its result roster", { timeout: 240_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), "slate-resolver-late-import-"));
+  try {
+    for (const path of [
+      ".pi/issue-workflow.md", ".pi/slate.json", "AGENTS.md", "README.md", "docs", "extension", "package.json", "test", "verification",
+    ]) {
+      cpSync(join(REPOSITORY_ROOT, path), join(root, path), { recursive: true });
+    }
+    symlinkSync(join(REPOSITORY_ROOT, "node_modules"), join(root, "node_modules"), "junction");
+    const threads = join(root, "extension/threads.ts");
+    const cause = "threads top-level sentinel";
+    const source = readFileSync(threads, "utf8");
+    writeFileSync(threads, `${source}\nthrow new Error("${cause}");\n`);
+    const run = (args: string[]) => {
+      const result = spawnSync("bash", [join(root, "verification/run-resolver-checks.sh"), "--repo", root, ...args], {
+        encoding: "utf8", timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.signal, null, result.stderr);
+      return result;
+    };
+
+    for (const options of [[], ["--strict"]]) {
+      const result = run([...options, "--exclude", "doctrine-original-base,doctrine-original-controls"]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /^resolver-checks\.mjs: could not load extension\/threads\.ts: Error: threads top-level sentinel$/m);
+      assert.match(result.stdout, /^CHECK +worker-reminder-compression +NOT RUN\b/m);
+      assert.match(result.stdout, /^CHECK +roster +PASS\b[^\n]*\n== summary: \d+ pass, 0 fail, 1 not run, 2 excluded\b/m);
+    }
+
+    writeFileSync(threads, `${source}\nthrow { stack: Symbol("threads stack sentinel") };\n`);
+    const nonError = run(["--exclude", "doctrine-original-base,doctrine-original-controls"]);
+    assert.equal(nonError.status, 1, nonError.stdout + nonError.stderr);
+    assert.match(nonError.stderr, /^resolver-checks\.mjs: could not load extension\/threads\.ts: Symbol\(threads stack sentinel\)$/m);
+    assert.match(nonError.stdout, /^CHECK +worker-reminder-compression +NOT RUN\b/m);
+    assert.match(nonError.stdout, /^CHECK +roster +PASS\b[^\n]*\n== summary: \d+ pass, 0 fail, 1 not run, 2 excluded\b/m);
+
+    writeFileSync(threads, `${source}\nthrow new Error("${cause}");\n`);
+    const selected = run(["--only", "contract-delivery-packages,contract-heading-regions,contract-review-history"]);
+    assert.equal(selected.status, 0, selected.stdout + selected.stderr);
+    assert.doesNotMatch(selected.stderr, /threads top-level sentinel/);
+    assert.deepEqual([...selected.stdout.matchAll(/^CHECK +(\S+) +PASS\b/gm)].map((match) => match[1]), [
+      "contract-review-history", "contract-heading-regions", "contract-delivery-packages", "roster",
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -341,8 +341,8 @@ const mapRules = [
   "Tasks name checked map-attempt entries.",
   "Record-only: match stored bytes to the writer's same-attempt report before logging.",
 ] as const;
-function assertMapMethod(task: string) {
-  for (const rule of mapRules) assert.equal(task.split(rule).length, 2, rule);
+function assertMapMethod(task: string, rules: readonly string[] = mapRules) {
+  for (const rule of rules) assert.equal(task.split(rule).length, 2, rule);
 }
 
 test("runtime map fields remain a subset of common safe-write duties", () => {
@@ -357,12 +357,25 @@ test("runtime map fields remain a subset of common safe-write duties", () => {
   assert.ok(common.includes("Edit tasks name the eligible stored-bytes hash, verified preserved-copy path and checked entries."));
 });
 
-function assertReportMethod(task: string) {
-  for (const [group, sentences] of reportMethodGroups) {
+function assertReportMethod(task: string, groups: readonly (readonly [string, readonly string[]])[] = reportMethodGroups) {
+  for (const [group, sentences] of groups) {
     assert.ok(task.includes(sentences.join(" ")), `generated ${group} guidance must match the approved method`);
     for (const sentence of sentences) assert.equal(task.split(sentence).length, 2, `${group} sentence must appear once`);
   }
 }
+
+test("method clauses occur once and clauses within each report group stay in order", () => {
+  const groups = [["first", ["Red.", "Round."]], ["later", ["Blue.", "Square."]]] as const;
+  assertReportMethod("Red. Round. Blue. Square.", groups);
+  assert.throws(() => assertReportMethod("Red. Blue. Square.", groups), /first guidance/);
+  assert.throws(() => assertReportMethod("Red. Round.", groups), /later guidance/);
+  assert.throws(() => assertReportMethod("Red. Round. Square. Blue.", groups), /later guidance/);
+  assert.throws(() => assertReportMethod("Red. Round. Blue. Square. Blue.", groups), /later sentence must appear once/);
+  const clauses = ["Red.", "Round."];
+  assertMapMethod("Red. Round.", clauses);
+  assert.throws(() => assertMapMethod("Red.", clauses), /Round/);
+  assert.throws(() => assertMapMethod("Red. Round. Red.", clauses), /Red/);
+});
 
 test("implementer receives its report path and approved method with and without a source", { timeout: 10000 }, async () => {
   let thread: Tool | undefined;
@@ -397,9 +410,9 @@ test("implementer receives its report path and approved method with and without 
     assertMapMethod(task!);
     if (source) assert.ok(task!.includes("If an assigned map exists only in the source folder, pause map writing until a record-only worker creates its successor copy. Do not create a replacement map from scratch."));
     const originalTask = task!;
-    assert.throws(() => assertReportMethod(originalTask.replace("assigned implementation maps", "assigned maps")));
     assert.ok(readFileSync(CHANGE_RECORDS_DOC, "utf8").includes("Implementers write only their own reports and assigned implementation maps."));
-    for (const rule of [...mapRules, ...reportMethodGroups.flatMap(([, rules]) => [...rules])]) {
+    assert.throws(() => assertReportMethod(originalTask.replace("assigned implementation maps", "assigned maps")));
+    for (const rule of [...mapRules, ...reportMethodGroups[0][1]]) {
       const mutated = originalTask.replace(rule, "");
       assert.notEqual(mutated, originalTask);
       assert.throws(() => { assertReportMethod(mutated); assertMapMethod(mutated); });
@@ -438,10 +451,9 @@ test("implementer receives its report path and approved method with and without 
   };
   const duplicate = "payload" + "payload";
   assert.equal(duplicate, ["payload", "payload"].join(""), "reconstructed concatenation alone accepts a duplicate retry");
-  assert.throws(() => resultAfterUnclearAppend(task!, 2));
-  for (const removed of ["and stop.", "Never retry that append."]) {
-    assert.throws(() => resultAfterUnclearAppend(task!.replace(removed, ""), 1));
-  }
+  assert.doesNotThrow(() => resultAfterUnclearAppend(task!, 1));
+  assert.throws(() => resultAfterUnclearAppend("The circle is red.", 1), /generated .* guidance must match the approved method/);
+  assert.throws(() => resultAfterUnclearAppend(task!, 2), /an unclear append cannot be retried/);
   assert.deepEqual(guidanceBytes, [1925, 2479], "portable production-rendered guidance bytes, source absent and present");
   const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
   const format = (bytes: number) => bytes.toLocaleString("en-US");

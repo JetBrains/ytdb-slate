@@ -73,7 +73,7 @@ The checks write in these places only:
 
 CI is not hermetic beyond that, and it makes no such claim: the install fills the npm cache under `HOME`, like every other install.
 
-The workflow uses a read-only token (`permissions: contents: read`). Four events start it: `pull_request`, `merge_group`, a `push` to `main` or `release/[0-9]*`, and `workflow_dispatch`. It never uses `pull_request_target`. Each Linux job stops after 20 minutes (`timeout-minutes: 20`). Each macOS and Windows job stops after five minutes. `test/delivery-reference-contract.test.ts` uses bounded resolver selection for package, heading and forbidden history cases. The workflow pins each third-party action to a commit SHA. The Linux job matrix pins **Node 22.23.1 and Node 24.18.0**: those are the exact versions on which native TypeScript execution, LCOV, `stripTypeScriptTypes`, physical-line DA emission, directive matching and the full suite were measured. A floating major would take experimental APIs beyond the evidence silently; an exact pin instead costs a manual re-measurement and workflow edit for every accepted Node patch. pi needs node 22.19.0 or later, and the two pins still exercise both current LTS lines.
+The workflow uses a read-only token (`permissions: contents: read`). Four events start it: `pull_request`, `merge_group`, a `push` to `main` or `release/[0-9]*`, and `workflow_dispatch`. It never uses `pull_request_target`. Each Linux job stops after 20 minutes (`timeout-minutes: 20`). Each macOS and Windows job stops after five minutes. `test/delivery-reference-contract.test.ts` compares the package, heading and history selections with the clean full resolver run with both original-base checks excluded. The workflow pins each third-party action to a commit SHA. The Linux job matrix pins **Node 22.23.1 and Node 24.18.0**: those are the exact versions on which native TypeScript execution, LCOV, `stripTypeScriptTypes`, physical-line DA emission, directive matching and the full suite were measured. A floating major would take experimental APIs beyond the evidence silently; an exact pin instead costs a manual re-measurement and workflow edit for every accepted Node patch. pi needs node 22.19.0 or later, and the two pins still exercise both current LTS lines.
 
 The Linux jobs use the version-specific `ubuntu-24.04` runner label. They keep the five checks below and the stable names `Node 22` and `Node 24`. The full suite and patch-coverage gate run only on Linux.
 
@@ -250,28 +250,233 @@ aliases, or type flow. A passing typecheck cannot replace this bounded source
 scan, and the scan does not make the brands tamper-proof.
 
 Run it with `bash verification/run-resolver-checks.sh --repo . --strict`. Exit 0
-means every check passed. Exit 1 means a check failed or disappeared. Exit 2
-means the wrapper refused to start.
+means no import or check failed and the result roster passed. Exit 1 means a
+failed import, check or result roster, or a strict `NOT RUN` result. A failed
+deferred import prints its cause without adding a result line. The run reports
+results for every check it reaches, including `NOT RUN` results. A startup
+import failure stops the run before the check bodies. The run then reports
+the driver failure and the roster result. Exit 2 means the wrapper refused
+to start. Full runs report each expected name once. A clean full run reports
+243 expected checks plus the `roster` audit for 244 result lines. Excluding both
+original-base checks reports 242 passes and two exclusions in the same 244 lines.
+With `--exclude`,
+`doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
+instead. The summary counts exclusions separately. The final `roster` result
+follows all other results and is included in the summary.
 `--only <id,id>` selects one or more of `contract-delivery-packages`,
 `contract-heading-regions` and `contract-review-history`. Selection skips unrelated
 checks and their conditional imports. The driver still loads its static imports,
 and the wrapper still runs its common prerequisite checks. The driver owns the
-selectable list. Unknown, empty, duplicate or repeated
-selection, `roster`, and any combination with `--exclude` refuse with exit 2.
-Heading selection audits all independent `heading-policy` identities. History
-selection shares the full escalation check's history assertion and audits all
-17 `review-history` identities. Package selection audits an empty mutation scope. Missing, duplicate, incomplete,
-outside-family or crashed mutation execution fails the scoped audit. The separate
-selected roster rejects missing, duplicate, unexpected or `NOT RUN` reports even
-without `--strict`. A selected pass proves only its requested checks and scoped
-accounting. Accepted selected delivery-reference cases prove target acceptance,
-not whole-suite acceptance. Compliant history cases require acceptance by every
-non-excluded check. The clean comparisons match selected verdicts and mutation
-counts against the clean run with the two original-base checks excluded. Re-run
-the resolver suite after a change to any covered
-production module, doctrine source, workflow contract, import edge, or published
-budget figure. `verification/README.md` records the fixture basis and check
-families.
+selectable list. Unknown, empty, duplicate or repeated selections, `roster`,
+and any combination with `--exclude` refuse with exit 2. History selection shares
+the full escalation check's history assertion and rejects an empty document
+set. The selected result roster rejects missing, duplicate, unexpected or
+`NOT RUN` results even without `--strict`. The expected selected total is one
+result per requested check plus one roster audit result. The summary counts all
+reported results, including unexpected names and crash results. A selected pass
+proves only its requested checks.
+
+`contract-review-history` uses the same scanner for current Markdown under
+`docs/` and for fabricated inputs. It checks accepted and rejected inputs as
+written and with line wrapping. One rejected input places a forbidden rule
+after a benign sentence in a later section of the second document.
+
+`contract-heading-regions` checks the ordered list and independent digests of
+19 current regions. It checks accounting phrases separately from the digest.
+Fabricated owners exercise the heading reader and record comparison for missing,
+duplicate, and empty regions. Boundary examples use the same reader and compare
+normalized text directly. Only the full resolver suite runs the fabricated
+record digest mismatch in `contract-recursive-records`. Fabricated accounting
+inputs exercise the presence check with a phrase missing or outside the owner.
+
+`contract-delivery-packages` compares current documents with independent
+expectations for the package digest and markers, ordered headings and labels,
+acceptance pointer, exact default template, disabled accounting, loading unit,
+and literal filename contexts. Fabricated inputs use the same package contract,
+template, accounting and loading readers and comparisons. Reference examples
+keep the loading unit valid to reach the exact context comparison. One example
+adds an unlisted reference in a second document. A fabricated nested document
+exercises the same recursive discovery as the current inputs.
+
+`npm test` runs `test/delivery-reference-contract.test.ts` in the native process
+of `verification/run-tests.sh`. The file invokes the resolver wrapper on
+disposable copies. It compares all three clean selected verdicts with the clean
+full run with both original-base checks excluded. Five positive controls
+exercise selected acceptance, which proves only the named check. Two copied
+driver controls require escalation to reject an empty or different commit body.
+Ten compliant history cases require every non-excluded check to pass.
+
+`npm test` also runs `test/logical-model-policy.test.ts` in the native process
+of `verification/run-tests.sh`. Three controls run copies of the resolver driver
+and require named failures and a passing roster audit. Two bypass the safeguard
+or level-unit predicate. They inject no input and require the named failure from
+the fabricated examples in `contract-level-publishing` in the full resolver
+suite. The third changes an identifier in the independent heading-region roster.
+Re-run `test/logical-model-policy.test.ts` after changing these predicates, their
+fabricated examples, or the heading-region roster.
+
+Current policy checks pin doctrine duties, the two design principles, risk
+definitions, fact and decision reuse, the risk lifecycle, focus gates, review
+and size rules, publishing activation, nested planning, and acceptance units.
+They check original occurrence counts, independent text, the live rendered
+doctrine, and its published size figures. Fabricated text exercises boundary
+rejection in the retained readers. Neutral outside text checks acceptance
+unit isolation.
+Record checks compare current document digests, bounded sections, and clause counts
+against independent expectations. Safe-write checks cover 40 duties and 226 clauses
+and compare the duty registry with an independent digest. Fabricated examples exercise
+the same duty, owner structure, parser and writer field functions used for current
+input. Copied executable controls require the live check to reject the example and
+the weakened copy to accept it. The resolver requires exactly 40 passing active-owner controls with the declared
+names in order. The driver pins the count independently of the producer. The unknown-token control adds an unsupported token
+to otherwise valid parser output and checks its diagnostic.
+The writer field check requires duty S39. It searches the raw text of the parsed
+owner section for the literal omission sentence for the named writer and each listed
+field, after normalizing whitespace. The check does not detect paraphrases or inspect
+tasks issued at run time.
+Fabricated resolver inputs exercise agreement, unique sections, source authority,
+report location, and fork ownership.
+The native tests in `test/workflow-changes.test.ts` check report and map methods
+with fabricated clauses and rendered task text.
+
+`test/safe-record-write.test.ts` checks current proof, precedence, delegation,
+occupant protection, creation hash, interrupted edit, retention history, and
+recovery text against independent expectations. `requireCount` and `requireRules`
+check exact occurrence counts, including zero for forbidden text.
+`requirePresence` checks whole-text presence. `requireBefore` checks precedence
+order. `checkRange` compares both stated source line numbers with the command
+comment in both supported line endings. A copied source with a shifted comment
+end supplies a rejection control. `readRouteTable` checks the ordered operations,
+exit labels, and valid rows. `requireRoutes` checks every cell against an
+independent matrix. Neutral examples exercise rejection through the same
+assertions. The six required cases run the command on temporary files.
+`npm test` runs this file in the native test process. The strict resolver run
+does not run it. The Windows job runs this file for its six required cases.
+
+`contract-level-publishing` checks all 53 safeguards as distinct owner and rule
+pairs and checks line wrapping for all 53. It checks exact counts for ten audit
+literals, including their wrapped forms. It compares 15 level units with
+independent complete text and checks that unrelated text outside each unit
+does not affect the result. It checks three whole-document digests. Five history
+rows use two distinct baselines. Three ordering rows use three distinct wrapped
+inputs. Four pause rows use three distinct wrapped inputs. The pause cases
+compare text and do not execute a pause model.
+Fabricated examples use the same predicates to check a missing phrase, a phrase
+outside its owner, missing and repeated owners, and removal, repetition,
+addition, reordering, replacement, and movement of a later sentence. Other
+examples check audit counts of zero, one, and two and reject a late addition
+in the second document. Only the full resolver suite runs these fabricated
+examples. No selected check runs them. `contract-inspection-destination`
+checks the exact bodies of `private-set` and `workflow-accounting`.
+
+The full resolver suite runs the following current-text checks and fabricated
+examples. No selected check runs these examples. Row totals count evaluations.
+Distinct input totals count source texts unless they name reader results or input
+sets.
+
+- `contract-focus-gates` requires one begin and end marker and exact normalized
+  handoff text, including the pause rule. One reflow row and three framing rows
+  use four distinct accepted versions of the current source. Thirteen fabricated
+  rows use thirteen distinct texts to check marker counts, order and later content.
+- `contract-recursive-owner-agreement` checks twelve bounded owner and summary
+  relations against independent phrases. Three protected repair relations also
+  require both digests. Eight fabricated rejection rows use eight distinct
+  phrase or count pairs alongside one reused valid pair. Three digest rows use
+  three distinct pairs. Three common relation rows use three distinct fabricated
+  document pairs. The opening section must match its complete independent text.
+  Its eleven fabricated rows use eleven texts to check boundaries, order and
+  later content. Outside controls preserve the opening and agreement checks.
+- `contract-recursive-records` checks eight bounded regions from three documents
+  against independent digests. It also checks 68 named rule counts. Four headed
+  sample calls use two distinct texts and two distinct synthetic reader results.
+  Four marked rows use four texts to check late content and marker counts. The
+  authority check requires the named phrases in each of four current views. Six
+  fabricated rows use six distinct view sets to check all five sample phrases.
+  The marker command needs one exact visible display and one matching extracted
+  command. Eight fabricated rows use eight texts to check display, count and
+  command equality.
+- `contract-nested-pointers` checks three complete pointers in one document.
+  `contract-common-preservation` checks two independent body digests in a second
+  document. Both require one nonempty region per heading and accept unrelated
+  outside text. The whole-document digests run in separate checks. Each region
+  comparison mode runs fourteen fabricated calls on the same three distinct
+  texts and eleven distinct synthetic reader-result sets. Each mode also checks
+  the same two distinct late-paragraph inputs.
+- `contract-common-headings` checks six heading rows in two current documents
+  and separately checks privacy placement. Four fabricated rows each check two
+  headings in each of two documents. Four distinct texts supply the second
+  document. The first document reuses the complete text. The later heading
+  examples check missing, duplicate and empty results.
+- `contract-section-targets` counts 65 exact level-two targets in eight current
+  files and separately checks both privacy destinations. Three fabricated rows
+  use three distinct later texts and one fixed earlier text to check zero, one
+  and two matches beside a lookalike. The escaping control and its unescaped
+  comparison use the same fabricated heading text.
+- `contract-escalation-routing` checks eight historical rows in three regions
+  of two current documents. It requires one region and one anchor per row and
+  rejects named phrases and a named heading pattern. Eight accepted control
+  rows use seven distinct texts. Seven fabricated cases check two rows each.
+  They use six distinct later texts and one fixed earlier text. The wrapped
+  form runs with and without normalization. The fourteen evaluations cover nine
+  distinct combinations of entry, text and normalization. They check late
+  phrases, a forbidden heading and anchor counts. Review history also has its
+  independent check. Five delivery boundary rows use five current documents.
+  The identity rule uses exact bounded text and commit discipline uses a
+  bounded digest. Four distinct fabricated texts run in both comparison modes
+  for eight evaluations of complete, late, missing and duplicate regions. Three
+  valid commit-body rows use three bodies. One separate body permits later
+  identity mentions. Ten negative commit-body rows use eight distinct bodies
+  to check the first line and the remaining body text.
+
+Under `npm test`, the native process of `verification/run-tests.sh` runs
+`test/doctrine-contract.test.ts`. It checks the current trusted handoff and
+retained-record privacy clauses for presence, exact counts, accepted framing
+and placement in their owner. It checks the handoff exception for presence.
+Three fabricated phrase rows use three distinct texts. Three fabricated owner
+rows use three distinct texts. They exercise the same phrase and owner
+predicates. These three current clauses have no generated edits or restoration
+checks.
+
+Generated rule mutations change the wording, placement, or repetition of a
+current workflow rule and require the check to reject the change. They may
+change a copy or rendering of current rules. This inventory excludes controlled
+inputs for rendering, reference selection and size limits, neutral framing,
+and edits to copies of executable source.
+
+Issue SLA-649 tracks the removal of the remaining cases.
+
+**Resolver checks**
+
+The full resolver suite runs the remaining cases in:
+- `contract-publishing-migration`, `contract-recursive-acceptance-transfer`,
+  `contract-recursive-delivery`, `contract-recursive-records`,
+  `contract-dispatch-context`, `contract-risk-lifecycle`,
+  `contract-recursive-owner-agreement`, `contract-recursive-split-pointers`,
+  `contract-repair-authorization`, `contract-escalation-routing`,
+  `contract-requirement-investigation`, `contract-review-structure`,
+  `contract-review-charters`, `contract-review-inputs`,
+  `contract-review-destinations`, `contract-delivery-packages`, and
+  `worker-preamble`.
+- `contract-duty-S01` through `contract-duty-S40`.
+
+Selecting `contract-delivery-packages` also runs its presentation mutations.
+
+**Native process of `verification/run-tests.sh` under `npm test`**
+
+The native process runs the remaining cases in
+`test/doctrine-contract.test.ts`, `test/focused-decisions-contract.test.ts`,
+`test/workflow-context-budget.test.ts`, `test/workflow-changes.test.ts`,
+`test/active-owner-contract.test.ts`, `test/review-authority-contract.test.ts`,
+and `test/review-perspectives.test.ts`.
+
+`verification/record-mutation-roster.mjs` supplies the same successor
+replacements to the resolver duty checks and the native active-owner test.
+
+The `worker-preamble` check audits five shell launch cases against an explicit
+list and checks the original launch safeguards.
+Re-run the resolver suite after a change to any covered production module,
+doctrine source, workflow contract, import edge, or published budget figure.
+`verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
 `docs/` directory prefix and keeps each filename. Canonical measured baselines

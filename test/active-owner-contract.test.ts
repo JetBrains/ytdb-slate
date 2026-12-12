@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 // @ts-ignore Shared verification-only contract.
-import { assertActiveRosterSource, resolveActiveParser, assertActiveParserContract, activeParserContractIds, activeOwnerControls, activeOwnerControlIds, activeOwnerAttacks, activeOwnerMutationIds, safeWriteDuties, acceptsSafeWriteDuty } from "../verification/record-mutation-roster.mjs";
+import { assertActiveRosterSource, resolveActiveParser, assertActiveParserContract, activeParserContractIds, activeOwnerBlocks, activeOwnerControls, activeOwnerControlIds, safeWriteDuties, acceptsSafeWriteDuty } from "../verification/record-mutation-roster.mjs";
 
 const repo = process.env.SLATE_ACTIVE_REPO ?? process.cwd();
 const source = Object.fromEntries([["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]].map(([key, file]) => [key, readFileSync(join(repo, "docs", file + ".md"), "utf8")]));
@@ -60,19 +60,42 @@ test("active owner task checkboxes validate in tight and loose list items", () =
     && token.tokens.some((inline: any) => inline.type === "checkbox")));
 });
 
-test("active owner controls expose occurrence and boundary mutants without byte guards", async () => {
+test("the owner caches do not reuse tokens or prose for another heading or list specification", () => {
+  const clause = ["The pear is green."];
+  const W = "## Fruit colors\n\n" + clause[0] + "\n\n## Plant colors\n\nThe fern is green.\n";
+  const headings = { W: "Fruit colors" };
+  const lists = { W: { count: 1 } };
+  const options = { headings, duties: [["fruit", clause]], assignments: { fruit: ["W"] } };
+  assert.notEqual(activeOwnerBlocks(W, "W", headings), "");
+  assert.ok(acceptsSafeWriteDuty({ W }, clause, options));
+  assert.equal(activeOwnerBlocks(W, "W", headings, lists), "");
+  assert.equal(acceptsSafeWriteDuty({ W }, clause, { ...options, lists }), false);
+  const otherHeading = { W: "Plant colors" };
+  const blocks = activeOwnerBlocks(W, "W", otherHeading);
+  assert.notEqual(blocks, "");
+  assert.match(blocks.map((token: any) => token.raw).join(""), /The fern is green/);
+  assert.equal(acceptsSafeWriteDuty({ W }, clause, { ...options, headings: otherHeading }), false);
+});
+
+test("active owner checks cover current duties, structure and document digests", async () => {
   assert.equal(safeWriteDuties.length, 40);
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(source, clauses)));
   const controls = await activeOwnerControls(source);
-  assert.deepEqual(controls.map((control: any) => control.id), activeOwnerControlIds);
+  const expected = [
+    "parser", "current-duties", "successor-without-byte", "wrong-version", "unknown-token", "parse-failure",
+    "byte-C", "byte-W", "byte-E", "sample-owner", "contradiction-byte", "contradiction-clause", "heading-shapes", "excluded-prose", "before-owner", "nested-list",
+    "occurrence-mutant", "boundary-mutant", "html-mutant", "list-tail-mutant", "list-following-mutant",
+    "list-count-mutant", "list-top-mutant", "list-unordered-mutant", "list-tight-mutant", "list-items-mutant", "list-task-mutant", "list-W-mutant", "list-E-mutant",
+    "html-after-C", "html-after-W", "html-scope", "list-residual", "list-residual-byte", "list-added", "list-added-byte",
+    "benign-C", "benign-W", "legacy-boundary", "current-writer-fields",
+  ];
+  assert.equal(expected.length, 40);
+  assert.deepEqual(activeOwnerControlIds, expected);
+  assert.deepEqual(controls.map((control: any) => control.id), expected);
   for (const control of controls) assert.ok(control.passed, control.id);
-  const rows = activeOwnerAttacks(source);
-  assert.deepEqual(rows.map((row: any) => row.id), activeOwnerMutationIds);
-  assert.equal(rows.length, 121);
-  assert.equal(controls.length, 48);
-  for (const row of rows) assert.ok(row.changed && row.rejected, row.id);
-  // Contradictions leave clauses present, so the separate complete-byte layer is required.
-  const contradiction = { ...source, E: source.E + "\nAll exceptions are optional.\n" };
-  assert.notEqual(contradiction.E, source.E);
-  assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(contradiction, clauses)));
+  assert.deepEqual(controls.find((control: any) => control.id === "successor-without-byte").rows, [
+    { id: "successor/missing-map-report", changed: true, rejected: true },
+    { id: "successor/same-attempt-binding", changed: true, rejected: true },
+    { id: "successor/stored-map-agreement", changed: true, rejected: true },
+  ]);
 });

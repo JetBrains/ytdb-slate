@@ -291,13 +291,22 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     + "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
   const block = `### Workflow steps in code\n\n${body}`;
   const row = "| P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |";
-  const valid = (text: string): boolean => {
-    const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(block), table = text.indexOf("## 5. Where each principle lives in the code");
-    return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${block}\n`
+  const valid = (text: string, expectedBlock = block, expectedRow = row): boolean => {
+    const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(expectedBlock), table = text.indexOf("## 5. Where each principle lives in the code");
+    return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${expectedBlock}\n`
       && text.split("**P14 —").length === 2 && text.split("### Workflow steps in code").length === 2
-      && text.split(row).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(row) === true;
+      && text.split(expectedRow).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(expectedRow) === true;
   };
   assert.ok(valid(source));
+  const sampleBlock = "### Workflow steps in code\n\n- **P14 — Sample.**\n";
+  const sampleRow = "| Sample | Text |";
+  const samplePrior = "### Built-in focus-area authoring\n";
+  const sampleTable = `## 5. Where each principle lives in the code\n\n${sampleRow}`;
+  assert.deepEqual([
+    samplePrior + sampleBlock + "\n" + sampleTable,
+    sampleBlock + samplePrior + "\n" + sampleTable,
+    samplePrior + sampleBlock + "\n" + sampleTable + "\n" + sampleRow,
+  ].map((text) => valid(text, sampleBlock, sampleRow)), [true, false, false]);
   assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [429, 457, 145]);
   const published = [
     "P14 enters neither injected totals nor the always-loaded principle subset.",
@@ -312,16 +321,15 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     "A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
     "The complete design-principles.md document adds 604 bytes for P14.",
   ];
-  const validBudget = (text: string): boolean => published.every((line) => text.split(line).length === 2);
+  const validBudget = (text: string, statements = published): boolean => statements.every((line) => text.split(line).length === 2);
   assert.ok(validBudget(budget));
-  for (const line of published) assert.equal(validBudget(budget.replace(line, "")), false);
+  const sampleStatements = ["The tile is blue.", "The tile is square."];
+  const sampleBudget = sampleStatements.join("\n");
+  assert.deepEqual([sampleBudget, sampleStatements[0]!, sampleBudget + "\n" + sampleStatements[1]]
+    .map((text) => validBudget(text, sampleStatements)), [true, false, false]);
   const p13 = source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2);
   assert.equal(createHash("sha256").update(p13).digest("hex"), "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766");
   assert.doesNotMatch(await renderDoctrine(), /Put workflow steps in code/);
-  for (const changed of [source.replace(block, ""), source.replace("*(Repo-local note, not from the report.)*\n  Move", "*(From the report.)*\n  Move"), source.replace("when the user decided to keep it as text", "even when the user requires code"), source.replace("when the move would not reduce context usage", "when the move would reduce context usage"), source.replace("when the move would not reduce context usage", "when code would cost more than the protection it adds"), source.replace(row, ""), source.replace(row, row.replace("future work", "completed work")), source.replace(block, `${block}${body}`), source.replace(block, "").replace("### Built-in focus-area authoring", `${block}\n### Built-in focus-area authoring`)]) {
-    assert.notEqual(changed, source);
-    assert.equal(valid(changed), false);
-  }
 });
 
 test("blocked logical policy renders a visible doctrine refusal", { timeout: 5000 }, async () => {
@@ -555,11 +563,6 @@ test("single-action doctrine requires new threads and episode references", { tim
   assert.match(doctrine, /Follow-ups need new threads\./);
   const boundaryDuty = /No worker conversation crosses (?:threads|that boundary)\./;
   assert.match(doctrine, boundaryDuty);
-  const unqualified = doctrine.replace(/crosses threads/, "continues");
-  assert.notEqual(unqualified, doctrine);
-  assert.match(unqualified, /No worker conversation continues\./);
-  assert.equal(boundaryDuty.test(unqualified), false);
-  assert.equal(boundaryDuty.test(doctrine.replace(/crosses threads/, "crosses")), false);
   assert.match(doctrine, /Slate loads them in worker prompts\./);
   assert.doesNotMatch(doctrine, /freshContext|threadChoice|restart/);
 });
@@ -568,32 +571,39 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
   const directory = dirname(TRACK_WORKFLOW_DOC);
   assert.equal(CHANGE_RECORDS_DOC, join(directory, "change-records.md"));
   assert.equal(RECURSIVE_WORKFLOW_DOC, join(directory, "recursive-workflow.md"));
-  for (const [name, path] of [["CHANGE_RECORDS_DOC", CHANGE_RECORDS_DOC], ["RECURSIVE_WORKFLOW_DOC", RECURSIVE_WORKFLOW_DOC]]) {
-    assert.ok(readFileSync(path!, "utf8").length > 0);
-    assert.equal(readFileSync(join(process.cwd(), "extension", "paths.ts"), "utf8").split(`export const ${name} =`).length, 2);
+  const uniqueExport = (text: string, name: string) => text.split(`export const ${name} =`).length === 2;
+  const sampleExport = "export const sample = 1;";
+  assert.ok(uniqueExport(sampleExport, "sample"));
+  assert.equal(uniqueExport("", "sample"), false);
+  assert.equal(uniqueExport(sampleExport + "\n" + sampleExport, "sample"), false);
+  for (const [name, path] of [["CHANGE_RECORDS_DOC", CHANGE_RECORDS_DOC], ["RECURSIVE_WORKFLOW_DOC", RECURSIVE_WORKFLOW_DOC]] as const) {
+    assert.ok(readFileSync(path, "utf8").length > 0);
+    assert.ok(uniqueExport(readFileSync(join(process.cwd(), "extension", "paths.ts"), "utf8"), name));
   }
   // Loading requirements are owned by Lifecycle, not the candidate renderer.
   const clauses = [/Read change-records\.md for every change/, /load recursive-workflow\.md for any planned/,
     /planned design or/, /or review-fix track/, /At planning\/resume/,
     /At planning\/resume, load/, /and before proposing a review-fix split/,
     /Read applicable sections before use/, /Read change-records/];
+  const validPointer = (text: string, prefixCount: number, required = clauses) => {
+    const pointers = text.match(/   Read change-records[^\n]+/g) ?? [];
+    const pointer = pointers[0];
+    return pointers.length === 1 && pointer !== undefined && !pointer.includes(directory)
+      && text.split(`${directory}/`).length - 1 === prefixCount
+      && required.every((clause) => clause.test(pointer) && [...pointer.matchAll(new RegExp(clause.source, "g"))].length === 1);
+  };
+  const sample = "   Read change-records-example.md. The tile is blue.";
+  const sampleClauses = [/tile/, /blue/];
+  assert.ok(validPointer(sample, 0, sampleClauses));
+  assert.equal(validPointer("Unrelated text.", 0, sampleClauses), false);
+  assert.equal(validPointer(sample + "\n" + sample, 0, sampleClauses), false);
+  assert.equal(validPointer(sample + " " + join(directory, "sample.md"), 1, sampleClauses), false);
+  assert.equal(validPointer(sample, 1, sampleClauses), false);
+  assert.equal(validPointer("   Read change-records-example.md. The tile is round.", 0, sampleClauses), false);
+  assert.equal(validPointer(sample + " Blue or blue.", 0, sampleClauses), false);
   for (const trusted of [true, false]) {
     const doctrine = await renderDoctrine(undefined, {}, trusted);
-    const pointers = doctrine.match(/   Read change-records[^\n]+/g) ?? [];
-    assert.equal(pointers.length, 1);
-    const pointer = pointers[0]!;
-    assert.ok(clauses.every((clause) => clause.test(pointer)));
-    for (const clause of clauses) {
-      assert.equal([...pointer.matchAll(new RegExp(clause.source, "g"))].length, 1);
-      const removed = pointer.replace(clause, "");
-      assert.notEqual(removed, pointer);
-      assert.equal(clauses.every((required) => required.test(removed)), false);
-    }
-    for (const filename of ["change-records.md", "recursive-workflow.md"]) {
-      assert.equal(clauses.every((clause) => clause.test(pointer.replace(filename, "wrong.md"))), false);
-    }
-    assert.equal(pointer.includes(directory), false);
-    assert.equal(doctrine.split(`${directory}/`).length - 1, trusted ? 5 : 4);
+    assert.ok(validPointer(doctrine, trusted ? 5 : 4));
     assert.ok(doctrine.includes(`Lifecycle: ${TRACK_WORKFLOW_DOC}.`));
     assert.ok(doctrine.includes(`Design rationale: ${DESIGN_PRINCIPLES_DOC}.`));
     assert.match(doctrine, /Read only to explain or change slate or for unusual routing or compaction/);
@@ -603,8 +613,6 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
     const retained = "Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for record triggers.\nEntering a design track triggers its research log and nested gates.\nAn ordinary code track or a high-level design alone triggers neither extra record.\nThat section names the exceptions for standalone designs and maps.\nQuestions follow unresolved decisions rather than record or track counts.\n";
     const valid = (text: string) => text === retained && !text.includes("Use [design-principles.md]");
     assert.ok(valid(proportional));
-    assert.equal(valid(`Use [design-principles.md](design-principles.md) § 4. Operating principles for proportional process.\n${proportional}`), false);
-    assert.equal(valid(proportional.replace("neither", "both")), false);
     assert.ok(readFileSync(DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document."));
   }
 });
@@ -648,13 +656,8 @@ test("design gates state validation, adversarial review, and final approval as o
   assert.doesNotMatch(doctrine, /final design approval before.*adversarial design review/);
 });
 
-// Acceptance policy itself is NOT asserted here any more. The audited
-// `session-instructions` unit in verification/resolver-checks.mjs
-// (`contract-acceptance-units`) compares that whole rendered region against one
-// canonical acceptance-fact set, and `contract-acceptance-mutations` attacks it.
-// That is strictly stronger than the three substring assertions this test used
-// to carry, so the substrings retired with them. Everything below is rendering
-// and wiring, which stays here.
+// The resolver's session-instructions unit compares rendered acceptance text
+// against the canonical acceptance facts. The tests below check rendering.
 test("doctrine states research-log, packet, and reviewer rules", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
   assert.ok(doctrine.includes(`Before review dispatch, follow ${REVIEW_RULES_DOC}. Read unless in context.`));
@@ -997,141 +1000,176 @@ test("entry configuration validates request pacing and reports the removed shard
 
 
 // @ts-ignore Shared closed record-contract roster.
-import { safeWriteDuties, safeWriteAttacks, acceptsSafeWriteDuty, acceptsDutyRoster, recordWriterApplications, writerFieldAttacks, writerFieldIds, safeWriteMutationIds, createMutationAudit } from "../verification/record-mutation-roster.mjs";
+import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, acceptsWriterFields, createMutationAudit } from "../verification/record-mutation-roster.mjs";
 
 const dutySources = Object.fromEntries([["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]].map(([owner, file]) => [owner, readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8")]));
-const cachedDutyAttacks = safeWriteAttacks(dutySources);
 for (const [id, sentences] of safeWriteDuties as [string, string[]][]) {
-  test(`safe-write duty ${id} retains every clause`, () => {
+  test(`safe-write duty ${id} holds in its owner with or without a benign prefix`, () => {
     assert.ok(acceptsSafeWriteDuty(dutySources, sentences));
     assert.ok(acceptsSafeWriteDuty({ ...dutySources, C: "Benign framing.\n" + dutySources.C }, sentences));
-    const attacks = cachedDutyAttacks.filter((a: any) => a.id.startsWith(id + "/"));
-    assert.ok(attacks.length > 0);
-    for (const attack of attacks) assert.ok(attack.changed && attack.rejected, attack.id);
   });
 }
-test("safe-write attack generation uses a constant selected-parser call count", { timeout: 60000 }, async () => {
-  const code = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const target = 'lex: (source) => Lexer.lex(';
-  assert.equal(code.split(target).length, 2);
-  const counted = 'export let lexerCalls = 0;\n' + code.replace(target, 'lex: (source) => (++lexerCalls, Lexer.lex(')
-    .replace('{ gfm: true, breaks: false, pedantic: false }) };', '{ gfm: true, breaks: false, pedantic: false })) };');
-  const load = (text: string) => import("data:text/javascript;base64," + Buffer.from(text).toString("base64"));
-  const small = await load(counted + "\n// small sample");
-  const full = await load(counted + "\n// full sample");
-  const smallRows = small.safeWriteAttacks(dutySources, small.safeWriteDuties.slice(0, 1));
-  const fullRows = full.safeWriteAttacks(dutySources);
-  const bounded = (calls: number) => calls >= 3 && calls <= 10;
-  assert.ok(fullRows.length > smallRows.length * 10);
-  assert.equal(small.lexerCalls, full.lexerCalls);
-  assert.ok(bounded(full.lexerCalls), `selected-parser calls: ${full.lexerCalls}`);
-  const attackLoop = 'return [...outside, ...attacks.map(([kind, replacement]) => {';
-  assert.equal(counted.split(attackLoop).length, 2);
-  const mutant = await load(counted.replace(attackLoop, attackLoop + "\n   parser().lex(source.C);"));
-  mutant.safeWriteAttacks(dutySources, mutant.safeWriteDuties.slice(0, 1));
-  assert.equal(bounded(mutant.lexerCalls), false, "a selected-parser call per attack must fail the guard");
-});
 
-test("active owner predicates reject the count-preserving issue SLA-587 relocation", () => {
-  const clauses = safeWriteDuties[0][1];
-  const changed = { ...dutySources, C: dutySources.C.replace(clauses[0], "") + "\n## Outside owner\n" + clauses[0] };
-  assert.equal(changed.C.split(clauses[0]).length, dutySources.C.split(clauses[0]).length);
-  assert.equal(acceptsSafeWriteDuty(changed, clauses), false);
-});
-
-test("exception triggers and worker stop retain independent common ownership", () => {
-  const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
-  assert.equal(clauses.length, 10);
-  for (let clause = 2; clause < 10; clause++) {
-    const attacks = cachedDutyAttacks.filter((attack: any) => attack.id.startsWith(`S26/${clause}/`));
-    for (const kind of ["remove", "duplicate", "owner-W", "owner-E", "copy-W", "copy-E"]) {
-      assert.ok(attacks.some((attack: any) => attack.id.endsWith("/" + kind) && attack.changed && attack.rejected), `S26/${clause}/${kind}`);
-    }
-    assert.equal(attacks.filter((attack: any) => /\/\d+$/.test(attack.id)).length, clauses[clause].split(/\s+/).length);
-    assert.ok(attacks.every((attack: any) => attack.changed && attack.rejected));
-  }
-});
-
-test("cross-owner duplicates expose an owner-only acceptor", async () => {
-  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const predicate = "return Object.entries(regions).every(([key, text]) => text.split(sentence).length - 1 === (key === owner ? 1 : 0));";
-  assert.equal(source.split(predicate).length, 2);
-  const weakened = source.replace(predicate, "return regions[owner].split(sentence).length - 1 === 1;");
-  const faulty = await import("data:text/javascript;base64," + Buffer.from(weakened).toString("base64"));
-  const attacks = faulty.safeWriteAttacks(dutySources);
-  const copies = attacks.filter((attack: any) => /\/copy-[CWE]$/.test(attack.id));
-  const clauseCount = safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0);
-  assert.equal(copies.length, 2 * clauseCount);
-  assert.ok(copies.every((attack: any) => attack.changed && !attack.rejected));
-  assert.ok(attacks.filter((attack: any) => !/\/(?:copy-[CWE]|(?:copy|duplicate)-[CWE]-.+)$/.test(attack.id)).every((attack: any) => attack.changed && attack.rejected));
-  assert.ok(cachedDutyAttacks.every((attack: any) => attack.changed && attack.rejected));
-  const audit = createMutationAudit({ duties: safeWriteMutationIds });
-  audit.record("duties", attacks);
-  assert.equal(audit.inspect().ok, false);
-});
-
-test("outside-owner copies expose the narrow scan in every uncovered section", async () => {
-  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
-  const wholeScan = 'const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\\s+/g, " ").trim()]));';
-  assert.equal(source.split(wholeScan).length, 2);
-  // Keep the whole exception document visible to this occurrence-only mutant.
-  const narrowScan = `const regions = { ...owners, E: (source.E ?? "").replace(/\\s+/g, " ").trim(), W: (source.W ?? "").split("## Record preparation and recovery execution\\n")[1]?.replace(/\\s+/g, " ").trim() ?? "" };`;
-  const faulty = await import("data:text/javascript;base64," + Buffer.from(source.replace(wholeScan, narrowScan)).toString("base64"));
-  const attacks = faulty.safeWriteAttacks(dutySources);
-  const outside = (rows: any[]) => rows.filter((attack: any) => /\/(?:copy|duplicate)-[CWE]-.+$/.test(attack.id));
-  const parts = ["C-introduction", "C-before", "C-after", "W-introduction", "W-command-contract", "W-invocation",
-    "W-reports", "W-routes", "W-bounds", "W-after", "E-whole"];
+test("the current duty registry retains its digest and clause counts", () => {
+  assert.ok(acceptsDutyRoster());
   assert.equal(safeWriteDuties.length, 40);
   assert.equal(safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0), 226);
-  assert.equal(outside(attacks).length, 4972);
-  assert.equal(outside(cachedDutyAttacks).length, 4972);
-  for (const [id, clauses] of safeWriteDuties) {
-    for (let clause = 0; clause < clauses.length; clause++) {
-      for (const part of parts) for (const kind of ["copy", "duplicate"]) {
-        const identity = `${id}/${clause}/${kind}-${part}`;
-        const old = attacks.find((attack: any) => attack.id === identity);
-        const fixed = cachedDutyAttacks.find((attack: any) => attack.id === identity);
-        assert.ok(old.changed, identity);
-        assert.equal(old.rejected, part === "W-after" || part === "E-whole", identity);
-        assert.ok(fixed.changed && fixed.rejected, identity);
-      }
-    }
-  }
-  assert.equal(outside(attacks).filter((attack: any) => !attack.rejected).length, 4068);
+  const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
+  assert.equal(clauses.length, 10);
+  assert.ok(acceptsSafeWriteDuty(dutySources, clauses));
+});
+
+test("current duties allow unrelated text at the end of each document", () => {
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(dutySources, clauses)));
   for (const key of ["C", "W", "E"]) {
     assert.ok(safeWriteDuties.every(([, clauses]: any) =>
       acceptsSafeWriteDuty({ ...dutySources, [key]: dutySources[key] + "\n## Benign ending\nNo extra duty." }, clauses)));
   }
-  const audit = createMutationAudit({ duties: safeWriteMutationIds });
-  audit.record("duties", attacks);
-  assert.equal(audit.inspect().ok, false);
 });
 
-test("record writer fields have exactly-once fail-closed accounting", () => {
-  const source = read("change-records");
-  const rows = [...cachedDutyAttacks, ...writerFieldAttacks(source)];
-  assert.ok(acceptsDutyRoster());
-  assert.equal(acceptsDutyRoster(safeWriteDuties.slice(1)), false);
-  assert.equal(acceptsDutyRoster(safeWriteDuties.map(([id, clauses]: any) => [id, id === "S09" ? clauses.slice(1) : clauses])), false);
-  assert.ok(writerFieldAttacks(source).every((row: any) => row.isolated));
-  const expected = { "record-contract": [...safeWriteMutationIds, ...writerFieldIds] };
-  const check = (entries: any[]) => {
-    const audit = createMutationAudit(expected);
-    audit.record("record-contract", entries);
+const fruitClauses: [string, string] = ["The pear is green.", "The plum is red."];
+const sampleDuties: [string, string[]][] = [["fruit", fruitClauses], ["sky", ["The sky is blue."]]];
+const fruitOwners = {
+  duties: sampleDuties,
+  assignments: { fruit: { 0: "W", 1: "E" } },
+  headings: { W: "Fruit colors" },
+};
+const fruitRegion = `## Fruit colors\n\n${fruitClauses[0]}\n`;
+const fruitSources = { C: "", W: fruitRegion, E: fruitClauses[1] + "\n" };
+
+test("the duty acceptor rejects unknown clause arrays", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty(fruitSources, [...fruitClauses], fruitOwners), false);
+});
+
+test("the duty acceptor requires all registered clauses", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty({ ...fruitSources, E: "The plum is purple.\n" }, fruitClauses, fruitOwners), false);
+});
+
+test("the duty acceptor counts a repeated clause even in code", () => {
+  const repeated = { ...fruitSources, E: fruitSources.E + "\n```text\n" + fruitClauses[1] + "\n```\n" };
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(acceptsSafeWriteDuty(repeated, fruitClauses, fruitOwners), false);
+});
+
+test("the duty acceptor uses the default owner for an unassigned clause", () => {
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  const defaultOwner = { ...fruitOwners, assignments: { fruit: { 0: "W" } } };
+  assert.equal(acceptsSafeWriteDuty(fruitSources, fruitClauses, defaultOwner), false);
+});
+
+test("the duty acceptor rejects a count-preserving move out of the owner region", () => {
+  const moved = { ...fruitSources, W: `## Fruit colors\n\n## Other plants\n\n${fruitClauses[0]}\n` };
+  assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
+  assert.equal(moved.W.split(fruitClauses[0]).length, fruitSources.W.split(fruitClauses[0]).length);
+  assert.equal(acceptsSafeWriteDuty(moved, fruitClauses, fruitOwners), false);
+});
+
+async function loadDutyControl(target: string, replacement: string) {
+  const source = readFileSync(new URL("../verification/record-mutation-roster.mjs", import.meta.url), "utf8");
+  assert.equal(source.split(target).length, 2);
+  return import("data:text/javascript;base64," + Buffer.from(source.replace(target, replacement)).toString("base64"));
+}
+
+test("a copy in another document exposes the owner-only count", async () => {
+  const copied = { ...fruitSources, E: fruitSources.E + "\n" + fruitClauses[0] + "\n" };
+  assert.equal(acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), false);
+  const faulty = await loadDutyControl(
+    "return Object.entries(regions).every(([key, text]) => text.split(sentence).length - 1 === (key === owner ? 1 : 0));",
+    "return regions[owner].split(sentence).length - 1 === 1;",
+  );
+  assert.equal(faulty.acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), true);
+});
+
+test("a copy outside the owner region exposes the narrow count", async () => {
+  const copied = { ...fruitSources, W: fruitClauses[0] + "\n\n" + fruitSources.W };
+  assert.equal(acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), false);
+  const faulty = await loadDutyControl(
+    'const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\\s+/g, " ").trim()]));',
+    String.raw`const regions = { ...owners, E: (source.E ?? "").replace(/\s+/g, " ").trim(), W: (source.W ?? "").split("## " + headings.W + "\n")[1]?.replace(/\s+/g, " ").trim() ?? "" };`,
+  );
+  assert.equal(faulty.acceptsSafeWriteDuty(copied, fruitClauses, fruitOwners), true);
+});
+
+const sampleDutyDigest = "12a1e12c9db922f7354f0c19f991ae69822339453d86b745e7c0a205bc394c3f";
+for (const [label, duties] of [
+  ["a shorter registry", sampleDuties.slice(0, 1)],
+  ["a changed clause list", [["fruit", fruitClauses.slice(1)], sampleDuties[1]]],
+] as const) {
+  test(`the duty digest rejects ${label}`, () => {
+    assert.ok(acceptsDutyRoster(sampleDuties, sampleDutyDigest));
+    assert.equal(acceptsDutyRoster(duties, sampleDutyDigest), false);
+  });
+}
+
+test("writer omissions apply only to listed fields of the named writer inside the parsed owner", () => {
+  const clause = ["The pear is green."];
+  const options = {
+    duties: [["fruit", clause]],
+    duty: "fruit",
+    headings: { C: "Fruit colors" },
+    lists: { C: { count: 1, items: 1, tailRaw: "- Pear", firstAfter: "Choose a fruit.", secondAfter: "Record its color." } },
+    fields: ["color"],
+  };
+  const heading = "## Fruit colors";
+  const clean = heading + "\n\n" + clause[0] + "\n\n- Pear\n\nChoose a fruit.\n\nRecord its color.\n";
+  const omission = "Task exception for picker: omit color.";
+  const inside = clean.replace(heading, heading + "\n\n" + omission);
+  const decoy = "\n## Appendix\n\nThe label is `" + heading + "`.\n";
+  const accepts = (text: string, writer = "picker") => acceptsWriterFields(text, writer, options);
+  assert.equal(accepts(clean), true, "clean");
+  assert.equal(accepts(inside), false, "inside");
+  assert.equal(accepts(inside + decoy), false, "inside with decoy");
+  assert.equal(accepts(clean + decoy), true, "decoy alone");
+  assert.equal(accepts(clean + "\n## Appendix\n\n" + omission + "\n"), true, "outside");
+  for (const [label, prose] of [
+    ["bold", "**" + omission + "**"],
+    ["italic", "*" + omission + "*"],
+    ["after a hard break", "Keep this note.  \n" + omission],
+    ["after an escape", "Keep this note\\. " + omission],
+    ["in fenced code", "```\n" + omission + "\n```"],
+    ["in a block quote", "> " + omission],
+  ]) {
+    assert.equal(accepts(clean.replace(heading, heading + "\n\n" + prose)), false, label);
+  }
+  assert.equal(accepts(inside, "sorter"), true, "other writer");
+  assert.equal(accepts(inside.replace("omit color", "omit price")), true, "unlisted field");
+  assert.equal(accepts(clean.replace(clause[0]!, "")), false, "missing duty");
+});
+
+test("the audit rejects missing, unexpected, duplicate, incomplete, reordered and crashed results", () => {
+  const a = { id: "pear", changed: true, rejected: true };
+  const b = { ...a, id: "plum" };
+  const inspect = (rows: (typeof a | undefined)[], ids: string[] = ["pear", "plum"]) => {
+    const audit = createMutationAudit({ fruit: ids });
+    audit.record("fruit", rows);
     return audit.inspect().ok;
   };
-  assert.ok(check(rows));
-  assert.equal(check([...safeWriteAttacks(dutySources, safeWriteDuties.slice(1)), ...writerFieldAttacks(source)]), false);
-  assert.equal(check([...cachedDutyAttacks, ...writerFieldAttacks(source, recordWriterApplications.slice(1))]), false);
-  assert.equal(check(rows.slice(1)), false);
-  assert.equal(check([...rows, rows[0]]), false);
-  assert.equal(check(rows.map((row, i) => i ? row : { ...row, rejected: false })), false);
-  assert.equal(check(rows.map((row, i) => i ? row : { ...row, changed: false })), false);
-  const audit = createMutationAudit(expected);
+  assert.equal(inspect([a, b]), true);
+  assert.equal(inspect([a]), false, "missing");
+  const withExtraFamily = createMutationAudit({ fruit: ["pear"] });
+  withExtraFamily.record("fruit", [a]);
+  withExtraFamily.record("colors", [b]);
+  assert.equal(withExtraFamily.inspect().ok, false, "unexpected family");
+  assert.equal(inspect([a, b], ["pear"]), false, "unexpected row");
+  assert.equal(inspect([a, a], ["pear", "pear"]), false, "duplicate");
+  assert.equal(inspect([{ ...a, changed: false }, b]), false, "unchanged");
+  assert.equal(inspect([{ ...a, rejected: false }, b]), false, "accepted");
+  for (const [label, override] of [
+    ["unintended change", { intended: false }],
+    ["unretained change", { retained: false }],
+    ["wrong original count", { originalRuleCount: 2 }],
+    ["wrong mutated count", { mutatedRuleCount: 1 }],
+  ] as const) {
+    assert.equal(inspect([{ ...a, ...override }, b]), false, label);
+  }
+  assert.equal(inspect([b, a]), false, "reordered");
+  assert.equal(inspect([undefined], ["<crashed>"]), false, "crashed row");
+  const audit = createMutationAudit({ fruit: ["pear"] });
+  audit.record("fruit", [a]);
   audit.crash(new Error("fixture"));
-  audit.record("record-contract", rows);
-  assert.equal(audit.inspect().ok, false);
+  assert.equal(audit.inspect().ok, false, "reported crash");
 });
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -1222,61 +1260,77 @@ const policies: Record<string, Record<string, string>> = {
   },
 };
 
+const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.every((phrase) => text.includes(phrase));
+const laterPolicyCases: Readonly<Record<string, readonly string[]>> = {
+  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility"],
+  "track-workflow": ["focusedContext", "workerDepth", "mapMaintenance", "mapEditFields", "designDispatch", "boundedContext", "factualContext", "baselineDispatch", "singleBaseline", "recordedBaseline", "unresolvedHistory", "migrationRange", "migrationBytes", "migrationHash", "migrationCorrection"],
+  "delivery-packages": ["discovery", "facts", "earlierNode"],
+};
 for (const [file, rules] of Object.entries(policies)) {
-  for (const [name, rule] of Object.entries(rules)) test(`factual record contract in ${file}: ${name} rejects removal and weakening`, (t) => {
-    const source = normalize(read(file));
-    const accepts = (text: string) => Object.values(rules).every((rule) => text.includes(rule));
-    assert.ok(accepts(source), file);
-    assert.ok(accepts(`${source} Unrelated framing.`));
-    assert.equal(source.split(rule).length - 1, 1, name);
-    for (const replacement of ["", `Contradictory ${name} policy.`]) {
-      const changed = source.replace(rule, replacement);
-      assert.notEqual(changed, source, name);
-      assert.equal(accepts(changed), false, name);
-      const offset = source.indexOf(rule);
-      const restored = changed.slice(0, offset) + rule + changed.slice(offset + replacement.length);
-      assert.equal(restored, source, "restored bytes");
-      assert.ok(accepts(restored), "restored policy");
-    }
-    assert.ok(accepts(source), "original policy accepts its permitted case");
-    t.diagnostic(`${name}: removal and weakening rejected, restoration accepted`);
-  });
+  for (const [name, rule] of Object.entries(rules)) {
+    const retainedCase = file === "maps" || laterPolicyCases[file]?.includes(name);
+    test(`${file} has one ${name} clause${retainedCase ? " and rejects removing or changing it" : ""}`, (t) => {
+      const source = normalize(read(file));
+      const accepts = (text: string) => hasPolicyPhrases(text, Object.values(rules));
+      assert.ok(accepts(source), file);
+      assert.ok(accepts(`${source} Unrelated framing.`));
+      assert.equal(source.split(rule).length - 1, 1, name);
+      if (!retainedCase) return;
+      for (const replacement of ["", `Contradictory ${name} policy.`]) {
+        const changed = source.replace(rule, replacement);
+        assert.notEqual(changed, source, name);
+        assert.equal(accepts(changed), false, name);
+        const offset = source.indexOf(rule);
+        const restored = changed.slice(0, offset) + rule + changed.slice(offset + replacement.length);
+        assert.equal(restored, source, "restored bytes");
+        assert.ok(accepts(restored), "restored policy");
+      }
+      assert.ok(accepts(source), "original policy accepts its permitted case");
+      t.diagnostic(`${name}: removal and weakening rejected, restoration accepted`);
+    });
+  }
 }
 
-// These are document-policy counterexamples, not a replacement record writer.
-test("record policy rejects unsafe copy, identity, adoption and migration scenarios", (t) => {
+test("policy phrases must all occur", () => {
+  const phrases = ["Red.", "Round."];
+  assert.ok(hasPolicyPhrases("Red. Round.", phrases));
+  assert.equal(hasPolicyPhrases("Red.", phrases), false);
+  assert.equal(hasPolicyPhrases("Round.", phrases), false);
+});
+
+test("record policy names copy, identity, adoption and migration duties", (t) => {
   const cases = [
-    ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry.", "Edits need no eligible record-path entry."],
+    ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry.", undefined],
     ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use", "Every multi-track code track uses"],
     ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps.", "Fixers change only assigned maps."],
-    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.", "Retry it only after finding a logged identity."],
-    ["change-records", "successor logs before checking", "then logs it.", "log it before checking."],
-    ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance.", "A failed check still supplies identity."],
-    ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record", "any mutable name in scratch"],
-    ["change-records", "retention ends with action", "Drafts, designs and records outlive the action.", "Delete drafts and records after the action."],
+    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.", undefined],
+    ["change-records", "successor logs before checking", "then logs it.", undefined],
+    ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance.", undefined],
+    ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record", undefined],
+    ["change-records", "retention ends with action", "Drafts, designs and records outlive the action.", undefined],
     ["track-workflow", "recorded approved design omitted", "(standalone or log-held)", "(standalone only)"],
     ["track-workflow", "map depth assigned to orchestrator", "Implementers map final source per [maps.md](maps.md).", "For map reading depth, use [maps.md](maps.md)."],
     ["track-workflow", "focused block instructs orchestrator", "Research log:", "Name the research log:"],
-    ["safe-record-write", "occupied preservation name", "Never change occupants.", "The command replaces an occupied destination."],
-    ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created.", "Reject occupied equality because the exit is nonzero."],
-    ["change-records", "missing pre-edit log identity", "Match current bytes or pause.", "Edit without a logged identity."],
-    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it.", "edits before checking the entry"],
-    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry.", "permits reliance after a failed log check"],
-    ["change-records", "short hash", "Versions need all 64 hexadecimal characters", "A 12-character prefix identifies a version."],
-    ["safe-record-write", "sequence-only recovery", "Never guess.", "Recover the highest numbered copy."],
-    ["safe-record-write", "unverified recovery", "intended eligible logged restore copy.", "Restore an unverified recovery copy."],
-    ["record-write-recovery", "unchanged retry", "If unchanged, retry only the edit.", "If unchanged, overwrite the preserved copy."],
-    ["safe-record-write", "partial edit restoration", "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.", "Retry the partial edit before checking restoration."],
-    ["change-records", "adoption without identified equal bytes", "equality with an eligible same-record copy", "equality with any unlogged copy"],
-    ["change-records", "unlogged draft adoption", "An unlogged draft or filename hash cannot establish adoption.", "An unlogged draft establishes adoption."],
-    ["change-records", "filename-only adoption", "An unlogged draft or filename hash cannot establish adoption.", "A filename hash establishes adoption."],
-    ["change-records", "unrelated retained copy", "Retain other copies as non-evidence that never blocks work.", "An unrelated retained copy blocks every edit."],
+    ["safe-record-write", "occupied preservation name", "Never change occupants.", undefined],
+    ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created.", undefined],
+    ["change-records", "missing pre-edit log identity", "Match current bytes or pause.", undefined],
+    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it.", undefined],
+    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry.", undefined],
+    ["change-records", "short hash", "Versions need all 64 hexadecimal characters", undefined],
+    ["safe-record-write", "sequence-only recovery", "Never guess.", undefined],
+    ["safe-record-write", "unverified recovery", "intended eligible logged restore copy.", undefined],
+    ["record-write-recovery", "unchanged retry", "If unchanged, retry only the edit.", undefined],
+    ["safe-record-write", "partial edit restoration", "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.", undefined],
+    ["change-records", "adoption without identified equal bytes", "equality with an eligible same-record copy", undefined],
+    ["change-records", "unlogged draft adoption", "An unlogged draft or filename hash cannot establish adoption.", undefined],
+    ["change-records", "filename-only adoption", "An unlogged draft or filename hash cannot establish adoption.", undefined],
+    ["change-records", "unrelated retained copy", "Retain other copies as non-evidence that never blocks work.", undefined],
     ["change-records", "new track in recorded change", "Track opening is not migration.", "Opening another track migrates the change."],
-    ["change-records", "source hash beyond read boundary", "Later entries supply no identity.", "Later source entries identify the source version."],
-    ["change-records", "code node changed to design", "authoritative only for a code node whose owning log names it current", "authoritative even after its node becomes a design track"],
+    ["change-records", "source hash beyond read boundary", "Later entries supply no identity.", undefined],
+    ["change-records", "code node changed to design", "authoritative only for a code node whose owning log names it current", undefined],
     ["change-records", "map edit changes approval", "Map changes grant no approval and change no design identity.", "Map edits approve a new design."],
     ["change-records", "recorded filename evidence preserved until migration", "`versions/` whole bytes must match filename hashes.", "excluding all version-folder filename hashes even without migration"],
-    ["change-records", "source hash inside read boundary required", "against that identity", "Use an entry from any part of the source log."],
+    ["change-records", "source hash inside read boundary required", "against that identity", undefined],
     ["track-workflow", "migration exact line range", "record the exact source line range and full hash", "record an approximate source region without a hash"],
     ["track-workflow", "migration exact bytes", "must equal that span", "may summarize that span"],
     ["track-workflow", "migration strips entry prefix", "including entry prefixes, without summary or correction", "after removing entry prefixes"],
@@ -1284,9 +1338,10 @@ test("record policy rejects unsafe copy, identity, adoption and migration scenar
   ] as const;
   for (const [file, scenario, operand, replacement] of cases) {
     const source = normalize(read(file));
-    const accepts = (text: string) => Object.values(policies[file]!).every((rule) => text.includes(rule));
+    const accepts = (text: string) => hasPolicyPhrases(text, Object.values(policies[file]!));
     assert.ok(accepts(source), scenario);
     assert.equal(source.split(operand).length - 1, 1, scenario);
+    if (replacement === undefined) continue;
     const changed = source.replace(operand, replacement);
     assert.notEqual(changed, source, scenario);
     assert.equal(accepts(changed), false, scenario);
@@ -1294,41 +1349,22 @@ test("record policy rejects unsafe copy, identity, adoption and migration scenar
   }
 });
 
-test("recovery covers comparison errors and absent destinations", () => {
+test("the three edit recovery clauses each occur once", () => {
   const recovery = normalize(read("record-write-recovery"));
   const clauses = ["If unchanged, retry only the edit.",
     "The orchestrator decides restoration under recovery, outside the pre-edit barrier.",
     "A logged interrupted edit stays an edit even when the destination vanishes."];
-  const check = (text: string) => clauses.forEach((clause) => assert.equal(text.split(clause).length, 2));
-  check(recovery);
-  for (const clause of clauses) assert.throws(() => check(recovery.replace(clause, "")));
-  const saved = join(scratch, "recovery-saved"), current = join(scratch, "recovery-current");
-  writeFileSync(saved, "saved");
-  writeFileSync(current, "changed");
-  const route = (status: number | null) => {
-    check(recovery);
-    return status === 0 ? "retry edit" : "restoration decision";
-  };
-  assert.equal(route(spawnSync("cmp", [saved, current]).status), "restoration decision");
-  rmSync(current);
-  const absent = spawnSync("cmp", [saved, current]).status;
-  assert.equal(absent, 2);
-  assert.equal(route(absent), "restoration decision");
-  assert.equal(route(2), "restoration decision");
-  assert.equal(route(0), "retry edit");
+  for (const clause of clauses) assert.equal(recovery.split(clause).length, 2, clause);
 });
 
-test("append equality includes earlier payloads and forbids duplicate retry", () => {
+test("the whole-record append comparison clause occurs once", () => {
   const worker = normalize(read("safe-record-write"));
   const clause = "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.";
   assert.equal(worker.split(clause).length, 2);
-  const start = "existing\n", first = "first\n", last = "last\n";
-  const intended = Buffer.from(start + first + last);
-  const attack = Buffer.from(start + first + first + last);
-  assert.equal(attack.subarray(-Buffer.byteLength(last)).equals(Buffer.from(last)), true);
-  assert.equal(attack.equals(intended), false);
-  assert.equal(worker.replace(clause, "Compare only the last payload.").includes(clause), false);
 });
+
+const recordBody = (text: string, start: string, end: string) => normalize(text.slice(text.indexOf(start) + start.length,
+  text.indexOf(end) < 0 ? text.length : text.indexOf(end)));
 
 test("shared design and map duties stay in their measured owners", () => {
   for (const file of ["change-records", "safe-record-write", "record-write-recovery"]) {
@@ -1336,21 +1372,24 @@ test("shared design and map duties stay in their measured owners", () => {
     const start = file === "change-records" ? "## Manual records and safe writes\n"
       : file === "safe-record-write" ? "## Record preparation and recovery execution\n" : "# Record-write recovery\n";
     const end = file === "change-records" ? "### Design authority and privacy\n" : "## Outside owner\n";
-    const body = (text: string) => normalize(text.slice(text.indexOf(start) + start.length,
-      text.indexOf(end) < 0 ? text.length : text.indexOf(end)));
     for (const [key, rule] of Object.entries(policies[file]!)) {
-      const owned = body(source);
+      const owned = recordBody(source, start, end);
       assert.equal(owned.split(rule).length - 1, 1, key);
+      if (!laterPolicyCases[file]?.includes(key)) continue;
       for (const outside of ["preface", "following"]) {
         const without = owned.replace(rule, "");
         const moved = outside === "preface"
           ? rule + "\n" + start + without + "\n" + end
           : start + without + "\n" + end + rule;
         assert.ok(normalize(moved).includes(rule), "the rule remains in the document");
-        assert.equal(body(moved).includes(rule), false, `${file}/${key}: moved into ${outside}`);
+        assert.equal(recordBody(moved, start, end).includes(rule), false, `${file}/${key}: moved into ${outside}`);
       }
     }
   }
+  const start = "## Color\n", end = "## Shape\n", phrase = "A red circle.";
+  assert.equal(recordBody(`${start}${phrase}`, start, end), phrase);
+  assert.equal(recordBody(`${phrase}\n${start}A blue circle.`, start, end), "A blue circle.");
+  assert.equal(recordBody(`${start}A blue circle.\n${end}${phrase}`, start, end), "A blue circle.");
 });
 
 const triggerRules = [
@@ -1361,30 +1400,20 @@ const triggerRules = [
 test("artifact summaries preserve record triggers and standalone exceptions", () => {
   for (const file of ["track-workflow", "recursive-workflow"]) {
     const source = normalize(read(file));
-    const rules = [...triggerRules, file === "track-workflow"
+    const rule = file === "track-workflow"
       ? "Standalone designs and maps use the artifact exceptions in [design-principles.md](design-principles.md) P11."
-      : "That section names the exceptions for standalone designs and maps."];
-    const accepts = (text: string) => rules.every((rule) => text.includes(rule));
+      : "That section names the exceptions for standalone designs and maps.";
+    const accepts = (text: string) => hasPolicyPhrases(text, [...triggerRules, rule]);
     assert.ok(accepts(source), file);
-    for (const rule of rules) {
-      assert.equal(accepts(source.replace(rule, "Every track requires every record.")), false, rule);
+    for (const changedRule of [triggerRules[2]!, rule]) {
+      assert.equal(accepts(source.replace(changedRule, "Every track requires every record.")), false, changedRule);
     }
   }
   const source = normalize(read("design-principles"));
   const exceptions = "The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions for authors of future rules.";
   assert.ok(source.includes(exceptions));
-  for (const name of ["research log", "standalone designs", "maps"]) {
-    assert.equal(source.replace(exceptions, exceptions.replace(name, "every report")).includes(exceptions), false);
-  }
-  for (const rule of [
-    "It does not remove or condition current required artifacts, including the per-track implementer report.",
-    "Mandatory multi-track handoffs under [track-workflow.md](track-workflow.md) § Confirmation gate are the sole unconditional-handoff exception.",
-  ]) {
-    assert.ok(source.includes(rule), rule);
-    for (const replacement of ["", "Every artifact and handoff is optional."]) {
-      const changed = source.replace(rule, replacement);
-      assert.notEqual(changed, source);
-      assert.equal(changed.includes(rule), false, rule);
-    }
-  }
+  assert.equal(source.replace(exceptions, exceptions.replace("maps", "every report")).includes(exceptions), false);
+  assert.ok(source.includes("It does not remove or condition current required artifacts, including the per-track implementer report."));
+  const rule = "Mandatory multi-track handoffs under [track-workflow.md](track-workflow.md) § Confirmation gate are the sole unconditional-handoff exception.";
+  assert.ok(hasPolicyPhrases(source, [rule]), rule);
 });

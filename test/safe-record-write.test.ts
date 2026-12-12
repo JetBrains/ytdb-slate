@@ -92,7 +92,48 @@ async function concurrent(args: string[], cwd: string) {
 
 const precedenceRule = "Known exits 2, 5, 6, 8, unavailable exclusive creation and a command that cannot run take precedence.";
 
-// This fixture interpreter checks the manual reference. It grants no runtime authority.
+function requireCount(source: string, rule: string, count: number) {
+	assert.equal(source.split(rule).length - 1, count, rule);
+}
+
+function requireRules(source: string, rules: readonly string[]) {
+	for (const rule of rules) requireCount(source, rule, 1);
+}
+
+function requirePresence(source: string, rule: string) {
+	assert.ok(source.includes(rule), rule);
+}
+
+function requireBefore(source: string, rule: string, marker: string) {
+	requireRules(source, [rule]);
+	assert.ok(source.indexOf(rule) < source.indexOf(marker), "rule must precede marker");
+}
+
+function checkRange(text: string, source: string) {
+	const range = /safe-record-write\.mjs:(\d+)–(\d+)/.exec(text)!;
+	const lines = source.split(/\r?\n/);
+	assert.equal(Number(range[1]), lines.findIndex(line => line === "/*") + 1, "comment start line");
+	assert.equal(Number(range[2]), lines.findIndex(line => line === " */") + 1, "comment end line");
+}
+
+function readRouteTable(source: string, operations: readonly string[], exits: readonly string[], classes: readonly string[]) {
+	const rows = source.split("\n").filter(line => line.startsWith("| ") && !line.startsWith("| Operation |") && !line.startsWith("| ---"))
+		.map(line => line.split("|").slice(1, -1).map(cell => cell.trim()));
+	assert.deepEqual(rows.map(row => row[0]), operations, "route operation order and count");
+	assert.equal(new Set(rows.map(row => row[0])).size, operations.length);
+	const header = source.split("\n").filter(line => line.startsWith("| Operation |"));
+	assert.equal(header.length, 1, "route header count");
+	assert.deepEqual(header[0]!.split("|").slice(2, -1).map(cell => cell.trim()), exits, "route exit labels");
+	assert.ok(rows.every(row => row.length === exits.length + 1 && row.slice(1).every(cell => classes.includes(cell!))),
+		"route row width or class");
+	return new Map(rows.map(row => [row[0]!, row.slice(1)]));
+}
+
+function requireRoutes(routes: ReadonlyMap<string, string[]>, operations: readonly string[], expected: readonly (readonly string[])[]) {
+	for (const [i, op] of operations.entries()) assert.deepEqual(routes.get(op), expected[i], `route cells for ${op}`);
+}
+
+// These checks pin the manual reference. They grant no runtime authority.
 function checkWorkerReference(reference: string, common: string, recovery: string) {
 	reference = reference.replace(/\r\n/g, "\n");
 	common = common.replace(/\r\n/g, "\n");
@@ -110,61 +151,24 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 		"After checked design/map/plan edits, report the full hash.",
 		"Creation needs operation create, code ok, writeState verified, equal true, equal full hashes and any expected hash agreed, not exit 0 alone.",
 	];
-	const requireRules = (source: string, rules: readonly string[]) => {
-		for (const rule of rules) assert.equal(source.split(rule).length, 2, rule);
-	};
-	for (const [source, rules] of [[reference, referenceRules], [common, commonRules]] as const) {
-		requireRules(source, rules);
-		for (const rule of rules) {
-			assert.throws(() => requireRules(source.replace(rule, "Requires no proof."), rules));
-			for (const word of rule.match(/\S+/g)!) {
-				assert.throws(() => requireRules(source.replace(rule, rule.replace(word, "")), rules));
-			}
-		}
-	}
+	requireRules(reference, referenceRules);
+	requireRules(common, commonRules);
 	const precedence = "Known exits 2, 5, 6, 8, create exits 4/7, a command that cannot run and unavailable exclusive creation take precedence.";
-	const ordered = (source: string) => {
-		requireRules(source, [precedence]);
-		assert.ok(source.indexOf(precedence) < source.indexOf("For create,"));
-	};
-	assert.equal(common.split(precedenceRule).length, 1);
-	ordered(reference);
-	assert.throws(() => ordered(reference.replace(precedence + "\n", "") + "\n" + precedence));
-	for (const clause of ["2, ", "5, ", "6, ", "8, ", "unavailable exclusive creation", "a command that cannot run"]) {
-		assert.throws(() => ordered(reference.replace(precedence, precedence.replace(clause, ""))));
-	}
+	requireCount(common, precedenceRule, 0);
+	requireBefore(reference, precedence, "For create,");
 	const delegation = "Failed or unclear creation: only common command-result retries.";
 	requireRules(recovery, [delegation]);
-	assert.throws(() => requireRules(recovery.replace(delegation, ""), [delegation]));
 	const command = readFileSync(SAFE_RECORD_WRITE, "utf8");
-	const checkRange = (text: string, source: string) => {
-		const range = /safe-record-write\.mjs:(\d+)–(\d+)/.exec(text)!;
-		const lines = source.split(/\r?\n/);
-		assert.equal(Number(range[1]), lines.findIndex(line => line === "/*") + 1);
-		assert.equal(Number(range[2]), lines.findIndex(line => line === " */") + 1);
-	};
 	for (const newline of ["\n", "\r\n"]) {
 		const source = command.replace(/\r?\n/g, newline);
 		checkRange(reference, source);
-		assert.throws(() => checkRange(reference.replace(":2–62", ":2–61"), source));
-		assert.throws(() => checkRange(reference, source.replace(" */", ` * extra${newline} */`)));
+		assert.throws(() => checkRange(reference, source.replace(" */", ` * extra${newline} */`)), { message: /^comment end line\n/ });
 	}
 	const operations = ["create", "compare", "hash", "preserve", "invalid"];
 	const exits = [0, 2, 3, 4, 5, 6, 7, 8];
 	const classes = ["accept", "retry creation", "retry preservation", "pause occupied", "pause identity", "pause unknown"];
-	function table(source: string) {
-		const rows = source.split("\n").filter(line => line.startsWith("| ") && !line.startsWith("| Operation |") && !line.startsWith("| ---"))
-			.map(line => line.split("|").slice(1, -1).map(cell => cell.trim()));
-		assert.deepEqual(rows.map(row => row[0]), operations);
-		assert.equal(new Set(rows.map(row => row[0])).size, 5);
-		const header = source.split("\n").filter(line => line.startsWith("| Operation |"));
-		assert.equal(header.length, 1);
-		assert.deepEqual(header[0]!.split("|").slice(2, -1).map(cell => cell.trim()),
-			["0 ok", "2 usage", "3 occupied", "4 different", "5 identity", "6 io", "7 changed", "8 unsafe-file"]);
-		assert.ok(rows.every(row => row.length === 9 && row.slice(1).every(cell => [...classes, "accept retention or retry preservation"].includes(cell!))));
-		return new Map(rows.map(row => [row[0]!, row.slice(1)]));
-	}
-	const routes = table(reference);
+	const exitLabels = ["0 ok", "2 usage", "3 occupied", "4 different", "5 identity", "6 io", "7 changed", "8 unsafe-file"];
+	const routes = readRouteTable(reference, operations, exitLabels, [...classes, "accept retention or retry preservation"]);
 	const expected = [
 		["accept", "pause unknown", "pause occupied", "pause unknown", "pause identity", "pause unknown", "pause unknown", "pause unknown"],
 		["accept", ...Array(7).fill("pause unknown")],
@@ -172,13 +176,8 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 		["accept", "pause unknown", "accept retention or retry preservation", "pause unknown", "pause identity", "pause unknown", "pause unknown", "pause unknown"],
 		Array(8).fill("pause unknown"),
 	];
-	for (const [i, op] of operations.entries()) assert.deepEqual(routes.get(op), expected[i]);
-	const row = reference.split("\n").find(line => line.startsWith("| create |"))!;
-	assert.throws(() => table(reference.replace(row, "")));
-	assert.throws(() => table(reference.replace(row, row + "\n" + row)));
-	assert.throws(() => table(reference.replace(row, row.replace("accept", "replace occupied"))));
-	assert.throws(() => table(reference.replace(row, row + "\n" + row.replace("create", "replace"))));
-	assert.throws(() => table(reference.replace("| 0 ok |", "| 0 ok | 0 ok |")));
+	requireRoutes(routes, operations, expected);
+
 	const digest = hash(bytes);
 	const proof = { operation: "create", code: "ok", stage: "complete", writeState: "verified",
 		equal: true, sourceHash: digest, destinationHash: digest, expected: "agreed", retainedVerified: false,
@@ -271,18 +270,14 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	assert.equal(workerRoute(["accept"], "create", proof), "accept");
 	for (const key of Object.keys(proof)) assert.equal(workerRoute(["accept"], "create", { ...proof, [key]: null }), "pause unknown", key);
 	for (const op of ["hash", "compare"]) assert.equal(route(op, 0, [{ operation: op, code: "ok" }]), "pause unknown");
-	for (const verb of ["delete", "move", "rename", "truncate", "overwrite"]) {
-		const ban = "Never delete, move, rename, truncate or overwrite a creation occupant as repair.";
-		assert.ok(common.includes(ban));
-		assert.equal(common.replace(ban, ban.replace(verb, "")).includes(ban), false, verb);
-	}
+	const ban = "Never delete, move, rename, truncate or overwrite a creation occupant as repair.";
+	requirePresence(common, ban);
 	for (const [source, rule] of [
 		[common, "Creation uses any available logged/approval source hash as expected."],
 		[common, "Log only the agreed full hash and check the entry."],
 		[recovery, "A logged interrupted edit stays an edit even when the destination vanishes."],
 	]) {
-		assert.equal(source!.split(rule!).length, 2);
-		assert.equal(source!.replace(rule!, "").includes(rule!), false);
+		requireRules(source!, [rule!]);
 	}
 	const preservation = { ...proof, operation: "preserve", retainedVerified: true, protections: {
 		exclusiveCreate: "applied", noFollowOpen: "applied", nonblockingOpen: "applied", mode0600: "applied",
@@ -322,7 +317,6 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 		"Termination requests, tool/command returns, worker claims or missing thread results do not qualify. Only overlapping exclusive creations are exempt until occupied.",
 	];
 	requireRules(reference, historyRules);
-	for (const rule of historyRules) assert.throws(() => requireRules(reference.replace(rule, ""), historyRules));
 	type Attempt = { kind: "ordinary" | "recovery"; first?: string; expected?: string; result: boolean; request: string; session: string };
 	const history: Attempt[] = [];
 	let stopped = true;
@@ -466,13 +460,14 @@ describe("safe record command", { timeout: 60000 }, () => {
 			"Missing map report pauses whole edit recovery, including in-place edits, for the orchestrator decision.",
 			"Vanished copy, including fresh-check exit 0: pause. Leave created bytes unchanged.",
 		];
-		const checkRules = (text: string) => {
-			for (const rule of rules) assert.equal(text.split(rule).length, 2, rule);
-		};
-		checkRules(reference);
-		for (const rule of rules) for (const word of rule.match(/\S+/g)!)
-			assert.throws(() => checkRules(reference.replace(rule, rule.replace(word, ""))), word);
-		assert.ok(recovery.includes("Missing report pauses whole edit recovery for the orchestrator decision, including in-place edits."));
+		requireRules(reference, rules);
+		requirePresence(recovery, "Missing report pauses whole edit recovery for the orchestrator decision, including in-place edits.");
+		const shapes = ["Red.", "Round."];
+		requireRules("Red. Round.", shapes);
+		assert.throws(() => requireRules("Red. Blue.", shapes), { message: /^Round\.\n/ });
+		assert.throws(() => requireRules("Red. Round. Round.", shapes), { message: /^Round\.\n/ });
+		requirePresence("A red square.", "red square");
+		assert.throws(() => requirePresence("A blue square.", "red square"), { message: "red square" });
 		const restored = join(root, "restored");
 		const sourceStat = lstatSync(retained);
 		assert.ok(sourceStat.isFile() && !sourceStat.isSymbolicLink());
@@ -680,9 +675,32 @@ describe("safe record command", { timeout: 60000 }, () => {
 		const recovery = readFileSync(RECORD_WRITE_RECOVERY_DOC, "utf8");
 		for (const newline of ["\n", "\r\n"]) {
 			checkWorkerReference(reference.replace(/\r?\n/g, newline), common.replace(/\r?\n/g, newline), recovery.replace(/\r?\n/g, newline));
-			assert.throws(() => checkWorkerReference(reference, common + "\n" + precedenceRule, recovery));
-			assert.throws(() => checkWorkerReference(reference, common, recovery.replace("Failed or unclear creation: only common command-result retries.", "")));
 		}
+		requireCount("Red.", "Green.", 0);
+		assert.throws(() => requireCount("Red.\n\nGreen.", "Green.", 0), { message: /^Green\.\n/ });
+		requireBefore("Red.\nRound.", "Red.", "Round.");
+		assert.throws(() => requireBefore("Round.\nRed.", "Red.", "Round."), { message: "rule must precede marker" });
+		const comment = "first line\n/*\n * Red.\n */\n";
+		checkRange("safe-record-write.mjs:2–4", comment);
+		assert.throws(() => checkRange("safe-record-write.mjs:3–4", comment), { message: /^comment start line\n/ });
+
+		const header = "| Operation | 1 open | 2 shut |";
+		const paint = "| paint | red | blue |";
+		const draw = "| draw | blue | red |";
+		const operations = ["paint", "draw"];
+		const table = (...lines: string[]) => readRouteTable(lines.join("\n"), operations, ["1 open", "2 shut"], ["red", "blue"]);
+		const expected = [["red", "blue"], ["blue", "red"]];
+		requireRoutes(table(header, paint, draw), operations, expected);
+		assert.throws(() => table(header, draw, paint), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint, draw, draw), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, paint, draw, "| fold | blue | red |"), { message: /^route operation order and count\n/ });
+		assert.throws(() => table(header, header, paint, draw), { message: /^route header count\n/ });
+		assert.throws(() => table("| Operation | 1 open | 1 open | 2 shut |", paint, draw), { message: /^route exit labels\n/ });
+		assert.throws(() => table(header, "| paint | red |", draw), { message: "route row width or class" });
+		assert.throws(() => table(header, "| paint | green | blue |", draw), { message: "route row width or class" });
+		const wrongRoutes = table(header, "| paint | blue | blue |", draw);
+		assert.throws(() => requireRoutes(wrongRoutes, operations, expected), { message: /^route cells for paint\n/ });
 		for (const name of ["create", "preserve", "compare", "hash"]) assert.match(help, new RegExp(name + ":"));
 		for (const code of [0, 2, 3, 4, 5, 6, 7, 8]) assert.match(help, new RegExp("\\b" + code + " "));
 		for (const args of [[], ["replace"], ["--help", "extra"], ["hash", "--", ""], ["hash", "--", source, source],

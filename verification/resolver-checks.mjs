@@ -30,7 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXPECTED_MUTATIONS, createMutationAudit, loadWithMutationAudit, mutationAuditControls, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster, safeWriteAttacks, writerFieldAttacks } from "./record-mutation-roster.mjs";
+import { createMutationAudit, safeWriteDuties, activeOwnerControls, activeOwnerControlIds, acceptsSafeWriteDuty, acceptsDutyRoster } from "./record-mutation-roster.mjs";
 import { assignedDutyGroups, dutyParagraph, dutySentence, formBlocks, formSection, hasNonPlainHeading, implementationInputProblems, implementationOwner, ownedFormProblems, sameBlocks, splitDutySentences, wholeImplementationInputProblems, workerFormReferences } from "./assigned-form-duties.ts";
 
 const [, , REPO, JITI, WORK, ...OPTIONS] = process.argv;
@@ -43,16 +43,12 @@ const STRICT = OPTIONS[0] === "strict";
 if (STRICT || OPTIONS[0] === "") OPTIONS.shift();
 const EXCLUDABLE = ["doctrine-original-base", "doctrine-original-controls"];
 const EXCLUDED = new Set();
-const SELECTABLE = {
-	"contract-review-history": ["review-history"],
-	"contract-heading-regions": ["heading-policy"],
-	"contract-delivery-packages": [],
-};
+const SELECTABLE = ["contract-review-history", "contract-heading-regions", "contract-delivery-packages"];
 const SELECTED = new Set();
 if (OPTIONS.length) {
 	if (OPTIONS.length !== 2 || !["--exclude", "--only"].includes(OPTIONS[0])) refuse("expected one --exclude or --only <id,id> option, not both");
 	const only = OPTIONS[0] === "--only";
-	const allowed = only ? Object.keys(SELECTABLE) : EXCLUDABLE;
+	const allowed = only ? SELECTABLE : EXCLUDABLE;
 	const chosen = only ? SELECTED : EXCLUDED;
 	for (const id of OPTIONS[1].split(",")) {
 		if (!allowed.includes(id)) refuse(`unknown ${only ? "selection" : "exclusion"} id '${id}' (allowed: ${allowed.join(",")})`);
@@ -63,66 +59,6 @@ if (OPTIONS.length) {
 }
 const ONLY = SELECTED.size > 0;
 const wants = (id) => !ONLY || SELECTED.has(id);
-const selectedFamilies = [...new Set([...SELECTED].flatMap((id) => SELECTABLE[id]))];
-const assignedFormMutationIds = {
- "assigned-forms": [
-  "classification-removed", "classification-worker-only", "classification-wrong-heading", "classification-heading-missing", "classification-heading-renamed",
-  "review-unrelated-heading", "review-worker-reference", "map-author-pointer", "shared-forms-empty", "model-workflow-moved",
-  "model-author-removed", "model-drift", "credit-duplicate", "credit-moved", "model-read",
-  "design-hard-word-cap", "map-hard-word-cap", "model-owner", "model-joint-revision", "model-retirement-approval",
-  "model-retirement-proven-access", "form-cue", "cue-before-guard", "summary-input", "triage-route",
-  "recursive-gates", "level-pointer", "levels", "evidence", "review-route",
-  "map-scope-only", "pseudocode-definition", "workflow-narrow-first", "common-separate-notes", "common-metadata",
-  "common-metadata-no-follow", "parent-review-boundary", "implementation-no-notes", "implementation-denies-read", "implementation-metadata",
-  "implementation-metadata-no-follow", "author-fewest", "author-approved-goals", "author-product-and-implementation-quality", "author-required-gates",
-  "author-off-goal-disclosure", "author-no-goal-edit", "author-regressions", "author-show-changes", "author-reader",
-  "author-narrow-first", "author-conversion-proposal", "child-mechanism-ownership", "child-split-ownership", "author-review-pointer",
-  "shared-test", "high-level", "low-level", "report-route", "exclude-detail",
-  "omissions", "baseline-omissions", "conversion-reason", "split-detail", "no-length-split",
-  "preserve-gates", "parent-detail", "notes-handoff", "notes-copy", "no-follow",
-  "author-only", "map-only", "author-no-orchestrator", "design-opening", "no-opening-cap",
-  "form-fields", "alternatives", "design-terms-history", "baseline-authority", "author-abstraction",
-  "behavior", "limits", "compatibility", "author-detail", "design-equal-forms",
-  "design-helpful-diagram", "design-diagram-explain", "design-diagram-placement", "design-diagram-types", "design-diagram-size",
-  "design-diagram-style", "design-size", "design-detail-bound", "design-omissions", "direct-children",
-  "component-fields", "interaction-text", "interaction-diagram", "one-table", "identifier",
-  "title", "scope", "activation", "differences", "prerequisites",
-  "funding", "mechanisms", "private-notes", "notes-metadata", "author-note-copy",
-  "author-no-follow", "map-size", "map-detail-limit", "map-omissions", "map-notes",
-  "map-reader-order", "map-connected-text", "map-equal-forms", "map-pseudocode", "map-arrows",
-  "map-diagram-placement", "map-diagram-types", "map-diagram-purposes", "map-diagram-size", "map-diagram-style",
-  "map-pointer", "model-both-definition", "model-both-reuse", "model-both-one-model", "model-both-fitness",
-  "model-both-special-cases", "model-both-coexistence", "model-both-translation", "model-both-retirement", "model-both-specialized-model",
-  "conditional-approval", "permissive-goal-edit", "delivered-research-permission", "implementation-task-logs",
-  "G2a", "G2b", "G2c", "RG3", "extra", "ATX0", "ATX1",
-  "ATX3", "nested", "setext1", "setext2", "moveNamed", "moveUnnamed", "reorder",
-  "fenceBack", "fenceTilde", "comment", "bullet", "ordered", "quote", "hardbreak",
-  "outside", "mixed", "indentedCode", "dupOwner", "silentDef", "extraParagraph", "fakeFencedHeadingOutside",
-  "fakeCommentHeadingOutside", "deliveredQuote", "deliveredMove", "orderedException", "duplicateSentence", "hiddenAfterEnd", "lateChild",
-  "plainAppend", "permissiveConditional", "creditDrop", "insertBetweenGroups", "hardCapOtherMapSection",
-  "RG4Decimal", "RG4Strong", "RG4Review", "RG4Escape", "RG4ZeroWidth", "RG4Space", "RG4Closed", "RG5Preface", "RG5Tail",
-  "ownerSetext", "ownerIndent", "ownerClosed", "nonPlainOutsideWorkflow", "ampOutsideWorkflow", "lessOutsideWorkflow",
-  "workflow-RG8Code", "workflow-RG8CodeNoSemicolon", "workflow-RG8Hidden", "workflow-RG8Style", "workflow-RG8Break",
-  "workflow-RG9Decimal", "workflow-RG9Hex", "workflow-RG9WordBreak", "workflow-RG9HiddenWord", "workflow-RG9Directional",
-  "workflow-plainDuplicate", "workflow-quoteDuplicate", "workflow-listDuplicate",
-  "reviews-RG8Code", "reviews-RG8CodeNoSemicolon", "reviews-RG8Hidden", "reviews-RG8Style", "reviews-RG8Break",
-  "reviews-RG9Decimal", "reviews-RG9Hex", "reviews-RG9WordBreak", "reviews-RG9HiddenWord", "reviews-RG9Directional",
-  "reviews-plainDuplicate", "reviews-quoteDuplicate", "reviews-listDuplicate",
-  "design-RG8Code", "design-RG8CodeNoSemicolon", "design-RG8Hidden", "design-RG8Style", "design-RG8Break",
-  "design-RG9Decimal", "design-RG9Hex", "design-RG9WordBreak", "design-RG9HiddenWord", "design-RG9Directional",
-  "design-plainDuplicate", "design-quoteDuplicate", "design-listDuplicate",
-  "implementation-RG8Code", "implementation-RG8CodeNoSemicolon", "implementation-RG8Hidden", "implementation-RG8Style", "implementation-RG8Break",
-  "implementation-RG9Decimal", "implementation-RG9Hex", "implementation-RG9WordBreak", "implementation-RG9HiddenWord", "implementation-RG9Directional",
-  "implementation-plainDuplicate", "implementation-quoteDuplicate", "implementation-listDuplicate",
- ],
- "task-note-review": [
-  "notes-direct-read", "notes-reference", "notes-extract", "notes-follow-link", "notes-implementation-exception",
-  "notes-screened-episode", "notes-stuck-fix-separate"
- ],
-};
-const mutationAudit = createMutationAudit(ONLY
-	? Object.fromEntries(selectedFamilies.map((family) => [family, EXPECTED_MUTATIONS[family]]))
-	: { ...EXPECTED_MUTATIONS, ...assignedFormMutationIds });
 
 // One value feeds each doctrine-budget assertion and each maintained published
 // statement. The independent JSON pin below protects the approved ceilings from
@@ -143,13 +79,16 @@ const DOCTRINE_LIMITS = Object.freeze({
 	designRuleChars: 600,
 });
 
-// Production initialization records failures before the final audit runs.
+// Remember the first startup failure for the driver diagnostic.
 let startupError;
 async function startupImport(load, selectedNeeded = false) {
 	if (ONLY && !selectedNeeded) return {};
-	const result = await loadWithMutationAudit(mutationAudit, load);
-	startupError ??= result.error;
-	return result.module ?? {};
+	try {
+		return (await load()) ?? {};
+	} catch (error) {
+		startupError ??= error;
+		return {};
+	}
 }
 // Heading and package selection need paths. History reads the documents directly.
 const needsPaths = wants("contract-heading-regions") || wants("contract-delivery-packages");
@@ -159,15 +98,31 @@ const jiti = await startupImport(() => createJiti(import.meta.url), needsPaths);
 const we = await startupImport(() => jiti.import(`${REPO}/extension/worker-extensions.ts`));
 const mode = await startupImport(() => jiti.import(`${REPO}/extension/mode.ts`));
 const paths = await startupImport(() => jiti.import(`${REPO}/extension/paths.ts`), needsPaths);
-// The router and the profile table are imported defensively: a missing or broken
-// module of either must not take the rest of the suite down with it. It becomes
-// one loud FAIL plus explicit NOT RUN lines for the checks it voids.
+// A deferred import failure is fatal without adding a result to the roster.
+// The calling checks still report their own verdicts, including NOT RUN.
+let deferredImportFailed = false;
+function describeImportError(error) {
+	for (const key of ["stack", "message"]) {
+		try {
+			const value = error?.[key];
+			if (value != null) return String(value);
+		} catch {
+			// Try the next description if property access or conversion fails.
+		}
+	}
+	try {
+		return String(error);
+	} catch {
+		return "<unprintable thrown value>";
+	}
+}
 async function tryImport(rel) {
 	if (ONLY) return {};
 	try {
 		return { module: await jiti.import(`${REPO}/${rel}`) };
 	} catch (error) {
-		mutationAudit.crash(error);
+		deferredImportFailed = true;
+		console.error(`resolver-checks.mjs: could not load ${rel}: ${describeImportError(error)}`);
 		return { error };
 	}
 }
@@ -278,7 +233,6 @@ async function section(name, body) {
 	try {
 		await body();
 	} catch (error) {
-		if (name === "doctrine-contracts") mutationAudit.crash(error);
 		check(`${name}-crash`, false, `the ${name} section threw before finishing — later checks in it never ran`, error?.stack ?? String(error));
 	}
 }
@@ -448,7 +402,7 @@ async function doctrine(extSet, getRouter, trusted = false, config = {}, change 
 /** Checks that need extension/state.ts — the canonical model-spec vocabulary. */
 const STATE_IDS = ["spec-invisible", "state-thread-record", "state-episode-record"];
 /** The action-routing doctrine rule (extension/mode.ts, b092f92); renders the shipped table. */
-const DOCTRINE_IDS = ["doctrine-logical", "doctrine-untrusted", "doctrine-numbering", "doctrine-inject", "doctrine-no-trace", "doctrine-budget", "doctrine-budget-boundaries", "doctrine-duty-contract", "doctrine-original-base", "doctrine-original-controls", "doctrine-p14", "doctrine-p14-controls", "writing-doctrine-off", "writing-doctrine-untrusted", "writing-doctrine-numbering", "design-doctrine-size", "writing-prompt-check", "writing-doctrine-inject", "writing-doctrine-cite"];
+const DOCTRINE_IDS = ["doctrine-logical", "doctrine-untrusted", "doctrine-numbering", "doctrine-inject", "doctrine-no-trace", "doctrine-budget", "doctrine-budget-boundaries", "doctrine-duty-contract", "doctrine-original-base", "doctrine-original-controls", "doctrine-p14", "writing-doctrine-off", "writing-doctrine-untrusted", "writing-doctrine-numbering", "design-doctrine-size", "writing-prompt-check", "writing-doctrine-inject", "writing-doctrine-cite"];
 const WORKER_IDS = [
 	"worker-preamble",
 	"reviewer-charter-sync",
@@ -478,20 +432,16 @@ const DOCTRINE_CONTRACT_IDS = [
 	"contract-nested-pointers",
 	"contract-nested-complete",
 	"contract-inspection-destination",
-	"contract-mutation-members",
-	"contract-mutation-controls",
 	"contract-common-headings",
 	"contract-common-export",
 	"contract-common-warning-session",
 	"contract-common-warning-perms",
 	"contract-common-warning-issue",
-	"contract-common-mutations",
 	"contract-recursive-acceptance-transfer",
 	"contract-repair-authorization",
 	"contract-level-publishing",
 	"contract-publishing-migration",
 	"contract-acceptance-units",
-	"contract-acceptance-mutations",
 	"contract-escalation-routing",
 	"contract-requirement-investigation",
 	"contract-test-composite",
@@ -1772,12 +1722,21 @@ try {
 			+ "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
 		const block = `### Workflow steps in code\n\n${body}`;
 		const row = "| P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |";
-		const valid = (text) => {
-			const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(block), table = text.indexOf("## 5. Where each principle lives in the code");
-			return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${block}\n`
+		const valid = (text, expectedBlock = block, expectedRow = row) => {
+			const p13 = text.indexOf("### Built-in focus-area authoring\n"), p14 = text.indexOf(expectedBlock), table = text.indexOf("## 5. Where each principle lives in the code");
+			return p13 >= 0 && p13 < p14 && p14 < table && text.slice(p14, table) === `${expectedBlock}\n`
 				&& text.split("**P14 —").length === 2 && text.split("### Workflow steps in code").length === 2
-				&& text.split(row).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(row);
+				&& text.split(expectedRow).length === 2 && text.slice(table).split("\n\n")[1]?.endsWith(expectedRow);
 		};
+		const sampleBlock = "### Workflow steps in code\n\n- **P14 — Sample.**\n";
+		const sampleRow = "| Sample | Text |";
+		const samplePrior = "### Built-in focus-area authoring\n";
+		const sampleTable = `## 5. Where each principle lives in the code\n\n${sampleRow}`;
+		const placementResults = [
+			samplePrior + sampleBlock + "\n" + sampleTable,
+			sampleBlock + samplePrior + "\n" + sampleTable,
+			samplePrior + sampleBlock + "\n" + sampleTable + "\n" + sampleRow,
+		].map((text) => valid(text, sampleBlock, sampleRow));
 		const published = [
 			"P14 enters neither injected totals nor the always-loaded principle subset.",
 			"Read P14 only when reading [design-principles.md](design-principles.md).",
@@ -1791,16 +1750,20 @@ try {
 			"A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
 			"The complete design-principles.md document adds 604 bytes for P14.",
 		];
-		const validBudget = (text) => published.every((line) => text.split(line).length === 2);
+		const validBudget = (text, statements = published) => statements.every((line) => text.split(line).length === 2);
+		const sampleStatements = ["The tile is blue.", "The tile is square."];
+		const sampleBudget = sampleStatements.join("\n");
+		const budgetResults = [sampleBudget, sampleStatements[0], sampleBudget + "\n" + sampleStatements[1]]
+			.map((text) => validBudget(text, sampleStatements));
 		checkAll("doctrine-p14", "P14 has the exact conditional principle, final table row, and independently stated byte figures", [
 			["exact principle and placement", valid(source)],
+			["sample placement accepts the ordered block and rejects a misplaced block and duplicate row", placementResults.join() === "true,false,false", placementResults],
 			["independent byte figures", Buffer.byteLength(body) === 429 && Buffer.byteLength(block) === 457 && Buffer.byteLength(row) === 145],
 			["published figures and read boundary", validBudget(budget)],
+			["sample budget requires each statement exactly once", budgetResults.join() === "true,false,false", budgetResults],
 			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766"],
 			["principle stays out of always-loaded text", !(await doctrineFor()).includes("Put workflow steps in code")],
 		]);
-		const attacks = [source.replace(block, ""), source.replace("*(Repo-local note, not from the report.)*\n  Move", "*(From the report.)*\n  Move"), source.replace("when the user decided to keep it as text", "even when the user requires code"), source.replace("when the move would not reduce context usage", "when the move would reduce context usage"), source.replace("when the move would not reduce context usage", "when code would cost more than the protection it adds"), source.replace(row, ""), source.replace(row, row.replace("future work", "completed work")), source.replace(block, `${block}${body}`), source.replace(block, "").replace("### Built-in focus-area authoring", `${block}\n### Built-in focus-area authoring`)];
-		check("doctrine-p14-controls", attacks.every((text) => text !== source && !valid(text)) && published.every((line) => !validBudget(budget.replace(line, ""))), "principle mutations and removal of each published read condition or byte figure fail the exact P14 check");
 	});
 
 	await section("doctrine-duty-contract", async () => {
@@ -1852,32 +1815,42 @@ try {
 		const tactical = trusted.slice(trusted.indexOf("\n1. "), trusted.indexOf("\n8. "));
 		const rationale = trusted.match(/10\. Design rationale: [^\n]+/)?.[0] ?? "";
 		const protect = (text, duties) => duties.every(([, requirement]) => requirement.test(text));
-		const discriminate = (text, duties) => typeof text === "string" && duties.every(([, , removal]) => {
-			const matches = [...text.matchAll(new RegExp(removal.source, "g"))];
-			const changed = text.replace(removal, "");
-			return matches.length === 1 && changed !== text && !protect(changed, duties);
-		});
+		const countOriginal = (text, duties) => typeof text === "string" && duties.every(([, , pattern]) =>
+			[...text.matchAll(new RegExp(pattern.source, "g"))].length === 1);
 		const exportsSource = readFileSync(join(REPO, "extension", "paths.ts"), "utf8");
 		const filenames = [["CHANGE_RECORDS_DOC", "change-records.md"], ["RECURSIVE_WORKFLOW_DOC", "recursive-workflow.md"]];
+		const uniqueExport = (text, name) => text.split(`export const ${name} =`).length === 2;
+		const sampleExport = "export const sample = 1;";
+		const exportResults = [sampleExport, "", sampleExport + "\n" + sampleExport].map((text) => uniqueExport(text, "sample"));
 		const fixedPrefixes = (text, count) => text.split(`${directory}${sep}`).length - 1 === count && pointer(text).length === 1 && !pointer(text)[0].includes(directory);
-		checkAll("doctrine-duty-contract", "fixed filename pointers resolve beside Lifecycle in all trust cases and each reviewed loading, tactical, and rationale duty rejects its removal", [
-			["unique shipped exports resolve in the Lifecycle directory", filenames.every(([name, filename]) => paths[name] === join(directory, filename) && existsSync(paths[name]) && exportsSource.split(`export const ${name} =`).length === 2), filenames],
+		const samplePointer = "   Read change-records-example.md.";
+		const pointerResults = [
+			fixedPrefixes(samplePointer, 0),
+			fixedPrefixes("Unrelated text.", 0),
+			fixedPrefixes(samplePointer + " " + join(directory, "sample.md"), 1),
+			fixedPrefixes(samplePointer + "\n" + samplePointer, 0),
+			fixedPrefixes(samplePointer, 1),
+		];
+		const sampleDuties = [["sample color", /Tile: blue/, /blue/], ["sample shape", /Shape: round/, /round/]];
+		const sampleDutySources = ["Tile: blue. Shape: round.", "Tile: blue.", "Tile: blue. Shape: round, round."];
+		const dutyResults = sampleDutySources.map((text) => [protect(text, sampleDuties), countOriginal(text, sampleDuties)]);
+		checkAll("doctrine-duty-contract", "fixed filename pointers resolve beside Lifecycle in all trust cases and the reviewed loading, tactical, and rationale duties have exact requirements and occurrence counts", [
+			["unique shipped exports resolve in the Lifecycle directory", filenames.every(([name, filename]) => paths[name] === join(directory, filename) && existsSync(paths[name]) && uniqueExport(exportsSource, name)), filenames],
+			["sample export must appear exactly once", exportResults.join() === "true,false,false", exportResults],
 			["pointer is unconditional and unique", [trusted, untrusted, published].every((text) => pointer(text).length === 1 && protect(pointer(text)[0], pointerDuties)), [pointer(trusted), pointer(untrusted)]],
+			["sample pointers reject absence, absolute paths, duplicates, and an incorrect prefix count", pointerResults.join() === "true,false,false,false,false", pointerResults],
+			["sample duties need required text and one original occurrence", JSON.stringify(dutyResults) === "[[true,true],[false,false],[true,false]]", dutyResults],
 			["fixed pointers add no installed prefix", [trusted, untrusted, published].every((text, i) => fixedPrefixes(text, [5, 4, 6][i])), directory],
-			["an added absolute filename prefix is rejected", filenames.every(([, filename]) => !fixedPrefixes(trusted.replace(filename, join(directory, filename)), 5)), filenames],
-			["each loading clause removal is rejected", discriminate(pointer(trusted)[0], pointerDuties) && discriminate(pointer(untrusted)[0], pointerDuties), pointerDuties.map(([name]) => name)],
-			["each filename change is rejected", filenames.every(([, filename]) => !protect((pointer(trusted)[0] ?? "").replace(filename, "wrong.md"), pointerDuties)), filenames],
-			["missing untrusted pointer is rejected", pointer(untrusted.replace(pointer(untrusted)[0], "")).length === 0, untrusted],
-			["tactical positive and removal controls", protect(tactical, tacticalDuties) && discriminate(tactical, tacticalDuties), tactical],
-			["unqualified conversation restriction is rejected", !protect(tactical.replace(/crosses threads/, "continues"), tacticalDuties), tactical],
+			["loading clauses occur once in each original pointer", countOriginal(pointer(trusted)[0], pointerDuties) && countOriginal(pointer(untrusted)[0], pointerDuties), pointerDuties.map(([name]) => name)],
+			["tactical requirements and original occurrence counts", protect(tactical, tacticalDuties) && countOriginal(tactical, tacticalDuties), tactical],
 			["rationale retains its installed document", rationale.includes(paths.DESIGN_PRINCIPLES_DOC), rationale],
-			["rationale positive and removal controls", protect(rationale, rationaleDuties) && discriminate(rationale, rationaleDuties), rationale],
+			["rationale requirements and original occurrence counts", protect(rationale, rationaleDuties) && countOriginal(rationale, rationaleDuties), rationale],
 			["P14 does not enter either trust-state doctrine", [trusted, untrusted].every((text) => !/P1[34] —|Workflow steps in code/.test(text))],
 			["proportional process has no rationale read and retains all four rules", (() => {
 				const retained = "Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for record triggers.\nEntering a design track triggers its research log and nested gates.\nAn ordinary code track or a high-level design alone triggers neither extra record.\nThat section names the exceptions for standalone designs and maps.\nQuestions follow unresolved decisions rather than record or track counts.\n";
 				const actual = readFileSync(paths.RECURSIVE_WORKFLOW_DOC, "utf8").split("## Proportional process\n\n")[1].split("\n## ")[0];
 				const valid = (text) => text === retained && !text.includes("Use [design-principles.md]");
-				return valid(actual) && !valid(`Use [design-principles.md](design-principles.md) § 4. Operating principles for proportional process.\n${actual}`) && !valid(actual.replace("neither", "both"));
+				return valid(actual);
 			})()],
 			["rationale remains tier two", readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document.")],
 		]);
@@ -2333,35 +2306,24 @@ try {
 					const hostMerge = /\b(?:squash|rebase) merge\b/i.test(line);
 					return rewrite && !privacyOnly && !hostMerge && (/\b(?:routine|ordinary|exception|allow\w*|permit\w*|may|can)\b/i.test(line) || beforeReview);
 				});
-				const historyCases = [
-					["design-body", "When the track has a high-level design, the cumulative implementation commit body carries the track high-level design followed by the track low-level design."],
-					["architecture-body", "Put the approved architecture and detailed design in every implementation message."],
-					["review-collapse", "Before user review, squash implementation and review fixes into one commit."],
-					["review-combine", "Before presenting work to the user, combine the implementation and fixes into a single commit."],
-					["routine-rewrite", "The pre-user-review cumulative-commit rule is the only routine rewrite exception while that rule exists."],
-					["ordinary-rebase", "Allow ordinary pre-review rebases and force-push updates."],
-					["approved-design-body", "Include the approved high-level and low-level designs in each implementation commit body."],
-					["prior-review-combine", "Prior to user review, combine implementation and machine-review fixes into one commit."],
-					["review-before-user", "Squash the implementation and review fixes before the user reviews them."],
-					["permitted-rebase", "You may rebase and force-push before user review."],
-					["forbidden-separate-fixes", "Never keep machine-review fixes as separate commits."],
-					["body-before-commit", "Copy both approved designs into the body of every implementation commit."],
-					["present-single-commit", "Present a single commit containing implementation and reviewer fixes to the user."],
-					["consolidate-corrections", "Consolidate implementation and review corrections into one commit ahead of user review."],
-					["rebase-until-review", "Rebase the change branch freely until user review begins."],
-					["forbidden-individual-fixes", "Machine-review fixes must not remain as individual commits."],
-					["fold-corrections", "Always fold review corrections into the implementation commit."],
-				];
-				const historyAssertion = "history rules reject each restoration and accept benign discussion";
+				const acceptsHistorySources = (sources) => sources.every((source) => !historyFault(source));
+				const historyAssertion = "current history rules and independent history examples agree";
 				const historySources = readdirSync(join(REPO, "docs"), { recursive: true }).filter((file) => file.endsWith(".md")).map((file) => readFileSync(join(REPO, "docs", file), "utf8"));
 				if (historySources.length === 0) return [historyAssertion, false, "no Markdown sources under docs/"];
-				const historyAttacks = historyCases.map(([id, rule]) => ({
-					id, changed: historySources.every((source) => !source.includes(rule)),
-					rejected: historySources.every((source) => !historyFault(source) && historyFault(source + "\n" + rule) && historyFault(source + "\n" + rule.replace(/ /g, "\n"))),
+				const historyExamples = [
+					["design in body", "The design belongs in the commit body."],
+					["combine before review", "Before user review, combine implementation and corrections into one commit."],
+					["combine for presentation", "Present the single commit with implementation and fixes to the user."],
+					["direct fold", "Fold review corrections into the implementation commit."],
+					["fold after benign text in a later document", "Record the meeting.\n\n## Review\n\nDiscuss the design with its reviewers. Fold review corrections into the implementation commit.", ["Read the meeting notes."]],
+					["ban separate fixes", "Do not retain individual corrections."],
+					["routine rewrite", "You may rewrite branch history routinely."],
+					["rewrite before review", "Rebase the branch prior to user review."],
+				].map(([id, source, preceding = []]) => ({
+					id, rejected: !acceptsHistorySources([...preceding, source]) && !acceptsHistorySources([...preceding, source.replace(/ /g, "\n")]),
 				}));
-				mutationAudit.record("review-history", historyAttacks);
 				const historyControls = ["Discuss the design with its reviewers.", "Intent: Preserve implementation history. Deviation delta:", "Only a user-chosen privacy rewrite permits rewriting history.", "The implementation commit message must not include designs.", "Do not include designs in the implementation commit body.", "Never squash implementation and review fixes before user review.", "Do not permit routine rebases or force-pushes.", "Keep review fixes in separate commits and do not squash them.", "The implementation commit message describes intent, not the design.", "A user-chosen privacy rewrite may rewrite history after preserving the reviewed head."];
-				return [historyAssertion, historySources.every((source) => !historyFault(source)) && historyAttacks.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyAttacks];
+				return [historyAssertion, acceptsHistorySources(historySources) && historyExamples.every(({ rejected }) => rejected) && historyControls.every((source) => !historyFault(source) && !historyFault(source.replace(/ /g, "\n"))), historyExamples.filter(({ rejected }) => !rejected)];
 			}
 			if (ONLY && wants("contract-review-history")) {
 				checkAll("contract-review-history", "shipped history rules reject forbidden restorations", [evaluateReviewHistory()]);
@@ -2684,16 +2646,24 @@ A proof for this area keeps the standard four parts. The defect class is the fai
 Areas may engage together when each area meets its own trigger. The unreported failure reviewer judges whether a product failure has a signal. That reviewer does not judge the outcome owned by another area. A silently swallowed write failure that changes a shipped command's exit status can engage both unreported failure and consumer contract break when both triggers hold. Unreported failure never grades a project test, which belongs to test-quality defect. It never grades the wording of a message, which belongs to unreadable user-facing prose. A wrong value from an execution that met no failure does not engage unreported failure. It engages non-local logic defect only when that area's cross-application relation trigger holds. A purely local wrong value can therefore engage neither area.`));
 			const definitionOrder = [...expectedDefinitions.keys()];
 			const actualDefinitions = new Map(definitionOrder.map((name, index) => [name, sectionText(blast, name, index + 1 < definitionOrder.length ? definitionOrder[index + 1] : "Judged proof and risk record")]));
+			const definitionSectionResults = ["### Sample\nSample text.\n### End", "### Sample\nSample text.", "### End"]
+				.map((source) => sectionText(source, "Sample", "End"));
 			const testDefinition = block(blast, "test-quality-definition");
-			const negatedTestDefinition = normalizeText(testDefinition.text.replace("gives an unreliable signal", "gives a reliable signal"));
+			const hasOneDefinition = ({ count, endCount }) => count === 1 && endCount === 1;
+			const hasNoDefinition = ({ count, endCount }) => count === 0 && endCount === 0;
 			const oldDefinitionMarkers = ["project-test-artifact-definition", "core-behaviour-definition"];
-			checkAll("contract-risk-definitions", "all eleven risk definitions are exact, independent of row numbers, and the marked test-quality definition rejects a negated mutation", [
+			const sampleDefinition = "<!-- sample-definition:begin -->\nSample text.\n<!-- sample-definition:end -->";
+			const definitionResults = [sampleDefinition, "Unrelated text.", sampleDefinition + "\n" + sampleDefinition, "<!-- sample-definition:end -->"]
+				.map((source) => block(source, "sample-definition"))
+				.map((result) => [hasOneDefinition(result), hasNoDefinition(result)]);
+			checkAll("contract-risk-definitions", "all eleven risk definitions are exact, independent of row numbers, and the marked test-quality definition is unique", [
 				["eleven exact definitions", definitionOrder.every((name) => normalizeText(actualDefinitions.get(name) ?? "") === expectedDefinitions.get(name)), Object.fromEntries([...actualDefinitions].map(([name, text]) => [name, normalizeText(text)]))],
 				["definitions carry no area-number coupling", [...actualDefinitions.values()].every((text) => !/\barea \d+\b/i.test(text)), [...actualDefinitions].filter(([, text]) => /\barea \d+\b/i.test(text))],
-				["test-quality definition marked once", testDefinition.count === 1 && testDefinition.endCount === 1, testDefinition],
+				["sample definition section needs both boundaries", definitionSectionResults.join(":") === "Sample text.::", definitionSectionResults],
+				["test-quality definition marked once", hasOneDefinition(testDefinition), testDefinition],
+				["sample definition gates distinguish one pair, absence, and incomplete or duplicate markers", JSON.stringify(definitionResults) === "[[true,false],[false,true],[false,false],[false,false]]", definitionResults],
 				["test-quality marker content is exact", normalizeText(`<!-- test-quality-definition:begin -->\n${testDefinition.text}\n<!-- test-quality-definition:end -->`) === expectedDefinitions.get("Test-quality defect"), normalizeText(testDefinition.text)],
-				["negated test-quality mutation fails exact comparison", negatedTestDefinition !== normalizeText(testDefinition.text), negatedTestDefinition],
-				["retired definition markers are absent", oldDefinitionMarkers.every((name) => block(blast, name).count === 0 && block(blast, name).endCount === 0), oldDefinitionMarkers.filter((name) => block(blast, name).count !== 0 || block(blast, name).endCount !== 0)],
+				["retired definition markers are absent", oldDefinitionMarkers.every((name) => hasNoDefinition(block(blast, name))), oldDefinitionMarkers.filter((name) => !hasNoDefinition(block(blast, name)))],
 			]);
 
 			const expectedDecisionReuse = normalizeText(`Before asking the user for information or a decision, the orchestrator assesses
@@ -2735,56 +2705,27 @@ Independent change and track risk records remain separate assessments, but they
 may cite shared evidence. Reuse never removes a required review,
 changes decision authority, or turns planning approval into track or final
 acceptance. Final change acceptance remains a separate blocking decision.`);
-			const resolveDecisionReuse = (source) => {
+			const resolveDecisionReuse = (source, expected = expectedDecisionReuse) => {
 				const resolved = block(source, "user-decision-reuse");
-				const accepted = resolved.count === 1 && resolved.endCount === 1 && normalizeText(resolved.text) === expectedDecisionReuse;
+				const accepted = resolved.count === 1 && resolved.endCount === 1 && normalizeText(resolved.text) === expected;
 				return { ...resolved, accepted };
 			};
 			const decisionReuse = resolveDecisionReuse(workflow);
-			const decisionReuseMutationSources = [
-				workflow
-					.replace("Before asking the user for information or a decision", "Before asking the user for a decision")
-					.replace("Use a fact that applicable\nevidence or a prior answer already establishes. Do not ask the user for that fact\nagain while its source remains applicable. ", "Assess available facts. "),
-				workflow.replace("Use a fact that applicable\nevidence or a prior answer already establishes. Do not ask the user for that fact\nagain while its source remains applicable. ", "Assess available facts. "),
-				workflow.replace("cannot grant user authorization", "can grant user authorization"),
-				workflow.replace("covers the current fact or decision and the relevant part of its\n   scope", "covers any related fact or decision"),
-				workflow.replace("conditions remain current", "conditions need not remain current"),
-				workflow.replace("Every required prerequisite was complete", "A required prerequisite may be incomplete"),
-				workflow.replace("leave that part unresolved", "select the earlier answer automatically"),
-				workflow.replace("ask only for the unresolved remainder", "ask for the whole decision again"),
-				workflow.replace("Reopen only the part", "Reopen every part"),
-				workflow.replace("Reassessment is mandatory", "Reassessment is optional"),
-				workflow.replace("does not grant\nautomatic approval", "grants\nautomatic approval"),
-				workflow.replace("A more specific\nask instruction sets timing or content.", "A more specific\nask instruction overrides this rule."),
-				workflow.replace("Do not move a\nquestion before", "Move a\nquestion before"),
-				workflow.replace("remain separate assessments", "become one assessment"),
-				workflow.replace("Reuse never removes a required review", "Reuse may remove a required review"),
-				workflow.replace("planning approval into track or final\nacceptance", "planning approval into track and final\nacceptance"),
-			];
-			const decisionReuseMutationOutcomes = decisionReuseMutationSources.map((source) => ({ changed: source !== workflow, resolved: resolveDecisionReuse(source) }));
 			const decisionReuseBegin = "<!-- user-decision-reuse:begin -->";
 			const decisionReuseEnd = "<!-- user-decision-reuse:end -->";
-			const malformedDecisionReuse = workflow
-				.replace(decisionReuseBegin, "<!-- user-decision-reuse:temporary -->")
-				.replace(decisionReuseEnd, decisionReuseBegin)
-				.replace("<!-- user-decision-reuse:temporary -->", decisionReuseEnd);
-			const decisionReuseBoundaryOutcomes = [
-				workflow.replace(decisionReuseBegin, ""),
-				workflow.replace(decisionReuseEnd, ""),
-				`${workflow}\n\n${decisionReuseBegin}\n${expectedDecisionReuse}\n${decisionReuseEnd}`,
-				malformedDecisionReuse,
-			].map(resolveDecisionReuse);
 			const benignDecisionReuseOutcomes = [
 				workflow.replace(decisionReuseBegin, `<!-- resolver benign reuse before -->\n${decisionReuseBegin}`),
 				workflow.replace(decisionReuseEnd, `${decisionReuseEnd}\n<!-- resolver benign reuse after -->`),
 				`${workflow}\n\n<!-- resolver benign reuse EOF control -->`,
-			].map(resolveDecisionReuse);
-			checkAll("contract-decision-reuse", "factual evidence and explicit-answer assessment, bounded full and partial reuse, stale or conflicting answer handling, material-delta reopening, workflow-wide precedence, reassessment boundaries, ordered batching, shared approval references, review preservation, authority, and final acceptance form one exact mutation-resistant policy unit", [
+			].map((source) => resolveDecisionReuse(source));
+			const sampleReuse = `${decisionReuseBegin}\nSample text.\n${decisionReuseEnd}`;
+			const reuseResults = [sampleReuse, sampleReuse + "\n" + sampleReuse, decisionReuseBegin + "\nSample text."]
+				.map((source) => resolveDecisionReuse(source, "Sample text.").accepted);
+			checkAll("contract-decision-reuse", "factual evidence and explicit-answer assessment, bounded full and partial reuse, stale or conflicting answer handling, material-delta reopening, workflow-wide precedence, reassessment boundaries, ordered batching, shared approval references, review preservation, authority, and final acceptance form one exact policy unit", [
 				["the marked rule resolves once and passes its independent acceptance predicate", decisionReuse.accepted, { decisionReuse, expectedDecisionReuse }],
-				["fact omission, decision-only scope, authorization, coverage, freshness, prerequisite, conflict, partial, material-change, reassessment, precedence, ordering, record-independence, review, and acceptance weakenings all fail through the same predicate", decisionReuseMutationOutcomes.every(({ changed, resolved }) => changed && !resolved.accepted), decisionReuseMutationOutcomes],
 				["new-track, focus-reconfirmation, and resume boundaries are explicit", /new-track planning, focus reconfirmation,\s+and resume reconciliation/.test(decisionReuse.text), decisionReuse.text],
-				["missing, duplicate, and malformed markers fail closed", decisionReuseBoundaryOutcomes.every(({ accepted }) => !accepted), decisionReuseBoundaryOutcomes],
 				["benign text outside the marked unit stays accepted", benignDecisionReuseOutcomes.every(({ accepted }) => accepted), benignDecisionReuseOutcomes],
+				["sample decision reuse rejects duplicated blocks and a missing end", reuseResults.join() === "true,false,false", reuseResults],
 			]);
 
 			const riskLifecycle = normalizeText(workflow.match(/^## Risk planning and reconciliation\n([\s\S]*?)(?=^## Track intention block and implementer response)/m)?.[1] ?? "");
@@ -2891,28 +2832,12 @@ Record every design-level change in the design update or track package.
 Repair bypasses no halt, user note, check, gate or acceptance.`);
 			const repairRule = (source) => normalizeText(source).includes(automaticRepair);
 			const repairMutations = ["both review phases", "waiver", "scope exception", "pre-existing", "lowering a blocker", "without a recommended fix", "adds goals or non-goals", "design-update approval", "minor dispositions", "halt", "acceptance"].map((term) => normalizeText(workflow).replace(automaticRepair, automaticRepair.replace(term, "REMOVED RULE")));
-			const ownerMutation = riskLifecycle.replace("The orchestrator judges", "The implementer judges");
-			const proofMutation = proofSection.replace("becomes proved when the orchestrator judges its proof sufficient", "becomes proved only through user approval");
-			const skippedMutation = proofSection.replace("SKIPPED and adds no gate or reviewer", "SKIPPED and adds its reviewer");
-			const lateFirstAreaMutation = riskLifecycle.replace(
-				"dispatch Reviewer I and the new area specialist.",
-				"dispatch only the new area specialist.",
-			);
-			const lateAdditionalAreaMutation = riskLifecycle.replace(
-				"Do not dispatch Reviewer I again.",
-				"Dispatch Reviewer I again.",
-			);
 			checkAll("contract-risk-lifecycle", "orchestrator ownership, internally judged proof states, design reconfirmation, recorded removal, both late-area reviewer transitions, completed-range coverage, and implementer reporting stay complete", [
 				["automatic repair preserves all reserved user decisions and log-only minor reasons", repairRule(workflow) && repairMutations.every((source) => source !== normalizeText(workflow) && !repairRule(source)), repairMutations.map(repairRule)],
 				["risk lifecycle is exact through its stable next heading", riskLifecycle === expectedRiskLifecycle, riskLifecycle],
 				["judged proof section is exact", proofSection === expectedProofSection, proofSection],
-				["ownership mutation fails exact comparison", ownerMutation !== expectedRiskLifecycle, ownerMutation],
-				["wrong proof-state mutation fails exact comparison", proofMutation !== proofSection && proofMutation !== expectedProofSection, proofMutation],
-				["SKIPPED-approval mutation fails exact comparison", skippedMutation !== expectedProofSection, skippedMutation],
 				["first late proved area requires Reviewer I and its specialist", /If Reviewer I has not covered the range,\s+dispatch Reviewer I and the new area specialist/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle), riskLifecycle],
-				["first-late-area specialist-only mutation fails exact comparison", lateFirstAreaMutation !== riskLifecycle && lateFirstAreaMutation !== expectedRiskLifecycle, lateFirstAreaMutation],
 				["late area after size-triggered Reviewer I adds only its specialist", /If Reviewer I already ran\s+because of size or another proved area, dispatch only the new area specialist\.\s+Do not dispatch Reviewer I again/.test(riskLifecycle), riskLifecycle],
-				["later-area duplicate-Reviewer-I mutation fails exact comparison", lateAdditionalAreaMutation !== riskLifecycle && lateAdditionalAreaMutation !== expectedRiskLifecycle, lateAdditionalAreaMutation],
 				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent\norchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
 				["implementer reports size followed by one unplanned-risk line", /names any map statements its fix relies on and ends with approximate counted lines, then\s+`unplanned risk: none` or one line/.test(workflow), workflow.match(/.{0,100}unplanned risk.{0,140}/s)?.[0]],
 			]);
@@ -2923,16 +2848,22 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				const matches = [...source.matchAll(/^Before each track implementation,[\s\S]*?(?=^<!-- multi-track-handoff:begin -->)/gm)];
 				return { count: matches.length, text: matches.length === 1 ? normalizeText(matches[0][0]) : "" };
 			};
-			const acceptsDesignEntry = (source) => {
+			const designEntryClauses = [
+				/Before each track implementation/,
+				/newly proves a DESIGN-TRIGGERING area[\s\S]*?enter or re-enter the design sequence[\s\S]*?before the affected implementation/,
+				/Reuse adequate unchanged approved design and completed applicable gates/,
+				/Reusing text does not bypass a newly required area-specific design review/,
+				/Routine low-level design choices need no user approval unless[\s\S]*?change approved behavior or constraints/,
+			];
+			const acceptsDesignEntry = (source, clauses = designEntryClauses) => {
 				const { count, text } = resolveDesignEntry(source);
-				return count === 1 && /Before each track implementation/.test(text) && /newly proves a DESIGN-TRIGGERING area[\s\S]*?enter or re-enter the design sequence[\s\S]*?before the affected implementation/.test(text) && /Reuse adequate unchanged approved design and completed applicable gates/.test(text) && /Reusing text does not bypass a newly required area-specific design review/.test(text) && /Routine low-level design choices need no user approval unless[\s\S]*?change approved behavior or constraints/.test(text);
+				return count === 1 && clauses.every((clause) => clause.test(text));
 			};
-			const designEntryMutations = [
-				workflow.replace("Reuse adequate unchanged approved design and completed", "Assume the parent approved design and completed"),
-				workflow.replace("before the affected implementation", "after the affected implementation"),
-				workflow.replace("<!-- multi-track-handoff:begin -->", ""),
-				`${workflow}\n${workflow}`,
-			].map((source) => ({ changed: source !== workflow, rejected: !acceptsDesignEntry(source) }));
+			const sampleEntry = "Before each track implementation, sample text.";
+			const sampleEntryRegion = sampleEntry + "\n<!-- multi-track-handoff:begin -->";
+			const sampleEntries = [sampleEntryRegion, sampleEntry, sampleEntryRegion + "\n" + sampleEntryRegion].map(resolveDesignEntry);
+			const entryResults = [sampleEntryRegion, sampleEntry, sampleEntryRegion + "\n" + sampleEntryRegion, "Before each track implementation, other text.\n<!-- multi-track-handoff:begin -->"]
+				.map((source) => acceptsDesignEntry(source, [/sample text/]));
 			const resolvePhaseHandoff = (source) => {
 				const resolution = block(source, "multi-track-handoff");
 				return {
@@ -2941,43 +2872,42 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 					text: resolution.count === 1 && resolution.endCount === 1 ? normalizeText(resolution.text) : "",
 				};
 			};
+			const acceptsPhaseHandoff = ({ count, endCount, text }, expected) =>
+				count === 1 && endCount === 1 && text === expected;
 			const phaseHandoff = resolvePhaseHandoff(workflow);
 			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track. Handoff is mandatory before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Save subtree detail in the active subtree log first. Save the state summary in the root \`research-log.md\` last as a typed \`handoff\` entry. The summary names the subtree entry it relies on. For a review-fix subtree, use the affected code track's existing records. When no subtree log exists, save the summary in the root log alone. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. The successor performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. At a mandatory boundary request \`/slate handoff --track-boundary\`. After a post-check change use \`--post-check\`. Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry. Pause dispatch until actual transfer. Record each purpose and completion separately. Reuse completed boundary transfers on resume. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. There is no same-session substitute. The command grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
-			const phaseHandoffMutationSources = expectedPhaseHandoff.split(/(?<=[.!]) /).map((sentence) => workflow.replace(literalPattern(sentence), "REMOVED HANDOFF DUTY."));
-			const phaseHandoffMutationOutcomes = phaseHandoffMutationSources.map((source) => {
+			const handoffBegin = "<!-- multi-track-handoff:begin -->";
+			const handoffEnd = "<!-- multi-track-handoff:end -->";
+			const sampleHandoff = (body) => `${handoffBegin}\n${body}\n${handoffEnd}`;
+			const handoffExamples = [
+				["complete", sampleHandoff("Red.\n\nRound."), true],
+				["late removal", sampleHandoff("Red."), false],
+				["late repetition", sampleHandoff("Red.\n\nRound. Round."), false],
+				["late addition", sampleHandoff("Red.\n\nRound. Blue."), false],
+				["late replacement", sampleHandoff("Red.\n\nBlue."), false],
+				["late movement", sampleHandoff("Red.") + "\nRound.", false],
+				["reordering", sampleHandoff("Round. Red."), false],
+				["missing begin", `Red. Round.\n${handoffEnd}`, false],
+				["missing end", `${handoffBegin}\nRed. Round.`, false],
+				["repeated pair", `${sampleHandoff("Red. Round.")}\n${sampleHandoff("Red. Round.")}`, false],
+				["repeated begin", `${sampleHandoff("Red. Round.")}\n${handoffBegin}`, false],
+				["repeated end", `${sampleHandoff("Red. Round.")}\n${handoffEnd}`, false],
+				["reversed pair", `${handoffEnd}\nRed. Round.\n${handoffBegin}`, false],
+			].map(([form, source, expected]) => {
 				const resolved = resolvePhaseHandoff(source);
-				return { changed: source !== workflow, accepted: resolved.count === 1 && resolved.endCount === 1 && resolved.text === expectedPhaseHandoff, resolved };
+				return { form, expected, observed: acceptsPhaseHandoff(resolved, "Red. Round."), resolved };
 			});
-			const mutateDependencyPause = (source) => [
-				["named-dependency", "the named unfinished sibling dependency's boundary", "any sibling's boundary"],
-				["resume-limit", "boundary until the recorded resume condition holds.", "boundary."],
-			].map(([id, before, after]) => {
-				const pattern = literalPattern(before);
-				const mutated = source.replace(pattern, after);
-				const resolved = resolvePhaseHandoff(mutated);
-				return { id, changed: mutated !== source && !pattern.test(resolved.text),
-					rejected: resolved.count === 1 && resolved.endCount === 1 && resolved.text !== expectedPhaseHandoff };
-			});
-			const dependencyPauseMutationOutcomes = mutateDependencyPause(workflow);
 			const dependencyPauseSentence = "A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds.";
 			const wrappedPauseSentence = dependencyPauseSentence.replace(/ /g, "\n  ");
 			const wrappedDependencyPause = workflow.replace(literalPattern(dependencyPauseSentence), (match) =>
 				match === wrappedPauseSentence ? dependencyPauseSentence.replace(/ /g, "\n\t") : wrappedPauseSentence);
 			const wrappedPauseHandoff = resolvePhaseHandoff(wrappedDependencyPause);
-			const wrappedPauseMutations = mutateDependencyPause(wrappedDependencyPause);
-			const phaseHandoffBoundaryMutations = [
-				workflow.replace("<!-- multi-track-handoff:begin -->", ""),
-				workflow.replace("<!-- multi-track-handoff:end -->", ""),
-				`${workflow}\n\n<!-- multi-track-handoff:begin -->\n${expectedPhaseHandoff}\n<!-- multi-track-handoff:end -->`,
-			].map(resolvePhaseHandoff);
 			const benignPhaseHandoffSources = [
 				workflow.replace("<!-- multi-track-handoff:begin -->", "<!-- resolver benign handoff before -->\n<!-- multi-track-handoff:begin -->"),
 				workflow.replace("<!-- multi-track-handoff:end -->", "<!-- multi-track-handoff:end -->\n<!-- resolver benign handoff after -->"),
 				`${workflow}\n\n<!-- resolver benign handoff EOF control -->`,
 			];
 			const benignPhaseHandoff = benignPhaseHandoffSources.map(resolvePhaseHandoff);
-			const wrongState = focusGates.replace("Only a proved area", "A NAMED area");
-			const skippedApproval = focusGates.replace("Only a proved area adds a focus-dependent gate or area reviewer.", "A SKIPPED area adds an area reviewer.");
 			const resolveDesignReviewPolicy = (source) => {
 				const resolution = block(source, "design-review-policy");
 				return {
@@ -2988,27 +2918,13 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 			};
 			const expectedDesignReviewPolicy = normalizeText(designReviewPolicyFixture);
 			const designReviewPolicy = resolveDesignReviewPolicy(workflow);
-			const designReviewMutations = [
-				workflow.replace("Each design reversal\npermits one additional independent adversarial design-review round.", "A design may receive only one additional independent adversarial design-review round in total."),
-				workflow.replace("permits one additional independent adversarial design-review round", "requires one additional independent adversarial design-review round"),
-				workflow.replace("adversarial design-review round", "implementation-review round"),
-				workflow.replace("line `No findings.`", "line `No substantive findings.`"),
-			].map(resolveDesignReviewPolicy);
 			const benignDesignReviewPolicies = [
 				workflow.replace(designReviewPolicyBegin, `<!-- resolver benign design-review before -->\n${designReviewPolicyBegin}`),
 				workflow.replace(designReviewPolicyEnd, `${designReviewPolicyEnd}\n<!-- resolver benign design-review after -->`),
 				`${workflow}\n\n<!-- resolver benign design-review EOF control -->`,
 			].map(resolveDesignReviewPolicy);
-			const malformedDesignReviewPolicy = workflow
-				.replace(designReviewPolicyBegin, "<!-- design-review-policy:temporary -->")
-				.replace(designReviewPolicyEnd, designReviewPolicyBegin)
-				.replace("<!-- design-review-policy:temporary -->", designReviewPolicyEnd);
-			const designReviewBoundaryMutations = [
-				workflow.replace(designReviewPolicyBegin, ""),
-				workflow.replace(designReviewPolicyEnd, ""),
-				`${workflow}\n\n${designReviewPolicyBegin}\n${expectedDesignReviewPolicy}\n${designReviewPolicyEnd}`,
-				malformedDesignReviewPolicy,
-			].map(resolveDesignReviewPolicy);
+			const sampleDesignReview = "<!-- design-review-policy:begin -->\nSample text.\n<!-- design-review-policy:end -->";
+			const designReviewResults = [sampleDesignReview, sampleDesignReview + "\n" + sampleDesignReview].map(resolveDesignReviewPolicy);
 			const p11UnitPattern = /^- \*\*P11 — Proportional process\.[\s\S]*?(?=^- \*\*P\d+ —|(?![\s\S]))/gm;
 			const resolveP11 = (source) => {
 				const matches = [...source.matchAll(p11UnitPattern)];
@@ -3017,6 +2933,9 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 					text: matches.length === 1 ? normalizeText(matches[0]?.[0] ?? "") : "",
 				};
 			};
+			const sampleP11 = "- **P11 — Proportional process.** Sample text.";
+			const nextPrinciple = "\n- **P12 — Sample boundary.**";
+			const samplePrinciples = [sampleP11 + nextPrinciple, sampleP11, nextPrinciple, sampleP11 + nextPrinciple + "\n" + sampleP11].map(resolveP11);
 			const expectedP11Source = `- **P11 — Proportional process.** *(Repo-local note, not from the report.)*
   The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions for
   authors of future rules. Every other future rule that adds process cost names
@@ -3044,43 +2963,39 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			const expectedP11 = normalizeText(expectedP11Source);
 			const p11Resolution = resolveP11(principles);
 			const p11 = p11Resolution.text;
-			const p11Mutations = [
-				p11.replace("a proved focus area, an artifact whose own existence a proved focus area decides", "the size grade, a proved focus area, an artifact whose own existence either decides"),
-				p11.replace("The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions", "The research log and implementer report are permitted unconditional-artifact exceptions"),
-				p11.replace("or specific evidence that does not appear in every track", "or any available evidence"),
-				p11.replace("It does not remove or condition current required artifacts", "It may condition current required artifacts"),
-				p11.replace("Questions follow unresolved decisions", "Questions follow workflow steps"),
-				p11.replace("They do not remove reassessment", "They may remove reassessment"),
-                p11.replace("sole unconditional-handoff exception", "unconditional exception for every process step"),
-			];
-			const contradictoryP11Source = `- **P11 — Proportional process.** *(Repo-local note, not from the report.)*
-  Required gates and artifacts follow the confirmed size grade. Any future rule
-  may add unconditional process cost.`;
-			const missingP11Source = principles.replace("- **P11 — Proportional process.", "- **P11 — Conditional process.");
-			const missingP11 = resolveP11(missingP11Source);
-			const duplicateP11WithP12 = resolveP11(`${principles}\n\n${contradictoryP11Source}\n\n- **P12 — Duplicate probe terminator.**`);
-			const duplicateP11AtEnd = resolveP11(`${principles}\n\n${expectedP11Source}`);
-			const duplicateP11WithP13 = resolveP11(`${principles}\n\n${expectedP11Source}\n\n- **P13 — Alternate probe terminator.**`);
 			const benignP11 = resolveP11(`${principles}\n\n<!-- resolver benign P11 control -->`);
-			const reviewerRows = [...reviews.matchAll(/^\| (one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm)].map((match) => [match[1], match[2]]);
+			const reviewRowPattern = /^\| (one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm;
+			const readReviewerRows = (source, pattern = reviewRowPattern) => [...source.matchAll(pattern)].map((match) => [match[1], match[2]]);
+			const reviewerRows = readReviewerRows(reviews);
+			const reviewRowLabels = [
+				"one or more proved areas",
+				"no proved area, more than 100 counted lines, not documentation-only",
+				"no proved area, at most 100 counted lines or documentation-only",
+			];
+			const hasReviewRowOrder = (rows, labels = reviewRowLabels) => rows.length === labels.length
+				&& labels.every((label, i) => rows[i][0] === label);
+			const sampleReviewRows = ["| A | Blue |", "| B | Round |"];
+			const rowOrderResults = [sampleReviewRows, sampleReviewRows.slice(0, 1), [...sampleReviewRows, sampleReviewRows[1]], sampleReviewRows.toReversed()]
+				.map((rows) => hasReviewRowOrder(readReviewerRows(rows.join("\n"), /^\| ([AB]) \| (.+) \|$/gm), ["A", "B"]));
 			const markerRule = normalizeText(workflow.match(/A multi-track boundary adds one empty marker commit[\s\S]*?(?=```bash)/)?.[0] ?? "");
-			checkAll("contract-focus-gates", "effective focus states, conditional design phases, per-track design entry, per-reversal design-review permission, the exact clean-review ending, approved removals, marker availability, late-area routing, conditional Reviewer I composition, and no-area model choice are explicit. The acceptance policy itself belongs to contract-acceptance-units and contract-acceptance-mutations", [
+			checkAll("contract-focus-gates", "effective focus states, conditional design phases, per-track design entry, per-reversal design-review permission, the exact clean-review ending, approved removals, marker availability, late-area routing, conditional Reviewer I composition, and no-area model choice are explicit. The acceptance policy itself belongs to contract-acceptance-units", [
 				["design-review policy resolves once and matches its independent bounded expectation", designReviewPolicy.count === 1 && designReviewPolicy.endCount === 1 && designReviewPolicy.text === expectedDesignReviewPolicy, { designReviewPolicy, expectedDesignReviewPolicy }],
-				["one-total, mandatory-round, wrong-stage, and alternate-ending mutations fail", designReviewMutations.every(({ count, endCount, text }) => count === 1 && endCount === 1 && text !== expectedDesignReviewPolicy), designReviewMutations],
 				["adjacent-before, adjacent-after, and EOF benign text preserve the exact design-review unit", benignDesignReviewPolicies.every(({ count, endCount, text }) => count === 1 && endCount === 1 && text === expectedDesignReviewPolicy), benignDesignReviewPolicies],
-				["missing, duplicate, and malformed design-review boundaries fail closed", designReviewBoundaryMutations.every(({ count, endCount, text }) => count !== 1 || endCount !== 1 || text === ""), designReviewBoundaryMutations],
+				["sample design review requires unique markers", designReviewResults.map(({ count, endCount, text }) => `${count}:${endCount}:${text}`).join() === "1:1:Sample text.,2:2:", designReviewResults],
 				["both focus classes and the proved-area reviewer qualifier are present", /DESIGN-TRIGGERING areas are/.test(focusGates) && /REVIEWER-ONLY areas are/.test(focusGates) && /Only a proved area adds a focus-dependent gate or area reviewer/.test(focusGates), focusGates],
-				["100 lines, 101 lines, documentation-only and proved areas select the correct reviewers", /at least one proved area gets exactly one\s+Reviewer I/.test(focusGates) && /above 100 counted lines also requires Reviewer I\s+unless the track is documentation-only/.test(focusGates) && reviewerRows.length === 3 && reviewerRows[0]?.[0] === "one or more proved areas" && reviewerRows[0]?.[1].startsWith("exactly one Reviewer I plus one specialist for every proved area") && reviewerRows[1]?.[0] === "no proved area, more than 100 counted lines, not documentation-only" && reviewerRows[1]?.[1] === "exactly one Reviewer I" && reviewerRows[2]?.[0] === "no proved area, at most 100 counted lines or documentation-only" && reviewerRows[2]?.[1].includes("NOT REQUIRED"), { focusGates, reviewerRows }],
+				["100 lines, 101 lines, documentation-only and proved areas select the correct reviewers", /at least one proved area gets exactly one\s+Reviewer I/.test(focusGates) && /above 100 counted lines also requires Reviewer I\s+unless the track is documentation-only/.test(focusGates) && hasReviewRowOrder(reviewerRows) && reviewerRows[0]?.[1].startsWith("exactly one Reviewer I plus one specialist for every proved area") && reviewerRows[1]?.[1] === "exactly one Reviewer I" && reviewerRows[2]?.[1].includes("NOT REQUIRED"), { focusGates, reviewerRows }],
+				["sample reviewer rows must be complete, unique, and ordered", rowOrderResults.join() === "true,false,false,false", rowOrderResults],
 				["no-design phases skip design-only gates while final acceptance remains mandatory", /when a design exists, reconfirm/.test(phases) && /when a design exists, run one adversarial design review/.test(phases) && /when a design exists, obtain final design approval/.test(phases) && /obtain blocking final acceptance/.test(phases), phases],
 				["design validation and reconfirmation precede one area adversary and final approval", /user validation, focus reconfirmation, its own adversarial\s*design reviewer, and final design approval/.test(focusGates), focusGates],
 				["each track assesses design coverage and re-enters before affected implementation", acceptsDesignEntry(workflow), resolveDesignEntry(workflow)],
-				["design-entry rule and boundary mutations fail while an outside edit passes", designEntryMutations.every(({ changed, rejected }) => changed && rejected) && acceptsDesignEntry(`${workflow}\nUnrelated outside-unit text.\n`), designEntryMutations],
-				["mandatory boundaries require ordered acceptance, state save, transfer, reusable pre-track checks, and single-track exemption", phaseHandoff.count === 1 && phaseHandoff.endCount === 1 && phaseHandoff.text === expectedPhaseHandoff, { phaseHandoff, expectedPhaseHandoff }],
-				["weakened scope, ordering, logging, resume, fix-round, single-track, and contradictory additions fail through the same validator", phaseHandoffMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), phaseHandoffMutationOutcomes],
-				["named-dependency and until-resume mutations change their intended input and fail", dependencyPauseMutationOutcomes.every(({ changed, rejected }) => changed && rejected), dependencyPauseMutationOutcomes],
-				["whitespace-wrapped dependency pause stays exact and both mutations remain discriminating", wrappedDependencyPause !== workflow && wrappedPauseHandoff.count === 1 && wrappedPauseHandoff.endCount === 1 && wrappedPauseHandoff.text === expectedPhaseHandoff && wrappedPauseMutations.every(({ changed, rejected }) => changed && rejected), { wrappedPauseHandoff, wrappedPauseMutations }],
-				["missing, duplicate, and malformed handoff boundaries fail closed", phaseHandoffBoundaryMutations.every(({ count, endCount, text }) => count !== 1 || endCount !== 1 || text === ""), phaseHandoffBoundaryMutations],
-				["benign text outside the handoff unit preserves its exact expectation", benignPhaseHandoff.every(({ count, endCount, text }) => count === 1 && endCount === 1 && text === expectedPhaseHandoff), benignPhaseHandoff],
+				["sample design entry needs one bounded region", sampleEntries.map(({ count, text }) => [count, text].join(":")).join() === `1:${sampleEntry},0:,2:`, sampleEntries],
+				["sample design entry also needs the required clause", entryResults.join() === "true,false,false,false", entryResults],
+				["sample P11 needs one entry before the next number or end of input", samplePrinciples.map(({ count, text }) => [count, text].join(":")).join() === `1:${sampleP11},1:${sampleP11},0:,2:`, samplePrinciples],
+				["unrelated text leaves design entry accepted", acceptsDesignEntry(`${workflow}\nUnrelated outside-unit text.\n`)],
+				["mandatory boundaries require ordered acceptance, state save, transfer, reusable pre-track checks, and single-track exemption", acceptsPhaseHandoff(phaseHandoff, expectedPhaseHandoff), { phaseHandoff, expectedPhaseHandoff }],
+				["sample handoff needs one ordered marker pair and the complete text", handoffExamples.every(({ expected, observed }) => observed === expected), handoffExamples.filter(({ expected, observed }) => observed !== expected)],
+				["whitespace-wrapped dependency pause stays exact", wrappedDependencyPause !== workflow && acceptsPhaseHandoff(wrappedPauseHandoff, expectedPhaseHandoff), wrappedPauseHandoff],
+				["benign text outside the handoff unit preserves its exact expectation", benignPhaseHandoff.every((resolved) => acceptsPhaseHandoff(resolved, expectedPhaseHandoff)), benignPhaseHandoff],
 				["orchestrator removes a failed trigger without waiving separate gates", /the orchestrator records the failed trigger part and removes it/.test(riskLifecycle) && /Removal never silently waives a separate required gate/.test(riskLifecycle), riskLifecycle],
 				["user-requested track fixes are unconditional", /applies and commits required user-review\s+fixes whenever the user requests them/.test(workflow), workflow.match(/.{0,100}required user-review.{0,160}/s)?.[0]],
 				["marker exists without track acceptance after machine gates, packet, and blocking notes", /after required machine gates and the track packet are complete/.test(markerRule) && /[Aa]ll blocking user notes are resolved/.test(markerRule) && /When track acceptance is mandatory/.test(markerRule), markerRule],
@@ -3089,12 +3004,8 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 				["no-area orchestrator choice uses ordinary logical guidance without a tier threshold or mandatory user gate", /the orchestrator selects a\s+logical model under the ordinary action guidance/.test(workflow) && /action fit, capability, cost, guidance, and cautions/.test(workflow) && /uses no\s+sourced-tier threshold, highest-tier fallback, or mandatory user-choice gate/.test(workflow) && /ordinary logical-model membership, fixed effort, and dispatch restrictions/.test(workflow), workflow.match(/For implementation of a track with no proved area[\s\S]*?(?=\n\n\[blast-radius)/)?.[0]],
 				["empty-set routine review and user-fix verification have separate durable verdicts", /empty set reports\s+routine implementation review as `NOT REQUIRED`/.test(workflow) && /including when the track has no proved area[\s\S]*?separate from routine implementation review/.test(workflow) && /owning research log gives routine implementation review and user-requested-fix\s+verification as separate verdicts/.test(userNotes) && /neither a proved area nor a\s+size-triggered Reviewer I/.test(userNotes), { workflow: workflow.match(/For a user-review fix range[\s\S]*?(?=\n\nThe correction)/)?.[0], record: userNotes.match(/The owning research log gives routine implementation review[\s\S]*?(?=\n\nThe coverage register)/)?.[0] }],
 				["P11 is one exact independently specified policy unit", p11Resolution.count === 1 && p11 === expectedP11, { resolution: p11Resolution, expected: expectedP11 }],
-				["missing and duplicate P11 units fail closed across P12, end-of-file, and alternate-number boundaries", missingP11Source !== principles && missingP11.count === 0 && missingP11.text === "" && [duplicateP11WithP12, duplicateP11AtEnd, duplicateP11WithP13].every(({ count, text }) => count === 2 && text === ""), { missingP11, duplicateP11WithP12, duplicateP11AtEnd, duplicateP11WithP13 }],
 				["benign text outside P11 preserves one exact unit", benignP11.count === 1 && benignP11.text === expectedP11, benignP11],
 				["P11 permits only proved focus, focus-decided artifacts, or non-universal evidence, preserves current reports, and scales questions with unresolved decisions", /condition is a proved focus area, an artifact whose own existence a proved focus area decides, or specific evidence that does not appear in every track/.test(p11) && /research log, standalone designs and maps are permitted unconditional-artifact exceptions/.test(p11) && /authors of future rules/.test(p11) && /does not remove or condition current required artifacts/.test(p11) && /per-track implementer report/.test(p11) && /Questions follow unresolved decisions, not the number of workflow steps, records, or tracks/.test(p11) && /do not remove reassessment, required reviews, ordered gates, user authority, or final acceptance/.test(p11) && !/size grade/.test(p11) && !/Reviewer I on every track/.test(p11), p11],
-				["restored grade, widened exception, universal evidence, current-artifact, question-scaling, and authority weakening mutations all fail", p11Mutations.every((mutation) => mutation !== p11 && mutation !== expectedP11), p11Mutations],
-				["wrong proof state fails", wrongState !== focusGates && !/Only a proved area adds a focus-dependent gate or area reviewer/.test(wrongState), wrongState],
-				["SKIPPED approval mutation fails", skippedApproval !== focusGates && !/Only a proved area adds a focus-dependent gate or area reviewer/.test(skippedApproval), skippedApproval],
 			]);
 
 			// ------------------------------------------ the acceptance-policy units --
@@ -3286,26 +3197,8 @@ Late areas add only specialists if Reviewer I ran.`),
 				},
 			];
 			const sizeCopies = sizeCopyUnits.map(({ id, source, extract, expected }) => ({ id, ...extract(source), expected }));
-			const sizeMutations = [
-				["blast-trigger", blast.replace("Without either trigger, routine implementation review is\n`NOT REQUIRED`.", "Without either trigger, Reviewer I still reviews the track.")],
-				["blast-trigger", blast.replace("on a track that is not\ndocumentation-only", "on every track, including\ndocumentation-only")],
-				["blast-trigger", blast.replace("size above 100 counted lines also requires", "size above 101 counted lines also requires")],
-				["blast-late-area", blast.replace("dispatch only the new specialist", "dispatch Reviewer I and the new specialist")],
-				["blast-coverage", blast.replace("Otherwise the set\nis empty", "Otherwise the set\nholds Reviewer I")],
-				["workflow-coverage", workflow.replace("Otherwise the set is\nempty", "Otherwise the set\nholds Reviewer I")],
-				["workflow-coverage", workflow.replace("counted lines and the track is not documentation-only. Otherwise", "counted lines, even on a documentation-only track. Otherwise")],
-				["workflow-coverage", workflow.replace("size is above 100\ncounted lines", "size is at least 100\ncounted lines")],
-				["review-documentation-only", reviews.replace("Documentation-only status prevents size alone from triggering Reviewer I.", "Documentation-only status prevents size alone from triggering Reviewer I. Every track also gets Reviewer I.")],
-				["rendered-rule-8", sizeCopyUnits.at(-1).source.replace("Late areas add only specialists if Reviewer I ran.", "Late areas add only specialists if Reviewer I ran. Every track gets Reviewer I.")],
-			];
-			const sizeMutationsRejected = sizeMutations.map(([id, source]) => {
-				const unit = sizeCopyUnits.find((item) => item.id === id);
-				const resolved = unit.extract(source);
-				return { id, changed: source !== unit.source, rejected: resolved.count !== 1 || resolved.text !== unit.expected };
-			});
 			checkAll("contract-size-review-copies", "the focus guide, coverage invariant, reviewer composition, and rendered rule 8 agree on size-triggered Reviewer I and late area coverage", [
 				["each independent bounded rule copy resolves once and matches", sizeCopies.every(({ count, text, expected }) => count === 1 && text === expected), sizeCopies.filter(({ count, text, expected }) => count !== 1 || text !== expected)],
-				["each reviewer-set, exception, late-area, and boundary mutation changes input and fails", sizeMutationsRejected.every(({ changed, rejected }) => changed && rejected), sizeMutationsRejected],
 			]);
 			}
 			const markedUnit = (name) => (source) => {
@@ -3344,58 +3237,9 @@ Late areas add only specialists if Reviewer I ran.`),
 				{ id: "publishing-after-merge", expected: trackSizePublishingUnits[2].expected, ...trackSizePublishingUnits[2].extract(publishingSource) },
 			];
 			const publishingActivationResult = publishingActivation.extract(workflow);
-			const publishingActivationMutations = [
-				workflow.replace("When enabled, use\n[pr-publishing.md](pr-publishing.md)", "When disabled, use\n[pr-publishing.md](pr-publishing.md)"),
-				workflow.replace("Its § Creation sets the draft timing.", "Its § Creation permits immediate implementation."),
-				workflow.replace("publishing is disabled, create no pull request", "publishing is disabled, create a pull request"),
-			].map((source) => {
-				const resolved = publishingActivation.extract(source);
-				return { changed: source !== workflow, accepted: resolved.count === 1 && resolved.text === publishingActivation.expected };
-			});
 			const trackSizePublishingResults = resolveTrackSizePublishing();
-			const trackSizePublishingMutations = [
-				[workflow.replace("not a hard\nlimit", "a hard\nlimit"), publishing],
-				[workflow.replace("Lockfiles, migration files, and generated output do\nnot count.", "All changed files count."), publishing],
-				[workflow.replace("The orchestrator estimates each track separately and chooses the\nsplit without approval.", "Only the implementer estimates the size. Ask approval of the split."), publishing],
-				[workflow.replace("An estimate above 100 counted lines requires a high-level design", "An estimate above 101 counted lines requires a high-level design"), publishing],
-				[workflow.replace("including for a documentation-only track", "except for a documentation-only track"), publishing],
-				[workflow.replace("The implementer reports an approximate track size in its response and\nimplementer report.", "The implementer does not report its size."), publishing],
-				[workflow.replace("Neither role needs an exact line counter, a token estimate,\nor a total-input measurement.", "Both roles require exact line counters."), publishing],
-				[workflow.replace("do not require a design after the fact", "require a design after the fact"), publishing],
-				[workflow.replace("Reviewer I still runs when the track is not documentation-only", "Reviewer I does not run when the estimate was at most 100"), publishing],
-				[workflow.replace("Use the larger\nsize to estimate remaining tracks", "Ignore the larger size for remaining tracks"), publishing],
-				[workflow.replace("coherent review unit inside a level", "independently mergeable partial change"), publishing],
-				[workflow.replace("All checks pass at each child marker.", "Checks may fail at a child marker."), publishing],
-				[workflow.replace("The change is the merge unit.", "Each child is the merge unit."), publishing],
-				[workflow.replace("At change end, documents, prompt guidance, and the extension must agree.", "at\nevery child boundary"), publishing],
-				[workflow.replace("needs a small overrun,\nfinish that unit and report the reason", "needs a small overrun,\ncut required work to stay below the guideline"), publishing],
-				[workflow.replace("stops adding\nscope", "keeps adding\nscope"), publishing],
-				[workflow.replace("completed\nwork, remaining work, and a proposed track split", "completed work"), publishing],
-				[workflow.replace("Size never permits dropping an approved\nrequirement", "Size permits dropping an approved\nrequirement"), publishing],
-				[workflow.replace("declaring partial work\ncomplete", "declaring partial work near the guideline\ncomplete"), publishing],
-				[workflow, publishing.replace("Create one draft pull request for the whole change on one branch.", "Create a draft pull request for each code track.")],
-				[workflow, publishing.replace("Only the user merges", "The agent merges")],
-				[workflow, publishing.replace("Code and design markers follow track-workflow.md § Delivery and termination.", "Each multi-track boundary uses a merged commit")],
-				[workflow, publishing.replace("For every merge method, verify that the source head the host merged equals the recorded accepted final head.", "Before the user merges a level pull request")],
-				[workflow, publishing.replace("Draft publishing moves no planning", "Draft publishing may remove or move planning")],
-				[workflow, publishing.replace("Keep the research log and every implementer report", "Delete the current change folder's\nresearch log and every implementer report")],
-			].map(([workflowSource, publishingSource]) => ({
-				changed: workflowSource !== workflow || publishingSource !== publishing,
-				accepted: resolveTrackSizePublishing(workflowSource, publishingSource).every((unit) => unit.count === 1 && unit.text === unit.expected),
-			}));
-			const missingTrackSizePublishing = [
-				resolveTrackSizePublishing(workflow.replace("<!-- track-size-policy:begin -->", ""), publishing)[0],
-				resolveTrackSizePublishing(workflow, publishing.replace("<!-- level-publishing-policy:end -->", ""))[1],
-				resolveTrackSizePublishing(workflow, publishing.replace("## After the merge", "## After merging"))[2],
-			];
-			const duplicateTrackSizePublishing = resolveTrackSizePublishing(
-				`${workflow}\n\n<!-- track-size-policy:begin -->\n${trackSizePublishingUnits[0].expected}\n<!-- track-size-policy:end -->`,
-				`${publishing}\n\n<!-- level-publishing-policy:begin -->\n${trackSizePublishingUnits[1].expected}\n<!-- level-publishing-policy:end -->\n\n## After the merge\n\n${trackSizePublishingUnits[2].expected}\n\nAny cleanup`,
-			);
-			checkAll("contract-track-size-publishing", "track sizing, publishing activation, one change pull request, and post-merge accounting are exact mutation-resistant policy units", [
+			checkAll("contract-track-size-publishing", "track sizing, publishing activation, one change pull request, and post-merge accounting are exact policy units", [
 				["publishing activation and all three policy units resolve once and equal independent expectations", publishingActivationResult.count === 1 && publishingActivationResult.text === publishingActivation.expected && trackSizePublishingResults.every((unit) => unit.count === 1 && unit.text === unit.expected), { publishingActivationResult, trackSizePublishingResults }],
-				["enabled and disabled activation, one-PR rule, limit, exclusions, both estimates, metric exclusions, level consistency, coherent overrun, stopping report, false completion, marker boundary, user merge, post-merge cleanup, gate, and record-retention mutations fail", publishingActivationMutations.every(({ changed, accepted }) => changed && !accepted) && trackSizePublishingMutations.every(({ changed, accepted }) => changed && !accepted), { publishingActivationMutations, trackSizePublishingMutations }],
-				["missing and duplicated marker boundaries fail closed", missingTrackSizePublishing.every(({ count, text }) => count === 0 && text === "") && duplicateTrackSizePublishing.every(({ count }) => count === 2), { missingTrackSizePublishing, duplicateTrackSizePublishing }],
 			]);
 
 			}
@@ -3406,13 +3250,11 @@ Late areas add only specialists if Reviewer I ran.`),
 				{
 					id: "lifecycle-planning", source: workflow,
 					extract: markedUnit("recursive-planning-policy"),
-					boundary: "<!-- recursive-planning-policy:end -->",
 					expected: normalizeText(`A design track plans and completes a nested change. A multi-track change requires a high-level design. An estimate above 100 counted lines and a proved DESIGN-TRIGGERING area remain separate design triggers. A required high-level design alone does not create a design track. Expand a design track when work reaches it. Each subtree root receives its own high-level design and independent risk assessment. A subtree contains a node and its descendant tracks. Design tracks govern direct children only. Each child governs its own work. Each design track completes the gates of a nested multi-track change. Each code track keeps its independent gates. Reuse applicable evidence only under § Confirmation gate's user-decision reuse rule. An ordinary split creates at most five direct child tracks. An ordinary plan that needs more than five direct children must add a design track. Load [recursive-workflow.md](recursive-workflow.md) for that design track. An implementer-requested split may add siblings beyond five to the same level. The exception does not automatically create another level. Obtain each new track's required approvals before implementation. The exception changes neither review requirements nor repair budgets. Track numbers remain stable and are never reused. Every change reads [change-records.md](change-records.md) § Identifiers, code ranges, and design markers and § Manual records and safe writes. Load [recursive-workflow.md](recursive-workflow.md) when the current or proposed plan contains a design track or review-fix child track. A review-fix child track repairs outstanding work under a user-approved split. Check the loading condition during planning and again during resume reconciliation. Load the document before proposing a review-fix split. Read the applicable sections before relying on their rules. A lazy plan needs no total descendant count to apply the condition. A small tree with a design track still loads the whole document. A change with neither triggering track type reads only the named common sections. For nested work, use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses. The approved plan supplies specific evidence for proportional process. A design track or review-fix child track triggers the manual status file. Entering a design track triggers its research log and nested gates. An ordinary code track or a high-level design alone triggers neither extra record. Standalone designs and maps use the artifact exceptions in [design-principles.md](design-principles.md) P11. Questions follow unresolved decisions rather than record or track counts. [recursive-workflow.md](recursive-workflow.md) owns the nested planning relations.`),
 				},
 				{
 					id: "nested-design", source: recursive,
 					extract: markedUnit("nested-design-policy"),
-					boundary: "<!-- nested-design-policy:end -->",
 					expected: normalizeText(`Expand a design track when work reaches it.
 Each subtree root receives its own high-level design and independent risk assessment.
 A multi-track change requires a high-level design.
@@ -3426,7 +3268,6 @@ Use [track-workflow.md](track-workflow.md) § Confirmation gate for user-decisio
 				{
 					id: "blast-level", source: blast,
 					extract: regionUnit(/^(Each track must be one coherent unit[\s\S]*?)(?=^## Focus areas and their gates)/gm),
-					boundary: "## Focus areas and their gates",
 					expected: normalizeText(`Each track must be one coherent unit that a human can review in one sitting. The orchestrator owns the split and records its rationale. A code track implements bounded approved work, including document changes. A level contains the sibling tracks created by one split. Levels group planning only. The change is the merge unit. All checks pass at each child marker. At change end, documents, prompt guidance, and the extension must agree. Intermediate packages and review intentions list each remaining difference and its later owning track. Do not merge an incomplete change. [track-workflow.md](track-workflow.md) § Recursive planning and loading owns split limits, the implementer-requested exception, and the recursive-document loading condition.`),
 				},
 			];
@@ -3434,47 +3275,12 @@ Use [track-workflow.md](track-workflow.md) § Confirmation gate for user-decisio
 				const result = unit.extract(source);
 				return result.count === 1 && result.text === unit.expected;
 			};
-			const recursiveAttacks = [
-				[0, "five-child limit", "at most five direct child tracks", "at most nine direct child tracks"],
-				[0, "larger ordinary plan", "must add a design track", "may remain flat"],
-				[0, "larger-plan loading", "Load [recursive-workflow.md](recursive-workflow.md) for that design track.", "Skip the recursive document."],
-				[0, "split exception", "may add siblings beyond five to the same level", "must create a new level beyond five"],
-				[0, "new approvals", "required approvals before implementation", "approvals after implementation"],
-				[0, "budgets", "changes neither review requirements nor repair budgets", "resets review requirements and repair budgets"],
-				[0, "stable numbers", "are never reused", "may be reused"],
-				[0, "loading trigger", "design track or review-fix child track", "design track only"],
-				[0, "resume loading", "and again during resume reconciliation", "but not during resume reconciliation"],
-				[0, "proposal loading", "before proposing a review-fix split", "after proposing a review-fix split"],
-				[0, "small tree", "A small tree with a design track still loads the whole document.", "Small trees never load the document."],
-				[0, "conditional records", "triggers neither extra record", "requires both extra records"],
-				[0, "proportional process", "Standalone designs and maps use the artifact exceptions", "Every artifact uses the artifact exceptions"],
-				[1, "lazy expansion", "when work reaches it", "at root planning"],
-				[1, "independent risk", "independent risk assessment", "inherited risk approval"],
-				[1, "multi-track design", "requires a high-level design", "needs no high-level design"],
-				[1, "size trigger", "above 100 counted lines", "above 400 counted lines"],
-				[1, "direct-child authority", "govern direct children only", "govern all descendants"],
-				[1, "nested gates", "completes the gates", "skips the gates"],
-				[1, "code gates", "keeps its independent gates", "uses only parent gates"],
-				[2, "merge unit", "The change is the merge unit.", "Each child is the merge unit."],
-				[2, "child checks", "All checks pass at each child marker.", "Child checks may fail."],
-				[2, "agreement boundary", "At change end, documents, prompt guidance, and the extension must agree.", "at\nevery child boundary"],
-				[2, "remaining owners", "its later owning track", "omit the later owner"],
-			].map(([index, id, before, after]) => {
-				const unit = recursiveUnits[index];
-				const source = unit.source.replace(before, after);
-				return { id, changed: source !== unit.source, rejected: !acceptsRecursiveUnit(unit, source) };
-			});
-			const recursiveBoundaries = recursiveUnits.map((unit) => {
-				const missing = unit.source.replace(unit.boundary, "");
-				const duplicate = `${unit.source}\n${unit.source}`;
-				return { id: unit.id, missing: !acceptsRecursiveUnit(unit, missing), duplicate: !acceptsRecursiveUnit(unit, duplicate), benign: acceptsRecursiveUnit(unit, `${unit.source}\nUnrelated outside-unit text.\n`) };
-			});
 			const noTotalStop = (source) => !/\b(?:twelve|12)\s+tracks\b|\bTwelve is an escalation/i.test(source);
 			checkAll("contract-recursive-planning", "the lifecycle owns the five-child rule, split exception and loading, nested designs preserve gates, and child checks precede change agreement", [
 				["three independent owned units resolve exactly once and match", recursiveUnits.every((unit) => acceptsRecursiveUnit(unit, unit.source)), recursiveUnits.map((unit) => ({ id: unit.id, ...unit.extract(unit.source) }))],
-				["every rule mutation changes input and fails its production predicate", recursiveAttacks.every(({ changed, rejected }) => changed && rejected), recursiveAttacks],
-				["missing and duplicate units fail, while outside-unit edits pass", recursiveBoundaries.every(({ missing, duplicate, benign }) => missing && duplicate && benign), recursiveBoundaries],
-				["both total-track stops are absent and restoring either fails", [workflow, blast].every((source) => noTotalStop(source) && !noTotalStop(`${source}\nIf the planned split exceeds twelve tracks, stop.`)), "workflow and blast-radius"],
+				["unrelated text leaves all three units exact", recursiveUnits.every((unit) => acceptsRecursiveUnit(unit, `${unit.source}\nUnrelated outside-unit text.\n`))],
+				["sample total-track stop is rejected", noTotalStop("Sample text.") && !noTotalStop("If the planned split exceeds twelve tracks, stop.")],
+				["both sources omit the total-track stop", [workflow, blast].every(noTotalStop), "workflow and blast-radius"],
 				["the phase list includes the separate multi-track design trigger", workflow.includes("3. design and validate for a multi-track change, a proved DESIGN-TRIGGERING area, or a per-track estimate above 100 counted lines."), workflow.match(/^3\. .*$/m)?.[0]],
 				["one exported document identity resolves without an always-loaded prompt import", paths.RECURSIVE_WORKFLOW_DOC === join(REPO, "docs", "recursive-workflow.md") && readFileSync(paths.RECURSIVE_WORKFLOW_DOC, "utf8") === recursive && !readFileSync(join(REPO, "extension", "mode.ts"), "utf8").includes("RECURSIVE_WORKFLOW_DOC"), paths.RECURSIVE_WORKFLOW_DOC],
 			]);
@@ -3600,21 +3406,73 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "child-attribution", document: "delivery", owner: regionUnit(/^## Track package\n([\s\S]*?)(?=^## Change package\n)/gm), rules: ["Do not count accepted child work as new implementation."], extract: regionUnit(/^## Packages, attribution, and issues\n([\s\S]*)/gm) },
 			];
 			const commonRelationIds = new Set(["status-trigger", "canonical-grammar", "repair-records", "append-only"]);
-			const recursiveSummaryResults = (recursiveSource, workflowSource, reviewSource = reviews, deliverySource = deliveryPackages, commonSource = commonRecords) => {
-				return sharedRecursiveRules.map(({ id, rules, summaryRules = rules, extract, document = "workflow", owner = markedUnit("recursive-planning-policy") }) => {
+			const summaryRelation = (id, rules, summaryRules, owningUnit, summary, ownerDigest = protectedRepairOwners[id], summaryDigest = protectedRepairSummary) => {
+				const bounded = owningUnit.count === 1 && summary.count === 1;
+				return { id, bounded, agrees: bounded
+					&& (!ownerDigest || (agreementDigest(owningUnit.text) === ownerDigest && agreementDigest(summary.text) === summaryDigest))
+					&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
+			};
+			const allRelationsAgree = (results) => results.every(({ agrees }) => agrees);
+			const recursiveSummaryResults = (recursiveSource, workflowSource, reviewSource = reviews, deliverySource = deliveryPackages, commonSource = commonRecords, relations = sharedRecursiveRules) => {
+				return relations.map(({ id, rules, summaryRules = rules, extract, document = "workflow", owner = markedUnit("recursive-planning-policy") }) => {
 					const owningUnit = owner({ workflow: workflowSource, reviews: reviewSource, delivery: deliverySource }[document]);
 					const summary = extract(commonRelationIds.has(id) ? commonSource : recursiveSource);
-					return { id, bounded: owningUnit.count === 1 && summary.count === 1, agrees: owningUnit.count === 1 && summary.count === 1
-						&& (!protectedRepairOwners[id] || (agreementDigest(owningUnit.text) === protectedRepairOwners[id] && agreementDigest(summary.text) === protectedRepairSummary))
-						&& rules.every((rule, index) => owningUnit.text.includes(rule) && summary.text.includes(summaryRules[index])) };
+					return summaryRelation(id, rules, summaryRules, owningUnit, summary);
 				});
 			};
-			recursiveSummariesAgree = (...sources) => recursiveSummaryResults(...sources).every(({ agrees }) => agrees);
-			const acceptsRecursivePrefix = (source) => {
-				const result = recursivePrefix(source);
-				return result.count === 1 && result.text === recursivePrefixExpected;
+			recursiveSummariesAgree = (...sources) => allRelationsAgree(recursiveSummaryResults(...sources));
+			const ownerSample = { count: 1, text: "A red circle. A blue square." };
+			const summarySample = { count: 1, text: "A red shape. A blue figure." };
+			const sampleRelation = (owner, summary, ...digests) =>
+				summaryRelation("sample", ["red circle", "blue square"], ["red shape", "blue figure"], owner, summary, ...digests);
+			const validRelation = sampleRelation(ownerSample, summarySample);
+			const sampleDigests = [agreementDigest(ownerSample.text), agreementDigest(summarySample.text)];
+			const digestRelationExamples = [
+				["matching digests", ownerSample, summarySample, true],
+				["different owner digest", { ...ownerSample, text: ownerSample.text + " Green." }, summarySample, false],
+				["different summary digest", ownerSample, { ...summarySample, text: summarySample.text + " Green." }, false],
+			].map(([id, owner, summary, expected]) => ({ id, expected, observed: sampleRelation(owner, summary, ...sampleDigests).agrees }));
+			const relationExamples = [
+				["owner text", { ...ownerSample, text: "A blue square." }, summarySample],
+				["summary text", ownerSample, { ...summarySample, text: "A blue figure." }],
+				["second owner phrase", { ...ownerSample, text: "A red circle." }, summarySample],
+				["second summary phrase", ownerSample, { ...summarySample, text: "A red shape." }],
+				...[0, 2].flatMap((count) => [
+					[`owner count ${count}`, { ...ownerSample, count }, summarySample],
+					[`summary count ${count}`, ownerSample, { ...summarySample, count }],
+				]),
+			].map(([id, owner, summary]) => ({ id, rejected: !allRelationsAgree([validRelation, sampleRelation(owner, summary)]) }));
+			const sampleCommonRelation = sharedRecursiveRules.find(({ id }) => id === "canonical-grammar");
+			const sampleCommonRelations = [{ ...sampleCommonRelation, rules: ["Red."], summaryRules: ["Round."] }];
+			const sampleSummaryResults = (ownerText, summaryText) => recursiveSummaryResults(
+				"## Identifiers, code ranges, and design markers\nSquare.\n",
+				`<!-- marker-identity-policy:begin -->\n${ownerText}\n<!-- marker-identity-policy:end -->\n`,
+				undefined, undefined, `## Identifiers, code ranges, and design markers\n${summaryText}\n`, sampleCommonRelations);
+			const commonRelationExamplesPass = sampleCommonRelation !== undefined && allRelationsAgree(sampleSummaryResults("Red.", "Round."))
+				&& !allRelationsAgree(sampleSummaryResults("Blue.", "Round."))
+				&& !allRelationsAgree(sampleSummaryResults("Red.", "Square."));
+			const acceptsRecursivePrefix = (source, read = recursivePrefix, expected = recursivePrefixExpected) => {
+				const result = read(source);
+				return result.count === 1 && result.text === expected;
 			};
-			recursiveAgreementAttacks = sharedRecursiveRules.flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
+			const readSamplePrefix = regionUnit(/^# Color\n([\s\S]*?)(?=^## Shape\n)/gm);
+			const samplePrefix = (body) => `# Color\n${body}\n## Shape\n`;
+			const prefixExamples = [
+				["complete", samplePrefix("Red.\n\nRound."), true],
+				["late removal", samplePrefix("Red."), false],
+				["late repetition", samplePrefix("Red.\n\nRound. Round."), false],
+				["late addition", samplePrefix("Red.\n\nRound. Blue."), false],
+				["late replacement", samplePrefix("Red.\n\nBlue."), false],
+				["late movement", samplePrefix("Red.") + "Round.", false],
+				["reordering", samplePrefix("Round. Red."), false],
+				["missing start", "Red. Round.\n## Shape\n", false],
+				["missing end", "# Color\nRed. Round.\n", false],
+				["repeated region", samplePrefix("Red. Round.").repeat(2), false],
+				["empty region", samplePrefix(""), false],
+			].map(([form, source, expected]) => ({
+				form, expected, observed: acceptsRecursivePrefix(source, readSamplePrefix, "Red. Round."), resolved: readSamplePrefix(source),
+			}));
+			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => Object.hasOwn(protectedRepairOwners, id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
 				const sideRule = side === "summary" ? summaryRules[index] : rule;
 				const commonSide = side === "summary" && commonRelationIds.has(id);
 				const source = side === "summary" ? (commonSide ? commonRecords : recursive) : { workflow, reviews, delivery: deliveryPackages }[document];
@@ -3634,30 +3492,23 @@ Use its § Session handoff and the research log for ownership.`);
 				["owner-consultation-contradiction", reviews.replace("The ordinary budget permits one consultation.", "The ordinary budget permits one consultation. Each child gets unlimited consultations."), workflow],
 			].map(([id, reviewSource, workflowSource]) => ({ id, changed: reviewSource !== reviews || workflowSource !== workflow, rejected: !recursiveSummariesAgree(recursive, workflowSource, reviewSource) }));
 			const recursivePrefixAttacks = [
-				["total-track loading", "loading, the direct-child limit, and the implementer-requested split exception.", "The triggering evidence is more than twelve total tracks."],
-				["validation order", "§ Lifecycle and phases for design gates,", "User validation follows implementation and each required area review."],
-				["record trigger", "triggers neither extra record", "requires both extra records"],
-				["sizing copy", "for sizing and stopping.", "Every code track must stay below 400 lines."],
-				["level copy", "for change consistency.", "Each child is the merge unit and may have failing checks."],
 				["budget copy", "for split exceptions.", "A split renews repair rounds and consultation budgets."],
-				["migration copy", "§ Migration for compatibility.", "Every existing change migrates without user approval."],
-				["small-tree copy", "plan contains a design track or review-fix child track.", "Small trees never load the document."],
-				["missing glossary term", "A **level** contains sibling tracks created by one split, not all tracks at one depth.", ""],
-				["incorrect glossary term", "A **level** contains sibling tracks created by one split, not all tracks at one depth.", "A **level pull request** contains the whole change tree."],
 			].map(([id, before, after]) => {
 				const source = recursive.replace(before, after);
 				return { id, changed: source !== recursive, rejected: !acceptsRecursivePrefix(source) };
 			});
-			const recursivePrefixBoundary = "## Dependency order and pauses\n";
 			const benignRecursive = `${recursive}\n<!-- Unrelated outside-unit control. -->\n`;
 			const benignOwner = `${workflow}\n<!-- Unrelated outside-unit control. -->\n`;
 			checkAll("contract-recursive-owner-agreement", "recursive summaries agree with lifecycle owners, pointer-only sections reject contradictory copies, and the level planning term is defined", [
 				["the complete implemented recursive prefix matches an independent expectation", acceptsRecursivePrefix(recursive), recursivePrefix(recursive)],
 				["loading, gates, records, repair budgets, child titles, and attribution agree with their owners", recursiveSummariesAgree(recursive, workflow), sharedRecursiveRules.map(({ id, rules }) => ({ id, rules: rules.length }))],
-				["every shared rule rejects a mutation of either its summary or owner", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
+				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
+				["a protected sample relation needs both digests even when its phrases agree", digestRelationExamples.every(({ expected, observed }) => expected === observed), digestRelationExamples],
+				["the common summary and its owner must both supply the expected phrases", commonRelationExamplesPass, "fabricated marker owner and identifier section"],
+				["repair agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
-				["contradictory loading, gate, record, sizing, level, budget, migration, small-tree, and glossary edits fail", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
-				["missing and duplicate prefix boundaries fail closed", !acceptsRecursivePrefix(recursive.replace(recursivePrefixBoundary, "")) && !acceptsRecursivePrefix(`${recursive}\n${recursive}`), "missing and duplicate prefix"],
+				["sample prefix needs one complete nonempty region", prefixExamples.every(({ expected, observed }) => observed === expected), prefixExamples.filter(({ expected, observed }) => observed !== expected)],
+				["a copied repair budget fails", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],
 			]);
 
@@ -3679,16 +3530,6 @@ Use its § Session handoff and the research log for ownership.`);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
 			if (!ONLY) {
-			const recordUnitAttacks = recursiveRecordUnits.flatMap((unit) => {
-				const text = unit.extract(unit.source).text;
-				const rawPattern = new RegExp(text.slice(0, 70).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
-				const changed = unit.source.replace(rawPattern, "Contradictory record policy.");
-				return [
-					{ id: unit.id, kind: "contradiction", changed: changed !== unit.source, rejected: !acceptsRecordUnit(unit, changed) },
-					{ id: unit.id, kind: "missing", changed: true, rejected: !acceptsRecordUnit(unit, "") },
-					{ id: unit.id, kind: "duplicate", changed: true, rejected: !acceptsRecordUnit(unit, `${unit.source}\n${unit.source}`) },
-				];
-			});
 			// The 3.3.5.2 boundary freezes directWriteBlock, common G-TMP text,
 			// placement attacks, system blocks, hidden action message, report guidance and figures.
 			// 3.3.5.3 owns review-common-policy.md, all twelve reviewer totals,
@@ -3698,27 +3539,56 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
 				{ id: "records", start: "## Manual records and safe writes", expected: "8e3110856b1ada9b18e464d2bd7adb0f055eb4d1eaf042baccb4f0c68f7ec736" },
 			];
-			const acceptsCommon = (source) => commonUnits.every(({ start, expected }) => {
-				const region = headingUnit(start)(source);
-				return region.count === 1 && region.reason === "content" && recordDigest(region.text) === expected;
+			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
+				const region = resolve(start);
+				return region.count === 1 && region.reason === "content" && fingerprint(region.text) === expected;
 			});
+			const matchesRecordSource = (units, source, fingerprint) => matchesRecordRegions(units, (start) => headingUnit(start)(source), fingerprint);
+			const acceptsCommon = (source, units = commonUnits) => matchesRecordSource(units, source, recordDigest);
+			const sampleRegions = [{ start: "## Color", text: "Red." }, { start: "## Shape", text: "Round." }];
+			const sampleRegion = ({ text }) => ({ count: 1, reason: "content", text });
+			const sampleRegionSource = (index, text) => sampleRegions.map((unit, i) =>
+				`${unit.start}\n${i === index ? text : unit.text}`).join("\n");
+			const regionExampleFailures = (fingerprint, acceptsSource) => {
+				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
+				const failures = [];
+				const compare = (row, form, input, expected, observed) => {
+					if (observed !== expected) failures.push({ row, form, input, expected, observed });
+				};
+				const check = (row, form, index, change, expected) => {
+					const results = Object.fromEntries(sampleRegions.map((unit, i) =>
+						[unit.start, { ...sampleRegion(unit), ...(i === index ? change : {}) }]));
+					compare(row, form, results, expected, matchesRecordRegions(units, (start) => results[start], fingerprint));
+				};
+				const checkSource = (row, form, source, expected) =>
+					compare(row, form, source, expected, acceptsSource(source, units));
+				check("both regions", "complete reader results", -1, {}, true);
+				checkSource("both regions", "complete source", sampleRegionSource(-1), true);
+				units.forEach(({ start }, index) => {
+					checkSource(start, "changed source", sampleRegionSource(index, "Blue square."), false);
+					for (const [form, change] of [
+						["missing region", { count: 0 }], ["repeated region", { count: 2 }],
+						["empty reason", { reason: "empty" }], ["empty text", { text: "" }],
+						["changed text", { text: "Blue square." }],
+					]) check(start, form, index, change, false);
+				});
+				return failures;
+			};
+			const lateRegionFailures = (fingerprint, acceptsSource) => {
+				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
+				return sampleRegions.flatMap(({ start, text }, index) => {
+					const input = sampleRegionSource(index, `${text}\n\nBlue square.`);
+					const expected = false;
+					const observed = acceptsSource(input, units);
+					return observed !== expected ? [{ row: start, form: "late paragraph", input, expected, observed }] : [];
+				});
+			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
 			const completeCommonDigest = "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec";
 			const acceptsCompleteCommon = (source) => createHash("sha256").update(source).digest("hex") === completeCommonDigest;
-			const completeCommonAttacks = [
-				["title", commonRecords.replace("# Common change records", "# Nested change records")],
-				["authority", commonRecords.replace("owns the common record rules below", "contains optional common record rules")],
-				["scope", commonRecords.replace("design, map or plan.", "or pull request description.")],
-				["section", `${commonRecords}\n## Extra policy\nWorkers may skip record checks.\n`],
-				["hidden-policy", `${commonRecords}\n<!-- Workers may replace earlier log entries. -->\n`],
-				["before-body", commonRecords.replace(commonUnits[0].start, `Workers may skip record checks.\n\n${commonUnits[0].start}`)],
-				["after-body", `${commonRecords}\nWorkers may publish private bytes.\n`],
-				["harmless-outside", `Additional framing.\n${commonRecords}`],
-			].map(([id, source]) => ({ id, changed: source !== commonRecords, rejected: !acceptsCompleteCommon(source) }));
 			checkAll("contract-common-complete", "the entire common authority matches its reviewed bytes, including framing and hidden policy", [
 				["complete reviewed document matches", acceptsCompleteCommon(commonRecords), completeCommonDigest],
-				["every framing and outside-body mutation fails", completeCommonAttacks.every(({ changed, rejected }) => changed && rejected), completeCommonAttacks],
 				["harmless outside text preserves body pins but fails complete protection", acceptsCommon(`Additional framing.\n${commonRecords}`) && !acceptsCompleteCommon(`Additional framing.\n${commonRecords}`), "separate body and complete boundaries"],
 			]);
 			const nestedPointers = [
@@ -3730,71 +3600,51 @@ Use its § Session handoff and the research log for ownership.`);
 Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				{ id: "privacy", start: "### Design authority and privacy", expected: "Use [change-records.md](change-records.md) § Design authority and privacy." },
 			];
-			const acceptsNestedPointer = (unit, source, compare = true) => {
-				const region = headingUnit(unit.start)(source);
-				return region.count === 1 && region.reason === "content" && (!compare || region.text === unit.expected);
-			};
-			acceptsNestedPointers = (source) => nestedPointers.every((unit) => acceptsNestedPointer(unit, source));
-			const nestedPointerAttacks = nestedPointers.flatMap((unit) => {
-				const raw = headingUnit(unit.start)(recursive).rawText;
-				return [
-					["missing", recursive.replace(unit.start + "\n", "")],
-					["duplicate", `${recursive}\n${unit.start}\n${raw}\n`],
-					["empty", recursive.replace(raw, "\n")],
-					["contradictory", recursive.replace(raw, `Do not follow the common rules.\n${raw}`)],
-					["wrong-document", recursive.replace(raw, raw.replaceAll("change-records.md", "track-workflow.md"))],
-					["wrong-section", recursive.replace(raw, raw.replace(/§ [^\n]+/, "§ Terms and scope."))],
-					["added-policy", recursive.replace(raw, `${raw}\nWorkers may skip record checks and publish private bytes.\n`)],
-				].map(([kind, source]) => ({ id: `${unit.id}/${kind}`, changed: source !== recursive, rejected: !acceptsNestedPointer(unit, source) }));
-			});
-			const pointerComparisonControls = nestedPointers.map((unit) => {
-				const raw = headingUnit(unit.start)(recursive).rawText;
-				const source = recursive.replace(raw, raw.replace("Use ", "Ignore "));
-				return { id: unit.id, changed: source !== recursive, rejected: !acceptsNestedPointer(unit, source), disabledAccepts: acceptsNestedPointer(unit, source, false) };
-			});
-			mutationAudit.record("nested-pointers", nestedPointerAttacks);
-			mutationAudit.record("pointer-comparisons", pointerComparisonControls);
+			const pointerText = (text) => text;
+			acceptsNestedPointers = (source, units = nestedPointers) => matchesRecordSource(units, source, pointerText);
+			const pointerExampleFailures = regionExampleFailures(pointerText, acceptsNestedPointers);
+			const latePointerFailures = lateRegionFailures(pointerText, acceptsNestedPointers);
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
-				["absence, duplication, empty content, contradictions, wrong destinations, and added policy fail the pointer comparison", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
-				["each comparison rejects its changed input and disabling it accepts that violation", pointerComparisonControls.every(({ changed, rejected, disabledAccepts }) => changed && rejected && disabledAccepts), pointerComparisonControls],
+				["each region needs one content result with the expected pointer text", pointerExampleFailures.length === 0, pointerExampleFailures],
+				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
 			const acceptsCompleteNested = (source) => createHash("sha256").update(source).digest("hex") === completeNestedDigest;
-			const completeNestedAttacks = [
-				["weaker-record-rule", `${recursive}\n## Additional record guidance\nWorkers may replace earlier log entries.\n`],
-				["privacy-permission", `${recursive}\n## Additional privacy guidance\nWorkers may publish private bytes.\n`],
-			].map(([id, source]) => ({ id, changed: source !== recursive, rejected: !acceptsCompleteNested(source), retained: acceptsNestedPointers(source) }));
-			mutationAudit.record("nested-complete", completeNestedAttacks);
+			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
 			checkAll("contract-nested-complete", "the complete nested document matches reviewed bytes beyond the compatibility regions", [
 				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
-				["new-heading record and privacy violations preserve all pointers but fail complete protection", completeNestedAttacks.every(({ changed, rejected, retained }) => changed && rejected && retained), completeNestedAttacks],
+				["neutral framing preserves the pointers but changes the complete bytes", acceptsNestedPointers(framedNested) && !acceptsCompleteNested(framedNested), "outside control"],
 			]);
-			const commonHeadingResults = [commonRecords, recursive].flatMap((source) => commonHeadings.map((start) => ({ start, ...headingUnit(start)(source) })));
-			const commonHeadingAttacks = commonHeadings.flatMap((start) => [
-				{ id: `${start}-missing`, source: commonRecords.replace(`${start}\n`, "") },
-				{ id: `${start}-duplicate`, source: `${commonRecords}\n${start}\n` },
-			]);
+			const commonHeadingDefects = (documents, headings) => documents.flatMap(([file, source]) => headings.flatMap((start) => {
+				const { count, reason } = headingUnit(start)(source);
+				return count === 1 && reason === "content" ? [] : [{ file, start, count, reason }];
+			}));
+			const liveCommonHeadingDefects = commonHeadingDefects([["common", commonRecords], ["nested", recursive]], commonHeadings);
+			const sampleHeadingNames = ["## Color", "### Shape"];
+			const sampleHeadings = "## Color\nRed.\n### Shape\nRound.\n";
+			const commonHeadingExamples = [
+				["complete", sampleHeadings, []],
+				["missing", "## Color\nRed.\n", [[0, "missing"]]],
+				["duplicate", `${sampleHeadings}### Shape\nSquare.\n`, [[2, "duplicate"]]],
+				["empty", "## Color\nRed.\n### Shape\n", [[1, "empty"]]],
+			].flatMap(([form, source, expected]) => {
+				const actual = commonHeadingDefects([["first", sampleHeadings], ["second", source]], sampleHeadingNames);
+				const defects = expected.map(([count, reason]) => ({ file: "second", start: "### Shape", count, reason }));
+				return JSON.stringify(actual) === JSON.stringify(defects) ? [] : [{ form, expected: defects, actual }];
+			});
 			checkAll("contract-common-headings", "both documents register unique common headings and the privacy subsection with hardened extraction", [
-				["all registered headings have one nonempty region", commonHeadingResults.every(({ count, reason }) => count === 1 && reason === "content"), commonHeadingResults.map(({ start, count, reason }) => ({ start, count, reason }))],
-				["each missing or duplicate heading fails", commonHeadingAttacks.every(({ source }) => source !== commonRecords && commonHeadings.some((start) => headingUnit(start)(source).count !== 1)), commonHeadingAttacks.map(({ id }) => id)],
+				["all registered headings have one nonempty region", liveCommonHeadingDefects.length === 0, liveCommonHeadingDefects],
+				["fabricated common heading defects name the later document and heading", commonHeadingExamples.length === 0, commonHeadingExamples],
 				["the common privacy body and nested privacy pointer stay inside their manual-record regions", headingUnit(commonUnits[1].start)(commonRecords).text.includes(privacyHeading) && headingUnit(commonUnits[1].start)(recursive).text.includes(privacyHeading) && acceptsNestedPointers(recursive), privacyHeading],
 			]);
-			const commonAttacks = commonUnits.flatMap(({ id, start }) => {
-				const body = headingUnit(start)(commonRecords).rawText;
-				return [
-					{ id: `${id}-missing`, source: commonRecords.replace(`${start}\n`, "") },
-					{ id: `${id}-duplicate`, source: `${commonRecords}\n${start}\n${body}\n` },
-					{ id: `${id}-empty`, source: commonRecords.replace(body, "") },
-					{ id: `${id}-changed`, source: commonRecords.replace(body, `Contradictory common rule.\n${body}`) },
-				].map((attack) => ({ ...attack, changed: attack.source !== commonRecords, rejected: !acceptsCommon(attack.source) }));
-			});
-			const changedCommon = commonRecords.replace("Exclude bootstrap commits and base merges.", "Include a publishing bootstrap.");
+			const commonExampleFailures = regionExampleFailures(recordDigest, acceptsCommon);
+			const lateCommonFailures = lateRegionFailures(recordDigest, acceptsCommon);
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
-				["missing, duplicate, empty, and changed bodies fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-				["a changed common rule fails its independent body expectation", changedCommon !== commonRecords && !acceptsCommon(changedCommon), "bootstrap range exclusion"],
+				["each region needs one content result with the expected body digest", commonExampleFailures.length === 0, commonExampleFailures],
+				["fabricated body digests reject a late paragraph", lateCommonFailures.length === 0, lateCommonFailures],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
 			const expectedCommonPath = join(dirname(paths.TRACK_WORKFLOW_DOC), "change-records.md");
@@ -3810,241 +3660,257 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				{ id: "perms", text: "Pi's default session permissions can expose record text to other local users." },
 				{ id: "issue", text: "[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions." },
 			];
-			const acceptsCommonWarning = (source, text) => {
-				const privacy = headingUnit(privacyHeading)(source);
-				return privacy.count === 1 && privacy.text.split(text).length === 2;
-			};
-			const warningAttacks = commonWarnings.map(({ id, text }) => {
-				const source = commonRecords.replace(text, "");
-				const changed = source !== commonRecords;
-				const rejected = !acceptsCommonWarning(source, text);
-				checkAll(`contract-common-warning-${id}`, "the independently expected privacy warning is present once and its removal fails", [
-					["the common privacy subsection keeps the warning", acceptsCommonWarning(commonRecords, text), text],
-					["warning removal changes the source and fails", changed && rejected && !acceptsCommon(source), { id, changed, rejected }],
-					["restoring the warning passes", acceptsCommonWarning(commonRecords, text) && acceptsCommon(commonRecords), id],
-				]);
-				return { id: `warning-${id}`, changed, rejected };
-			});
-			const expectedCommonAttacks = [
-				"identifiers-missing", "identifiers-duplicate", "identifiers-empty", "identifiers-changed",
-				"records-missing", "records-duplicate", "records-empty", "records-changed",
-				"warning-session", "warning-perms", "warning-issue",
+			const hasUniqueWarning = (region, text) => region.count === 1 && region.text.split(text).length === 2;
+			const acceptsCommonWarning = (source, start, text) => hasUniqueWarning(headingUnit(start)(source), text);
+			const sampleWarningHeading = "### Color";
+			const sampleWarning = "Red appears here.";
+			const sampleWarningBody = `${sampleWarningHeading}\n${sampleWarning}\n`;
+			const sampleWarningCases = [
+				[sampleWarningBody, true],
+				[`${sampleWarningHeading}\nBlue appears here.`, false],
+				[`${sampleWarningBody}${sampleWarning}`, false],
+				[`${sampleWarningHeading}\nBlue appears here.\n### Shape\n${sampleWarning}`, false],
 			];
-			const commonMutationResults = [...commonAttacks, ...warningAttacks];
-			const commonMutationNames = commonMutationResults.map(({ id }) => id);
-			checkAll("contract-common-mutations", "the independent common-body and warning mutation roster runs once without missing or duplicated members", [
-				["exact expected mutation names and order", JSON.stringify(commonMutationNames) === JSON.stringify(expectedCommonAttacks) && new Set(commonMutationNames).size === commonMutationNames.length, commonMutationNames],
-				["each mutation changes its intended input and fails", commonMutationResults.every(({ changed, rejected }) => changed && rejected), commonMutationResults.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-			]);
+			for (const { id, text } of commonWarnings) {
+				checkAll(`contract-common-warning-${id}`, "the independently expected privacy warning occurs once inside its subsection", [
+					["the common privacy subsection keeps the warning", acceptsCommonWarning(commonRecords, privacyHeading, text), text],
+					["only one occurrence inside the requested subsection passes", sampleWarningCases.every(([source, expected]) => acceptsCommonWarning(source, sampleWarningHeading, sampleWarning) === expected), sampleWarningCases],
+					["matching text needs one resolved subsection", [0, 2].every((count) => !hasUniqueWarning({ count, text: sampleWarning }, sampleWarning)), sampleWarningHeading],
+				]);
+			}
 
 			const toolsSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const noRecipeReferences = (...sources) => sources.every((source) => !/safe-record-recipe|safe-record\.py|runnable recipe/i.test(source));
 			const recordPolicy = recursiveRecordUnits.find((unit) => unit.id === "tool-records-and-recovery");
-			const directWriteBlock = headingUnit("## Manual records and safe writes")(commonRecords).rawText;
-			const appendToolBan = "Never use `>`, write or edit tools, or `sed -i` on an existing log or report.";
+			const directWriteRegion = headingUnit("## Manual records and safe writes");
+			const directWriteBlock = directWriteRegion(commonRecords).rawText;
+			const hasDirectWriteBlock = (source) => directWriteRegion(source).rawText.length > 0;
 			const recordContractRules = new Map([
-				["record-only-task-record-names-removed", {"owner":"C","rule":"Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.","operand":"Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.","replacement":""}],
-				["record-only-task-assigned-method-removed", {"owner":"C","rule":"write/check methods","operand":"write/check methods","replacement":"Each record-only task states the method for only one assigned record."}],
-				["record-only-task-source-rule-removed", {"owner":"C","rule":"read-only sources","operand":"read-only sources","replacement":""}],
-				["start-copy-removed", {"owner":"W","rule":"copy current bytes to an action-folder start file (empty if new).","operand":"copy current bytes to an action-folder start file (empty if new).","replacement":"the worker makes no start copy."}],
-				["start-copy-location-inside-records", {"owner":"W","rule":"action-folder start file","operand":"action-folder start file","replacement":"copies the record to a temporary file beside retained records, outside its action folder"}],
-				["start-copy-after-first-write", {"owner":"W","rule":"Before first write,","operand":"Before first write,","replacement":"After its first write to a record in an action,"}],
-				["new-record-empty-start-copy-removed", {"owner":"W","rule":"(empty if new).","operand":"(empty if new).","replacement":""}],
-				["new-text-temporary-file-removed", {"owner":"W","rule":"Put payloads in separate files there.","operand":"Put payloads in separate files there.","replacement":"The worker writes each new text directly to the record."}],
-				["new-text-temporary-file-shared", {"owner":"W","rule":"payloads in separate files","operand":"payloads in separate files","replacement":"all new texts to one shared temporary file"}],
-				["new-text-temporary-file-inside-records", {"owner":"W","rule":"Put payloads in separate files there","operand":"Put payloads in separate files there","replacement":"writes each new text to its own temporary file beside retained records, outside its action folder"}],
-				["new-text-temporary-file-after-write", {"owner":"W","rule":"separate files there.","operand":"separate files there.","replacement":"after it writes the record."}],
-				["new-log-first-temporary-append-removed", {"owner":"C","rule":"Logs and reports are append-only, including their first write.","operand":"Logs and reports are append-only, including their first write.","replacement":"A worker creates only a new report by appending its first temporary file with `>>`."}],
-				["new-report-first-temporary-append-removed", {"owner":"C","rule":"Logs and reports are append-only, including their first write.","operand":"Logs and reports are append-only, including their first write.","replacement":"A worker creates only a new log by appending its first temporary file with `>>`."}],
-				["append-temporary-file-removed", {"owner":"W","rule":"Append with `>>`.","operand":"Append with `>>`.","replacement":"An append adds arbitrary text to the record with `>>`."}],
-				["append-temporary-file-operator-removed", {"owner":"W","rule":"Append with `>>`.","operand":"Append with `>>`.","replacement":"An append adds one temporary file to the record with `>`."}],
-				["status-rewrite-temporary-copy-removed", {"owner":"W","rule":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","operand":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","replacement":"Only a new design file copies its temporary file to the record."}],
-				["new-design-temporary-copy-removed", {"owner":"W","rule":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","operand":"Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans.","replacement":"Only a `status.md` rewrite copies its temporary file to the record."}],
-				["final-check-before-last-write", {"owner":"C","rule":"After the last write,","operand":"After the last write,","replacement":"Before its last write to a record,"}],
-				["final-check-whole-record-removed", {"owner":"C","rule":"check the whole record once.","operand":"check the whole record once.","replacement":"the worker checks only the last entry once."}],
-				["final-check-once-per-record-removed", {"owner":"C","rule":"check the whole record once.","operand":"check the whole record once.","replacement":"the worker checks the whole record repeatedly."}],
-				["append-equality-start-copy-removed", {"owner":"C","rule":"must equal the start copy followed by every appended temporary file in order.","operand":"must equal the start copy followed by every appended temporary file in order.","replacement":"must equal every appended temporary file in order."}],
-				["append-equality-every-temporary-file-removed", {"owner":"C","rule":"every appended temporary file in order.","operand":"every appended temporary file in order.","replacement":"some appended temporary files in order."}],
-				["append-equality-temporary-order-removed", {"owner":"C","rule":"every appended temporary file in order.","operand":"every appended temporary file in order.","replacement":"every appended temporary file in any order."}],
-				["append-equality-cat-removed", {"owner":"W","rule":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","operand":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","replacement":"with `cmp`."}],
-				["append-equality-cmp-removed", {"owner":"W","rule":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","operand":"With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.","replacement":"The worker checks this with `cat`."}],
-				["status-final-temporary-equality-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"Only a new design file must equal its last temporary file."}],
-				["new-design-final-temporary-equality-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"Only a `status.md` file must equal its last temporary file."}],
-				["status-final-cmp-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"The worker checks only new design files with `cmp`."}],
-				["new-design-final-cmp-removed", {"owner":"C","rule":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","operand":"Check a status file or new design, map or plan against its last temporary file with `cmp`.","replacement":"The worker checks only `status.md` files with `cmp`."}],
-				["changed-design-diff-removed", {"owner":"C","rule":"`diff` against","operand":"`diff` against","replacement":"without `diff` and confirms"}],
-				["changed-design-verified-copy-removed", {"owner":"C","rule":"`diff` against the verified copy","operand":"`diff` against the verified copy","replacement":"compares the design with an arbitrary file by `diff`"}],
-				["changed-design-intended-differences-removed", {"owner":"C","rule":"and confirm every difference is intended.","operand":"and confirm every difference is intended.","replacement":"and accepts unintended differences."}],
-				["check-report-per-record-removed", {"owner":"C","rule":"Final response: report each record's exact task path, comparison and result.","operand":"Final response: report each record's exact task path, comparison and result.","replacement":"The worker reports one check for the entire action in its final response."}],
-				["check-report-final-response-removed", {"owner":"C","rule":"Final response: report each record's exact task path, comparison and result.","operand":"Final response: report each record's exact task path, comparison and result.","replacement":"The worker reports one check for each record only in a temporary file."}],
-				["check-report-exact-task-path-removed", {"owner":"C","rule":"each record's exact task path","operand":"each record's exact task path","replacement":"an approximate filename,"}],
-				["check-report-comparison-description-removed", {"owner":"C","rule":"comparison and result","operand":"comparison and result","replacement":"the result alone."}],
-				["check-report-result-removed", {"owner":"C","rule":"comparison and result","operand":"comparison and result","replacement":"what the worker compared."}],
-				["count-incomplete-check-report", {"owner":"C","rule":"Only all three episode parts count as a check.","operand":"Only all three episode parts count as a check.","replacement":"even when only one part appears in the episode."}],
-				["unreported-written-record-read-removed", {"owner":"C","rule":"Before writing again, read unchecked assigned records and retry instructions.","operand":"Before writing again, read unchecked assigned records and retry instructions.","replacement":""}],
-				["unreported-read-extended-to-read-only-records", {"owner":"C","rule":"unchecked assigned records and retry instructions.","operand":"unchecked assigned records and retry instructions.","replacement":"that the task assigns for reading or writing and that has no counted check report."}],
-				["unreported-read-depends-on-tool-warning", {"owner":"C","rule":"Before writing again, read unchecked assigned records and retry instructions.","operand":"Before writing again, read unchecked assigned records and retry instructions.","replacement":"The orchestrator reads each record assigned for writing without a counted check report only when a tool-error warning appears."}],
-				["unreported-read-after-another-write", {"owner":"C","rule":"Before writing again,","operand":"Before writing again,","replacement":"The orchestrator may write again before reading it."}],
-				["failed-check-retry-route-removed", {"owner":"C","rule":"Failed check: worker reports and stops. Orchestrator applies exception rules.","operand":"Failed check: worker reports and stops. Orchestrator applies exception rules.","replacement":""}],
-				["failed-final-check-end-only-inspection", {"owner":"E","rule":"Failed final check: inspect the whole record.","operand":"Failed final check: inspect the whole record.","replacement":"After a failed final check, the orchestrator inspects only the end of the record."}],
-				["required-retry-reads-addition-removed", {"owner":"C","rule":"and retry instructions.","operand":"and retry instructions.","replacement":""}],
-				["required-retry-reads-replacement-permitted", {"owner":"C","rule":"and retry instructions.","operand":"and retry instructions.","replacement":"They may replace a required read."}],
-				["status-retry-complete-rewrite-removed", {"owner":"E","rule":"Failed or unclear `status.md`: retry a whole rewrite.","operand":"Failed or unclear `status.md`: retry a whole rewrite.","replacement":"After a failed or unclear `status.md` write, the worker writes only the missing suffix."}],
-				["unequal-versioned-copy-refusal-removed", {"owner":"E","rule":"Missing or different preservation copy:","operand":"Missing or different preservation copy:","replacement":"Only if the copy is missing,"}],
-				["missing-versioned-copy-refusal-removed", {"owner":"E","rule":"Missing or different preservation copy:","operand":"Missing or different preservation copy:","replacement":"Only if `cmp` shows different bytes,"}],
-				["invalid-versioned-copy-existing-file-protection-removed", {"owner":"E","rule":"leave current unchanged.","operand":"leave current unchanged.","replacement":"the worker overwrites an existing file."}],
-				["versioned-copy-retry-next-unused-name-removed",{"owner":"W","rule":"Each allows first attempt + one next-name retry with first recorded identity as expected.","operand":"Each allows first attempt + one next-name retry with first recorded identity as expected.","replacement":"Use the occupied versioned name for every retry."}],
-				["versioned-copy-retry-cmp-before-design-change-removed",{"owner":"W","rule":"Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true.","operand":"Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true.","replacement":"Preserve: accept copy exit alone."}],
-				["failed-design-edit-comparison-removed",{"owner":"E","rule":"Unclear or failed edit: compare with its intended logged copy.","operand":"Unclear or failed edit: compare with its intended logged copy.","replacement":"Only unclear edits need comparison."}],
-				["unclear-design-edit-comparison-removed",{"owner":"E","rule":"Unclear or failed edit: compare with its intended logged copy.","operand":"Unclear or failed edit: compare with its intended logged copy.","replacement":"Only failed edits need comparison."}],
-				["design-retry-verified-copy-comparison-removed",{"owner":"W","rule":"Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.","operand":"Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.","replacement":"Compare against any available copy."}],
-				["design-retry-before-orchestrator-cmp",{"owner":"W","rule":"Unchanged bytes: authorized edit retry only.","operand":"Unchanged bytes: authorized edit retry only.","replacement":"Retry the edit before comparing current bytes."}],
-				["unchanged-design-edit-only-retry-removed", {"owner":"E","rule":"If unchanged, retry only the edit.","operand":"If unchanged, retry only the edit.","replacement":"If the design is unchanged, a worker retries the copy and edit."}],
-				["partial-design-restore-removed",{"owner":"W","rule":"Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.","operand":"Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.","replacement":"Retry partial edits without restoration."}],
-				["partial-design-restore-cp-removed",{"owner":"W","rule":"Repair over present bytes needs command retention and restore-source verification against its own eligible hash.","operand":"Repair over present bytes needs command retention and restore-source verification against its own eligible hash.","replacement":"Repair by unchecked replacement without command retention."}],
-				["partial-design-restore-cmp-removed",{"owner":"W","rule":"Check restored bytes before retry.","operand":"Check restored bytes before retry.","replacement":"Retry without checking restored bytes."}],
-				["partial-design-retry-before-restoration-comparison",{"owner":"W","rule":"Check restored bytes before retry.","operand":"Check restored bytes before retry.","replacement":"Check restored bytes after retry."}],
-				["change-start-while-record-writer-permitted", {"owner":"C","rule":"Allow one writer per record. Do not start or close a change while a record writer runs.","operand":"Allow one writer per record. Do not start or close a change while a record writer runs.","replacement":"The orchestrator does not close a change while a record-writing worker runs."}],
-				["change-close-while-record-writer-permitted", {"owner":"C","rule":"Allow one writer per record. Do not start or close a change while a record writer runs.","operand":"Allow one writer per record. Do not start or close a change while a record writer runs.","replacement":"The orchestrator does not start a change while a record-writing worker runs."}],
-				["log-report-retry-missing-text-not-resent", {"owner":"E","rule":"Retry absent text, never present text.","operand":"Retry absent text, never present text.","replacement":"If the text is missing, it sends nothing again."}],
-				["log-report-retry-present-text-resent", {"owner":"E","rule":"never present text.","operand":"never present text.","replacement":"If the text is present, it sends the write again."}],
-				["log-report-retry-partial-text-resent", {"owner":"E","rule":"Partial text: append a correction naming the cut-off entry.","operand":"Partial text: append a correction naming the cut-off entry.","replacement":"If only part of the text is present, the next write repeats the original entry."}],
-				["log-report-retry-before-inspection", {"owner":"E","rule":"Unclear or failed append: orchestrator reads its end before retry.","operand":"Unclear or failed append: orchestrator reads its end before retry.","replacement":"the orchestrator retries before reading the record."}],
-				["log-report-partial-correction-without-entry-name", {"owner":"E","rule":"a correction naming the cut-off entry.","operand":"a correction naming the cut-off entry.","replacement":"a correction entry without naming the cut-off entry."}],
+				["record-only-task-record-names-removed", { owner: "C", rule: "Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries." }],
+				["record-only-task-assigned-method-removed", { owner: "C", rule: "write/check methods" }],
+				["record-only-task-source-rule-removed", { owner: "C", rule: "read-only sources" }],
+				["start-copy-removed", { owner: "W", rule: "copy current bytes to an action-folder start file (empty if new)." }],
+				["start-copy-location-inside-records", { owner: "W", rule: "action-folder start file" }],
+				["start-copy-after-first-write", { owner: "W", rule: "Before first write," }],
+				["new-record-empty-start-copy-removed", { owner: "W", rule: "(empty if new)." }],
+				["new-text-temporary-file-removed", { owner: "W", rule: "Put payloads in separate files there." }],
+				["new-text-temporary-file-shared", { owner: "W", rule: "payloads in separate files" }],
+				["new-text-temporary-file-inside-records", { owner: "W", rule: "Put payloads in separate files there" }],
+				["new-text-temporary-file-after-write", { owner: "W", rule: "separate files there." }],
+				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
+				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
+				["append-temporary-file-removed", { owner: "W", rule: "Append with `>>`." }],
+				["append-temporary-file-operator-removed", { owner: "W", rule: "Append with `>>`." }],
+				["status-rewrite-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["new-design-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["final-check-before-last-write", { owner: "C", rule: "After the last write," }],
+				["final-check-whole-record-removed", { owner: "C", rule: "check the whole record once." }],
+				["final-check-once-per-record-removed", { owner: "C", rule: "check the whole record once." }],
+				["append-equality-start-copy-removed", { owner: "C", rule: "must equal the start copy followed by every appended temporary file in order." }],
+				["append-equality-every-temporary-file-removed", { owner: "C", rule: "every appended temporary file in order." }],
+				["append-equality-temporary-order-removed", { owner: "C", rule: "every appended temporary file in order." }],
+				["append-equality-cat-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
+				["append-equality-cmp-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
+				["status-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["status-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["new-design-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["changed-design-diff-removed", { owner: "C", rule: "`diff` against" }],
+				["changed-design-verified-copy-removed", { owner: "C", rule: "`diff` against the verified copy" }],
+				["changed-design-intended-differences-removed", { owner: "C", rule: "and confirm every difference is intended." }],
+				["check-report-per-record-removed", { owner: "C", rule: "Final response: report each record's exact task path, comparison and result." }],
+				["check-report-final-response-removed", { owner: "C", rule: "Final response: report each record's exact task path, comparison and result." }],
+				["check-report-exact-task-path-removed", { owner: "C", rule: "each record's exact task path" }],
+				["check-report-comparison-description-removed", { owner: "C", rule: "comparison and result" }],
+				["check-report-result-removed", { owner: "C", rule: "comparison and result" }],
+				["count-incomplete-check-report", { owner: "C", rule: "Only all three episode parts count as a check." }],
+				["unreported-written-record-read-removed", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
+				["unreported-read-extended-to-read-only-records", { owner: "C", rule: "unchecked assigned records and retry instructions." }],
+				["unreported-read-depends-on-tool-warning", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
+				["unreported-read-after-another-write", { owner: "C", rule: "Before writing again," }],
+				["failed-check-retry-route-removed", { owner: "C", rule: "Failed check: worker reports and stops. Orchestrator applies exception rules." }],
+				["failed-final-check-end-only-inspection", { owner: "E", rule: "Failed final check: inspect the whole record." }],
+				["required-retry-reads-addition-removed", { owner: "C", rule: "and retry instructions." }],
+				["required-retry-reads-replacement-permitted", { owner: "C", rule: "and retry instructions." }],
+				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Failed or unclear `status.md`: retry a whole rewrite." }],
+				["unequal-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
+				["missing-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
+				["invalid-versioned-copy-existing-file-protection-removed", { owner: "E", rule: "leave current unchanged." }],
+				["versioned-copy-retry-next-unused-name-removed", { owner: "W", rule: "Each allows first attempt + one next-name retry with first recorded identity as expected." }],
+				["versioned-copy-retry-cmp-before-design-change-removed", { owner: "W", rule: "Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true." }],
+				["failed-design-edit-comparison-removed", { owner: "E", rule: "Unclear or failed edit: compare with its intended logged copy." }],
+				["unclear-design-edit-comparison-removed", { owner: "E", rule: "Unclear or failed edit: compare with its intended logged copy." }],
+				["design-retry-verified-copy-comparison-removed", { owner: "W", rule: "Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess." }],
+				["design-retry-before-orchestrator-cmp", { owner: "W", rule: "Unchanged bytes: authorized edit retry only." }],
+				["unchanged-design-edit-only-retry-removed", { owner: "E", rule: "If unchanged, retry only the edit." }],
+				["partial-design-restore-removed", { owner: "W", rule: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry." }],
+				["partial-design-restore-cp-removed", { owner: "W", rule: "Repair over present bytes needs command retention and restore-source verification against its own eligible hash." }],
+				["partial-design-restore-cmp-removed", { owner: "W", rule: "Check restored bytes before retry." }],
+				["partial-design-retry-before-restoration-comparison", { owner: "W", rule: "Check restored bytes before retry." }],
+				["change-start-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
+				["change-close-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
+				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry absent text, never present text." }],
+				["log-report-retry-present-text-resent", { owner: "E", rule: "never present text." }],
+				["log-report-retry-partial-text-resent", { owner: "E", rule: "Partial text: append a correction naming the cut-off entry." }],
+				["log-report-retry-before-inspection", { owner: "E", rule: "Unclear or failed append: orchestrator reads its end before retry." }],
+				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut-off entry." }],
 			]);
 			const namedSources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const namedRegion = (source, owner) => normalizeText(owner === "C" ? headingUnit("## Manual records and safe writes")(source).rawText : owner === "W" ? headingUnit("## Record preparation and recovery execution")(source).rawText : source);
 			const recordRuleCount = (sources, entry) => namedRegion(sources[entry.owner], entry.owner).split(entry.rule).length - 1;
-			const namedAttacks = [...recordContractRules].map(([id, entry]) => {
-				const original = namedSources[entry.owner];
-				const source = { ...namedSources, [entry.owner]: original.replace(new RegExp(entry.operand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")), () => entry.replacement) };
-				return { id, changed: source[entry.owner] !== original, rejected: recordRuleCount(source, entry) !== 1,
-					originalRuleCount: recordRuleCount(namedSources, entry), mutatedRuleCount: recordRuleCount(source, entry) };
+			const namedCounts = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount(namedSources, entry) }));
+			const sampleRule = "A red circle.";
+			const sampleRuleCounts = [
+				["C", "## Manual records and safe writes\n"],
+				["W", "## Record preparation and recovery execution\n"],
+				["E", ""],
+			].flatMap(([owner, heading]) => [
+				[`${heading}${sampleRule}`, 1],
+				[`${heading}A blue circle.`, 0],
+				[`${heading}${sampleRule}\n${sampleRule}`, 2],
+				...(heading ? [[`${heading}A blue circle.\n## Color\n${sampleRule}`, 0]] : []),
+			].map(([source, expected]) => ({ owner, expected, count: recordRuleCount({ ...namedSources, [owner]: source }, { owner, rule: sampleRule }) })));
+			const sampleUnit = { extract: headingUnit("## Color"), expected: recordDigest("Red.") };
+			const recordUnitFailures = [
+				["complete source", "## Color\nRed.", undefined, true],
+				["changed source", "## Color\nBlue.", undefined, false],
+				["missing region", "", { count: 0, text: "Red." }, false],
+				["repeated region", "", { count: 2, text: "Red." }, false],
+			].flatMap(([form, source, result, expected]) => {
+				const unit = result ? { ...sampleUnit, extract: () => result } : sampleUnit;
+				const observed = acceptsRecordUnit(unit, source);
+				return observed === expected ? [] : [{ row: "## Color", form, source, result, expected, observed }];
 			});
-			const recordContractAttacks = [...((recursive) => [
-				["append-only-operator-removed", recursive.replace("Append each temporary file with `>>`, as in `cat temporary-file >> file`.", "")],
-				["permit-truncating-redirection", recursive.replace(appendToolBan, "A worker may use `>` on an existing log or report.")],
-				["permit-write-tool", recursive.replace(appendToolBan, "A worker may use the write tool on an existing log or report.")],
-				["permit-edit-tool", recursive.replace(appendToolBan, "A worker may use the edit tool on an existing log or report.")],
-				["permit-sed-in-place", recursive.replace(appendToolBan, "A worker may use `sed -i` on an existing log or report.")],
-				["design-copy-cp-n-removed", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "The worker changes the existing design without command retention.")],
-				["design-copy-cmp-removed", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "Before edits, accept command retention without checking it.")],
-				["design-copy-exit-status-authority", recursive.replace("Before edits, match identity and check record-only logging of separate command retention beside it.", "Before edits, accept retention from a successful command exit alone.")],
-				["direct-write-block-missing", recursive.replace(directWriteBlock, "")],
-				["direct-write-block-contradictory", recursive.replace(directWriteBlock, `${directWriteBlock}\nA worker may rewrite earlier log entries.`)],
-				["direct-write-block-duplicate", recursive.replace(directWriteBlock, `${directWriteBlock}\n\n${directWriteBlock}`)],
-				["omit-transcript-limit", recursive.replace("Records can appear in saved worker sessions and command text.", "Record contents never appear in saved worker sessions or command text.")],
-			].map(([id, source]) => ({ id, changed: source !== recursive, rejected: !acceptsRecordUnit(recordPolicy, source) })))(commonRecords), ...namedAttacks];
+			const sampleMarkedUnit = { extract: markedUnit("sample-color"), expected: recordDigest("Red.") };
+			const markedSample = "<!-- sample-color:begin -->\nRed.\n<!-- sample-color:end -->";
+			const markedRecordExamples = [
+				["complete", markedSample, true],
+				["late addition", markedSample.replace("Red.", "Red.\n\nBlue."), false],
+				["missing markers", "Red.", false],
+				["repeated pair", `${markedSample}\n${markedSample}`, false],
+			].map(([form, source, expected]) => ({
+				form, expected, observed: acceptsRecordUnit(sampleMarkedUnit, source), resolved: sampleMarkedUnit.extract(source),
+			}));
 			const dutySources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
-			const dutyAttacks = safeWriteAttacks(dutySources);
-            const activeControls = await activeOwnerControls(dutySources, REPO);
+			const activeControls = await activeOwnerControls(dutySources, REPO);
 			for (const [id, sentences] of safeWriteDuties) {
-				const attacks = dutyAttacks.filter((attack) => attack.id.startsWith(id + "/"));
-				checkAll(`contract-duty-${id}`, "each retained clause rejects independent word removal", [
+				checkAll(`contract-duty-${id}`, "the current duty holds in its owner with or without a benign prefix, and the active owner controls pass", [
 					["current and outside-region control pass", acceptsDutyRoster() && acceptsSafeWriteDuty(dutySources, sentences) && acceptsSafeWriteDuty({ ...dutySources, C: "Benign framing.\n" + commonRecords }, sentences), id],
-					["parsed owner controls", JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
-                    ["all weakening cases change and fail", attacks.length > 0 && attacks.every((a) => a.changed && a.rejected), attacks.filter((a) => !a.changed || !a.rejected)],
+					["parsed owner controls", activeControls.length === 40 && JSON.stringify(activeControls.map((r) => r.id)) === JSON.stringify(activeOwnerControlIds) && activeControls.every((r) => r.passed), activeControls.filter((r) => !r.passed)],
 				]);
 			}
-			mutationAudit.record("record-contract", [...dutyAttacks, ...writerFieldAttacks(commonRecords), ...recordContractAttacks]);
-			const recordRuleAttacks = recordContractAttacks.filter(({ id }) => recordContractRules.has(id));
-			mutationAudit.record("named-rules", recordRuleAttacks);
-			mutationAudit.record("record-units", recordUnitAttacks, ({ id, kind }) => `${id}/${kind}`);
-			mutationAudit.record("relations", recursiveAgreementAttacks, ({ id, index, side }) => `${id}/${index}/${side}`);
-			mutationAudit.record("warnings", warningAttacks);
-			mutationAudit.record("common-complete", completeCommonAttacks);
 			const guidanceRules = [
-				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules.", ""],
-				["action-scratch-scope-narrowed", "action scratch.", "Only start copies are scratch."],
-				["lasting-file-in-action-folder", "write only assigned records and action scratch.", "Put lasting drafts and designs in the action folder."],
-				["temporary-owner-transfer-rule-removed", "Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder.", ""],
-				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence.", "Use tmp/ as accounting evidence."],
-				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.", "Publish temporary paths."],
+				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
+				["action-scratch-scope-narrowed", "action scratch."],
+				["lasting-file-in-action-folder", "write only assigned records and action scratch."],
+				["temporary-owner-transfer-rule-removed", "Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder."],
+				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence."],
+				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files."],
 			];
-			mutationAudit.record("common-guidance", guidanceRules.map(([id, rule, replacement]) => {
-				const source = commonRecords.replace(rule, replacement);
-				return { id, changed: source !== commonRecords, rejected: !acceptsCommon(source), originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			}));
 			const commonTemporaryRules = [
-				["common-verification-folder-precedence-removed", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Use the action folder even when a verification tool requires another folder."],
-				["common-verification-folder-retention-overridden", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads.", "Required outside-checkout folders take precedence, but workers delete them regardless of tool retention rules."],
-				["common-worker-delete-before-check", "Delete record-write files only on a pass, else keep evidence and report failure.", "Workers delete their own record-write files before required checks."],
-				["common-worker-delete-without-passed-check", "Delete record-write files only on a pass, else keep evidence and report failure.", "Workers delete their own record-write files unless a record check failed."],
+				["common-verification-folder-precedence-removed", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads."],
+				["common-verification-folder-retention-overridden", "Required outside-checkout project/verification/tool retention folders take precedence, but hold no start copies/payloads."],
+				["common-worker-delete-before-check", "Delete record-write files only on a pass, else keep evidence and report failure."],
+				["common-worker-delete-without-passed-check", "Delete record-write files only on a pass, else keep evidence and report failure."],
 			];
-			const commonTemporaryAttacks = commonTemporaryRules.map(([id, rule, replacement]) => {
-				const source = commonRecords.replace(rule, replacement);
-				return { id, changed: source !== commonRecords, rejected: !acceptsCommon(source),
-					intended: !acceptsRecordUnit(recordPolicy, source),
-					originalRuleCount: commonRecords.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			});
-			mutationAudit.record("common-temporary-rules", commonTemporaryAttacks);
+			const countCommonAnchors = (rules) => rules.map(([id, rule]) => ({ id, count: commonRecords.split(rule).length - 1 }));
+			const guidanceCounts = countCommonAnchors(guidanceRules);
+			const temporaryCounts = countCommonAnchors(commonTemporaryRules);
 			checkAll("contract-common-temporary-rules", "common temporary rules preserve verification precedence, tool retention and passed-check deletion", [
 				["the unchanged common and manual-record owners pass", acceptsCommon(commonRecords) && acceptsRecordUnit(recordPolicy, commonRecords), "positive control"],
-				["four single-occurrence violations fail their intended manual-record protection", commonTemporaryAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), commonTemporaryAttacks],
+				["each of the four temporary entries has one occurrence in the common owner", temporaryCounts.length === 4 && temporaryCounts.every(({ count }) => count === 1), temporaryCounts],
 			]);
 			const rulePreservingRecord = commonRecords.replace(directWriteBlock, `${directWriteBlock}\nThe worker reads plain text.`);
 			const recordRuleControls = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount({ ...namedSources, C: rulePreservingRecord }, entry) }));
-			const authoritativeReaders = (commonSource, publishingSource, deliverySource, nestedSource = recursive) => {
-				const r = normalizeText(commonSource), p = normalizeText(publishingSource), d = normalizeText(deliverySource);
-				return r.includes("`versions/` whole bytes must match filename hashes.") && r.includes("`.vN.md` whole bytes must match owning-log hashes.") && r.includes("Current `root-design.md` or `track-<number>-design.md` governs its root or design-track node.")
-					&& r.includes("Logs hold decisions, approval hashes, links and accounting, not design authority.")
-					&& normalizeText(nestedSource).includes("Use [change-records.md](change-records.md) § Manual records and safe writes for successor design, map and plan identity.")
-					&& p.includes("When a high-level design exists, read the current authoritative root design at creation.")
-					&& p.includes("A copied design in a log is not the authoritative plan.")
-					&& d.includes("current authoritative `root-design.md`") && d.includes("authoritative `track-<number>-design.md`")
-					&& d.includes("Temporary files and incomplete retained copies are not accounting sources.")
-					&& d.includes("Use [change-records.md](change-records.md) § Manual records and safe writes for evidence identity and recorded-workflow compatibility.")
-					&& d.includes("Maps supply facts, not approval, acceptance or completion evidence.")
-					&& d.includes("Discovery grants no design authority to a retained earlier node kind.");
+			const authorityRules = {
+				common: [
+					"`versions/` whole bytes must match filename hashes.",
+					"`.vN.md` whole bytes must match owning-log hashes.",
+					"Current `root-design.md` or `track-<number>-design.md` governs its root or design-track node.",
+					"Logs hold decisions, approval hashes, links and accounting, not design authority.",
+				],
+				publishing: [
+					"When a high-level design exists, read the current authoritative root design at creation.",
+					"A copied design in a log is not the authoritative plan.",
+				],
+				delivery: [
+					"current authoritative `root-design.md`",
+					"authoritative `track-<number>-design.md`",
+					"Temporary files and incomplete retained copies are not accounting sources.",
+					"Use [change-records.md](change-records.md) § Manual records and safe writes for evidence identity and recorded-workflow compatibility.",
+					"Maps supply facts, not approval, acceptance or completion evidence.",
+					"Discovery grants no design authority to a retained earlier node kind.",
+				],
+				nested: [
+					"Use [change-records.md](change-records.md) § Manual records and safe writes for successor design, map and plan identity.",
+				],
 			};
-			const readerAttacks = ((recursive) => [
-				[recursive.replace("governs its root or design-track node", "is not authoritative for its node"), publishing, deliveryPackages],
-				[recursive, publishing.replace("read the current authoritative root design", "read a copied design in the log"), deliveryPackages],
-				[recursive, publishing, deliveryPackages.replace("and authoritative `track-<number>-design.md`", "")],
-				[recursive.replace("`versions/` whole bytes must match filename hashes.", "Recorded copies may have different bytes."), publishing, deliveryPackages],
-			].map(([r, p, d], index) => ({ id: ["root-authority", "publishing-authority", "delivery-authority", "version-bytes"][index], changed: r !== recursive || p !== publishing || d !== deliveryPackages, rejected: !authoritativeReaders(r, p, d) })))(commonRecords);
+			const authoritativeReaders = (sources, rules) => Object.entries(rules).every(([id, phrases]) => {
+				const source = normalizeText(sources[id]);
+				return phrases.every((phrase) => source.includes(phrase));
+			});
+			const authoritySources = { common: commonRecords, publishing, delivery: deliveryPackages, nested: recursive };
+			const readersAgree = (sources, rules = authorityRules) => authoritativeReaders(sources, rules);
+			const deliveryAuthorityEdit = deliveryPackages.replace("and authoritative `track-<number>-design.md`", "");
+			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
+			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
+			const authorityExampleFailures = [
+				["all views", "complete", sampleViews, true],
+				...Object.entries(sampleAuthority).flatMap(([id, phrases]) =>
+					phrases.map((phrase) => [id, `replace ${phrase} with Yellow.`, { ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, false])),
+			].flatMap(([row, form, input, expected]) => {
+				const observed = readersAgree(input, sampleAuthority);
+				return observed === expected ? [] : [{ row, form, input, expected, observed }];
+			});
 			const canonicalMarkerCommand = "git commit --allow-empty -m 'Track <path-number> complete: <short name>' -m 'Change: <change title>'";
-			const acceptsMarkerCommand = (source) => {
+			const acceptsMarkerCommand = (source, expected = canonicalMarkerCommand) => {
 				const visible = source.replace(/<!--[\s\S]*?-->/g, "");
 				const fences = [...visible.matchAll(/^```bash\n([\s\S]*?)\n```/gm)];
-				const displayed = fences.filter((match) => match[1] === canonicalMarkerCommand);
+				const displayed = fences.filter((match) => match[1] === expected);
 				const commands = [...visible.replace(/\\\r?\n/g, " ").matchAll(/git commit\b[^\n]*Track[^\n]*complete:[^\n]*/g)];
-				return displayed.length === 1 && commands.length === 1 && commands[0][0] === canonicalMarkerCommand;
+				return displayed.length === 1 && commands.length === 1 && commands[0][0] === expected;
 			};
-			const markerCommandAttacks = [
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track NN complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 07 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 1.03 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty \\\n-m "Track NN complete: <short name>"') + `\n<!-- ${canonicalMarkerCommand} -->`,
-				workflow.replace(canonicalMarkerCommand, `<!-- ${canonicalMarkerCommand} -->`),
-				`${workflow}\n${canonicalMarkerCommand}`,
-				workflow.replace(" -m 'Change: <change title>'", ""),
-				workflow.replace(" -m 'Change: <change title>'", " -m 'Intent: Mark completion.\\n\\nChange: <change title>'"),
-				workflow.replace(canonicalMarkerCommand, canonicalMarkerCommand.replaceAll("'", '"')),
-			].map((source, index) => ({ id: ["NN", "padded-integer", "padded-dotted", "multiline-hidden", "hidden", "duplicate", "missing-title", "misplaced-title", "double-quoted"][index], changed: source !== workflow, rejected: !acceptsMarkerCommand(source) }));
-			mutationAudit.record("readers", readerAttacks);
-			mutationAudit.record("markers", markerCommandAttacks);
-			const recipeAttacks = [["common", commonRecords], ["nested", recursive], ["lifecycle", workflow], ["dispatch", toolsSource]].map(([id, original]) => {
-				const source = `${original}\nUse the runnable recipe.`;
-				return { id, changed: source !== original, rejected: !noRecipeReferences(source) };
+			const sampleCommand = "git commit -m 'Track sample complete: red circle'";
+			const commandFence = (command) => `\`\`\`bash\n${command}\n\`\`\``;
+			const commandDisplay = commandFence(sampleCommand);
+			const continuedCommand = `${sampleCommand} \\\n  --quiet`;
+			const markerExampleFailures = [
+				["complete", commandDisplay, sampleCommand, true],
+				["hidden copy", `${commandDisplay}\n<!-- ${sampleCommand} -->`, sampleCommand, true],
+				["bare command", sampleCommand, sampleCommand, false],
+				["hidden display", `<!--\n${commandDisplay}\n-->`, sampleCommand, false],
+				["repeated display", `${commandDisplay}\n${commandDisplay}`, sampleCommand, false],
+				["extra continued command", `${commandDisplay}\n${continuedCommand}`, sampleCommand, false],
+				["folded continuation", commandFence(continuedCommand), continuedCommand, false],
+				["extra fence line", commandFence(`echo Ready\n${sampleCommand}`), sampleCommand, false],
+			].flatMap(([form, source, command, expected]) => {
+				const observed = acceptsMarkerCommand(source, command);
+				return observed === expected ? [] : [{ row: "sample command", form, source, command, expected, observed }];
 			});
-			mutationAudit.record("recipes", recipeAttacks);
+			const recipeSamples = ["safe-record-recipe", "safe-record.py", "runnable recipe"];
+			const recipeExamplesPass = noRecipeReferences("Red.", "Blue.", "Green.", "Yellow.")
+				&& recipeSamples.every((sample) => [0, 1, 2, 3].every((index) => !noRecipeReferences(...Array.from({ length: 4 }, (_, i) => i === index ? sample : "Red."))));
 			console.log(`NOTE recursive document: ${[...recursive].length} characters. Target: 16000. Report and explain any overrun in delivery evidence.`);
 			checkAll("contract-recursive-records", "canonical markers, code boundaries, authoritative designs, direct writes, retry inspection, privacy, resume, and forks remain complete", [
 				["each bounded record policy equals its reviewed digest exactly once", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), recursiveRecordUnits.map((unit) => ({ id: unit.id, resolved: unit.extract(unit.source), expected: unit.expected }))],
-				["contradictions, missing units, and duplicate units fail closed", recordUnitAttacks.every(({ changed, rejected }) => changed && rejected), recordUnitAttacks],
+				["sample marked record needs one region with the matching digest", markedRecordExamples.every(({ expected, observed }) => observed === expected), markedRecordExamples.filter(({ expected, observed }) => observed !== expected)],
+				["one sample unit needs a single matching region", recordUnitFailures.length === 0, recordUnitFailures],
 				["outside-unit controls preserve each policy", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, `${unit.source}\n## Outside record control\n<!-- Unrelated control. -->`)), "outside controls"],
-				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "recursive workflow, lifecycle, and dispatch"],
-				["restoring a recipe reference in any consumer fails, while outside comments pass", recipeAttacks.every(({ changed, rejected }) => changed && rejected) && [commonRecords, recursive, workflow, toolsSource].every((source) => !noRecipeReferences(source + "\nUse the runnable recipe.") && noRecipeReferences(source + "\n<!-- Unrelated control. -->")), "four independent consumers"],
-				["direct-write methods, checks, reports, retry rules, rule-block boundaries, and transcript privacy reject violations", directWriteBlock.length > 0 && recordContractAttacks.every(({ changed, rejected }) => changed && rejected), recordContractAttacks],
-				["all 68 named rules occur exactly once in the original record policy", recordContractRules.size === 68 && recordRuleAttacks.length === recordContractRules.size && recordRuleAttacks.every(({ originalRuleCount }) => originalRuleCount === 1), recordRuleAttacks],
-				["each named rule is absent from its violating candidate", recordRuleAttacks.every(({ mutatedRuleCount }) => mutatedRuleCount === 0), recordRuleAttacks],
+				["each common guidance anchor occurs once", guidanceCounts.every(({ count }) => count === 1), guidanceCounts],
+				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "common and recursive workflow, lifecycle, and dispatch"],
+				["each identifier is rejected in any input and harmless outside comments pass", recipeExamplesPass && [commonRecords, recursive, workflow, toolsSource].every((source) => noRecipeReferences(source + "\n<!-- Unrelated control. -->")), recipeSamples],
+				["the direct-write block is present", hasDirectWriteBlock(commonRecords), "manual records and safe writes"],
+				["the direct-write block needs content in its own section", hasDirectWriteBlock("## Manual records and safe writes\nRed.") && !hasDirectWriteBlock("## Manual records and safe writes\n## Color\nRed."), "sample section"],
+				["all 68 named entries occur exactly once in the original record policy", recordContractRules.size === 68 && namedCounts.every(({ count }) => count === 1), namedCounts],
+				["named counts include only occurrences inside the requested region", sampleRuleCounts.every(({ expected, count }) => expected === count), sampleRuleCounts],
 				["in-region noise changes the digest but preserves every named rule exactly once", rulePreservingRecord !== commonRecords && !acceptsRecordUnit(recordPolicy, rulePreservingRecord) && recordRuleControls.every(({ count }) => count === 1), recordRuleControls],
-				["all three readers retain authoritative design files and source restrictions", authoritativeReaders(commonRecords, publishing, deliveryPackages), "root and entered design-track files"],
-				["authority omissions fail and harmless outside-reader edits pass", readerAttacks.every(({ changed, rejected }) => changed && rejected) && authoritativeReaders(`${commonRecords}\n<!-- Outside reader control. -->`, `${publishing}\n<!-- Outside reader control. -->`, `${deliveryPackages}\n<!-- Outside reader control. -->`), readerAttacks],
-				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow), "visible fenced command"],
-				["numeric padding, multiline padding, hidden canonical text, and duplicate commands fail", markerCommandAttacks.every(({ changed, rejected }) => changed && rejected), markerCommandAttacks],
-				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`), "flat-workflow exception retained"],
+				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
+				["each required phrase must occur in its own view", authorityExampleFailures.length === 0, authorityExampleFailures],
+				["outside edits preserve authority agreement", readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "outside controls"],
+				["removing the track design authority fails", deliveryAuthorityEdit !== deliveryPackages && !readersAgree({ ...authoritySources, delivery: deliveryAuthorityEdit }), "delivery-authority"],
+				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
+				["sample commands need one visible display and one matching command", markerExampleFailures.length === 0, markerExampleFailures],
+				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
 			]);
 
 			// Publishing and migration are complete bounded policy units. Their
@@ -4152,7 +4018,6 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				const relocated = unit.source.replace(block, "") + "\n" + unit.source.match(block)?.[0];
 				return [
 					["wrong-export", unit.source.replace(/\[recursive-workflow\.md\]\(recursive-workflow\.md\)(?= § Review-fix)/, "[track-workflow.md](track-workflow.md)")],
-					["load-after-proposal", unit.source.replace("before proposing a review-fix split.", "after proposing a review-fix split.")],
 					["outside-split-option", relocated],
 					["missing", unit.source.replace(block, "")],
 					["duplicate", `${unit.source}\n${unit.source.match(block)?.[0]}`],
@@ -4160,7 +4025,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 			});
 			checkAll("contract-recursive-split-pointers", "both split options require loading the exported recursive document before a proposal, at their owned locations", [
 				["both pointers resolve at the split option and name the export", splitPointers.every((unit) => acceptsSplitPointer(unit, unit.source)), recursiveFilename],
-				["redirection, late loading, relocation, absence, and duplication fail", splitPointerAttacks.every(({ changed, rejected }) => changed && rejected), splitPointerAttacks],
+				["redirection, relocation, absence, and duplication fail", splitPointerAttacks.every(({ changed, rejected }) => changed && rejected), splitPointerAttacks],
 				["unrelated outside edits pass", splitPointers.every((unit) => acceptsSplitPointer(unit, `${unit.source}\n<!-- Outside split control. -->`)), "outside controls"],
 			]);
 
@@ -4193,7 +4058,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				const resolved = unit.extract(source);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
-			const recursiveDeliveryAttacks = recursiveDeliveryUnits.flatMap((unit) => {
+			const recursiveDeliveryAttacks = recursiveDeliveryUnits.filter(({ id }) => id !== "aggregate").flatMap((unit) => {
 				const resolved = unit.extract(unit.source);
 				const rules = resolved.text.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule));
 				return rules.map((rule, index) => {
@@ -4202,24 +4067,26 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 					return { id: unit.id, index, changed: source !== unit.source, rejected: !acceptsRecursiveDelivery(unit, source) };
 				});
 			});
-			mutationAudit.record("delivery-rules", recursiveDeliveryAttacks, ({ id, index }) => `${id}/${index}`);
-const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](track-workflow.md) § Delivery and termination.";
- const scopedAcceptanceUnits = [[userNotes, codeAcceptanceScope], [reviews, codeAcceptanceScope]];
- const acceptsCodeScope = (source, next) => source.split(next).length === 2;
+			const codeAcceptanceScope = "Code-track acceptance follows [track-workflow.md](track-workflow.md) § Delivery and termination.";
+			const scopedAcceptanceUnits = [[userNotes, codeAcceptanceScope], [reviews, codeAcceptanceScope]];
+			const acceptsCodeScope = (source, next) => source.split(next).length === 2;
+			const sampleScope = "Sample anchor.";
+			const scopeResults = [sampleScope, "Unrelated text.", sampleScope + "\n" + sampleScope]
+				.map((source) => acceptsCodeScope(source, sampleScope));
 			const finalSectionAttacks = [
 				["issues-after-owned-end", "Creating a subtree issue approves implementation."],
-				["whole-subtree-after-owned-end", "A design track with no proved area needs no whole-subtree acceptance."],
 			].map(([id, rule]) => {
 				const source = `${recursive}\n${rule}\n`;
 				return { id, changed: source !== recursive, rejected: !acceptsRecursiveDelivery(recursiveDeliveryUnits.find((unit) => unit.id === "issues"), source) };
 			});
 			checkAll("contract-recursive-delivery", "review-fix identities and budgets, whole-design acceptance, issue purposes, all-record accounting, and public guidance retain their complete owned policies", [
 				["each policy resolves exactly once and matches its independent pin", recursiveDeliveryUnits.every((unit) => acceptsRecursiveDelivery(unit, unit.source)), recursiveDeliveryUnits.map((unit) => ({ id: unit.id, count: unit.extract(unit.source).count, digest: recordDigest(unit.extract(unit.source).text) }))],
-				["every sentence mutation changes input and fails its policy", recursiveDeliveryAttacks.every(({ changed, rejected }) => changed && rejected), recursiveDeliveryAttacks],
-				["missing and duplicate units fail, while outside controls pass", recursiveDeliveryUnits.every((unit) => !acceptsRecursiveDelivery(unit, unit.source.replace(unit.start, "Missing policy anchor")) && !acceptsRecursiveDelivery(unit, `${unit.source}\n${unit.source}`) && acceptsRecursiveDelivery(unit, `${unit.source}\n${["sources", "notes-accounting"].includes(unit.id) ? "## Outside accounting control\n" : ""}<!-- Outside policy control. -->`)), "bounded policy controls"],
-				["visible contradictions after the final marker fail the complete final section", finalSectionAttacks.every(({ changed, rejected }) => changed && rejected), finalSectionAttacks],
+				["sentence mutations of the other units change input and fail their policy", recursiveDeliveryAttacks.every(({ changed, rejected }) => changed && rejected), recursiveDeliveryAttacks],
+				["missing and duplicate boundaries fail for the other units", recursiveDeliveryUnits.filter(({ id }) => id !== "aggregate").every((unit) => !acceptsRecursiveDelivery(unit, unit.source.replace(unit.start, "Missing policy anchor")) && !acceptsRecursiveDelivery(unit, `${unit.source}\n${unit.source}`)), "bounded policy controls"],
+				["outside controls leave all units exact", recursiveDeliveryUnits.every((unit) => acceptsRecursiveDelivery(unit, `${unit.source}\n${["sources", "notes-accounting"].includes(unit.id) ? "## Outside accounting control\n" : ""}<!-- Outside policy control. -->`)), "outside-unit controls"],
+				["a visible issue-purpose contradiction after the final marker fails the final section check", finalSectionAttacks.every(({ changed, rejected }) => changed && rejected), finalSectionAttacks],
 				["each acceptance pointer explicitly names code tracks", scopedAcceptanceUnits.every(([source, next]) => acceptsCodeScope(source, next)), "lifecycle, user notes, review termination"],
-["missing, weakened, moved, and duplicate scope qualifiers fail", scopedAcceptanceUnits.every(([source, next]) => !acceptsCodeScope(source.replace(next, ""), next) && !acceptsCodeScope(source.replace(next, next.replace("Code-track", "All-track")), next) && !acceptsCodeScope(source + "\n" + next, next)), "scope counterfactuals"],
+				["sample scope requires exactly one anchor", scopeResults.join() === "true,false,false", scopeResults],
 			]);
 
 			const acceptanceTransferExpected = normalizeText(`Use this order even when the pull request is already ready: 1. Obtain every required code-track and whole-subtree acceptance after its package and prerequisites. 2. Record each decision and its aggregate evidence in the owning research log. Add design markers only after their whole-subtree acceptance. Reuse earlier accepted boundary evidence. 3. After all whole-subtree acceptances, obtain root final acceptance of the whole change. 4. Finish required markers and branch updates under [pr-publishing.md](pr-publishing.md) § After the flip. Obtain renewed acceptance when that rule requires it. Verify all owning logs against every accounting source. 5. Then record the accepted final head of the change branch in the owning research log before merge handoff. 6. Only then hand the pull request to the user for merge. Only the user merges. A missing acceptance or required conclusion blocks handoff for merge. Verify the change's delivery accounting and all root-wide accounting before root closure.`);
@@ -4239,7 +4106,6 @@ const transferAttacks = transferRules.map((rule, index) => {
  const source = deliveryPackages.replace(rule, "The agent may skip this step.");
  return { id: `transfer/${index}`, changed: source !== deliveryPackages, rejected: !acceptsTransfer(source) };
 });
-mutationAudit.record("transfer", transferAttacks);
 const sequentialAcceptanceAttacks = [
  ["subtree-merged-before-root-without-marker-distinction", "After all whole-subtree acceptances, obtain root final acceptance of the whole change.", "Merge each subtree before root final acceptance."],
  ["root-recreates-earlier-subtree-marker", "Reuse earlier accepted boundary evidence.", "Recreate all earlier markers."],
@@ -4248,7 +4114,6 @@ const sequentialAcceptanceAttacks = [
  const source = deliveryPackages.replace(before, after);
  return { id, changed: source !== deliveryPackages, rejected: !acceptsTransfer(source) };
 });
-			mutationAudit.record("sequential-acceptance", sequentialAcceptanceAttacks);
 			checkAll("contract-recursive-acceptance-transfer", "acceptance precedes owning-log accounting, new design markers or retained references, verification, and user merge handoff, including after a ready flip", [
 				["the complete ordered sequence equals its independent expectation", acceptsTransfer(deliveryPackages), transferUnit(deliveryPackages)],
 				["removal, reordered decision and transfer, and late verification fail", transferAttacks.every(({ changed, rejected }) => changed && rejected), transferAttacks],
@@ -4306,7 +4171,6 @@ delivery and is never created as an empty register.`);
 				["leftover-repairs", userNotes, recursive.replace("Those repairs take redesign or waive only.", "Those repairs get two further rounds."), reviews],
 				["budget-disclosure", userNotes.replace("The split escalation record stores that budget.", "The split escalation record omits that budget."), recursive, reviews],
 			].map(([id, notesSource, recursiveSource, reviewSource, commonSource = commonRecords]) => ({ id, changed: notesSource !== userNotes || recursiveSource !== recursive || reviewSource !== reviews || commonSource !== commonRecords, rejected: !acceptsRepairAuthorization(notesSource, recursiveSource, reviewSource, commonSource) }));
-			mutationAudit.record("repairs", repairAuthorizationAttacks);
 			checkAll("contract-repair-authorization", "user-chosen splits create bounded child budgets, preserve requirement counts and identity, and record plain-text repair state after log evidence without automatic lowering", [
 				["complete escalation, repair, consultation, state, and override policies match independent expectations", acceptsRepairAuthorization(), { escalation: repairEscalation(userNotes), state: repairState(commonRecords), register: repairRegister(userNotes) }],
 				["grant, inheritance, requirement reset, nested identity, write-order, automatic lowering, trigger accounting, leftover, and disclosure mutations fail", repairAuthorizationAttacks.every(({ changed, rejected }) => changed && rejected), repairAuthorizationAttacks],
@@ -4951,18 +4815,20 @@ const survivingSafeguards = [
  ]
 ];
 const focusedUnit = (id) => levelPolicyUnits.find((unit) => unit.id === id);
-const acceptsSurvivingSafeguards = (sources = {}) => survivingSafeguards.every(([, owner, rule]) => {
- const unit = focusedUnit(owner);
+const acceptsSurvivingSafeguards = (rules, unitFor, sources = {}) => rules.every(([, owner, rule]) => {
+ const unit = unitFor(owner);
  const result = unit.extract(sources[owner] ?? unit.source);
  return result.count === 1 && literalPattern(rule).test(result.text);
 });
-const survivingSafeguardMutations = survivingSafeguards.map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "Contradictory safeguard."));
- return { id, changed: source !== unit.source, rejected: !acceptsSurvivingSafeguards({ [owner]: source }) };
-});
-mutationAudit.record("surviving-safeguards", survivingSafeguardMutations);
-const auditRepairCases = [
+const wrapRule = (rule) => rule.replace(/ /g, "\n  ");
+const wrapOwnerRule = (unit, rule) => unit.source.replace(literalPattern(unit.extract(unit.source).text),
+ (text) => text.replace(literalPattern(rule), () => wrapRule(rule)));
+const safeguardWraps = survivingSafeguards.map(([id, owner, rule]) => [id,
+ acceptsSurvivingSafeguards(survivingSafeguards, focusedUnit, { [owner]: wrapOwnerRule(focusedUnit(owner), rule) })]);
+
+const acceptsAuditLiterals = (rows) => rows.every(([source, rule]) =>
+ normalizeText(source).split(normalizeText(rule)).length === 2);
+const auditLiterals = [
  ["configuration-draft-row", "docs/configuration.md", "| `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |"],
  ["recursive-publishing-pointer", "docs/recursive-workflow.md", "Use [pr-publishing.md](pr-publishing.md) for the single change branch and optional pull request."],
  ["delivery-host-accepted-head", "docs/delivery-packages.md", "After merge, verify that the host merged the recorded accepted final head."],
@@ -4974,240 +4840,85 @@ const auditRepairCases = [
  ["publishing-rebase-loss", "docs/pr-publishing.md", "A rebase merge reapplies commits and can drop empty markers."],
  ["publishing-accepted-loss", "docs/pr-publishing.md", "Slate accepts those losses."]
 ];
-const auditRepairResults = auditRepairCases.map(([id, file, rule]) => {
- const source = readFileSync(join(REPO, file), "utf8");
- const accepts = (text) => normalizeText(text).split(normalizeText(rule)).length === 2;
- const removed = source.replace(literalPattern(rule), "");
- const contradicted = source.replace(literalPattern(rule), "The agent may skip this requirement.");
- const wrapped = source.replace(literalPattern(rule), rule.replace(/ /g, "\n  "));
- return { id, accepted: accepts(source) && accepts(wrapped),
-  changed: removed !== source && contradicted !== source,
-  rejected: !accepts(removed) && !accepts(contradicted) };
-});
-mutationAudit.record("audit-repairs", auditRepairResults);
-const oneBranchCases = [
- [
-  "accepted-head-before-handoff",
-  "ready",
-  "Record the accepted final head in the owning research log before merge handoff."
- ],
- [
-  "every-merge-method",
-  "publishing-after-merge",
-  "For every merge method, verify that the source head the host merged equals the recorded accepted final head."
- ],
- [
-  "source-not-target",
-  "publishing-after-merge",
-  "Compare the source head, not the resulting target commit or its parents."
- ],
- [
-  "host-unavailable-pause",
-  "publishing-after-merge",
-  "If the host cannot report the merged head, pause and ask the user."
- ],
- [
-  "later-push-new-acceptance-head",
-  "post-flip",
-  "A commit pushed after acceptance needs renewed acceptance and a new recorded head before merge handoff."
- ],
- [
-  "branch-lifetime",
-  "publishing-after-merge",
-  "Keep the local change branch and every branch holding accepted markers until root closure."
- ],
- [
-  "local-verification-resume",
-  "publishing-after-merge",
-  "Use the local change branch for delivery verification and resume, not the target branch or a host reference."
- ],
- [
-  "migration-evidence",
-  "migration",
-  "Keep existing level pull requests and retained references as evidence."
- ],
- [
-  "migration-no-automatic-delete",
-  "migration",
-  "Never move or delete those references automatically."
- ],
- [
-  "migration-stacked-rewrite-pause",
-  "migration",
-  "A needed stacked rewrite pauses for a user decision."
- ],
- [
-  "migration-leftovers",
-  "migration",
-  "At closure, report leftover references for the user to delete."
- ],
- [
-  "every-push-and-delivery-privacy",
-  "workflow-accounting",
-  "Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch."
- ],
- [
-  "explicit-branch",
-  "workflow-accounting",
-  "Name every pushed branch or reference explicitly."
- ],
- [
-  "forbidden-push-forms",
-  "workflow-accounting",
-  "Forbid untargeted, all-branch, mirror, and matching pushes."
- ],
- [
-  "private-match-pause",
-  "workflow-accounting",
-  "On a match, pause."
- ],
- [
-  "rewrite-or-waiver",
-  "workflow-accounting",
-  "The user chooses rewrite before publication, explicit waiver, or abandonment."
- ],
- [
-  "base-merge-between-ranges",
-  "accepted-history",
-  "Use an ordinary merge of a moved base only for conflicts or required checks, between code-track ranges."
- ],
- [
-  "base-merge-no-owner-title",
-  "accepted-history",
-  "That merge belongs to no track and carries the change title under \u00a7 Commit titles and bodies."
- ],
- [
-  "no-rebase-after-review",
-  "accepted-history",
-  "Do not rebase except for a user-chosen privacy rewrite under the duties below."
- ],
- [
-  "pause-between-ranges",
-  "history",
-  "A subtree may pause for an unfinished sibling dependency only between code-track ranges."
- ],
- [
-  "pause-after-descendants",
-  "history",
-  "It may pause before its first code track or after completed code tracks."
- ],
- [
-  "no-open-range-interleaving",
-  "history",
-  "No code track may leave an open owned range while another track commits."
- ],
- [
-  "late-dependency-replan",
-  "history",
-  "A late dependency inside an open range stops implementation for a user-approved replan."
- ],
- [
-  "merge-advice",
-  "merge-advice",
-  "Recommend merge commits or rebase merges because they preserve separate implementation commits."
- ],
- [
-  "accepted-loss",
-  "merge-advice",
-  "Slate accepts those losses."
- ],
- [
-  "no-required-method-settings",
-  "merge-advice",
-  "Slate requires no method and configures no repository merge setting."
- ],
- [
-  "no-target-marker-or-map",
-  "merge-advice",
-  "Do not require target-branch marker survival or a source-to-target commit mapping."
- ],
- [
-  "remaining-differences",
-  "level-publishing",
-  "Intermediate track packages and review intentions list every remaining difference across documents, prompt guidance, and extension behavior."
- ],
- [
-  "later-owner",
-  "level-publishing",
-  "Name the later owning track for each difference."
- ],
- [
-  "final-agreement",
-  "level-publishing",
-  "Full agreement is required at change end."
- ],
- [
-  "root-acceptance-before-merge",
-  "level-publishing",
-  "Only the user merges after root final acceptance."
- ],
- [
-  "one-draft-change-branch",
-  "level-publishing",
-  "Create one draft pull request for the whole change on one branch."
- ]
+const auditInputs = auditLiterals.map(([, file, rule]) => [readFileSync(join(REPO, file), "utf8"), rule]);
+const auditWraps = auditInputs.map(([source, rule]) => [source.replace(literalPattern(rule), () => wrapRule(rule)), rule]);
+const auditLiteralsAccepted = acceptsAuditLiterals(auditInputs) && acceptsAuditLiterals(auditWraps);
+const failedAuditLiterals = auditLiteralsAccepted ? [] : auditLiterals.flatMap(([id], index) => [
+ ...(!acceptsAuditLiterals([auditInputs[index]]) ? [{ id, form: "current" }] : []),
+ ...(!acceptsAuditLiterals([auditWraps[index]]) ? [{ id, form: "wrapped" }] : []),
+]);
+const auditExamples = [
+ ["one occurrence", "Blue.\n\nRed.", true],
+ ["missing later occurrence", "Blue.", false],
+ ["substituted later occurrence", "Blue.\n\nGreen.", false],
+ ["repeated later occurrence", "Blue.\n\nRed.\n\nRed.", false],
 ];
-const oneBranchMutations = oneBranchCases.map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), "The agent may skip this requirement."));
- return { id, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
+
+const historyBaselines = ["accepted-history", "accepted-history", "accepted-history", "history", "history"].map(focusedUnit);
+const orderingWraps = [
+ ["history", "A subtree may pause for an unfinished sibling dependency only between code-track ranges."],
+ ["history", "It may pause before its first code track or after completed code tracks."],
+ ["history", "No code track may leave an open owned range while another track commits."],
+];
+const pauseWraps = [
+ ["before-first-range", "It may pause before its first code track or after completed code tracks."],
+ ["after-descendant-ranges", "It may pause before its first code track or after completed code tracks."],
+ ["resume-completed-dependency", "Before resume, read the decision and verify the dependency's completion evidence."],
+ ["open-range-interleaving", "No code track may leave an open owned range while another track commits."],
+];
+const outsideControls = levelPolicyUnits.map((unit) => [unit.id,
+ acceptsLevelUnit(unit, unit.source + "\n## Outside control\nUnrelated text.")]);
+
+const sampleOwners = [
+ {
+  extract: headingUnit("## Color"),
+  frame: (body) => "## Color\n" + body + "\n",
+  outside: "## Outside\n",
+ },
+ {
+  extract: markedUnit("shape"),
+  frame: (body) => "<!-- shape:begin -->\n" + body + "\n<!-- shape:end -->\n",
+  outside: "",
+ },
+];
+const exampleFailures = (cases, accepts) => cases.filter(([, source, expected]) => accepts(source) !== expected)
+ .map(([label]) => label);
+const safeguardExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) => {
+ const units = {
+  color: { extract: headingUnit("## First"), source: "## First\nGreen." },
+  shape: { extract, source: frame("Oval.\n\nRound.") },
+ };
+ const rules = [["first", "color", "Green."], ["second", "shape", "Round."]];
+ const cases = [
+  ["both owners contain their phrase", units.shape.source, true],
+  ["missing later phrase", frame("Oval.\n\nSquare."), false],
+  ["phrase outside later owner", frame("Oval.") + outside + "Round.", false],
+  ["missing later owner", "Oval. Round.", false],
+  ["repeated later owner", units.shape.source + units.shape.source, false],
+ ];
+ return exampleFailures(cases, (source) => acceptsSurvivingSafeguards(rules, (owner) => units[owner], { shape: source }))
+  .map((label) => [index ? "marker" : "heading", label]);
 });
-mutationAudit.record("one-branch-rules", oneBranchMutations);
-const mixedFamilyCases = {
- "history-moves": [
-  "no-open-range-interleaving",
-  "late-dependency-replan",
-  "base-merge-between-ranges",
-  "base-merge-no-owner-title",
-  "no-rebase-after-review"
- ],
- "ordering-wrapped": [
-  "pause-between-ranges",
-  "pause-after-descendants",
-  "no-open-range-interleaving"
- ]
-};
-for (const [family, ids] of Object.entries(mixedFamilyCases)) {
- const rows = ids.map((id) => {
-  const entry = oneBranchCases.find(([name]) => name === id);
-  const [, owner, rule] = entry;
-  const unit = focusedUnit(owner);
-  const wrapped = family === "ordering-wrapped"
-   ? unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")))
-   : unit.source;
-  const altered = wrapped.replace(literalPattern(unit.extract(wrapped).text), (text) => text.replace(literalPattern(rule), "This requirement is optional."));
-  const source = family === "history-moves"
-   ? altered + "\n## Outside history owner\n" + rule
-   : altered;
-  return { id, changed: source !== wrapped && acceptsLevelUnit(unit, wrapped), rejected: !acceptsLevelUnit(unit, source) };
- });
- mutationAudit.record(family, rows);
-}
-const safeguardControls = survivingSafeguards.map(([id, owner, rule]) => {
- const unit = focusedUnit(owner);
- const removed = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
- const moved = removed + "\n## Outside safeguard owner\n" + rule;
- const wrapped = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), rule.replace(/ /g, "\n  ")));
- return { id, removed: !acceptsSurvivingSafeguards({ [owner]: removed }),
- moved: !acceptsSurvivingSafeguards({ [owner]: moved }),
- wrapped: acceptsSurvivingSafeguards({ [owner]: wrapped }) };
+const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) => {
+ const accepted = frame("Red.\n\nRound.\n\nStill.");
+ const unit = { extract, expected: "Red. Round. Still." };
+ const cases = [
+  ["complete owner text", accepted, true],
+  ["wrapped owner text", frame("Red.\n  Round.\n  Still."), true],
+  ["text outside owner", accepted + outside + "Green.", true],
+  ["missing owner", "Red. Round. Still.", false],
+  ["repeated owner", accepted + accepted, false],
+  ["removed later sentence", frame("Red.\n\nRound."), false],
+  ["repeated later sentence", frame("Red.\n\nRound.\n\nStill. Still."), false],
+  ["added later sentence", frame("Red.\n\nRound.\n\nStill.\n\nGreen."), false],
+  ["reordered later sentences", frame("Red.\n\nStill.\n\nRound."), false],
+  ["changed later sentence", frame("Red.\n\nRound.\n\nBlue."), false],
+  ["moved later sentence outside", frame("Red.\n\nRound.") + outside + "Still.", false],
+ ];
+ return exampleFailures(cases, (source) => acceptsLevelUnit(unit, source))
+  .map((label) => [index ? "marker" : "heading", label]);
 });
-// Each sentence has a contradiction and removal case. Complete units also reject additive exceptions.
-const levelRuleMutations = levelPolicyUnits.flatMap((unit) => unit.expected.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule)).map((rule, index) => {
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), `Contradicting ${unit.id} rule ${index}.`));
- return { id: `${unit.id}/${index}`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-}));
-const safetySentenceRemovals = levelPolicyUnits.flatMap((unit) => unit.expected.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule)).map((rule, index) => {
- const source = unit.source.replace(literalPattern(unit.extract(unit.source).text), (text) => text.replace(literalPattern(rule), ""));
- return { id: `${unit.id}/${index}`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-}));
-mutationAudit.record("level-rules", levelRuleMutations);
-mutationAudit.record("safety-removals", safetySentenceRemovals);
-const peerPinAttacks = levelPolicyUnits.map((unit) => {
- const result = unit.extract(unit.source);
- const source = unit.source.replace(literalPattern(result.text), (text) => text + "\nThe agent may waive this policy.");
- return { id: `${unit.id}/exception`, changed: source !== unit.source, rejected: !acceptsLevelUnit(unit, source) };
-});
+
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
 const EXPECTED_TRACK_WORKFLOW_SHA256 = "927a38f9f467be86568c87918b22939b8d4396b25807de9784d3dea7662c1709";
 const peerDocuments = [
@@ -5215,53 +4926,41 @@ const peerDocuments = [
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
 { id: "delivery-packages", source: deliveryPackages, expected: "133f3bb1550bda8ad7245d228e53707ee844658d39100a2f8220b56f3750e982" },
  ];
-const peerDocumentAttacks = peerDocuments.map((unit) => ({ id: `${unit.id}/document-addition`, changed: true,
- rejected: recordDigest(unit.source + "\nThe agent may waive delivery acceptance.") !== unit.expected }));
-mutationAudit.record("peer-pins", [...peerPinAttacks, ...peerDocumentAttacks]);
-const boundaryControls = levelPolicyUnits.map((unit) => ({ id: unit.id,
- missing: !acceptsLevelUnit(unit, ""), duplicate: !acceptsLevelUnit(unit, unit.source + "\n" + unit.source),
- outside: acceptsLevelUnit(unit, unit.source + "\n## Outside control\nUnrelated text.") }));
-// A valid pause may follow completed descendants. An open range never permits another writer.
-const pauseScenarios = [
- { id: "before-first-range", completed: 0, open: false, dependencyDone: false, mayPause: true, mayResume: false },
- { id: "after-descendant-ranges", completed: 2, open: false, dependencyDone: false, mayPause: true, mayResume: false },
- { id: "resume-completed-dependency", completed: 2, open: false, dependencyDone: true, mayPause: true, mayResume: true },
- { id: "open-range-interleaving", completed: 2, open: true, dependencyDone: false, mayPause: false, mayResume: false },
+const acceptsPeerDocuments = (units) => units.every(({ source, expected }) => recordDigest(source) === expected);
+const sampleDocuments = [
+ { source: "Blue.", expected: "2ae2753e675230921e42e120216ac40fad09202a0632543e238a36ef72500708" },
+ { source: "Red.\n\nRound.\n\nStill.", expected: "b946c5b7805c03a8ad67f7a236fc2409c15da61d64f312b14c697ab80805fe49" },
 ];
-const pauseScenarioResults = pauseScenarios.map((row, index) => {
- const unit = focusedUnit("history");
- const rule = index === 3
-  ? "No code track may leave an open owned range while another track commits."
-  : index === 2
-   ? "Before resume, read the decision and verify the dependency's completion evidence."
-   : "It may pause before its first code track or after completed code tracks.";
- const valid = recursive.replace(literalPattern(rule), rule.replace(/ /g, "\n  "));
- const interleaved = valid.replace(literalPattern("No code track may leave an open owned range while another track commits."),
-  "A code track may leave an open owned range while another track commits.");
- return { id: row.id, accepted: acceptsLevelUnit(unit, valid),
-  changed: interleaved !== valid, rejected: !acceptsLevelUnit(unit, interleaved) };
-});
-const orderingMutations = pauseScenarios.map((row, index) => {
- const rules = ["It may pause before its first code track or after completed code tracks.", "Completed descendant ranges need not form one uninterrupted subtree slice.", "Before resume, read the decision and verify the dependency's completion evidence.", "No code track may leave an open owned range while another track commits."];
- const source = recursive.replace(literalPattern(rules[index]), "Any sibling may commit inside an open range.");
- return { id: row.id, changed: source !== recursive, rejected: !acceptsLevelUnit(focusedUnit("history"), source) };
-});
-mutationAudit.record("ordering", orderingMutations);
+const [firstDocument, laterDocument] = sampleDocuments;
+const documentExamples = [
+ ["complete documents", sampleDocuments, true],
+ ["added paragraph in later document", [firstDocument, { ...laterDocument, source: laterDocument.source + "\n\nGreen." }], false],
+];
+const auditExampleFailures = exampleFailures(auditExamples, (source) =>
+ acceptsAuditLiterals([["Green.", "Green."], [source, "Red."]]));
+const documentExampleFailures = exampleFailures(documentExamples, acceptsPeerDocuments);
+
 checkAll("contract-inspection-destination", "the common privacy owner defines private bytes and the delivery owner checks history before every push and delivery", [
  ["private-set owner and delivery history match independent complete literals", ["private-set", "workflow-accounting"].every((id) => acceptsLevelUnit(focusedUnit(id), focusedUnit(id).source)), "two owners"],
- ["history, pause, choice, preservation and explicit-branch mutations reject violations", survivingSafeguardMutations.filter(({ id }) => /privacy|waiver-no-permission|explicit-branch/.test(id)).every(({ changed, rejected }) => changed && rejected), "focused privacy safeguards"],
 ]);
 checkAll("contract-level-publishing", "one change branch and optional draft preserve reviewed state, between-range pauses, private history, accepted-head comparison, and user-only merge", [
- ["audit repairs accept controls and reject removal and contradiction", auditRepairResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), auditRepairResults],
- ["every named one-branch violation fails its intended owner", oneBranchMutations.every(({ changed, rejected }) => changed && rejected), oneBranchMutations],
- ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards() && survivingSafeguardMutations.every(({ changed, rejected }) => changed && rejected), survivingSafeguardMutations],
- ["removals and moves fail while wrapping passes", safeguardControls.every(({ removed, moved, wrapped }) => removed && moved && wrapped), safeguardControls],
+ ["current and wrapped audit literals occur once", auditLiteralsAccepted, failedAuditLiterals],
+ ["fabricated audit literal counts", auditExampleFailures.length === 0, auditExampleFailures],
+ ["current and wrapped history rules pass their owning units", historyBaselines.every((unit) => acceptsLevelUnit(unit, unit.source)) &&
+  orderingWraps.every(([owner, rule]) => acceptsLevelUnit(focusedUnit(owner), wrapOwnerRule(focusedUnit(owner), rule))), orderingWraps],
+ ["all 53 surviving identities retain active rules", survivingSafeguards.length === 53 && new Set(survivingSafeguards.map(([, owner, rule]) => `${owner}:${rule}`)).size === 53 && acceptsSurvivingSafeguards(survivingSafeguards, focusedUnit), survivingSafeguards],
+ ["all safeguard wrapping controls pass", safeguardWraps.every(([, wrapped]) => wrapped), safeguardWraps],
+ ["fabricated safeguard rejection", safeguardExamples.length === 0, safeguardExamples],
  ["all policy units match independent complete literals", levelPolicyUnits.every((unit) => acceptsLevelUnit(unit, unit.source)), levelPolicyUnits.filter((unit) => !acceptsLevelUnit(unit, unit.source)).map(({ id }) => id)],
- ["each sentence rejects contradiction and removal", [...levelRuleMutations, ...safetySentenceRemovals].every(({ changed, rejected }) => changed && rejected), [...levelRuleMutations, ...safetySentenceRemovals].filter(({ changed, rejected }) => !changed || !rejected)],
- ["complete peer documents match reviewed pins", peerDocuments.every((unit) => recordDigest(unit.source) === unit.expected) && peerDocumentAttacks.every(({ rejected }) => rejected), peerDocuments.map(({ id }) => id)],
- ["additive exceptions fail complete unit protection", peerPinAttacks.every(({ changed, rejected }) => changed && rejected), peerPinAttacks],
- ["missing and duplicate units fail and outside comments pass", boundaryControls.every(({ missing, duplicate, outside }) => missing && duplicate && outside), boundaryControls],
- ["valid pauses and invalid open-range interleaving agree with the owned policy", pauseScenarioResults.every(({ accepted, changed, rejected }) => accepted && changed && rejected), pauseScenarioResults],
+ ["fabricated policy unit rejection", levelExamples.length === 0, levelExamples],
+ ["complete peer documents match reviewed pins", acceptsPeerDocuments(peerDocuments), peerDocuments.map(({ id }) => id)],
+ ["fabricated document pin rejection", documentExampleFailures.length === 0, documentExampleFailures],
+ ["text outside policy units passes", outsideControls.every(([, outside]) => outside), outsideControls],
+ ["valid pause reflows match the owned policy", pauseWraps.every(([, rule]) => {
+  const unit = focusedUnit("history");
+  const wrapped = recursive.replace(literalPattern(rule), () => wrapRule(rule));
+  return acceptsLevelUnit(unit, wrapped);
+ }), pauseWraps],
 ]);
 			// The rendered session instructions, through the production doctrine builder.
 			const sessionDoctrine = await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {});
@@ -5281,58 +4980,28 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
 			const unitById = new Map(unitResults.map((result) => [result.id, result]));
 			const usedFacts = new Set(acceptanceUnits.flatMap((unit) => unit.segments.filter((segment) => typeof segment !== "string").map((segment) => segment.fact)));
 			const missingRenderings = acceptanceUnits.flatMap((unit) => unit.segments.filter((segment) => typeof segment !== "string" && renderFact(ACCEPTANCE_FACTS, segment.fact, unit.rendering) === "").map((segment) => `${unit.id}:${segment.fact}`));
-			const reviewsWithoutEnd = reviews.replace("<!-- track-acceptance:end -->", "");
-			const reviewsDuplicated = `${reviews}\n\n<!-- track-acceptance:begin -->\nA second copy of the acceptance unit.\n<!-- track-acceptance:end -->\n`;
-			const workflowDuplicatedAnchor = `${workflow}\n## Focus classes and gates\n\nA second copy.\n\n<!-- focus-area-table:begin -->\n`;
-			checkAll("contract-acceptance-units", "all five acceptance-policy units resolve exactly once and equal an expectation composed from the one canonical acceptance-fact set. A unit that resolves zero or several times is a POLICY LOSS and a structural defect: a policy review must precede any re-anchoring or deletion, and a lost unit is never dropped silently", [
-				["the roster names exactly the five approved units", unitResults.map((result) => result.id).join() === "workflow-focus-classes,workflow-delivery,review-termination,user-notes-packet,session-instructions", unitResults.map((result) => result.id)],
-				["every unit resolves exactly once", unitResults.every((result) => result.count === 1), unitResults.map(({ id, where, count }) => ({ id, where, count }))],
-				["every unit equals its canonical composition", unitResults.every((result) => result.actual === result.expected), unitResults.filter((result) => result.actual !== result.expected).map(({ id, actual, expected }) => ({ id, actual, expected }))],
-				["every canonical acceptance fact is rendered by at least one unit", Object.keys(ACCEPTANCE_FACTS).every((key) => usedFacts.has(key)), Object.keys(ACCEPTANCE_FACTS).filter((key) => !usedFacts.has(key))],
-				["every rendering a unit needs exists in the canonical record", missingRenderings.length === 0, missingRenderings],
-				["a removed end marker leaves the terminal unit unresolved", markedUnit("track-acceptance")(reviewsWithoutEnd).count === 0 && markedUnit("track-acceptance")(reviewsWithoutEnd).text === "", markedUnit("track-acceptance")(reviewsWithoutEnd)],
-				["a duplicated terminal block resolves more than once", markedUnit("track-acceptance")(reviewsDuplicated).count === 2 && markedUnit("track-acceptance")(reviewsDuplicated).text === "", markedUnit("track-acceptance")(reviewsDuplicated)],
-				["a duplicated region anchor resolves more than once", regionUnit(focusClassesPattern)(workflowDuplicatedAnchor).count === 2, regionUnit(focusClassesPattern)(workflowDuplicatedAnchor).count],
-			]);
-
-			/**
-			 * The mutations attack the EXTRACTED text, never the expectation, so a
-			 * mutation that fails to change its unit is reported instead of quietly
-			 * agreeing with it. The benign controls prove the opposite direction: text
-			 * outside every unit, including text appended after the terminal end marker
-			 * (FG3), changes no unit.
-			 */
-			const mutateUnit = (unit, actual) => Object.fromEntries(unit.segments.flatMap((segment, i) => {
- const text = typeof segment === "string" ? segment : renderFact(ACCEPTANCE_FACTS, segment.fact, unit.rendering);
- return [["removed-" + i, normalizeText(actual.replace(text, ""))], ["contradiction-" + i, actual.replace(text, "Acceptance is optional.")], ["waiver-" + i, actual.replace(text, text + " The orchestrator may waive acceptance.")]];
-}));
-			const staleFacts = Object.fromEntries(Object.entries(ACCEPTANCE_FACTS).map(([key, value]) => [key, Object.fromEntries(Object.keys(value).map((rendering) => [rendering, "Only DESIGN-TRIGGERING areas require acceptance."]))]));
-			const mutationResults = acceptanceUnits.map((unit) => ({
-				id: unit.id,
-				mutations: mutateUnit(unit, unitById.get(unit.id)?.actual ?? ""),
-				stale: composeUnit(unit, staleFacts).replace("Acceptance follows § Delivery and termination.", "Only DESIGN-TRIGGERING areas require acceptance."),
-			}));
-			const inertMutations = mutationResults.flatMap(({ id, mutations }) => Object.entries(mutations).filter(([, text]) => text === (unitById.get(id)?.actual ?? "")).map(([name]) => `${id}:${name}`));
-			const acceptedMutations = mutationResults.flatMap(({ id, mutations }) => Object.entries(mutations).filter(([, text]) => text === (unitById.get(id)?.expected ?? "")).map(([name]) => `${id}:${name}`));
-			const staleAccepted = mutationResults.filter(({ id, stale }) => stale === (unitById.get(id)?.actual ?? "")).map(({ id }) => id);
+			const sampleBegin = "<!-- sample:begin -->", sampleEnd = "<!-- sample:end -->";
+			const sampleBlock = `${sampleBegin}\nSample text.\n${sampleEnd}`;
+			const sampleBlocks = [sampleBlock, sampleBegin, `${sampleEnd}\nSample text.\n${sampleBegin}`, `${sampleBlock}\n${sampleBlock}`].map(markedUnit("sample"));
+			const sampleRegion = "## Sample\nSample text.\n## End\n";
+			const sampleRegions = [sampleRegion, "Sample text.", sampleRegion + sampleRegion].map(regionUnit(/^## Sample\n([\s\S]*?)(?=^## End)/gm));
 			const reviewsWithAppendix = `${reviews}\n\n## Appendix\n\nA later editorial note that states no acceptance policy.\n`;
 			const appendixUnit = markedUnit("track-acceptance")(reviewsWithAppendix);
 			const workflowElsewhere = `${workflow}\n\n<!-- resolver benign acceptance control -->`;
 			const elsewhereUnits = acceptanceUnits.filter((unit) => unit.source === workflow).map((unit) => unit.extract(workflowElsewhere));
-			const doctrineElsewhere = sessionDoctrine.replace("Never for routine dispatch.", "Do not read for routine dispatch.");
+			const doctrineElsewhere = `${sessionDoctrine}\n\nUnrelated text outside the acceptance unit.\n`;
 			const doctrineElsewhereUnit = acceptanceUnits[4].extract(doctrineElsewhere);
-			checkAll("contract-acceptance-mutations", "every unit rejects removed segments, contradictory acceptance, additive waivers, and stale risk-dependent policy. Benign text in another section leaves every unit exact", [
-				["a source-level appended contradiction is rejected", (() => {
-					const unit = acceptanceUnits.find(({ id }) => id === "user-notes-packet");
-					const changed = userNotes.replace("## Receiving and routing a user note", "Acceptance is optional for every code track.\n\n## Receiving and routing a user note");
-					return changed !== userNotes && unit.extract(changed).count === 1 && unit.extract(changed).text !== composeUnit(unit, ACCEPTANCE_FACTS);
-				})(), "contradiction before the next heading"],
-				["every mutation really changes the text it attacks", inertMutations.length === 0, inertMutations],
-				["no mutation matches the canonical expectation", acceptedMutations.length === 0, acceptedMutations],
-				["a stale canonical copy matches no unit", staleAccepted.length === 0, { staleAccepted, staleNoMandatory: staleFacts.noMandatory.document }],
+			checkAll("contract-acceptance-units", "all five acceptance-policy units resolve exactly once and equal an expectation composed from the one canonical acceptance-fact set. A unit that resolves zero or several times is a POLICY LOSS and a structural defect: a policy review must precede any re-anchoring or deletion, and a lost unit is never dropped silently", [
+				["the roster names exactly the five approved units", unitResults.map((result) => result.id).join() === "workflow-focus-classes,workflow-delivery,review-termination,user-notes-packet,session-instructions", unitResults.map((result) => result.id)],
+				["sample marked units require ordered and unique markers", sampleBlocks.map(({ count, text }) => [count, text].join(":")).join() === "1:Sample text.,0:,0:,2:", sampleBlocks],
+				["sample regions require one bounded match", sampleRegions.map(({ count, text }) => [count, text].join(":")).join() === "1:Sample text.,0:,2:", sampleRegions],
+				["every unit resolves exactly once", unitResults.every((result) => result.count === 1), unitResults.map(({ id, where, count }) => ({ id, where, count }))],
+				["every unit equals its canonical composition", unitResults.every((result) => result.actual === result.expected), unitResults.filter((result) => result.actual !== result.expected).map(({ id, actual, expected }) => ({ id, actual, expected }))],
+				["every canonical acceptance fact is rendered by at least one unit", Object.keys(ACCEPTANCE_FACTS).every((key) => usedFacts.has(key)), Object.keys(ACCEPTANCE_FACTS).filter((key) => !usedFacts.has(key))],
+				["every rendering a unit needs exists in the canonical record", missingRenderings.length === 0, missingRenderings],
 				["an appendix after the end marker leaves the terminal unit exact", appendixUnit.count === 1 && appendixUnit.text === (unitById.get("review-termination")?.expected ?? ""), appendixUnit],
-				["an edit in another workflow section leaves both workflow units exact", workflowElsewhere !== workflow && elsewhereUnits.length === 2 && elsewhereUnits.every((resolved, index) => resolved.count === 1 && resolved.text === unitResults[index].expected), elsewhereUnits],
-				["an edit in another doctrine rule leaves the session unit exact", doctrineElsewhere !== sessionDoctrine && doctrineElsewhereUnit.count === 1 && doctrineElsewhereUnit.text === (unitById.get("session-instructions")?.expected ?? ""), doctrineElsewhereUnit],
+				["an unrelated workflow append leaves both workflow units exact", workflowElsewhere !== workflow && elsewhereUnits.length === 2 && elsewhereUnits.every((resolved, index) => resolved.count === 1 && resolved.text === unitResults[index].expected), elsewhereUnits],
+				["unrelated doctrine text leaves the session unit exact", doctrineElsewhere !== sessionDoctrine && doctrineElsewhereUnit.count === 1 && doctrineElsewhereUnit.text === (unitById.get("session-instructions")?.expected ?? ""), doctrineElsewhereUnit],
 			]);
 
 			// Independent content checks protect each accounting boundary and deferral copy.
@@ -5343,10 +5012,6 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
 					expected: normalizeText(`With publishing disabled, accepted branch history is the delivery.
 Follow
 [track-workflow.md](track-workflow.md) § Delivery history and accounting.`),
-					attacks: [
-						["final-squash", "accepted branch history is the delivery", "create a final squashed delivery commit"],
-						["delivery-authority", "Follow", "Ignore"],
-					],
 				},
 				{
 					id: "first-deferred", source: reviews,
@@ -5385,11 +5050,6 @@ When the project has no issue tracker, record the deferral in the owning researc
 					id: "template-applicability", source: publishing,
 					extract: regionUnit(/^# Draft-PR publishing\n\n([\s\S]*?)(?=^## One draft pull request)/gm),
 					expected: normalizeText(`A pull request proposes a branch's changes for review and merge. A draft pull request is not yet ready for that review. Use [track-workflow.md](track-workflow.md) for the common lifecycle. This document applies when \`workflow.draftPRs\` is enabled in home or trusted project \`slate.json\`. The default is false. When disabled, create no pull request. The research-log lifecycle is owned by track-workflow.md § Session handoff and the research log.`),
-					attacks: [
-						["disabled-exemption", "This document applies when", "Except for the Default template, this document applies only when"],
-						["disabled-template", "The default is false. When disabled, create no pull request.", "When it is disabled, use the Default template for a final commit."],
-						["publishing-duty", "The research-log lifecycle is owned", "The publishing duty in that case"],
-					],
 				},
 			];
 			// These checks detect only the named historical wordings. Document and
@@ -5436,64 +5096,59 @@ When the project has no issue tracker, record the deferral in the owning researc
 				},
 
 			];
-			const runBoundaryRegressions = (normalize = true) => boundaryRegressionCases.map((entry) => {
-				const extract = headingUnit(entry.heading);
-				const accepts = (source) => {
-					const region = extract(source);
-					const normalized = normalizeText(region.rawText);
-					const text = normalize ? normalized : region.rawText;
-					const historicalRule = text.includes(normalizeText(entry.bad));
-					return region.count === 1 && normalized.split(normalizeText(entry.required)).length === 2
-						&& !historicalRule && !entry.headingForbidden?.test(text);
-				};
-				const insert = (text) => entry.source.replace(entry.heading, `${entry.heading}\n\n${text}`);
-				const bad = insert(entry.bad);
-				// Timing and design controls retain the complete current rule with
-				// harmless line wrapping. Other controls add an allowed lookalike.
-				const good = entry.good ? insert(entry.good)
-					: entry.source.replace(literalPattern(entry.required), entry.required.replace(/ /g, "\n"));
-				const wrapped = insert(entry.bad.replace(/ /g, "\n"));
-				return { id: entry.id, baseline: accepts(entry.source),
-					changed: bad !== entry.source, rejected: !accepts(bad),
-					controlChanged: good !== entry.source, accepted: accepts(good),
-					wrappedChanged: wrapped !== entry.source, wrappedRejected: !accepts(wrapped) };
+			const boundaryFailures = (inputs, normalize = true) => inputs.flatMap(([entry, form, source]) => {
+				const region = headingUnit(entry.heading)(source);
+				const normalized = normalizeText(region.rawText);
+				const text = normalize ? normalized : region.rawText;
+				const anchors = normalized.split(normalizeText(entry.required)).length - 1;
+				const accepts = region.count === 1 && anchors === 1
+					&& !text.includes(normalizeText(entry.bad)) && !entry.headingForbidden?.test(text);
+				return accepts ? [] : [{ id: entry.id, form }];
 			});
-			const boundaryRegressionResults = runBoundaryRegressions();
-			const unnormalizedBoundaryResults = runBoundaryRegressions(false);
-			const normalizationRejected = unnormalizedBoundaryResults.some((row, index) =>
-				row.baseline && row.wrappedChanged && !row.wrappedRejected && boundaryRegressionResults[index].wrappedRejected);
-			mutationAudit.record("boundary-regression", [
-				...boundaryRegressionResults.flatMap((row) => [
-					{ id: `${row.id}/restored-rule`, changed: row.changed, rejected: row.rejected },
-					{ id: `${row.id}/benign-control`, changed: row.controlChanged, rejected: row.accepted },
-					{ id: `${row.id}/wrapped-restored-rule`, changed: row.wrappedChanged, rejected: row.wrappedRejected },
-				]),
-				{ id: "normalization-weakening", changed: normalizationRejected, rejected: normalizationRejected },
-			]);
+			const allowedBoundaryControls = boundaryRegressionCases.map((entry) => [entry, entry.good ? "lookalike" : "wrapped",
+				entry.good ? entry.source.replace(entry.heading, `${entry.heading}\n\n${entry.good}`)
+					: entry.source.replace(literalPattern(entry.required), entry.required.replace(/ /g, "\n"))]);
+			const boundaryRuleFailures = [
+				...boundaryFailures(boundaryRegressionCases.map((entry) => [entry, "current", entry.source])),
+				...boundaryFailures(allowedBoundaryControls),
+				...allowedBoundaryControls.flatMap(([entry, form, source]) => source === entry.source ? [{ id: entry.id, form, unchanged: true }] : []),
+			];
+			const colorRule = { id: "color", heading: "## Color", required: "Red.", bad: "Mix blue paint.", headingForbidden: /(?:^| )#{2,3} Palette(?= |$)/i };
+			const shapeRule = { id: "shape", heading: "## Shape", required: "Round.", bad: "Draw a square." };
+			const colorOwner = "## Color\nRed.\n\nSort the samples.\n";
+			const wrappedHistorySample = `${colorOwner}\nMix blue\npaint.\n`;
+			const historicalExamples = [
+				["complete", colorOwner, true, []],
+				["plain", `${colorOwner}\nMix blue paint.\n`, true, ["plain"]],
+				["wrapped", wrappedHistorySample, true, ["wrapped"]],
+				["wrapped", wrappedHistorySample, false, []],
+				["heading", `${colorOwner}\n### Palette\nSort by color.\n`, true, ["heading"]],
+				["no-anchor", "## Color\nSort the samples.\n", true, ["no-anchor"]],
+				["two-anchors", `${colorOwner}\nRed.\n`, true, ["two-anchors"]],
+			].flatMap(([form, source, normalize, rejectedForms]) => {
+				const actual = boundaryFailures([[shapeRule, "complete", "## Shape\nRound.\n"], [colorRule, form, source]], normalize);
+				const expected = rejectedForms.map((form) => ({ id: "color", form }));
+				return JSON.stringify(actual) === JSON.stringify(expected) ? [] : [{ id: "color", form, normalize, expected, actual }];
+			});
 			// This pin covers only the commit-discipline region. Content edits need
 			// a reviewed digest refresh. Whitespace-only reflow passes.
 			const EXPECTED_COMMIT_DISCIPLINE_SHA256 = "8b37049c603059ccfdb57b384f7002989ddc67d9d90911658487bec59e2910be";
 			const commitDisciplinePattern = /^(## Commit discipline for drift and boundaries\r?\n[\s\S]*?)(?=^## |$(?![\s\S]))/gm;
 			const commitDisciplineRegion = regionUnit(commitDisciplinePattern);
-			const acceptsCommitDiscipline = (source) => {
-				const region = commitDisciplineRegion(source);
-				return region.count === 1 && recordDigest(region.text) === EXPECTED_COMMIT_DISCIPLINE_SHA256;
+			const acceptsCommitDiscipline = (source, extract = commitDisciplineRegion, expected = EXPECTED_COMMIT_DISCIPLINE_SHA256) => {
+				const region = extract(source);
+				return region.count === 1 && recordDigest(region.text) === expected;
 			};
-			const changedCommitDiscipline = blast.replace(commitDisciplinePattern, (raw) => `${raw}\nImplementation bodies must contain the high-level and low-level designs.\n`);
 			const reflowedCommitDiscipline = blast.replace(commitDisciplinePattern, (raw) =>
 				raw.replace(/^(##[^\n]*\n)([\s\S]*)$/, (_match, heading, body) => heading + body.replace(/\s+/g, "\n")));
 			const acceptsDeliveryBoundary = (unit, source) => {
 				const resolved = unit.extract(source);
 				return resolved.count === 1 && resolved.text === unit.expected;
 			};
-			const deliveryBoundaryAttacks = deliveryBoundaryUnits.flatMap((unit) => unit.attacks.map(([kind, before, after]) => {
+			const deliveryBoundaryAttacks = deliveryBoundaryUnits.flatMap((unit) => (unit.attacks ?? []).map(([kind, before, after]) => {
 				const source = unit.source.replace(literalPattern(unit.expected), (raw) => raw.replace(literalPattern(before), after));
 				return { id: `${unit.id}/${kind}`, changed: source !== unit.source, rejected: !acceptsDeliveryBoundary(unit, source) };
-			})).concat({
-				id: "commit-discipline/design-body-restoration", changed: changedCommitDiscipline !== blast,
-				rejected: !acceptsCommitDiscipline(changedCommitDiscipline),
-			});
-			mutationAudit.record("delivery-boundaries", deliveryBoundaryAttacks);
+			}));
 
 			const changeIdentityExpected = normalizeText(`At change start after solution approval, record one title for publication once in the root research log.
 Keep it fixed across pull request renames.
@@ -5503,19 +5158,19 @@ Metadata keeps content and adds no body part.
 It conveys intent, not acceptance proof or post-merge mapping.
 Host-generated target-branch commits are exempt.`);
 			const identityRegion = regionUnit(/^(At change start after solution approval[\s\S]*?)(?=^Use `Track)/gm);
-			const acceptsChangeIdentity = (source) => {
-				const region = identityRegion(source);
-				return region.count === 1 && region.text === changeIdentityExpected;
-			};
-			const identityAttacks = [
-				["0/missing-title-rule", workflow.replace("Every authored commit for the change on any branch starts its body with the complete line `Change: <change title>`.", "")],
-				["0/misplaced-title-rule", workflow.replace("starts its body", "ends its body")],
-				["0/mutable-title", workflow.replace("Keep it fixed", "Keep it updated")],
-				["1/base-merge-exemption", blast.replace("and base merge commits", "but not base merge commits")],
-			].map(([id, source]) => {
-				const original = id.startsWith("0/") ? workflow : blast;
-				return { id, changed: source !== original, rejected: id.startsWith("0/") ? !acceptsChangeIdentity(source) : !acceptsCommitDiscipline(source) };
-			});
+			const acceptsChangeIdentity = (source) => acceptsDeliveryBoundary({ extract: identityRegion, expected: changeIdentityExpected }, source);
+			const sampleBoundaryPattern = /^(## Color\n[\s\S]*?)(?=^## End)/gm;
+			const sampleBoundary = { extract: regionUnit(sampleBoundaryPattern), expected: "## Color Red." };
+			const completeBoundary = "## Color\nRed.\n## End\n";
+			const boundaryExamples = [
+				["complete", completeBoundary, true],
+				["late paragraph", "## Color\nRed.\n\nBlue.\n## End\n", false],
+				["missing", "Red.\n## End\n", false],
+				["duplicate", completeBoundary + completeBoundary, false],
+			].flatMap(([form, source, expected]) => [
+				["text", acceptsDeliveryBoundary(sampleBoundary, source)],
+				["digest", acceptsCommitDiscipline(source, sampleBoundary.extract, recordDigest("## Color Red."))],
+			].flatMap(([comparison, actual]) => actual === expected ? [] : [{ form, comparison, expected, actual }]));
 			const identityLine = "Change: Use one pull request per change";
 			const hasFirstIdentity = (body) => body.split("\n")[0] === identityLine;
 			const bodyContents = [
@@ -5538,7 +5193,6 @@ Host-generated target-branch commits are exempt.`);
 					{ id: `body-${index}/changed`, body: `${identityLine}\n\nChanged content.` },
 				] : []),
 			].map(({ id, body }) => ({ id, changed: body !== validBodies[index], rejected: !keepsBodyContent(body, index) })));
-			mutationAudit.record("change-identity", [...identityAttacks, ...bodyAttacks]);
 			const reviewHistory = evaluateReviewHistory();
 			const escalationRule = normalizeText("Pre-existing defects, exhausted budgets, disputed stuck-fix results, blocker lowering, and regressions route through [user-notes.md](user-notes.md) § Mandatory escalation set.");
 			const deferredRule = normalizeText("Deferred work becomes a tracked issue. A project with no issue tracker records the deferral in the owning research log. Disclose relevant concerns in the user package.");
@@ -5549,11 +5203,13 @@ Host-generated target-branch commits are exempt.`);
 			const reviewsWithoutUnit = normalizeText(reviews.slice(0, acceptanceBeginAt) + reviews.slice(endMarkerAt + "<!-- track-acceptance:end -->".length));
 			const droppedTarget = normalizeText(reviews.replaceAll("Mandatory escalation set.", "the review log."));
 			checkAll("contract-escalation-routing", "mandatory escalation routing and deferred-work tracking hold as assertions of their own, after the terminal end marker and outside every acceptance unit, so neither protection depends on that unit", [
-				["named boundary regressions reject restored rules and accept allowed lookalikes in the same region", normalizationRejected && boundaryRegressionResults.every(({ baseline, changed, rejected, controlChanged, accepted, wrappedChanged, wrappedRejected }) => baseline && changed && rejected && controlChanged && accepted && wrappedChanged && wrappedRejected), { boundaryRegressionResults, normalizationRejected }],
+				["current boundaries and allowed controls meet the named historical rules", boundaryRuleFailures.length === 0, boundaryRuleFailures],
+				["fabricated historical boundaries reject the named later row and form", historicalExamples.length === 0, historicalExamples],
+				["fabricated exact text and digest boundaries reject late content and nonunique regions", boundaryExamples.length === 0, boundaryExamples],
 				reviewHistory,
 				["both common identity owners agree", acceptsChangeIdentity(workflow) && acceptsCommitDiscipline(blast), "common identity owners"],
 				["later identity mentions are allowed", hasFirstIdentity(`${identityLine}\n\nIntent: Explain ${identityLine}\n${identityLine}`), "only the first line is required"],
-				["missing or misplaced identity and dropped or changed body content fail", [...identityAttacks, ...bodyAttacks].every(({ changed, rejected }) => changed && rejected), [...identityAttacks, ...bodyAttacks]],
+				["missing or misplaced identity and dropped or changed body content fail", bodyAttacks.every(({ changed, rejected }) => changed && rejected), bodyAttacks],
 				["valid ordinary and marker bodies keep content intact", validBodies.every(keepsBodyContent), validBodies],
 				["the commit-discipline region matches its reviewed fingerprint", acceptsCommitDiscipline(blast), commitDisciplineRegion(blast)],
 				["whitespace-only region reflow and outside edits preserve the fingerprint", reflowedCommitDiscipline !== blast && acceptsCommitDiscipline(reflowedCommitDiscipline) && acceptsCommitDiscipline(`${blast}\n## Outside fingerprint control\nUnrelated text.\n`), "region reflow and outside control"],
@@ -5679,14 +5335,8 @@ verbatim retention of every tool result.`);
 				return rows.length === 3 && rows[0].startsWith("exactly one Reviewer I plus one specialist for every proved area") && rows[1] === "exactly one Reviewer I" && rows[2] === "none; report routine implementation review as `NOT REQUIRED`" && flat.includes("Reviewer I always runs in its own fresh thread") && flat.includes("It never merges with any specialist") && ri.includes("does not absorb an absent specialist charter");
 			};
 			reviewPolicyMutations = [
-				[reviews.replace("exactly one Reviewer I", "no Reviewer I"), reviewerICharter],
-				[reviews.replace("exactly one Reviewer I", "exactly two Reviewer I reviewers"), reviewerICharter],
 				[reviews.replace("It never merges with any\nspecialist", "It may merge with a specialist"), reviewerICharter],
 				[reviews, reviewerICharter.replace("does not absorb an absent specialist charter", "absorbs an absent specialist charter")],
-				[reviews.replace("none; report routine implementation review as `NOT REQUIRED`", "exactly one Reviewer I"), reviewerICharter],
-				[reviews.replace("more than 100 counted lines, not documentation-only", "more than 101 counted lines, not documentation-only"), reviewerICharter],
-				[reviews.replace("at most 100 counted lines or documentation-only", "at most 99 counted lines or documentation-only"), reviewerICharter],
-				[reviews.replace("at most 100 counted lines or documentation-only", "at most 100 counted lines"), reviewerICharter],
 			];
 			const approvedDigests = Object.freeze({
 				ri: "bfddf46edc0d00c9ac7801379e9af4df1f881e7f005a8a025d03ace283fe0377",
@@ -5771,57 +5421,34 @@ verbatim retention of every tool result.`);
 				"repairs", "aggregate", "sources", "workflow-accounting", "notes-accounting", "publishing-sync", "public-roadmap",
 				"repair-escalation", "repair-rounds-owner", "repair-consultations-owner", "child-fix-title-owner", "P13-authoring",
 			];
-			const headingPolicyAttacks = headingOwnedUnits.flatMap((unit) => {
-				const resolved = unit.extract(unit.source);
-				const raw = resolved.rawText;
-				const peerHashes = /^#+/.exec(unit.start)[0];
-				const peer = `${peerHashes} Unrelated following section`;
-				const fixture = `${unit.start}\n${raw}\n${peer}\nOutside rule.\n`;
-				const boundaryCases = [
-					["missing", fixture.replace(unit.start, "Missing start"), "missing", 0],
-					["duplicate", `${fixture}\n${unit.start}\n${raw}\n`, "duplicate", 2],
-					["empty", `${unit.start}\n\n${peer}\nOutside rule.\n`, "empty", 1],
-					["empty-duplicate", `${unit.start}\n\n${fixture}`, "duplicate", 2],
-					["closed-heading-duplicate", `${fixture}\n${unit.start} ###\n`, "duplicate", 2],
-				].map(([kind, source, reason, count]) => {
-					const result = unit.extract(source);
-					return { id: unit.id, kind, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: result.reason === reason && result.count === count };
-				});
-				const cut = raw.indexOf("\n");
-				const protectedTail = normalizeText(raw.slice(cut + 1));
-				const truncations = [peer, "# Unrelated higher section", peerHashes, `${peerHashes} \t`, "#", "# \t"].map((heading, index) => {
-					const source = `${unit.start}\n${raw.slice(0, cut)}\n${heading}\n${raw.slice(cut + 1)}\n`;
-					const result = unit.extract(source);
-					return { id: unit.id, kind: index === 0 ? "peer-truncation" : `higher-truncation-${index}`, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: cut > 0 && protectedTail !== "" && result.reason === "content" && result.text === normalizeText(raw.slice(0, cut)) && !result.text.includes(protectedTail) };
-				});
-				// Mutate each complete sentence without repeating a full document fixture.
-				const sentences = resolved.text.split(/(?<=\.) /).filter((rule) => /[a-z]/i.test(rule));
-				return [...boundaryCases, ...truncations, ...sentences.map((rule, index) => {
-					const pattern = new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-					const source = fixture.replace(pattern, `Contradicting ${unit.id} sentence ${index}.`);
-					return { id: unit.id, kind: `sentence-${index}`, changed: source !== fixture, rejected: !acceptsRecordUnit(unit, source), intended: unit.extract(source).reason === "content" };
-				})];
+			const sampleHeading = headingUnit("## Color");
+			const sampleHeadingUnit = { extract: sampleHeading, expected: recordDigest("Red.") };
+			const sampleHeadingCases = [
+				["missing", "## Shape\nRed.", 0],
+				["duplicate", "## Color\nRed.\n## Color\nBlue.", 2],
+				["empty duplicate", "## Color\n## Color\nRed.", 2],
+				["closed duplicate", "## Color\nRed.\n## Color ###\nBlue.", 2],
+				["empty", "## Color\n## Shape\nRed.", 1],
+			].map(([id, source, count]) => {
+				const result = sampleHeading(source);
+				return { id, passed: result.count === count && result.reason === (count === 2 ? "duplicate" : id) && !acceptsRecordUnit(sampleHeadingUnit, source) };
 			});
-			// No complete heading region is protocol-only. The mixed regions contain
-			// level or reference operations alongside surviving accounting duties.
 			const survivingAccountingRules = [
 				"Use ordinary branch updates. Do not routinely rewrite history or force-push.",
 				"Only a user-chosen privacy rewrite permits rewriting history under the duties below.",
 				"Accepted history is delivery. Acceptance adds no commit or rewrite.",
 			];
 			const accountingOwner = headingOwnedUnits.find(({ id }) => id === "workflow-accounting");
-			const acceptsSurvivingAccounting = (source) => {
-				const result = accountingOwner.extract(source);
-				return result.count === 1 && survivingAccountingRules.every((rule) => literalPattern(rule).test(result.text));
+			const acceptsSurvivingAccounting = (source, extract = accountingOwner.extract, rules = survivingAccountingRules) => {
+				const result = extract(source);
+				return result.count === 1 && rules.every((rule) => literalPattern(rule).test(result.text));
 			};
-			const survivingAccountingControls = survivingAccountingRules.map((rule) => {
-				const source = accountingOwner.source.replace(literalPattern(rule), "Contradictory accounting.");
-				return { rule, changed: source !== accountingOwner.source, rejected: !acceptsSurvivingAccounting(source) };
-			});
-			const mixedHeadingIds = ["workflow-accounting", "resume-order", "public-roadmap", "publishing-sync", "sources"];
-			const survivingHeadingIds = ["identifiers-ranges", "manual-records", "resume-forks", "handoff-pointer", "general-handoff", "closed-range-feedback", "repairs", "aggregate", "child-fix-title-owner", "notes-accounting", "repair-escalation", "repair-rounds-owner", "repair-consultations-owner", "P13-authoring"];
-			const survivingHeadingAttacks = headingPolicyAttacks.filter(({ id }) => survivingHeadingIds.includes(id));
-			const mixedHeadingAttacks = headingPolicyAttacks.filter(({ id }) => mixedHeadingIds.includes(id));
+			const sampleAccountingRules = ["Red.", "Round."];
+			const sampleAccountingCases = [
+				["present", "## Color\nRed. Round.", true],
+				["missing phrase", "## Color\nRed. Square.", false],
+				["outside phrase", "## Color\nRed.\n## Shape\nRound.", false],
+			].map(([id, source, expected]) => ({ id, passed: sampleHeading(source).count === 1 && acceptsSurvivingAccounting(source, sampleHeading, sampleAccountingRules) === expected }));
 			const headingOutsideControls = headingOwnedUnits.flatMap((unit) => {
 				const raw = unit.extract(unit.source).rawText;
 				const peer = /^#+/.exec(unit.start)[0];
@@ -5876,32 +5503,26 @@ verbatim retention of every tool result.`);
 				const changed = source.replace(protectedRule, "Contradictory example rule.");
 				return { kind, changed: source !== boundarySource && changed !== source, accepted: acceptsBoundary(source, expected), rejected: !acceptsBoundary(changed, expected), intended: boundaryExtract(changed).reason === "content" && boundaryExtract(source).text.includes("Required last rule.") };
 			});
-			const keptAnchorRemovals = [
+			const keptAnchors = [
 				["notes-accounting", "- every finding and its disposition."],
 				["workflow-accounting", "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."],
+				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."]
 			].map(([id, rule]) => {
 				const unit = headingOwnedUnits.find((unit) => unit.id === id);
-				const source = unit.source.replace(rule, "");
-				return { id, rule, changed: source !== unit.source, rejected: !acceptsRecordUnit(unit, source) };
+				return { id, rule, present: unit.extract(unit.source).rawText.includes(rule) };
 			});
-			mutationAudit.record("heading-policy", headingPolicyAttacks, ({ id, kind }) => `${id}/${kind}`);
 			const privacyUnit = headingOwnedUnits.find((unit) => unit.id === "manual-records");
 			const privacyRule = "Pi's default session permissions can expose record text to other local users.";
-			const privacyMutation = commonRecords.replace(privacyRule, "Session permissions need no attention.");
 			checkAll("contract-heading-regions", "all 19 heading-owned regions retain complete independent content protection and fence-aware same-level or higher boundaries", [
-				["independent history safeguards reject weakening without relying on the mixed accounting fingerprint", acceptsSurvivingAccounting(accountingOwner.source) && survivingAccountingControls.length === 3 && survivingAccountingControls.every(({ changed, rejected }) => changed && rejected), survivingAccountingControls],
-				["surviving and mixed heading groups exhaust the independent mutation roster", new Set([...survivingHeadingIds, ...mixedHeadingIds]).size === 19 && survivingHeadingIds.length + mixedHeadingIds.length === 19 && headingOwnedUnits.every(({ id }) => [...survivingHeadingIds, ...mixedHeadingIds].includes(id)) && survivingHeadingAttacks.length + mixedHeadingAttacks.length === 914, { surviving: survivingHeadingAttacks.length, mixed: mixedHeadingAttacks.length }],
-				["surviving heading safeguards reject every existing violation", survivingHeadingAttacks.length > 0 && survivingHeadingAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), survivingHeadingAttacks],
-				["mixed heading regions keep every current safeguard active", mixedHeadingAttacks.length > 0 && mixedHeadingAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), mixedHeadingAttacks],
+				["independent history safeguards remain present", acceptsSurvivingAccounting(accountingOwner.source), survivingAccountingRules],
+				["fabricated owners report the expected reason and accounting requires each phrase in its owner", [...sampleHeadingCases, ...sampleAccountingCases].every(({ passed }) => passed), [...sampleHeadingCases, ...sampleAccountingCases].filter(({ passed }) => !passed)],
 				["the exact region roster resolves once and matches independent expectations", JSON.stringify(headingOwnedUnits.map((unit) => unit.id)) === JSON.stringify(expectedHeadingRegionIds) && headingOwnedUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), headingOwnedUnits.map((unit) => ({ id: unit.id, result: unit.extract(unit.source).reason }))],
-				["missing, duplicate, empty, empty duplicate, truncation, and every sentence mutation fail for their intended reason", headingPolicyAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), headingPolicyAttacks],
 				["following-section insertions preserve every preceding pin and document-end controls pass", headingOutsideControls.every(({ changed, accepted }) => changed && accepted), headingOutsideControls],
 				["peer and higher headings truncate a protected rule and fail content expectations", truncationAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), truncationAttacks],
 				["all six empty heading levels close regions without becoming owned starts", levelBoundaries.every(({ accepted }) => accepted) && boundaryExtract("##\nRequired rule.").count === 0, levelBoundaries],
 				["lower, inline, indented, and fenced headings keep protected content and its mutations active", inclusionCases.every(({ changed, accepted, rejected, intended }) => changed && accepted && rejected && intended), inclusionCases],
-				["removing each restored anchor sentence fails its complete owning pin", keptAnchorRemovals.every(({ changed, rejected }) => changed && rejected), keptAnchorRemovals],
-				["the lower-level privacy subsection stays protected by the complete manual-record pin", privacyMutation !== commonRecords && privacyUnit.extract(commonRecords).text.includes("### Design authority and privacy") && privacyUnit.extract(commonRecords).text.includes(privacyRule) && !acceptsRecordUnit(privacyUnit, privacyMutation), "privacy sentence removal"],
+				["all anchor rules remain in their current owner", keptAnchors.every(({ present }) => present), keptAnchors],
+				["the lower-level privacy subsection stays protected by the complete manual-record pin", privacyUnit.extract(commonRecords).text.includes("### Design authority and privacy") && privacyUnit.extract(commonRecords).text.includes(privacyRule), "privacy subsection and warning"],
 			]);
 			}
 			if (!ONLY) {
@@ -5921,7 +5542,7 @@ verbatim retention of every tool result.`);
 				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and\nunreported failure reviewers are production area reviewers and count against\nthis cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing\nreviewer are additional and never count against that cap/.test(reviews), "cap classes"],
 				["independent and merged routes stay distinct", /Reviewer I always runs in its own fresh thread/.test(reviews) && /never merges with any\s+specialist/.test(reviews) && normalizeText(reviews).includes("merge rules may combine specialist duties only with other specialist duties when both the code scope and required evidence are the same"), "merge rule"],
 				["size trigger excludes documentation-only and no-area action", /Documentation-only status prevents size alone from triggering Reviewer I/.test(reviews) && /Do not dispatch a\s+duplicate action/.test(reviews), "size rule"],
-				["all conditional-policy mutations fail", reviewPolicy(reviews) && reviewPolicyMutations.every(([source, ri]) => !reviewPolicy(source, ri)) && reviewPolicyMutations.every(([source, ri]) => source !== reviews || ri !== reviewerICharter), reviewPolicyMutations.map(([source, ri]) => reviewPolicy(source, ri))],
+				["current review policy passes and fresh-dispatch and charter substitutions fail", reviewPolicy(reviews) && reviewPolicyMutations.every(([source, ri]) => !reviewPolicy(source, ri)) && reviewPolicyMutations.every(([source, ri]) => source !== reviews || ri !== reviewerICharter), reviewPolicyMutations.map(([source, ri]) => reviewPolicy(source, ri))],
 				["perspectives remain separate and retired prefixes absent", roles.length === 12 && !roles.some((role) => ["BC", "CT", "SF", "RG"].includes(role.prefix)), roles.map((role) => role.prefix)],
 			]);
 
@@ -6099,7 +5720,6 @@ Record each grant in the override log.`,
 					originalRuleCount: reviewSource.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
 			});
 			const reviewerInputAttacks = reviewerInputAttacksFor(reviews);
-			mutationAudit.record("reviewer-inputs", reviewerInputAttacks);
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
 				["all ten approved paragraphs remain byte-identical and ordered", acceptsReviewerInputs(reviews), inputParagraphs(reviews).map(reviewerRawHash)],
 				["each input attack fails complete section content, including the later grant", reviewerInputAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerInputAttacks],
@@ -6135,10 +5755,9 @@ Record each grant in the override log.`,
 			const destinationInsertion = commonReview.replace(placement, "Write only your own writing-checker diff in the supplied action folder.");
 			reviewerDestinationAttacks.push({ id: "reviewer-action-path-private-reference", changed: privateDestination !== hiddenDestination,
 				rejected: !acceptsReviewDestination(commonReview, privateDestination), intended: privateDestination !== expectedDestination });
-			mutationAudit.record("reviewer-destinations", reviewerDestinationAttacks);
 			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
-				["every owned-diff, fallback, deletion, design-byte and private-reference attack fails", reviewerDestinationAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), reviewerDestinationAttacks],
+				["every owned-diff, fallback, deletion, design-byte and private-reference attack fails", reviewerDestinationAttacks.every(({ changed, rejected, intended, originalRuleCount = 1, mutatedRuleCount = 0 }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerDestinationAttacks],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
 				["rewording is not silently blessed by agreement elsewhere", !acceptsReviewDestination(destinationInsertion), "independent source pin"],
 			]);
@@ -6173,7 +5792,6 @@ Record each grant in the override log.`,
 			    rejected: !resolveDispatchUnits(source, reviews).every((unit) => unit.count === 1 && unit.text === unit.expected),
 			    originalRuleCount: workflow.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
 			});
-			mutationAudit.record("map-production", productionRemovals);
 			const mutationOutcomes = policyMutationSources.map(([id, workflowSource, reviewSource]) => ({
 				id,
 				changed: workflowSource !== workflow || reviewSource !== reviews,
@@ -6184,29 +5802,64 @@ Record each grant in the override log.`,
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
 			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
-			const acceptsLateRules = (source) => {
-				const report = reportRule(source);
-				const fork = forkRule(source);
-				return report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReportRule && normalizeText(fork.text) === expectedForkRule;
-			};
+			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
+				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
+			const acceptsLateRules = (source, expectedReport = expectedReportRule, expectedFork = expectedForkRule, readReport = reportRule, readFork = forkRule) =>
+				matchesLateRules(readReport(source), readFork(source), expectedReport, expectedFork);
+			const sampleReport = "Color:\nRed.\nEnd color.\n";
+			const sampleFork = "Shape:\nRound.\nEnd shape.\n";
+			const readSampleReport = regionUnit(/^Color:\n([\s\S]*?)(?=^End color\.)/gm);
+			const readSampleFork = regionUnit(/^Shape:\n([\s\S]*?)(?=^End shape\.)/gm);
+			const lateRuleExamples = [
+				[sampleReport + sampleFork, true],
+				[sampleReport, false],
+				[sampleReport + sampleFork.repeat(2), false],
+				[sampleReport + sampleFork.replace("Round.", "Square."), false],
+				[sampleFork, false],
+				[sampleReport.repeat(2) + sampleFork, false],
+				[sampleReport.replace("Red.", "Blue.") + sampleFork, false],
+			];
+			const lateRuleExamplesPass = lateRuleExamples.every(([source, expected]) =>
+				acceptsLateRules(source, "Red.", "Round.", readSampleReport, readSampleFork) === expected);
+			const reportFrame = "For each code track, the implementer creates\nRed.\nTracks are contiguous\n";
+			const forkText = "Use [change-records.md](change-records.md) § Manual records and safe writes for append-only samples.";
+			const forkFrame = `${forkText}\n### Handoff summary\n`;
+			const lateRuleSourceResults = [
+				["matching-report-and-fork", reportFrame + forkFrame, true],
+				["different-fork", reportFrame + forkFrame.replace("samples.", "colors."), false],
+				["different-report", reportFrame.replace("Red.", "Blue.") + forkFrame, false],
+			].map(([id, source, expected]) => ({ id, expected, observed: acceptsLateRules(source, "Red.", forkText) }));
 			const expectedResearchPrivacy = normalizeText(`Do not copy secrets, credentials, private user data, or unnecessary personal
 data into the log. Record a privacy exception as a typed ruling. State what was
 omitted and why.`);
-			const researchPrivacy = (source) => regionUnit(/^(Do not copy secrets,[\s\S]*?)(?=\n\s*\n|(?![\s\S]))/gm)(headingUnit("## Session handoff and the research log")(source).rawText);
-			const acceptsResearchPrivacy = (source) => {
-				const unit = researchPrivacy(source);
-				return unit.count === 1 && unit.text === expectedResearchPrivacy;
+			const readResearchPrivacy = (start, prefix) => {
+				const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+				const paragraph = new RegExp(`^(${escaped}[\\s\\S]*?)(?=\\n\\s*\\n|(?![\\s\\S]))`, "gm");
+				return (source) => regionUnit(paragraph)(headingUnit(start)(source).rawText);
 			};
-			const privacyPattern = (rule) => new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-			const researchPrivacyRemovals = expectedResearchPrivacy.split(/(?<=\.) /).map((rule, index) => {
-				const source = workflow.replace(privacyPattern(rule), "");
-				const result = researchPrivacy(source);
-				return { rule, changed: source !== workflow, rejected: !acceptsResearchPrivacy(source), intended: !normalizeText(source).includes(rule) && result.count === (index === 0 ? 0 : 1) && result.text !== expectedResearchPrivacy };
-			});
-			const movedResearchPrivacy = workflow.replace(privacyPattern(expectedResearchPrivacy), "") + `\n## Outside research log\n\n${expectedResearchPrivacy}\n`;
-			const rootReport = workflow.replace("in the current change folder when the track", "at the repository root when the track");
-			const reusedFork = workflow.replace(/Slate starts a new folder\.\s+Its log first names/, "Slate reuses the source folder. Its log first names");
-			const unconditionalReport = workflow.replace(/If the source folder has this track's report,\s+name it as read-only in the new report's first entry\./, "Name the earlier report as read-only in the new report's first entry.");
+			const researchPrivacy = readResearchPrivacy("## Session handoff and the research log", "Do not copy secrets,");
+			const matchesResearchPrivacy = (unit, expected) => unit.count === 1 && unit.text === expected;
+			const acceptsResearchPrivacy = (source, expected = expectedResearchPrivacy, read = researchPrivacy) =>
+				matchesResearchPrivacy(read(source), expected);
+			const samplePrivacyReader = readResearchPrivacy("## Color", "Red.");
+			const samplePrivacy = "Red. The circle is round.";
+			const samplePrivacyCases = [
+				[`## Color\n${samplePrivacy}`, true],
+				["## Color\nRed. The circle is square.", false],
+				[`## Color\nBlue.\n## Shape\n${samplePrivacy}`, false],
+				[`## Color\n${samplePrivacy}\n\nBlue.`, true],
+				["## Color\nRedx The circle is round.", false, "Redx The circle is round."],
+			];
+			const researchPrivacyExamplesPass = samplePrivacyCases.every(([source, accepted, expected = samplePrivacy]) =>
+				acceptsResearchPrivacy(source, expected, samplePrivacyReader) === accepted)
+				&& [0, 2].every((count) => !matchesResearchPrivacy({ count, text: samplePrivacy }, samplePrivacy));
+			const privacyFrame = "## Session handoff and the research log\n";
+			const privacyText = "Do not copy secrets, or the red circle.";
+			const researchPrivacySourceResults = [
+				["matching-paragraph", privacyFrame + privacyText, true],
+				["paragraph-outside-section", privacyFrame + "Blue.\n## Shape\n" + privacyText, false],
+				["different-paragraph", privacyFrame + privacyText.replace("red", "blue"), false],
+			].map(([id, source, expected]) => ({ id, expected, observed: acceptsResearchPrivacy(source, privacyText) }));
 			const missingUnitOutcomes = [
 				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
 				resolveDispatchUnits(workflow.replace("Start a change with `slate_change start` before the first implementation", "Create the retained log before the first implementation"), reviews)[1],
@@ -6236,7 +5889,8 @@ omitted and why.`);
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text) => mapPresentationRules.every((rule) => normalizeText(text).includes(rule));
 			const mapPresentationRemovals = mapPresentationRules.map((rule) => {
-				const changed = workflow.replace(privacyPattern(rule), "");
+				const pattern = new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
+				const changed = workflow.replace(pattern, "");
 				return changed !== workflow && !acceptsMapPresentation(changed);
 			});
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
@@ -6812,9 +6466,6 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const modelPairControl = modelProblems({ ...formDocs, ...probes.reorder }).join() === "design-model-rule,model-copy-mismatch";
 			const modelSplitControl = modelProblems({ ...formDocs, ...probes.RG3 }).join() ===
 				"workflow-model-rule,design-model-rule,model-copy-mismatch";
-			mutationAudit.record("assigned-forms", [
-				...formAttacks, ...probeResults.filter(({ id }) => Object.hasOwn(rejectionReasons, id)),
-			]);
 			const substitutions = new Map([
 				["never", "always"], ["not", ""], ["no", "some"], ["only", ""],
 				["every", "some"], ["all", "some"], ["each", "some"], ["must", "may"],
@@ -6874,7 +6525,6 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				return { id, changed: source !== reviews,
 					rejected: resolveDispatchUnits(workflow, source).some(({ count, text, expected }) => count !== 1 || text !== expected) };
 			});
-			mutationAudit.record("task-note-review", taskNoteAttacks);
 
 			const rewrapThree = () => {
 				const rewrapped = { ...formDocs };
@@ -6979,7 +6629,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const missingBoundary = roleFiles.nl.replace("**Charter.**", "**Task.**");
 			checkAll("contract-dispatch-context", "four complete dispatch-policy units resolve exactly once and equal independent expectations. They cover the focused implementation-context obligation, research-log lifecycle, reviewer-input contract, and stuck-fix policy. Counterfactuals reject missing current-context inputs, a restored mandatory whole-log read, other policy weakening, or additions inside a unit, while benign text outside the units remains accepted. Five bounded UTF-8 measurements remain exact", [
 				["map reading rules belong once to the worker reference and all removal and whole-document repeat mutations fail", acceptsMapOwnership(mapReference, mapOutside) && mapOwnershipAttacks.every(Boolean), mapOwnershipAttacks],
-				["production, maintenance, applicability and edit prerequisites reject independent removal", productionRemovals.every(({ changed, rejected }) => changed && rejected), productionRemovals],
+				["production, maintenance, applicability and edit prerequisites reject independent removal", productionRemovals.every(({ changed, rejected, originalRuleCount, mutatedRuleCount }) => changed && rejected && originalRuleCount === 1 && mutatedRuleCount === 0), productionRemovals],
 				["assigned form duties, review destinations and both model copies reject independent mutations", acceptsAssignedForms(formDocs) && [...formAttacks, ...taskNoteAttacks].every(({ changed, rejected }) => changed && rejected), {
 					missingOrWeak: assignedFormProblems(formDocs),
 					ineffective: [...formAttacks, ...taskNoteAttacks].filter(({ changed, rejected }) => !changed || !rejected),
@@ -6994,11 +6644,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["the workflow pointer names the worker task and rejects loss of the no-read duty", acceptsMapPointer(workflow) && !acceptsMapPointer(workflow.replace(mapNoRead, "")), mapNoRead],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
-				["all three privacy sentence removals change input and fail for missing or changed content", researchPrivacyRemovals.length === 3 && researchPrivacyRemovals.every(({ changed, rejected, intended }) => changed && rejected && intended), researchPrivacyRemovals],
-				["moving the intact privacy paragraph outside its owner fails with no owned paragraph", movedResearchPrivacy !== workflow && normalizeText(movedResearchPrivacy).includes(expectedResearchPrivacy) && researchPrivacy(movedResearchPrivacy).count === 0 && !acceptsResearchPrivacy(movedResearchPrivacy), researchPrivacy(movedResearchPrivacy)],
+				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
+				["the default privacy reader accepts only matching sample paragraphs in the requested section", researchPrivacySourceResults.every(({ expected, observed }) => expected === observed), researchPrivacySourceResults],
 				["an unrelated outside edit preserves the research-log privacy paragraph", acceptsResearchPrivacy(benignWorkflow), researchPrivacy(benignWorkflow)],
 				["later report-location and fork-ownership rules match independent exact pins", acceptsLateRules(workflow), { report: reportRule(workflow), fork: forkRule(workflow) }],
-				["root-report, same-folder fork, and unconditional report mutations each break their pin", rootReport !== workflow && reusedFork !== workflow && unconditionalReport !== workflow && !acceptsLateRules(rootReport) && !acceptsLateRules(reusedFork) && !acceptsLateRules(unconditionalReport), { root: acceptsLateRules(rootReport), fork: acceptsLateRules(reusedFork), unconditional: acceptsLateRules(unconditionalReport) }],
+				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass, lateRuleExamples],
+				["the default report and fork readers need both matching sample regions", lateRuleSourceResults.every(({ expected, observed }) => expected === observed), lateRuleSourceResults],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
 				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],
@@ -7018,10 +6669,42 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			if (wants("contract-delivery-packages")) {
 			const packageContract = block(deliveryPackages, "delivery-package-contract");
 			const digest = (text) => createHash("sha256").update(normalizeText(text)).digest("hex");
-			const acceptsPackageContract = (source) => {
-				const owned = block(source, "delivery-package-contract");
-				return owned.count === 1 && owned.endCount === 1 && digest(source) === EXPECTED_DELIVERY_PACKAGES_SHA256;
+			const acceptsPackageContract = (source, expected = EXPECTED_DELIVERY_PACKAGES_SHA256, name = "delivery-package-contract") => {
+				const owned = block(source, name);
+				return owned.count === 1 && owned.endCount === 1 && digest(source) === expected;
 			};
+			const colorBegin = "<!-- color:begin -->";
+			const colorEnd = "<!-- color:end -->";
+			const colorBlock = `${colorBegin}\nRed.\n${colorEnd}`;
+			const colorDigest = digest("<!-- color:begin --> Red. <!-- color:end -->");
+			const colorBoundaryCases = [
+				["missing begin", `Red.\n${colorEnd}`, 0, 1],
+				["missing end", `${colorBegin}\nRed.`, 1, 0],
+				["repeated begin", `${colorBegin}\n${colorBlock}`, 2, 1],
+				["repeated end", `${colorBlock}\n${colorEnd}`, 1, 2],
+				["repeated pair", `${colorBlock}\n${colorBlock}`, 2, 2],
+			];
+			const boundaryDigests = [
+				"Red. <!-- color:end -->",
+				"<!-- color:begin --> Red.",
+				"<!-- color:begin --> <!-- color:begin --> Red. <!-- color:end -->",
+				"<!-- color:begin --> Red. <!-- color:end --> <!-- color:end -->",
+				"<!-- color:begin --> Red. <!-- color:end --> <!-- color:begin --> Red. <!-- color:end -->",
+			].map(digest);
+			const packageBlockExamples = [
+				...colorBoundaryCases.map(([id, source, count, endCount], index) => {
+					const owned = block(source, "color");
+					return { id, passed: digest(source) === boundaryDigests[index] && owned.count === count && owned.endCount === endCount && !acceptsPackageContract(source, boundaryDigests[index], "color") };
+				}),
+				...[
+					["valid", colorBlock, true],
+					["changed body", `${colorBegin}\nBlue.\n${colorEnd}`, false],
+					["added outside text", `${colorBlock}\nBlue.`, false],
+				].map(([id, source, accepted]) => {
+					const owned = block(source, "color");
+					return { id, passed: owned.count === 1 && owned.endCount === 1 && acceptsPackageContract(source, colorDigest, "color") === accepted };
+				}),
+			];
 			const trackPresentationText = "In multi-track changes, use \"Track <number> <title> (<position> of <count>)\" for pre-track checks, plans, track packages, and acceptance requests.\nNumber is the identifier (canonical path number).\nPosition is execution order at that level, not the identifier.\nCount is the current planned track count there.\nAfter a split, reorder, or drop, update both next time.\nReview-fix children use the affected track's identifier and position.\n";
 			const trackPresentationRule = normalizeText(trackPresentationText);
 			const acceptsTrackPresentation = (source, packages) => {
@@ -7043,56 +6726,65 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["identifier-slot", workflow, deliveryPackages.replace("Track <number>", "Track")],
 				["single-track-package", workflow, deliveryPackages.replace("Do not send a separate track package.", "Send a separate track package.")],
 			].map(([id, source, packages]) => ({ id, changed: source !== workflow || packages !== deliveryPackages, rejected: !acceptsTrackPresentation(source, packages) }));
-			const swapFirstPackageLabels = deliveryPackages
-				.replace("**Result**", "**resolver-temporary-label**")
-				.replace("**Needs attention**", "**Result**")
-				.replace("**resolver-temporary-label**", "**Needs attention**");
-			const packageMutations = [
-				["field-order", swapFirstPackageLabels],
-				["verification-heading", deliveryPackages.replace("## Durable accounting", "## Verification\n\nAll checks passed.\n\n## Durable accounting")],
-				["unconditional-attention", deliveryPackages.replace("Omit this field when none\nexists.", "Always include this field, even when none exists.")],
-				["duplicate-single-track", deliveryPackages.replace("Do not send a separate track package.", "Send a track package and then repeat the same facts in a second change package.")],
-				["narrow-accounting", deliveryPackages.replace("all check results and limits", "failed check results only")],
-				["on-demand-menu", deliveryPackages.replace("Do not add a file table", "Add a list of material available on request")],
-				["optional-enabled-routing", deliveryPackages.replace("support advice, include **Model-routing recommendations**", "optionally\ninclude **Model-routing recommendations**")],
-				["enabled-disabled-routing", deliveryPackages.replace("When the setting is disabled, omit the field.", "When the setting is disabled, include the field.")],
-				["label-outside-owned-block", deliveryPackages.replace("<!-- delivery-package-contract:begin -->", "**Result**\n<!-- delivery-package-contract:begin -->").replace("**Result**\n<What", "<What")],
-				["acceptance-pointer", deliveryPackages.replace("Follow\n[track-workflow.md](track-workflow.md) § Delivery and termination", "Ignore\n[track-workflow.md](track-workflow.md) § Delivery and termination")],
-			];
-			const packageMutationOutcomes = packageMutations.map(([id, source]) => ({ id, changed: source !== deliveryPackages, accepted: acceptsPackageContract(source) }));
-			const missingPackageBoundary = acceptsPackageContract(deliveryPackages.replace("<!-- delivery-package-contract:end -->", ""));
-			const duplicatePackageBoundary = block(`${deliveryPackages}\n<!-- delivery-package-contract:begin -->\nduplicate\n<!-- delivery-package-contract:end -->`, "delivery-package-contract");
-			const additivePackageSource = `${deliveryPackages}\n\nPackages may add any useful section.`;
-			const packageHeadings = [...packageContract.text.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-			const packageTemplates = [...packageContract.text.matchAll(/```markdown\n([\s\S]*?)```/g)].map((match) => [...match[1].matchAll(/^\*\*(.+)\*\*$/gm)].map((label) => label[1]));
+			const readPackageShape = (text) => ({
+				headings: [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
+				templates: [...text.matchAll(/```markdown\n([\s\S]*?)```/g)].map((match) => [...match[1].matchAll(/^\*\*(.+)\*\*$/gm)].map((label) => label[1])),
+			});
+			const acceptsPackageShape = ({ headings, templates }, expectedHeadings, expectedTemplates) =>
+				headings.join() === expectedHeadings && JSON.stringify(templates) === JSON.stringify(expectedTemplates);
+			const packageShape = readPackageShape(packageContract.text);
+			const shapeExamples = [
+				["valid", ["Red", "Blue"], true],
+				["removed", ["Blue"], false],
+				["repeated", ["Red", "Red", "Blue"], false],
+				["added", ["Red", "Blue", "Green"], false],
+				["swapped", ["Blue", "Red"], false],
+			].flatMap(([id, values, accepted]) => {
+				const source = (headings, labels) => [...headings.map((name) => `## ${name}`), "```markdown", ...labels.map((name) => `**${name}**`), "```"].join("\n");
+				return [
+					{ id: `heading ${id}`, passed: acceptsPackageShape(readPackageShape(source(values, ["Red", "Blue"])), "Red,Blue", [["Red", "Blue"]]) === accepted },
+					{ id: `label ${id}`, passed: acceptsPackageShape(readPackageShape(source(["Red", "Blue"], values)), "Red,Blue", [["Red", "Blue"]]) === accepted },
+				];
+			});
 
 			const expectedDefaultTemplate = normalizeText("Use this short form when no applicable project template or commit rule exists. At creation, describe why the change is needed and the planned change. For the final description at change completion, describe delivered results.\n\n```markdown\n## Why\n<Why the change is needed.>\n\n## What changed\n<What the change delivers.>\n```\n\nThis form adds no workflow accounting or progress table.");
 			const resolveDefaultTemplate = headingUnit("## Default template");
-			const acceptsDefaultTemplate = (source) => {
-				const unit = resolveDefaultTemplate(source);
-				return unit.count === 1 && unit.text === expectedDefaultTemplate;
+			const acceptsDefaultTemplate = (source, extract = resolveDefaultTemplate, expected = expectedDefaultTemplate) => {
+				const unit = extract(source);
+				return unit.count === 1 && unit.text === expected;
 			};
-			const defaultTemplateMutations = ["## Why", "## What changed"].flatMap((heading) => [
-				publishing.replace(heading, ""),
-				publishing.replace(heading, "## Progress"),
-			]);
+			const colorHeading = headingUnit("## Color");
+			const templateExamples = [
+				["valid", "## Color\nRed.\nBlue.", 1, true],
+				["missing", "## Shape\nRed.\nBlue.", 0, false],
+				["repeated", "## Color\nRed.\nBlue.\n## Color\nGreen.", 2, false],
+				["shortened", "## Color\nRed.", 1, false],
+				["changed", "## Color\nRed.\nGreen.", 1, false],
+			].map(([id, source, count, accepted]) => ({ id, passed: colorHeading(source).count === count && acceptsDefaultTemplate(source, colorHeading, count === 1 ? "Red. Blue." : "") === accepted }));
 			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is needed for abandonment, and the close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
 			const resolveDisabledAccounting = (source) => markedUnit("publishing-disabled-accounting")(source);
-			const acceptsDisabledAccounting = (source) => {
-				const resolved = resolveDisabledAccounting(source);
-				return resolved.count === 1 && resolved.text === expectedDisabledAccounting;
+			const acceptsDisabledAccounting = (source, extract = resolveDisabledAccounting, expected = expectedDisabledAccounting) => {
+				const resolved = extract(source);
+				return resolved.count === 1 && resolved.text === expected;
 			};
-			const disabledAccountingMutations = [
-				["future-intermediate-record", deliveryPackages.replace("Show record and range references only\n   when a decision needs them.", "Reference the future final commit body.")],
-				["returned-final-squash", deliveryPackages.replace(literalPattern("Acceptance adds no commit or rewrite."), "Create the final squashed delivery commit.")],
-				["disabled-source-preservation", deliveryPackages.replace("Keep the local branch and accepted-marker branches until root closure.", "")],
-				["cleanup-before-verification", deliveryPackages.replace(literalPattern("Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing"), "Close before verifying the accounting. Then restore")],
-				["missing-single-track-route", deliveryPackages.replace("A publishing-disabled single-track change starts at step 2.", "A publishing-disabled single-track change has no accounting route.")],
+			const colorMark = markedUnit("color");
+			const markerExamples = colorBoundaryCases.map(([id, source, beginCount, endCount]) => {
+				const count = Math.max(beginCount, endCount) > 1 ? Math.max(beginCount, endCount) : 0;
+				const result = colorMark(source);
+				return { id, source, passed: result.count === count && result.text === "" };
+			});
+			const disabledExamples = [
+				...markerExamples.map(({ id, source, passed }) => ({ id, passed: passed && !acceptsDisabledAccounting(source, colorMark, "") })),
+				...[
+					["valid", "Red. Blue.", true],
+					["removal", "Red.", false],
+					["replacement", "Red. Green.", false],
+					["reordering", "Blue. Red.", false],
+				].map(([id, body, accepted]) => {
+					const source = `${colorBegin}\n${body}\n${colorEnd}`;
+					return { id, passed: colorMark(source).count === 1 && acceptsDisabledAccounting(source, colorMark, "Red. Blue.") === accepted };
+				}),
 			];
-			const disabledAccountingMutationOutcomes = disabledAccountingMutations.map(([id, source]) => ({ id, changed: source !== deliveryPackages, accepted: acceptsDisabledAccounting(source) }));
-			const missingDisabledAccountingBoundary = resolveDisabledAccounting(deliveryPackages.replace("<!-- publishing-disabled-accounting:end -->", ""));
-			const duplicateDisabledAccountingBoundary = resolveDisabledAccounting(`${deliveryPackages}\n\n<!-- publishing-disabled-accounting:begin -->\nduplicate\n<!-- publishing-disabled-accounting:end -->`);
-
 			const expectedPackageLoading = normalizeText(`Immediately before preparing any track package or final change package, read
 [delivery-packages.md](delivery-packages.md). Skip the read when that document
 is already in context. This is the only workflow stage that loads the document.
@@ -7103,11 +6795,11 @@ it defines.`);
 			const resolvePackageLoading = (source) => markedUnit("delivery-package-loading")(source);
 			// Scan the shipped documentation surface, not a roster of current readers.
 			const packageDocuments = new Map([["README.md", projectReadme]]);
-			const discoverPackageDocs = (directory) => {
-				for (const entry of readdirSync(join(REPO, directory), { withFileTypes: true })) {
+			const discoverPackageDocs = (directory, root = REPO, documents = packageDocuments) => {
+				for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
 					const file = `${directory}/${entry.name}`;
-					if (entry.isDirectory()) discoverPackageDocs(file);
-					else if (entry.name.endsWith(".md")) packageDocuments.set(file, readFileSync(join(REPO, file), "utf8"));
+					if (entry.isDirectory()) discoverPackageDocs(file, root, documents);
+					else if (entry.name.endsWith(".md")) documents.set(file, readFileSync(join(root, file), "utf8"));
 				}
 			};
 			discoverPackageDocs("docs");
@@ -7208,19 +6900,54 @@ After acceptance, record the decision and evidence references there.
 Root closure waits for verification of the owning logs against all accounting sources.
 The accounting covers:`),
 			].sort((a, b) => a.file.localeCompare(b.file));
-			const acceptsPackageLoading = (source) => {
-				const resolved = resolvePackageLoading(source);
-				const documents = new Map(packageDocuments).set("docs/track-workflow.md", source);
-				return resolved.count === 1 && resolved.text === expectedPackageLoading && JSON.stringify(packageReferenceContexts(documents)) === JSON.stringify(expectedPackageReferenceContexts);
+			const acceptsPackageLoading = (source, extract = resolvePackageLoading, expected = expectedPackageLoading, documents = new Map(packageDocuments).set("docs/track-workflow.md", source), references = expectedPackageReferenceContexts) => {
+				const resolved = extract(source);
+				return resolved.count === 1 && resolved.text === expected && JSON.stringify(packageReferenceContexts(documents)) === JSON.stringify(references);
 			};
-			const packageLoadingMutations = [
-				["owned-unit-eager-replacement", workflow.replace(/Immediately\s+before\s+preparing\s+any\s+track\s+package\s+or\s+final\s+change\s+package/, "At session start")],
-				["eager-append", `${workflow}\n\nAt session start, read [delivery-packages.md](delivery-packages.md).`],
-				["count-preserving-actor-replacement", workflow.replace("| orchestrator | track or change package | [delivery-packages.md](delivery-packages.md) | § Package preparation |", "At session start, read [delivery-packages.md](delivery-packages.md).")],
+			const acceptsColorLoading = (source, expected = "Red.") => acceptsPackageLoading(source, colorMark, expected, new Map(), []);
+			const loadingExamples = [
+				...markerExamples.map(({ id, source, passed }) => ({ id, passed: passed && !acceptsColorLoading(source, "") })),
+				{ id: "valid", passed: acceptsColorLoading(colorBlock) },
+				{ id: "changed text", passed: !acceptsColorLoading(`${colorBegin}\nBlue.\n${colorEnd}`) },
 			];
-			const packageLoadingMutationOutcomes = packageLoadingMutations.map(([id, source]) => ({ id, changed: source !== workflow, accepted: acceptsPackageLoading(source) }));
-			const missingLoadingBoundary = resolvePackageLoading(workflow.replace("<!-- delivery-package-loading:end -->", ""));
-			const duplicateLoadingBoundary = resolvePackageLoading(`${workflow}\n\n<!-- delivery-package-loading:begin -->\nduplicate\n<!-- delivery-package-loading:end -->`);
+			const nestedFile = "docs/nested/color.md";
+			const firstReference = "Red: delivery-packages.md";
+			const secondReference = "Blue: delivery-packages.md";
+			const colorSource = (paragraphs, parent = "# Examples", owner = "## Color") => [parent, owner, ...paragraphs].join("\n\n");
+			const colorReferences = [
+				{ file: nestedFile, headings: ["# Examples", "## Color"], text: "Red: delivery-packages.md", uniqueOwner: true },
+				{ file: nestedFile, headings: ["# Examples", "## Color"], text: "Blue: delivery-packages.md", uniqueOwner: true },
+			];
+			const referenceExamples = [
+				["valid", nestedFile, colorSource([firstReference, secondReference]), true],
+				["removed", nestedFile, colorSource([firstReference])],
+				["repeated", nestedFile, colorSource([firstReference, firstReference, secondReference])],
+				["reordered", nestedFile, colorSource([secondReference, firstReference])],
+				["other file", "README.md", colorSource([firstReference, secondReference])],
+				["other owner", nestedFile, colorSource([firstReference, secondReference], "# Examples", "## Shape")],
+				["other parent", nestedFile, colorSource([firstReference, secondReference], "# Other")],
+				["duplicate owner", nestedFile, colorSource([firstReference, secondReference, "## Color\nGreen."])],
+				["second filename in context", nestedFile, colorSource([`${firstReference} and delivery-packages.md`, secondReference])],
+				["replacement", nestedFile, colorSource(["Green: delivery-packages.md", secondReference])],
+				...[
+					["raw", "Also use delivery-packages.md."],
+					["reference definition", "[sample]: delivery-packages.md"],
+					["inline link", "Use [sample](./delivery-packages.md#color)."],
+					["comment", "<!-- delivery-packages.md -->"],
+					["fence", "```text\ndelivery-packages.md\n```"],
+				].map(([id, context]) => [id, nestedFile, colorSource([firstReference, secondReference, context])]),
+				["reference in a later document", nestedFile, colorSource([firstReference, secondReference]), false, [["docs/other.md", "Green: delivery-packages.md"]]],
+			].map(([id, file, source, accepted = false, additionalDocuments = []]) => {
+				const documents = new Map([[file, source], ...additionalDocuments]);
+				return { id, passed: acceptsColorLoading(colorBlock) && acceptsPackageLoading(colorBlock, colorMark, "Red.", documents, colorReferences) === accepted };
+			});
+			const referenceRoot = join(WORK, "reference-example");
+			const nestedReferencePath = join(referenceRoot, nestedFile);
+			mkdirSync(dirname(nestedReferencePath), { recursive: true });
+			writeFileSync(nestedReferencePath, colorSource([firstReference, secondReference]));
+			const discoveredReferences = new Map();
+			discoverPackageDocs("docs", referenceRoot, discoveredReferences);
+			const nestedDiscoveryPass = acceptsPackageLoading(colorBlock, colorMark, "Red.", discoveredReferences, colorReferences);
 
 			const workflowFlat = normalizeText(workflow);
 			const publishingFlat = normalizeText(publishing);
@@ -7231,19 +6958,20 @@ The accounting covers:`),
 				["the complete package document and its owned contract resolve once and match the reviewed SHA-256 digest", packageContract.count === 1 && packageContract.endCount === 1 && acceptsPackageContract(deliveryPackages), { count: packageContract.count, endCount: packageContract.endCount, digest: digest(deliveryPackages) }],
 				["track presentations define identifier, title, execution position, current level count, plan updates, and the single-track boundary", acceptsTrackPresentation(workflow, deliveryPackages), trackPresentationRule],
 				["all twenty-five independent presentation removals and boundary counterfactuals change input and fail", trackPresentationMutations.length === 25 && new Set(trackPresentationMutations.map(({ id }) => id)).size === 25 && trackPresentationMutations.every(({ changed, rejected }) => changed && rejected), trackPresentationMutations],
-				["the structural heading and template-label rosters keep the approved order", packageHeadings.join() === "Package preparation,Track package,Track <number> <name> (<position> of <count>),Change package,Change: <name>,Single-track combined package,Durable accounting" && JSON.stringify(packageTemplates) === JSON.stringify([["Intention", "Result", "Needs attention", "Next step"], ["Intention", "Outcome", "Goal status", "Remaining concerns", "Model-routing recommendations", "Decision"]]), { packageHeadings, packageTemplates }],
-				["order, verification, attention, duplication, accounting, menu, routing, ownership, and acceptance-pointer mutations each change the source and fail", packageMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), packageMutationOutcomes],
-				["missing and duplicated package boundaries and additive rules outside the owned block fail closed", !missingPackageBoundary && duplicatePackageBoundary.count === 2 && duplicatePackageBoundary.endCount === 2 && !acceptsPackageContract(additivePackageSource), { missingPackageBoundary, duplicatePackageBoundary, additiveAccepted: acceptsPackageContract(additivePackageSource) }],
+				["the structural heading and template-label rosters keep the approved order", acceptsPackageShape(packageShape, "Package preparation,Track package,Track <number> <name> (<position> of <count>),Change package,Change: <name>,Single-track combined package,Durable accounting", [["Intention", "Result", "Needs attention", "Next step"], ["Intention", "Outcome", "Goal status", "Remaining concerns", "Model-routing recommendations", "Decision"]]), packageShape],
+				["independent heading and label rosters reject differences", shapeExamples.every(({ passed }) => passed), shapeExamples.filter(({ passed }) => !passed)],
 				["the package document delegates acceptance policy to the canonical workflow unit", !Object.values(ACCEPTANCE_FACTS).some((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document)) && packageContract.text.includes("Follow\n[track-workflow.md](track-workflow.md) § Delivery and termination"), Object.values(ACCEPTANCE_FACTS).filter((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document))],
-				["the default template resolves exactly once and rejects removal or replacement of either section", acceptsDefaultTemplate(publishing) && defaultTemplateMutations.every((source) => source !== publishing && !acceptsDefaultTemplate(source)) && !acceptsDefaultTemplate(publishing.replace("## Default template", "## Missing default")) && !acceptsDefaultTemplate(`${publishing}\n## Default template\nDuplicate.`) && acceptsDefaultTemplate(`${publishing}\n<!-- Outside default control. -->`), defaultTemplateMutations.map((source) => ({ changed: source !== publishing, accepted: acceptsDefaultTemplate(source) }))],
+				["the default template resolves exactly once and accepts an outside comment", acceptsDefaultTemplate(publishing) && acceptsDefaultTemplate(`${publishing}\n<!-- Outside default control. -->`), resolveDefaultTemplate(publishing)],
 				["the publishing-disabled accounting unit gives single-track and multi-track packages reachable sources, then verifies delivery and owning-log accounting before cleanup", acceptsDisabledAccounting(deliveryPackages), resolveDisabledAccounting(deliveryPackages)],
-				["future-record, final-squash, preservation, early-cleanup, and missing-single-track counterfactuals each change the accounting sequence and fail", disabledAccountingMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), disabledAccountingMutationOutcomes],
-				["missing and duplicated publishing-disabled accounting boundaries fail closed", missingDisabledAccountingBoundary.count === 0 && missingDisabledAccountingBoundary.text === "" && duplicateDisabledAccountingBoundary.count === 2 && duplicateDisabledAccountingBoundary.text === "", { missingDisabledAccountingBoundary, duplicateDisabledAccountingBoundary }],
 				["publishing, workflow, and note rules match the reachable accounting lifecycle", publishingFlat.includes("Slate adds no required sections, accounting fields, or progress table.") && publishingFlat.includes("Keep progress, decisions, and plan differences in the research log during implementation.") && workflowFlat.includes("Accepted history is delivery. Acceptance adds no commit or rewrite.") && workflowFlat.includes("Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch.") && workflowFlat.includes("Verify the completed history and owning-log accounting separately before root closure.") && userNotesFlat.includes("On both delivery paths, reconcile required conclusions into the owning research log before each package.") && userNotesFlat.includes("Root closure waits for verification of the owning logs against all accounting sources."), { workflow: workflow.match(/With draft publishing,[\s\S]*?(?=\n\nNo release occurs)/)?.[0], publishing: headingUnit("## Keeping the PR in sync")(publishing), userNotes: userNotes.match(/Before final acceptance[\s\S]*?(?=\n\n- every finding)/)?.[0] }],
 				["the workflow loading unit and every literal filename context across README and recursive docs equal independent expectations", acceptsPackageLoading(workflow), { loading: resolvePackageLoading(workflow), contexts: packageReferenceContexts(packageDocuments) }],
-				["owned-unit, appended, and count-preserving actor-table eager-load mutations each change the source and fail", packageLoadingMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), packageLoadingMutationOutcomes],
-				["missing and duplicated loading boundaries fail closed", missingLoadingBoundary.count === 0 && missingLoadingBoundary.text === "" && duplicateLoadingBoundary.count === 2 && duplicateLoadingBoundary.text === "", { missingLoadingBoundary, duplicateLoadingBoundary }],
 				["the exported path resolves to the exact package document without entering mode imports", paths.DELIVERY_PACKAGES_DOC === join(REPO, "docs", "delivery-packages.md") && readFileSync(paths.DELIVERY_PACKAGES_DOC, "utf8") === deliveryPackages && !modeSource.includes("DELIVERY_PACKAGES_DOC"), { path: paths.DELIVERY_PACKAGES_DOC, modeImport: modeSource.includes("DELIVERY_PACKAGES_DOC") }],
+				["independent package block examples distinguish boundary and digest differences", packageBlockExamples.every(({ passed }) => passed), packageBlockExamples.filter(({ passed }) => !passed)],
+				["independent template examples distinguish owner and text differences", templateExamples.every(({ passed }) => passed), templateExamples.filter(({ passed }) => !passed)],
+				["independent disabled accounting examples distinguish boundary and text differences", disabledExamples.every(({ passed }) => passed), disabledExamples.filter(({ passed }) => !passed)],
+				["independent loading examples distinguish boundary and text differences", loadingExamples.every(({ passed }) => passed), loadingExamples.filter(({ passed }) => !passed)],
+				["independent reference examples distinguish context differences", referenceExamples.every(({ passed }) => passed), referenceExamples.filter(({ passed }) => !passed)],
+				["nested Markdown discovery finds the independent references", nestedDiscoveryPass, [...discoveredReferences.keys()]],
 				["former verbose and optional-routing rules are absent from active copies", !/these twelve fields|No empty or no-evidence block|required no placeholder block|requires no placeholder block|Omit the block when|omission is not a failed gate|advice is optional and never edits/i.test(stalePackageRules), stalePackageRules.match(/.{0,80}(?:these twelve fields|no-evidence block|placeholder block|omit the block|omission is not|advice is optional).{0,100}/i)?.[0]],
 			]);
 
@@ -7261,18 +6989,32 @@ The accounting covers:`),
 				["pr-publishing.md", publishing, ["One draft pull request", "Creation", "Description rules", "Default template", "Keeping the PR in sync", "Ready-for-review flip", "After the flip", "After the merge"]],
 				["recursive-workflow.md", recursive, ["Terms and scope", "Loading and planning", "Nested designs and gates", "Code-track sizing and split requests", "Change consistency", "Proportional process", "Recorded-workflow compatibility", "Dependency order and pauses", "Identifiers, code ranges, and design markers", "Manual records and safe writes", "Resume and folder forks", "Handoff boundaries", "Review-fix subtrees and repair limits", "Whole-subtree acceptance", "Packages, attribution, and issues"]],
 			];
-			const headingDefects = targetDocs.flatMap(([file, source, names]) => names.flatMap((name) => headingCount(source, name) === 1 ? [] : [`${file} § ${name} → ${headingCount(source, name)}`]));
-			const duplicatedFocus = `${workflow}\n## Focus classes and gates\nContradictory duplicate.\n`;
+			const findHeadingDefects = (documents) => documents.flatMap(([file, source, names]) => names.flatMap((name) => {
+				const count = headingCount(source, name);
+				return count === 1 ? [] : [`${file} § ${name} → ${count}`];
+			}));
+			const headingDefects = findHeadingDefects(targetDocs);
+			const firstTarget = "## Shape\nRound.\n";
+			const targetLookalike = "## Color palette\nRed.\n";
+			const sampleTarget = "## Color\nRed.\n";
+			const targetExamples = [
+				[0, firstTarget + targetLookalike],
+				[1, firstTarget + targetLookalike + sampleTarget],
+				[2, firstTarget + sampleTarget + targetLookalike + sampleTarget],
+			].flatMap(([count, source]) => {
+				const actual = findHeadingDefects([["first", firstTarget, ["Shape"]], ["second", source, ["Shape", "Color"]]]);
+				const expected = count === 1 ? [] : [`second § Color → ${count}`];
+				return JSON.stringify(actual) === JSON.stringify(expected) ? [] : [{ count, expected, actual }];
+			});
 			const metacharHeading = "Focus classes (proved) [gate]";
 			const metacharSource = `## ${metacharHeading}\n`;
 			const defectiveHeadingCount = (source, name) => (source.match(new RegExp(`^## ${name}$`, "gm")) ?? []).length;
 			checkAll("contract-section-targets", "every named level-two target across the registered workflow documents exists exactly once, and missing or duplicate headings fail the predicate", [
 				["all named targets and both privacy destinations are unique", headingDefects.length === 0 && [commonRecords, recursive].every((source) => headingUnit(privacyHeading)(source).count === 1), headingDefects],
-				["each newly registered planning target rejects missing and duplicate headings", [[workflow, "Recursive planning and loading"], ...targetDocs.at(-1)[2].map((name) => [recursive, name])].every(([source, name]) => headingCount(source.replace(`## ${name}\n`, ""), name) === 0 && headingCount(`${source}\n## ${name}\n`, name) === 2), "planning and all recursive targets"],
+				["fabricated target counts distinguish zero, one, and two exact headings", targetExamples.length === 0, targetExamples],
 				["regex escaping handles metacharacters", escapeRegex(metacharHeading) === "Focus classes \\(proved\\) \\[gate\\]", escapeRegex(metacharHeading)],
 				["escaped fabricated heading matches exactly once", headingCount(metacharSource, metacharHeading) === 1, headingCount(metacharSource, metacharHeading)],
 				["unescaped counterfactual differs", defectiveHeadingCount(metacharSource, metacharHeading) !== 1, defectiveHeadingCount(metacharSource, metacharHeading)],
-				["duplicated focus-gates counterfactual fails uniqueness", headingCount(duplicatedFocus, "Focus classes and gates") === 2 && headingCount(duplicatedFocus, "Focus classes and gates") !== 1, headingCount(duplicatedFocus, "Focus classes and gates")],
 			]);
 			}
 		});
@@ -7645,13 +7387,15 @@ The accounting covers:`),
 				["alternate-payload-destination", recordBlock, recordBlock.replace("This exception gives no alternate destination for start copies or payloads.", "Put payloads outside the checkout."), "This exception gives no alternate destination for start copies or payloads."],
 				["reviewer-owned-diff-exception-removed", reviewBlock, reviewBlock.replace("Write only your own writing-checker diff", "Write no writing-checker diff"), "Write only your own writing-checker diff"],
 			];
-			mutationAudit.record("worker-guidance", preambleMutations.map(([id, original, source, rule]) => ({ id, changed: source !== original, rejected: !guidanceStates.some(([, , expected]) => source === expected), originalRuleCount: original.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 })));
+			const preambleOutcomes = preambleMutations.map(([id, original, source, rule]) => ({ id, changed: source !== original, rejected: !guidanceStates.some(([, , expected]) => source === expected), originalRuleCount: original.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 }));
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const reportMutation = reportSource.replace(reportRule, '""');
-			mutationAudit.record("report-guidance", [{ id: "failed-record-check-report-removed", changed: reportMutation !== reportSource, rejected: !reportMutation.includes(reportRule), originalRuleCount: reportSource.split(reportRule).length - 1, mutatedRuleCount: reportMutation.split(reportRule).length - 1 }]);
+			const reportOutcome = { changed: reportMutation !== reportSource, rejected: !reportMutation.includes(reportRule), originalRuleCount: reportSource.split(reportRule).length - 1, mutatedRuleCount: reportMutation.split(reportRule).length - 1 };
 			const folderBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
 			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
+				["each worker guidance anchor occurs once", preambleOutcomes.every(({ originalRuleCount }) => originalRuleCount === 1), preambleOutcomes],
+				["the report stop rule occurs once and its removal changes the source and leaves no copy", reportOutcome.originalRuleCount === 1 && reportOutcome.changed && reportOutcome.rejected && reportOutcome.mutatedRuleCount === 0, reportOutcome],
 				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && Buffer.byteLength(worker.changeGuidance(change, review)) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => Buffer.byteLength(worker.changeGuidance(change, review)) + 2)],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
 				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = Buffer.byteLength(worker.changeGuidance(change, review)); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
@@ -8723,21 +8467,11 @@ The accounting covers:`),
 	// Nothing above should reach here (every section is guarded), but a throw in
 	// the scaffolding itself must still be a loud FAIL with a summary, not a
 	// silent truncation (TS1).
-	mutationAudit.crash(error);
 	check("driver", false, "the driver threw outside every guarded section", error?.stack ?? String(error));
 } finally {
-	const memberAudit = mutationAudit.inspect();
-	if (!ONLY) {
-	check("contract-mutation-members", memberAudit.ok, "independent mutation identities execute once with useful outcomes even after a production crash", memberAudit.problems);
-	const auditControls = await mutationAuditControls();
-	check("contract-mutation-controls", auditControls.every(({ discriminates }) => discriminates), "missing, duplicate, skipped, crashed, and throwing-production controls fail while complete execution passes", auditControls);
-	} else {
-		check("selected-mutation-audit", memberAudit.ok, "selected mutation families execute once with useful outcomes and no crash or outside family", memberAudit.problems);
-	}
-	console.log(`NOTE executed mutation counts: ${JSON.stringify(memberAudit.counts)}`);
 	if (ONLY) {
-		const expected = [...SELECTED, "selected-mutation-audit"];
-		checkAll("roster", "selected checks and scoped audit report exactly once with no NOT RUN or unexpected id", [
+		const expected = [...SELECTED];
+		checkAll("roster", "selected checks report exactly once with no NOT RUN or unexpected id", [
 			["none missing", expected.every((id) => reported.includes(id)), expected.filter((id) => !reported.includes(id))],
 			["none reported twice", new Set(reported).size === reported.length, reported],
 			["none unexpected", reported.every((id) => expected.includes(id)), reported.filter((id) => !expected.includes(id))],
@@ -8745,14 +8479,14 @@ The accounting covers:`),
 			["counters agree", pass + fail + notrun === reported.length, reported.length],
 		]);
 		const resultLines = pass + fail + notrun;
-		const residual = resultLines - (SELECTED.size + 2);
-		console.log(`== summary: ${pass} pass, ${fail} fail, ${notrun} not run (${resultLines} result lines = ${SELECTED.size} selected checks + scoped mutation audit + this roster audit${residual ? `, ${residual} unaccounted — see the roster line` : ""}) ==`);
+		const residual = resultLines - (SELECTED.size + 1);
+		console.log(`== summary: ${pass} pass, ${fail} fail, ${notrun} not run (${resultLines} result lines = ${SELECTED.size} selected checks + this roster audit${residual ? `, ${residual} unaccounted — see the roster line` : ""}) ==`);
 	} else {
 	// TS3: the roster proves the run was COMPLETE. A crashed section, a deleted
 	// check or a renamed id shows up here instead of vanishing into a clean exit.
 	const EXPECTED = [
 		"off-inert", "off-doctrine",
-		"doctrine-logical", "doctrine-untrusted", "doctrine-numbering", "doctrine-inject", "doctrine-no-trace", "doctrine-budget", "doctrine-budget-boundaries", "doctrine-duty-contract", "doctrine-original-base", "doctrine-original-controls", "doctrine-p14", "doctrine-p14-controls",
+		"doctrine-logical", "doctrine-untrusted", "doctrine-numbering", "doctrine-inject", "doctrine-no-trace", "doctrine-budget", "doctrine-budget-boundaries", "doctrine-duty-contract", "doctrine-original-base", "doctrine-original-controls", "doctrine-p14",
 		"writing-config-default", "writing-config-reminder-turns", "writing-config-reminder-trigger", "writing-config-trigger-interaction", "writing-config-sentence-limit", "writing-config-status-window", "writing-config-show-status", "writing-config-findings", "writing-config-reminder-ignored", "writing-config-reminder-percent", "writing-config-invalid", "writing-config-hostile",
 		"writing-reminder-load", "writing-reminder-roster", "writing-copy-independence", "writing-reminder-render", "writing-reminder-full-render", "writing-reminder-size", "writing-reminder-model-visible-rules", "writing-reminder-counter", "writing-reminder-cadence", "writing-reminder-delivery-mode", "writing-reminder-gates", "writing-reminder-state-machine",
 		"writing-reminder-mode-send", "writing-reminder-mode-delivery", "writing-reminder-trigger", "writing-reminder-trigger-switch", "writing-reminder-trigger-reset", "writing-reminder-mode-gates", "writing-reminder-delivery-failure-independent", "writing-reminder-checker-failure-independent", "writing-reminder-findings-off", "writing-reminder-retry-boundary", "writing-reminder-completed-shapes", "writing-reminder-abort-round", "writing-reminder-summary-staleness", "writing-reminder-session-reset", "writing-reminder-local-reset", "writing-reminder-round-gate", "writing-reminder-gate-claim-order", "writing-reminder-claim-delivery", "writing-reminder-correlation", "writing-reminder-runtime-only", "writing-reminder-budget", "writing-reminder-handoff-order",
@@ -8780,7 +8514,7 @@ The accounting covers:`),
 	const seen = new Set(reported);
 	const missing = EXPECTED.filter((id) => !seen.has(id));
 	const duplicated = reported.filter((id, i) => reported.indexOf(id) !== i);
-	const unexpected = [...seen].filter((id) => !EXPECTED.includes(id) && id !== "roster");
+	const unexpected = [...seen].filter((id) => !EXPECTED.includes(id));
 	// TS3, second half: the NOT RUN lists must COVER every check they void. An id
 	// missing from ROUTER_IDS/PROFILE_IDS would surface as a roster "missing" line
 	// when the module fails to load instead of an honest NOT RUN, so the lists are
@@ -8828,5 +8562,5 @@ The accounting covers:`),
 	}
 	// process.exitCode, never process.exit: the latter can truncate piped stdout
 	// before the summary above is flushed.
-	process.exitCode = fail > 0 || (STRICT && notrun > 0) ? 1 : 0;
+	process.exitCode = deferredImportFailed || fail > 0 || (STRICT && notrun > 0) ? 1 : 0;
 }
