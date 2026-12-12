@@ -255,7 +255,9 @@ function evidenceTrace(t: TestContext, config?: object) {
 	const settle = (event = {}) => f.emit("agent_settled", event);
 	const turn = async (content: unknown, stopReason = "toolUse") => {
 		await f.emit("turn_start");
-		await f.emit("turn_end", { message: { role: "assistant", stopReason, content } });
+		const message = { role: "assistant", stopReason, content };
+		await f.emit("message_end", { message });
+		await f.emit("turn_end", { message });
 	};
 	const loop = async (...turns: unknown[]) => {
 		await start();
@@ -272,6 +274,8 @@ test("only finalized assistant calls and visible text determine an isolated run 
 		["several calls", [[threadCall, threadCall]], 0],
 		["mixed batch", [[threadCall, { ...threadCall, name: "read" }]], 1],
 		["near match", [[{ ...threadCall, name: "thread_extra" }]], 1],
+		["upper case", [[{ ...threadCall, name: "THREAD" }]], 1],
+		["empty tool name", [[{ ...threadCall, name: "" }], [threadCall]], 1],
 		["no call", [[{ type: "thinking", thinking: "plan" }]], 1],
 		["earlier call", [[threadCall], []], 1],
 		["final text", [[textBlock, threadCall]], 1],
@@ -295,6 +299,23 @@ test("only finalized assistant calls and visible text determine an isolated run 
 		assert.equal(f.delivered.length, wait, label);
 		f.events.retire();
 	}
+});
+
+test("a turn report without assistant completion makes the run uncertain", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.start(); await f.emit("turn_start");
+	await f.emit("turn_end", { message: { role: "assistant", stopReason: "stop", content: [] } });
+	await f.turn([threadCall]); await f.end(); await f.settle();
+	assert.equal(f.timers.size, 1);
+});
+
+test("a non-assistant turn report makes the run uncertain", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.start(); await f.emit("turn_start");
+	await f.emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [] } });
+	await f.emit("turn_end", { message: { role: "custom", content: "not a response" } });
+	await f.turn([threadCall]); await f.end(); await f.settle();
+	assert.equal(f.timers.size, 1);
 });
 
 test("a run replaces the prior wait without inheriting its evidence or reading the scheduling flag", { timeout: 5000 }, async (t) => {
@@ -323,6 +344,64 @@ test("overlap accounting drains in either order without sharing proof during rec
 		await f.run([threadCall]); assert.equal(f.timers.size, 0, "a fresh request can qualify");
 		f.events.retire();
 	}
+});
+
+test("replayed lifecycle events cannot alter complete evidence", { timeout: 5000 }, async (t) => {
+	for (const duplicate of ["before_agent_start", "agent_start", "turn_start", "message_end", "turn_end", "agent_end"]) {
+		const f = evidenceTrace(t);
+		const message = { role: "assistant", content: [threadCall], stopReason: "toolUse" };
+		for (const name of ["before_agent_start", "agent_start", "turn_start", "message_end", "turn_end", "agent_end"]) {
+			const event = { message };
+			await f.emit(name, event);
+			if (name === duplicate) await f.emit(name, event);
+		}
+		await f.settle(); assert.equal(f.timers.size, 0, duplicate);
+		f.events.retire();
+	}
+});
+
+test("recovery release cannot decide before settlement or replace proof on replay", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t), settled = {};
+	f.setRecovering(true);
+	await f.prepare(); await f.loop([threadCall]);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "no decision before settlement");
+	f.setRecovering(true); await f.settle(settled); await f.settle(settled);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "replay cannot replace qualifying proof");
+});
+
+test("a later loop with no turn cannot reuse an earlier call batch", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.loop([threadCall]); await f.loop(); await f.settle();
+	assert.equal(f.timers.size, 1);
+});
+
+test("a lost boundary clears held proof and retirement resets uncertainty", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	f.setRecovering(true); await f.run([threadCall]);
+	await f.settle();
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 1, "an unmatched settlement clears held proof");
+	f.events.retire(); f.events.start(f.config, f.ctx);
+	await f.run([threadCall]); assert.equal(f.timers.size, 0, "retirement clears the lost boundary");
+});
+
+test("preparation during suspension cannot qualify after restoration", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.events.ownReplacement(f.ctx, async () => {
+		await f.emit("session_before_switch"); await f.prepare();
+	});
+	await f.loop([threadCall]); await f.settle();
+	assert.equal(f.timers.size, 1);
+	await f.run([threadCall]); assert.equal(f.timers.size, 0);
+});
+
+test("settlement observes a cancellation signal first seen at that boundary", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.loop([threadCall]);
+	const controller = new AbortController(); controller.abort(); f.setSignal(controller.signal);
+	await f.settle(); assert.equal(f.timers.size, 0);
 });
 
 test("competing preparation clears held proof and a recovery continuation uses only its own proof", { timeout: 5000 }, async (t) => {

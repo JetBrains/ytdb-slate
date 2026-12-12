@@ -34,6 +34,8 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	overlap?: boolean;
 	omitFirstTurn?: boolean;
 	hideFailureText?: boolean;
+	failBeforeTurnReport?: boolean;
+	startupRun?: "isolated" | "overlap" | "settled";
 } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "slate-settled-dialog-")), agent = join(root, "agent");
 	mkdirSync(agent);
@@ -44,6 +46,9 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	const providerEntered = deferred<void>(), failureEntered = deferred<void>();
 	const authEntered = deferred<void>(), authRelease = deferred<void>();
 	const endEntered = deferred<void>(), endRelease = deferred<void>();
+	const beforeLoopEntered = deferred<void>(), beforeLoopRelease = deferred<void>();
+	let startupPrompt: Promise<void> | undefined;
+	const startupSettled = deferred<void>();
 	const trace: Array<{ event: string; at: number }> = [];
 	const now = () => realTimers ? performance.now() : time;
 	const deliveries: Array<{ title: string; body: string; at: number }> = [];
@@ -84,7 +89,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 			return stream;
 		},
 	});
-	if (fixture.overlap) {
+	if (fixture.overlap || fixture.startupRun === "overlap") {
 		modelRuntime.hasConfiguredAuth = () => false;
 		modelRuntime.checkAuth = async () => {
 			authEntered.resolve(); await authRelease.promise;
@@ -111,13 +116,30 @@ async function live(t: TestContext, realTimers = false, fixture: {
 				return () => { timers.delete(timer); };
 			} }),
 		});
+		if (fixture.startupRun) pi.on("session_start", async () => {
+			const session = startupSession!;
+			if (fixture.startupRun === "overlap") {
+				startupPrompt = session.prompt("wait in startup preflight");
+				await within(authEntered.promise);
+			}
+			pi.sendMessage({ customType: "startup-probe", content: "start A", display: false }, { triggerTurn: true });
+			await within(endEntered.promise);
+			if (fixture.startupRun === "settled") {
+				endRelease.resolve(); await within(startupSettled.promise);
+			}
+		});
 		pi.on("session_start", (_event, ctx) => { events.retire(); events.start(config, ctx); });
 		pi.on("session_shutdown", events.retire);
 		// The first dispatcher clock read during settlement supplies the timer arm time.
 		pi.on("agent_settled", () => { recordSettlementArm = true; });
 		events.registerSettlement();
 		const record = (event: string) => () => { trace.push({ event, at: now() }); };
-		pi.on("before_agent_start", (event) => record(`prepare:${event.messageType}`)());
+		pi.on("before_agent_start", async (event) => {
+			record(`prepare:${event.messageType}`)();
+			if (fixture.startupRun === "overlap" && event.messageType === "user" && calls === 1) {
+				beforeLoopEntered.resolve(); await within(beforeLoopRelease.promise);
+			}
+		});
 		pi.on("agent_start", record("agent_start"));
 		pi.on("turn_start", record("turn_start"));
 		pi.on("turn_end", record("turn_end"));
@@ -132,7 +154,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 		});
 		pi.on("agent_end", async () => {
 			record("agent_end")();
-			if (!fixture.overlap || calls !== 1) return;
+			if (!(fixture.overlap || fixture.startupRun) || calls !== 1) return;
 			pi.sendMessage({ customType: "queued-probe", content: "continue", display: false },
 				{ triggerTurn: true, deliverAs: "followUp" });
 			endEntered.resolve(); await endRelease.promise;
@@ -145,6 +167,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 		pi.on("agent_settled", (_event, ctx) => {
 			if (ctx.signal) record("settled_live_signal")();
 			recordSettlementArm = false; trace.push({ event: "agent_settled", at: now() });
+			if (fixture.startupRun) startupSettled.resolve();
 		});
 		pi.on("ui_prompt_start", record("ui_prompt_start"));
 		pi.on("ui_prompt_end", record("ui_prompt_end"));
@@ -153,6 +176,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 			await ctx.ui.confirm("Timing confirmation", "Keep this dialog open for the test");
 		} });
 	};
+	let startupSession: Awaited<ReturnType<typeof createAgentSessionFromServices>>["session"] | undefined;
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({ compaction: { enabled: false },
@@ -164,6 +188,10 @@ async function live(t: TestContext, realTimers = false, fixture: {
 			model: modelRuntime.getModel("settled-dialog-offline", "main"), thinkingLevel: "off", noTools: "all" });
 		const previous = created.session.agent.finishTurn;
 		if (fixture.threadTurns) created.session.agent.finishTurn = async (turn, signal) => {
+			if (fixture.failBeforeTurnReport && calls === 1) {
+				created.session.agent.followUp({ role: "user", content: "continue", timestamp: 1 });
+				throw new Error("429 rate limit");
+			}
 			const result = await previous?.(turn, signal);
 			return fixture.threadTurns?.includes(calls) ? { action: "end" } : result || undefined;
 		};
@@ -176,6 +204,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 				return find(message);
 			});
 		}
+		startupSession = created.session;
 		await created.session.bindExtensions({ mode: "tui", uiContext: {
 			notify: assert.fail, setWidget() {}, setStatus() {},
 			onTerminalInput(handler: TerminalInputHandler) { inputs.add(handler); return () => { inputs.delete(handler); }; },
@@ -190,10 +219,14 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	const unsubscribeErrors = runtime.session.extensionRunner.onError((error) => { errors.push(error); });
 	const unsubscribe = runtime.session.subscribe((event) => {
 		if (event.type === "auto_retry_start") trace.push({ event: event.type, at: now() });
+		if (fixture.failBeforeTurnReport && event.type === "message_end" && event.message.role === "assistant") {
+			trace.push({ event: `finalized:${event.message.content.map((block) => block.type === "text" ? block.text : block.type).join("")}`, at: now() });
+		}
 	});
 	t.after(async () => {
 		held?.resolve(); heldFailure?.resolve(); settling?.wait.resolve();
-		authRelease.resolve(); endRelease.resolve();
+		authRelease.resolve(); endRelease.resolve(); beforeLoopRelease.resolve();
+		await within(startupPrompt ?? Promise.resolve());
 		for (const gate of dialogs) gate.resolve(false);
 		await within(runtime.dispose()); unsubscribe(); unsubscribeErrors();
 	});
@@ -237,7 +270,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	};
 	return { runtime, deliveries, delivered, trace, timers, dialogs, advance, run, open, key,
 		get calls() { return calls; }, get time() { return now(); },
-		authEntered, authRelease, endEntered, endRelease,
+		authEntered, authRelease, endEntered, endRelease, beforeLoopEntered, beforeLoopRelease, startupSettled, startupPrompt,
 		holdSettlement: () => {
 			settling = { entered: deferred<void>(), wait: deferred<void>() };
 			return { entered: settling.entered.promise, release: () => settling?.wait.resolve() };
@@ -381,6 +414,34 @@ test("real finalized edit removes streamed text before a qualifying run settles"
 	await f.run(); assert.equal(f.timers.size, 1, "the next response does not inherit the calls");
 });
 
+test("real qualifying settlement leaves an open dialog on its original deadline", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { threadTurns: [1] }), settlement = f.holdSettlement();
+	const running = f.runtime.session.prompt("hold qualifying settlement");
+	try {
+		await within(settlement.entered);
+		assert.equal(f.timers.size, 0);
+		const dialog = await f.open();
+		await f.advance(5);
+		settlement.release(); await within(running); await flush();
+		assert.deepEqual([...f.timers].map(({ at }) => at), [minimumDelayMs], "only the original dialog wait remains");
+		await f.advance(minimumDelayMs - 6); assert.deepEqual(f.deliveries, []);
+		await f.advance(1);
+		assert.deepEqual(f.deliveries, [{ title: "Input needed", body: "", at: minimumDelayMs }]);
+		await dialog.close();
+	} finally { settlement.release(); await within(running); }
+});
+
+test("real retry preserves the wait when a synthetic failure replaces a missing turn report", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { threadTurns: [2], failBeforeTurnReport: true });
+	await f.run();
+	assert.deepEqual(f.trace.map(({ event }) => event).filter((name) => /^(finalized:|turn_end|agent_settled|auto_retry_start)/.test(name)), [
+		"finalized:completed deterministic response", "finalized:", "turn_end", "auto_retry_start", "finalized:toolCall", "turn_end", "agent_settled",
+	]);
+	assert.equal(f.timers.size, 1, "the first finalized response has no matching turn report");
+	await f.advance(minimumDelayMs);
+	assert.deepEqual(f.deliveries, [{ title: "Input needed", body: "", at: minimumDelayMs }]);
+});
+
 test("real retry uses all loops and an omitted turn invalidates the whole run", { timeout: 10_000 }, async (t) => {
 	for (const [hideFailureText, omitFirstTurn, wait] of [[false, false, 1], [true, false, 0], [true, true, 1]] as const) {
 		const f = await live(t, false, { threadTurns: [2], hideFailureText, omitFirstTurn }), retry = f.holdRetry();
@@ -410,7 +471,38 @@ test("a real rejected overlap does not split the run or change either ordinary w
 		"agent_start", "turn_start", "turn_end", "agent_end", "agent_before_settle", "settled_timer_arm", "agent_settled",
 	]);
 	assert.equal(f.timers.size, 1, "the true settlement keeps the baseline wait");
+	await f.advance(minimumDelayMs);
+	assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed"], "overlap does not change the outcome");
 	await f.run(); assert.equal(f.timers.size, 0, "an isolated request qualifies after both settlements");
+});
+
+test("real startup continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { startupRun: "overlap", threadTurns: [2, 3, 4] });
+	f.authRelease.resolve(); await within(f.beforeLoopEntered.promise);
+	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
+	assert.deepEqual(f.trace.filter(({ event }) => /^(prepare|agent_start|agent_settled)/.test(event)).map(({ event }) => event), [
+		"prepare:custom", "agent_start", "prepare:user", "agent_start", "agent_settled",
+	]);
+	assert.equal(f.timers.size, 1, "A takes the ordinary path while B is still held");
+	f.beforeLoopRelease.resolve(); await within(f.startupPrompt!);
+	assert.equal(f.timers.size, 1, "B also takes the ordinary path");
+	await f.run(); assert.equal(f.timers.size, 0, "the overlap drains after both settlements");
+});
+
+test("real startup continuation restores eligibility after its settlement", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { startupRun: "isolated", threadTurns: [2, 3, 4] });
+	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
+	assert.equal(f.calls, 2);
+	assert.equal(f.timers.size, 1, "startup evidence cannot qualify from a partial run");
+	await f.run(); assert.equal(f.timers.size, 0, "the first isolated request can qualify");
+	await f.run(); assert.equal(f.timers.size, 0, "a second isolated request can qualify");
+});
+
+test("real startup settlement before installation leaves no outstanding request", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { startupRun: "settled", threadTurns: [2, 3] });
+	assert.equal(f.calls, 2);
+	assert.equal(f.timers.size, 0, "startup had no policy to arm a wait");
+	await f.run(); assert.equal(f.timers.size, 0, "a request settled before installation cannot block a later skip");
 });
 
 test("real settled session reaches delivery through the production timers within a generous deadline", { timeout: 10_000 }, async (t) => {

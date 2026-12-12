@@ -21,7 +21,7 @@ function latestCompletedMessage(ctx: ExtensionContext) {
 }
 
 interface RunEvidence {
-	phase: "prepared" | "loop" | "turn" | "ended";
+	phase: "prepared" | "loop" | "turn" | "response" | "ended";
 	hasText: boolean;
 	onlyThreads: boolean;
 }
@@ -66,10 +66,12 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	let pending = 0, unknownBoundary = false;
 	let run: RunEvidence | undefined;
 	const seen = new WeakSet<object>();
+	// A request can prepare before session startup installs notification policy.
+	const startupPending = new WeakMap<ExtensionContext["sessionManager"], number>();
 
 	// Use each event once. The keys do not keep events or messages alive.
-	const belongs = (event: object, ctx: ExtensionContext) => {
-		if (!owner || ctx.sessionManager !== owner || seen.has(event)) return false;
+	const belongs = (event: object, ctx: ExtensionContext, allowStartup = false) => {
+		if ((owner ? ctx.sessionManager !== owner : !allowStartup) || seen.has(event)) return false;
 		seen.add(event);
 		return true;
 	};
@@ -130,7 +132,11 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			idle: () => ctx.isIdle(), queued: () => ctx.hasPendingMessages(), recovering: options.recovering,
 			now: options.now, schedule: options.schedule,
 		});
-		if (!preserveRun) owner = ctx.sessionManager;
+		if (!preserveRun && owner !== ctx.sessionManager) {
+			owner = ctx.sessionManager;
+			pending = startupPending.get(owner) ?? 0;
+			startupPending.delete(owner);
+		}
 		dispatcher = owned;
 		liveConfig = config;
 		// resetExtensionUI clears subscriptions. Every session_start installs a fresh listener.
@@ -168,7 +174,12 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		observeSignal(ctx.signal);
 	});
 	pi.on("before_agent_start", (event, ctx) => {
-		if (!belongs(event, ctx)) return;
+		if (!belongs(event, ctx, true)) return;
+		if (!owner) {
+			const session = ctx.sessionManager;
+			startupPending.set(session, (startupPending.get(session) ?? 0) + 1);
+			return;
+		}
 		dispatcher?.discardRunProof();
 		// An overlap invalidates every request in the group until all have settled.
 		run = pending === 0 && !unknownBoundary && dispatcher
@@ -195,13 +206,18 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		observeContext(event, ctx);
 		if (belongs(event, ctx)) move("ended", "loop");
 	});
-	pi.on("message_end", observeContext);
+	pi.on("message_end", (event, ctx) => {
+		observeContext(event, ctx);
+		// Require exactly one assistant completion for each reported turn.
+		// Pi may replace the object passed to this handler. Read content only at turn_end.
+		if (event.message.role === "assistant" && belongs(event, ctx)) move("response", "turn");
+	});
 	pi.on("turn_end", (event, ctx) => {
 		observeSignal(ctx.signal);
 		// Pi has applied every message_end replacement to this finalized object.
 		if (event.message.role === "assistant") dispatcher?.message(event.message);
 		if (!belongs(event, ctx)) return;
-		move("loop", "turn");
+		move("loop", "response");
 		if (!run) return;
 		try {
 			const turn = event.message.role === "assistant" ? readTurn(event.message.content) : undefined;
@@ -248,7 +264,12 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 				const signal = ctx.signal;
 				observeSignal(signal);
 				let onlyThreads = false;
-				if (belongs(event, ctx)) {
+				const accepted = belongs(event, ctx, true);
+				if (accepted && !owner) {
+					const session = ctx.sessionManager;
+					const count = startupPending.get(session) ?? 0;
+					startupPending.set(session, Math.max(0, count - 1));
+				} else if (accepted) {
 					// A settled request has one preparation. A loop end alone does not identify it.
 					onlyThreads = pending === 1 && !signal && run?.phase === "ended" && run.onlyThreads && !run.hasText;
 					if (pending === 0) loseBoundary();
