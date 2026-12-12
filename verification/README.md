@@ -1056,23 +1056,18 @@ Issue SLA-649 tracks the removal of the remaining cases.
 **Resolver checks**
 
 The full resolver suite runs the remaining cases in:
-- `contract-publishing-migration`, `contract-recursive-acceptance-transfer`,
-  `contract-recursive-delivery`, `contract-recursive-records`,
-  `contract-dispatch-context`, `contract-risk-lifecycle`,
-  `contract-recursive-owner-agreement`, `contract-recursive-split-pointers`,
-  `contract-repair-authorization`, `contract-escalation-routing`,
-  `contract-requirement-investigation`, `contract-review-structure`,
-  `contract-review-charters`, `contract-review-inputs`,
-  `contract-review-destinations`, `contract-delivery-packages`, and
+- `contract-recursive-records`, `contract-dispatch-context`,
+  `contract-risk-lifecycle`, `contract-recursive-owner-agreement`,
+  `contract-repair-authorization`, `contract-requirement-investigation`,
+  `contract-review-structure`, `contract-review-charters`,
+  `contract-review-inputs`, `contract-review-destinations`, and
   `worker-preamble`.
 - `contract-duty-S01` through `contract-duty-S40`.
-
-Selecting `contract-delivery-packages` also runs its presentation mutations.
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
 The native process runs the remaining cases in
-`test/doctrine-contract.test.ts`, `test/focused-decisions-contract.test.ts`,
+`test/doctrine-contract.test.ts`,
 `test/workflow-context-budget.test.ts`, `test/workflow-changes.test.ts`,
 `test/active-owner-contract.test.ts`, `test/review-authority-contract.test.ts`,
 and `test/review-perspectives.test.ts`.
