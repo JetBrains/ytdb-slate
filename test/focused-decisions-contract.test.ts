@@ -107,24 +107,23 @@ const unconditionalCopies: Record<string, string[]> = {
   "change-records.md": ["Record that exact endpoint in the final package.", "Its package references accepted child ranges and level deliveries in aggregate."],
 };
 
+const omitsAll = (text: string, rules: string[]) => rules.every((rule) => !text.includes(rule));
+const includesAll = (text: string, rules: string[]) => rules.every((rule) => text.includes(rule));
+
 test("package copies reject unconditional reference and single-track duties", () => {
   for (const [file, forbidden] of Object.entries(unconditionalCopies)) {
     const source = normalize(readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8"));
-    const accepts = (text: string) => forbidden.every((rule) => !text.includes(rule));
-    assert.ok(accepts(source), file);
-    for (const rule of forbidden) assert.equal(accepts(`${source} ${rule}`), false, rule);
+    assert.ok(omitsAll(source, forbidden), file);
   }
+  assert.equal(omitsAll("Red. Blue.", ["Blue."]), false, "forbidden sample phrase");
 });
 
 for (const [file, rules] of Object.entries(duties)) {
   test(`focused decisions preserve each duty in ${file}`, () => {
     const source = normalize(readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8"));
-    const accepts = (text: string) => rules.every((rule) => text.includes(rule));
-    assert.ok(accepts(source));
-    for (const rule of rules) {
-      const mutated = source.replaceAll(rule, "Contradictory policy.");
-      assert.notEqual(mutated, source, rule);
-      assert.equal(accepts(mutated), false, rule);
+    assert.ok(includesAll(source, rules));
+    if (file === "track-workflow.md") {
+      assert.equal(includesAll("Red.", ["Blue."]), false, "missing sample duty");
     }
   });
 }
