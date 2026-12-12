@@ -2890,6 +2890,8 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				["missing begin", `Red. Round.\n${handoffEnd}`, false],
 				["missing end", `${handoffBegin}\nRed. Round.`, false],
 				["repeated pair", `${sampleHandoff("Red. Round.")}\n${sampleHandoff("Red. Round.")}`, false],
+				["repeated begin", `${sampleHandoff("Red. Round.")}\n${handoffBegin}`, false],
+				["repeated end", `${sampleHandoff("Red. Round.")}\n${handoffEnd}`, false],
 				["reversed pair", `${handoffEnd}\nRed. Round.\n${handoffBegin}`, false],
 			].map(([form, source, expected]) => {
 				const resolved = resolvePhaseHandoff(source);
@@ -3547,16 +3549,30 @@ Use its § Session handoff and the research log for ownership.`);
 			const sampleRegion = ({ text }) => ({ count: 1, reason: "content", text });
 			const sampleRegionSource = (index, text) => sampleRegions.map((unit, i) =>
 				`${unit.start}\n${i === index ? text : unit.text}`).join("\n");
-			const regionExamplesPass = (fingerprint, acceptsSource) => {
+			const regionExampleFailures = (fingerprint, acceptsSource) => {
 				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
-				const check = (index, change) => matchesRecordRegions(units, (start) => {
-					const i = sampleRegions.findIndex((unit) => unit.start === start);
-					return { ...sampleRegion(sampleRegions[i]), ...(i === index ? change : {}) };
-				}, fingerprint);
-				return check(-1, {}) && acceptsSource(sampleRegionSource(-1), units) && units.every((_, index) =>
-					!acceptsSource(sampleRegionSource(index, "Blue square."), units) && [
-						{ count: 0 }, { count: 2 }, { reason: "empty" }, { text: "" }, { text: "Blue square." },
-					].every((change) => !check(index, change)));
+				const failures = [];
+				const compare = (row, form, input, expected, observed) => {
+					if (observed !== expected) failures.push({ row, form, input, expected, observed });
+				};
+				const check = (row, form, index, change, expected) => {
+					const results = Object.fromEntries(sampleRegions.map((unit, i) =>
+						[unit.start, { ...sampleRegion(unit), ...(i === index ? change : {}) }]));
+					compare(row, form, results, expected, matchesRecordRegions(units, (start) => results[start], fingerprint));
+				};
+				const checkSource = (row, form, source, expected) =>
+					compare(row, form, source, expected, acceptsSource(source, units));
+				check("both regions", "complete reader results", -1, {}, true);
+				checkSource("both regions", "complete source", sampleRegionSource(-1), true);
+				units.forEach(({ start }, index) => {
+					checkSource(start, "changed source", sampleRegionSource(index, "Blue square."), false);
+					for (const [form, change] of [
+						["missing region", { count: 0 }], ["repeated region", { count: 2 }],
+						["empty reason", { reason: "empty" }], ["empty text", { text: "" }],
+						["changed text", { text: "Blue square." }],
+					]) check(start, form, index, change, false);
+				});
+				return failures;
 			};
 			const lateRegionFailures = (fingerprint, acceptsSource) => {
 				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
@@ -3582,10 +3598,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			];
 			const pointerText = (text) => text;
 			acceptsNestedPointers = (source, units = nestedPointers) => matchesRecordSource(units, source, pointerText);
+			const pointerExampleFailures = regionExampleFailures(pointerText, acceptsNestedPointers);
 			const latePointerFailures = lateRegionFailures(pointerText, acceptsNestedPointers);
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
-				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText, acceptsNestedPointers), sampleRegions],
+				["each region needs one content result with the expected pointer text", pointerExampleFailures.length === 0, pointerExampleFailures],
 				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
@@ -3618,10 +3635,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["fabricated common heading defects name the later document and heading", commonHeadingExamples.length === 0, commonHeadingExamples],
 				["the common privacy body and nested privacy pointer stay inside their manual-record regions", headingUnit(commonUnits[1].start)(commonRecords).text.includes(privacyHeading) && headingUnit(commonUnits[1].start)(recursive).text.includes(privacyHeading) && acceptsNestedPointers(recursive), privacyHeading],
 			]);
+			const commonExampleFailures = regionExampleFailures(recordDigest, acceptsCommon);
 			const lateCommonFailures = lateRegionFailures(recordDigest, acceptsCommon);
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
-				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest, acceptsCommon), sampleRegions],
+				["each region needs one content result with the expected body digest", commonExampleFailures.length === 0, commonExampleFailures],
 				["fabricated body digests reject a late paragraph", lateCommonFailures.length === 0, lateCommonFailures],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
@@ -3749,9 +3767,16 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				...(heading ? [[`${heading}A blue circle.\n## Color\n${sampleRule}`, 0]] : []),
 			].map(([source, expected]) => ({ owner, expected, count: recordRuleCount({ ...namedSources, [owner]: source }, { owner, rule: sampleRule }) })));
 			const sampleUnit = { extract: headingUnit("## Color"), expected: recordDigest("Red.") };
-			const recordUnitExamplesPass = acceptsRecordUnit(sampleUnit, "## Color\nRed.")
-				&& !acceptsRecordUnit(sampleUnit, "## Color\nBlue.")
-				&& [0, 2].every((count) => !acceptsRecordUnit({ ...sampleUnit, extract: () => ({ count, text: "Red." }) }, ""));
+			const recordUnitFailures = [
+				["complete source", "## Color\nRed.", undefined, true],
+				["changed source", "## Color\nBlue.", undefined, false],
+				["missing region", "", { count: 0, text: "Red." }, false],
+				["repeated region", "", { count: 2, text: "Red." }, false],
+			].flatMap(([form, source, result, expected]) => {
+				const unit = result ? { ...sampleUnit, extract: () => result } : sampleUnit;
+				const observed = acceptsRecordUnit(unit, source);
+				return observed === expected ? [] : [{ row: "## Color", form, source, result, expected, observed }];
+			});
 			const sampleMarkedUnit = { extract: markedUnit("sample-color"), expected: recordDigest("Red.") };
 			const markedSample = "<!-- sample-color:begin -->\nRed.\n<!-- sample-color:end -->";
 			const markedRecordExamples = [
@@ -3825,8 +3850,14 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const deliveryAuthorityEdit = deliveryPackages.replace("and authoritative `track-<number>-design.md`", "");
 			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
 			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
-			const authorityExamplesPass = readersAgree(sampleViews, sampleAuthority) && Object.entries(sampleAuthority).every(([id, phrases]) =>
-				phrases.every((phrase) => !readersAgree({ ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, sampleAuthority)));
+			const authorityExampleFailures = [
+				["all views", "complete", sampleViews, true],
+				...Object.entries(sampleAuthority).flatMap(([id, phrases]) =>
+					phrases.map((phrase) => [id, `replace ${phrase} with Yellow.`, { ...sampleViews, [id]: sampleViews[id].replace(phrase, "Yellow.") }, false])),
+			].flatMap(([row, form, input, expected]) => {
+				const observed = readersAgree(input, sampleAuthority);
+				return observed === expected ? [] : [{ row, form, input, expected, observed }];
+			});
 			const canonicalMarkerCommand = "git commit --allow-empty -m 'Track <path-number> complete: <short name>' -m 'Change: <change title>'";
 			const acceptsMarkerCommand = (source, expected = canonicalMarkerCommand) => {
 				const visible = source.replace(/<!--[\s\S]*?-->/g, "");
@@ -3839,15 +3870,19 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const commandFence = (command) => `\`\`\`bash\n${command}\n\`\`\``;
 			const commandDisplay = commandFence(sampleCommand);
 			const continuedCommand = `${sampleCommand} \\\n  --quiet`;
-			const markerExamples = [
-				[commandDisplay, sampleCommand, true],
-				[`${commandDisplay}\n<!-- ${sampleCommand} -->`, sampleCommand, true],
-				[sampleCommand, sampleCommand, false],
-				[`<!--\n${commandDisplay}\n-->`, sampleCommand, false],
-				[`${commandDisplay}\n${commandDisplay}`, sampleCommand, false],
-				[`${commandDisplay}\n${continuedCommand}`, sampleCommand, false],
-				[commandFence(continuedCommand), continuedCommand, false],
-			];
+			const markerExampleFailures = [
+				["complete", commandDisplay, sampleCommand, true],
+				["hidden copy", `${commandDisplay}\n<!-- ${sampleCommand} -->`, sampleCommand, true],
+				["bare command", sampleCommand, sampleCommand, false],
+				["hidden display", `<!--\n${commandDisplay}\n-->`, sampleCommand, false],
+				["repeated display", `${commandDisplay}\n${commandDisplay}`, sampleCommand, false],
+				["extra continued command", `${commandDisplay}\n${continuedCommand}`, sampleCommand, false],
+				["folded continuation", commandFence(continuedCommand), continuedCommand, false],
+				["extra fence line", commandFence(`echo Ready\n${sampleCommand}`), sampleCommand, false],
+			].flatMap(([form, source, command, expected]) => {
+				const observed = acceptsMarkerCommand(source, command);
+				return observed === expected ? [] : [{ row: "sample command", form, source, command, expected, observed }];
+			});
 			const recipeSamples = ["safe-record-recipe", "safe-record.py", "runnable recipe"];
 			const recipeExamplesPass = noRecipeReferences("Red.", "Blue.", "Green.", "Yellow.")
 				&& recipeSamples.every((sample) => [0, 1, 2, 3].every((index) => !noRecipeReferences(...Array.from({ length: 4 }, (_, i) => i === index ? sample : "Red."))));
@@ -3855,7 +3890,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			checkAll("contract-recursive-records", "canonical markers, code boundaries, authoritative designs, direct writes, retry inspection, privacy, resume, and forks remain complete", [
 				["each bounded record policy equals its reviewed digest exactly once", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), recursiveRecordUnits.map((unit) => ({ id: unit.id, resolved: unit.extract(unit.source), expected: unit.expected }))],
 				["sample marked record needs one region with the matching digest", markedRecordExamples.every(({ expected, observed }) => observed === expected), markedRecordExamples.filter(({ expected, observed }) => observed !== expected)],
-				["one sample unit needs a single matching region", recordUnitExamplesPass, sampleUnit.expected],
+				["one sample unit needs a single matching region", recordUnitFailures.length === 0, recordUnitFailures],
 				["outside-unit controls preserve each policy", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, `${unit.source}\n## Outside record control\n<!-- Unrelated control. -->`)), "outside controls"],
 				["each common guidance anchor occurs once", guidanceCounts.every(({ count }) => count === 1), guidanceCounts],
 				["shipping instructions contain no runnable recipe or directing reference", noRecipeReferences(commonRecords, recursive, workflow, toolsSource), "common and recursive workflow, lifecycle, and dispatch"],
@@ -3866,11 +3901,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["named counts include only occurrences inside the requested region", sampleRuleCounts.every(({ expected, count }) => expected === count), sampleRuleCounts],
 				["in-region noise changes the digest but preserves every named rule exactly once", rulePreservingRecord !== commonRecords && !acceptsRecordUnit(recordPolicy, rulePreservingRecord) && recordRuleControls.every(({ count }) => count === 1), recordRuleControls],
 				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
-				["each required phrase must occur in its own view", authorityExamplesPass, sampleAuthority],
+				["each required phrase must occur in its own view", authorityExampleFailures.length === 0, authorityExampleFailures],
 				["outside edits preserve authority agreement", readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "outside controls"],
 				["removing the track design authority fails", deliveryAuthorityEdit !== deliveryPackages && !readersAgree({ ...authoritySources, delivery: deliveryAuthorityEdit }), "delivery-authority"],
 				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
-				["sample commands need one visible display and one matching command", markerExamples.every(([source, expected, accepted]) => acceptsMarkerCommand(source, expected) === accepted), markerExamples],
+				["sample commands need one visible display and one matching command", markerExampleFailures.length === 0, markerExampleFailures],
 				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
 			]);
 
