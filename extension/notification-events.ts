@@ -80,6 +80,8 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		unknownBoundary = true;
 		dispatcher?.discardRunProof();
 	};
+	// Pi reports no active run, no compaction and no live loop.
+	const quiet = (ctx: ExtensionContext, signal = ctx.signal) => !signal && ctx.isIdle();
 	const move = (phase: RunEvidence["phase"], ...from: RunEvidence["phase"][]) => {
 		if (pending === 0) loseBoundary();
 		if (run && !from.includes(run.phase)) run = undefined;
@@ -116,7 +118,6 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		foreignPending = false;
 		owner = undefined;
 		pending = 0;
-		unknownBoundary = false;
 		run = undefined;
 		reset();
 	};
@@ -136,6 +137,8 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			owner = ctx.sessionManager;
 			pending = startupPending.get(owner) ?? 0;
 			startupPending.delete(owner);
+			// Pi keeps a request across reload. This adapter cannot count a request that it did not see prepare.
+			unknownBoundary = !quiet(ctx);
 		}
 		dispatcher = owned;
 		liveConfig = config;
@@ -275,6 +278,8 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 					if (pending === 0) loseBoundary();
 					else pending--;
 					run = undefined;
+					// Uncertainty ends when no counted request remains and pi reports no activity.
+					if (pending === 0 && quiet(ctx, signal)) unknownBoundary = false;
 				}
 				try { dispatcher?.settled(onlyThreads); }
 				finally { observedRun = false; signals.clear(); }

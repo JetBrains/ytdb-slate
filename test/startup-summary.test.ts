@@ -203,6 +203,7 @@ function harness(t: test.TestContext) {
 		cwd: f.project, get mode() { return mode; }, get hasUI() { return hasUI; }, model: undefined, modelRegistry: {},
 		isProjectTrusted: () => true,
 		sessionManager: { getBranch: () => branch, getEntries: () => branch, getSessionId: () => sessionId, getSessionFile: () => undefined },
+		isIdle: () => true,
 		waitForIdle: async () => {},
 		newSession: async (options: { setup: (successor: { getSessionId: () => string; appendCustomEntry: (name: string, data: Record<string, unknown>) => void }) => Promise<void> }) => {
 			await options.setup({ getSessionId: () => "successor", appendCustomEntry(name, data) {

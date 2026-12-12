@@ -36,11 +36,13 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	hideFailureText?: boolean;
 	failBeforeTurnReport?: boolean;
 	startupRun?: "isolated" | "overlap" | "settled";
+	reloadRun?: "isolated" | "overlap";
 } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "slate-settled-dialog-")), agent = join(root, "agent");
 	mkdirSync(agent);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	let time = 0, calls = 0, failNext = false, recordSettlementArm = false;
+	let factories = 0;
 	let held: ReturnType<typeof deferred<void>> | undefined, heldFailure: typeof held;
 	let settling: { entered: ReturnType<typeof deferred<void>>; wait: ReturnType<typeof deferred<void>> } | undefined;
 	const providerEntered = deferred<void>(), failureEntered = deferred<void>();
@@ -89,7 +91,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 			return stream;
 		},
 	});
-	if (fixture.overlap || fixture.startupRun === "overlap") {
+	if (fixture.overlap || fixture.startupRun === "overlap" || fixture.reloadRun === "overlap") {
 		modelRuntime.hasConfiguredAuth = () => false;
 		modelRuntime.checkAuth = async () => {
 			authEntered.resolve(); await authRelease.promise;
@@ -99,6 +101,13 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	const config = {};
 	bindNotificationSettings(config, { minimumDelayMs, native: true, terminal: false, bell: false }, undefined, assert.fail);
 	const extension: ExtensionFactory = (pi) => {
+		const instance = ++factories;
+		const record = (event: string) => () => { trace.push({ event, at: now() }); };
+		const queueContinuation = async () => {
+			pi.sendMessage({ customType: "queued-probe", content: "continue", display: false },
+				{ triggerTurn: true, deliverAs: "followUp" });
+			endEntered.resolve(); await endRelease.promise;
+		};
 		const events = registerNotificationEvents(pi, {
 			currentLifecycle: () => true, recovering: () => false,
 			channels: [{ name: "native", prepare: async (text) => () => {
@@ -128,15 +137,27 @@ async function live(t: TestContext, realTimers = false, fixture: {
 				endRelease.resolve(); await within(startupSettled.promise);
 			}
 		});
-		pi.on("session_start", (_event, ctx) => { events.retire(); events.start(config, ctx); });
+		pi.on("session_start", (_event, ctx) => {
+			if (fixture.reloadRun) record(`session_start:${ctx.isIdle() ? "idle" : "active"}:${ctx.signal ? "loop" : "no-loop"}`)();
+			events.retire(); events.start(config, ctx);
+		});
 		pi.on("session_shutdown", events.retire);
+		// Pi keeps the session and its requests across a reload. Only the extension instance changes.
+		if (fixture.reloadRun) pi.on("session_shutdown", async (event) => {
+			if (event.reason !== "reload" || instance !== 1) return;
+			if (fixture.reloadRun === "overlap") {
+				startupPrompt = startupSession!.prompt("wait in reload preflight");
+				await within(authEntered.promise);
+			}
+			pi.sendMessage({ customType: "reload-probe", content: "start A", display: false }, { triggerTurn: true });
+			await within(endEntered.promise);
+		});
 		// The first dispatcher clock read during settlement supplies the timer arm time.
 		pi.on("agent_settled", () => { recordSettlementArm = true; });
 		events.registerSettlement();
-		const record = (event: string) => () => { trace.push({ event, at: now() }); };
 		pi.on("before_agent_start", async (event) => {
 			record(`prepare:${event.messageType}`)();
-			if (fixture.startupRun === "overlap" && event.messageType === "user" && calls === 1) {
+			if ((fixture.startupRun ?? fixture.reloadRun) === "overlap" && event.messageType === "user" && calls === 1) {
 				beforeLoopEntered.resolve(); await within(beforeLoopRelease.promise);
 			}
 		});
@@ -154,20 +175,20 @@ async function live(t: TestContext, realTimers = false, fixture: {
 		});
 		pi.on("agent_end", async () => {
 			record("agent_end")();
-			if (!(fixture.overlap || fixture.startupRun) || calls !== 1) return;
-			pi.sendMessage({ customType: "queued-probe", content: "continue", display: false },
-				{ triggerTurn: true, deliverAs: "followUp" });
-			endEntered.resolve(); await endRelease.promise;
+			// The loop signal stays live while this handler waits.
+			if ((fixture.overlap || fixture.startupRun || fixture.reloadRun === "isolated") && calls === 1) await queueContinuation();
 		});
 		pi.on("agent_before_settle", async () => {
 			trace.push({ event: "agent_before_settle", at: now() });
 			const gate = settling;
 			if (gate) { gate.entered.resolve(); await gate.wait.promise; }
+			// No loop signal is live while this handler waits.
+			if (fixture.reloadRun === "overlap" && calls === 1) await queueContinuation();
 		});
 		pi.on("agent_settled", (_event, ctx) => {
 			if (ctx.signal) record("settled_live_signal")();
 			recordSettlementArm = false; trace.push({ event: "agent_settled", at: now() });
-			if (fixture.startupRun) startupSettled.resolve();
+			if (fixture.startupRun || fixture.reloadRun) startupSettled.resolve();
 		});
 		pi.on("ui_prompt_start", record("ui_prompt_start"));
 		pi.on("ui_prompt_end", record("ui_prompt_end"));
@@ -270,7 +291,13 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	};
 	return { runtime, deliveries, delivered, trace, timers, dialogs, advance, run, open, key,
 		get calls() { return calls; }, get time() { return now(); },
-		authEntered, authRelease, endEntered, endRelease, beforeLoopEntered, beforeLoopRelease, startupSettled, startupPrompt,
+		authEntered, authRelease, endEntered, endRelease, beforeLoopEntered, beforeLoopRelease, startupSettled,
+		get startupPrompt() { return startupPrompt; },
+		reload: async () => {
+			await within(runtime.session.reload());
+			// Pi replaces the extension runner. The first listener stays on the outgoing runner.
+			runtime.session.extensionRunner.onError((error) => { errors.push(error); });
+		},
 		holdSettlement: () => {
 			settling = { entered: deferred<void>(), wait: deferred<void>() };
 			return { entered: settling.entered.promise, release: () => settling?.wait.resolve() };
@@ -464,6 +491,9 @@ test("a real rejected overlap does not split the run or change either ordinary w
 	try {
 		await within(f.endEntered.promise); f.authRelease.resolve(); await within(b);
 		assert.equal(f.timers.size, 1, "the rejected request keeps the baseline wait");
+		// The continuation of A replaces this wait. Deliver the wait first to read its kind.
+		await f.advance(minimumDelayMs);
+		assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed"], "the rejected request keeps the baseline outcome");
 	} finally { f.authRelease.resolve(); f.endRelease.resolve(); await within(a); }
 	assert.deepEqual(f.trace.map((item) => item.event).filter((name) => name !== "input" && name !== "message_update"), [
 		"prepare:custom", "agent_start", "turn_start", "turn_end", "agent_end",
@@ -472,7 +502,7 @@ test("a real rejected overlap does not split the run or change either ordinary w
 	]);
 	assert.equal(f.timers.size, 1, "the true settlement keeps the baseline wait");
 	await f.advance(minimumDelayMs);
-	assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed"], "overlap does not change the outcome");
+	assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed", "Input needed"], "overlap does not change the outcome");
 	await f.run(); assert.equal(f.timers.size, 0, "an isolated request qualifies after both settlements");
 });
 
@@ -503,6 +533,38 @@ test("real startup settlement before installation leaves no outstanding request"
 	assert.equal(f.calls, 2);
 	assert.equal(f.timers.size, 0, "startup had no policy to arm a wait");
 	await f.run(); assert.equal(f.timers.size, 0, "a request settled before installation cannot block a later skip");
+});
+
+const requests = (f: { trace: Array<{ event: string }> }) => f.trace.map(({ event }) => event)
+	.filter((name) => /^(session_start|prepare|agent_start|agent_settled)/.test(name));
+
+test("real reload continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { reloadRun: "overlap", threadTurns: [2, 3, 4] });
+	await f.reload();
+	f.authRelease.resolve(); await within(f.beforeLoopEntered.promise);
+	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
+	assert.deepEqual(requests(f), [
+		"session_start:idle:no-loop", "prepare:custom", "agent_start",
+		"session_start:active:no-loop", "prepare:user", "agent_start", "agent_settled",
+	]);
+	assert.equal(f.timers.size, 1, "A showed text before the incoming adapter observed it");
+	f.beforeLoopRelease.resolve(); await within(f.startupPrompt!);
+	assert.equal(f.timers.size, 1, "B also takes the ordinary path");
+	await f.run(); assert.equal(f.timers.size, 0, "the overlap drains after both settlements");
+});
+
+test("real reload continuation restores eligibility after its settlement", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { reloadRun: "isolated", threadTurns: [2, 3, 4] });
+	await f.reload();
+	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
+	assert.deepEqual(requests(f), [
+		"session_start:idle:no-loop", "prepare:custom", "agent_start",
+		"session_start:active:loop", "agent_start", "agent_settled",
+	]);
+	assert.equal(f.calls, 2);
+	assert.equal(f.timers.size, 1, "the incoming adapter observed only a part of A");
+	await f.run(); assert.equal(f.timers.size, 0, "the first isolated request can qualify");
+	await f.run(); assert.equal(f.timers.size, 0, "a second isolated request can qualify");
 });
 
 test("real settled session reaches delivery through the production timers within a generous deadline", { timeout: 10_000 }, async (t) => {

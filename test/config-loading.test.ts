@@ -227,6 +227,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   api.setActiveTools = (names) => { active = [...names]; };
   api.getAllTools = () => restricted.map((name) => ({ name }));
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
+    isIdle: () => true,
     sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
   } as unknown as ExtensionContext;
@@ -291,6 +292,7 @@ test("invalid object settings warn and complete real entry startup through eithe
         sanitizeWorkflowConfig(parsed.workflow, warn);
         const api = new Api();
         const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
+          isIdle: () => true,
           sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
           ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
         } as unknown as ExtensionContext;
@@ -316,6 +318,7 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   const render = async (trusted: boolean) => {
     const api = new Api();
     const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
+      isIdle: () => true,
       sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
       ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {}, theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
     } as unknown as ExtensionContext;
@@ -355,6 +358,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   const api = new Api();
   const statuses: string[] = [];
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => false,
+    isIdle: () => true,
     sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus: (_key: string, value: string) => statuses.push(value), theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
   } as unknown as ExtensionContext;

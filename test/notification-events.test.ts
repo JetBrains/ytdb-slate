@@ -380,11 +380,46 @@ test("a later loop with no turn cannot reuse an earlier call batch", { timeout: 
 test("a lost boundary clears held proof and retirement resets uncertainty", { timeout: 5000 }, async (t) => {
 	const f = evidenceTrace(t);
 	f.setRecovering(true); await f.run([threadCall]);
-	await f.settle();
+	f.setSignal(new AbortController().signal); await f.settle(); f.setSignal(undefined);
 	f.setRecovering(false); f.events.recoveryFinished();
 	assert.equal(f.timers.size, 1, "an unmatched settlement clears held proof");
 	f.events.retire(); f.events.start(f.config, f.ctx);
 	await f.run([threadCall]); assert.equal(f.timers.size, 0, "retirement clears the lost boundary");
+});
+
+test("installation during pi activity keeps the wait until the uncounted request settles", { timeout: 5000 }, async (t) => {
+	for (const activity of ["active run", "live loop"]) {
+		const f = evidenceTrace(t); f.events.retire();
+		if (activity === "live loop") f.setSignal(new AbortController().signal);
+		else Object.assign(f.ctx, { isIdle: () => false });
+		f.events.start(f.config, f.ctx);
+		f.setSignal(undefined); Object.assign(f.ctx, { isIdle: () => true });
+		await f.prepare(); // Request B waits before its first loop.
+		await f.loop([threadCall]); await f.settle();
+		assert.equal(f.timers.size, 1, `${activity}: an uncounted request cannot use the preparation of B`);
+		await f.loop([threadCall]); await f.settle();
+		assert.equal(f.timers.size, 1, `${activity}: B cannot prove its own boundary`);
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, `${activity}: a later isolated request qualifies`);
+		f.events.retire();
+	}
+});
+
+test("uncertainty ends only when a settlement leaves no counted request and pi reports no activity", { timeout: 5000 }, async (t) => {
+	for (const activity of ["none", "active run", "live loop", "counted request"]) {
+		const f = evidenceTrace(t), live = new AbortController().signal;
+		await f.loop([threadCall]); // The adapter did not count the request that owns this loop.
+		if (activity === "counted request") { await f.prepare(); await f.prepare(); await f.settle(); }
+		if (activity === "active run") Object.assign(f.ctx, { isIdle: () => false });
+		if (activity !== "none" && activity !== "active run") f.setSignal(live);
+		await f.settle();
+		f.setSignal(undefined); Object.assign(f.ctx, { isIdle: () => true });
+		assert.equal(f.timers.size, 1, `${activity}: the uncounted request keeps the wait`);
+		if (activity !== "none") {
+			await f.run([threadCall]); assert.equal(f.timers.size, 1, `${activity}: the settlement did not end the uncertainty`);
+		}
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, `${activity}: a later isolated request qualifies`);
+		f.events.retire();
+	}
 });
 
 test("preparation during suspension cannot qualify after restoration", { timeout: 5000 }, async (t) => {
@@ -419,9 +454,9 @@ test("competing preparation clears held proof and a recovery continuation uses o
 });
 
 test("unmatched events and a live signal cannot prove settlement ownership", { timeout: 5000 }, async (t) => {
-	for (const unexpected of ["agent_start", "agent_settled", "live signal", "no loop end"]) {
+	for (const unexpected of ["agent_start", "live signal", "no loop end"]) {
 		const f = evidenceTrace(t);
-		if (unexpected.startsWith("agent_")) await f.emit(unexpected);
+		if (unexpected === "agent_start") await f.emit(unexpected);
 		await f.prepare();
 		if (unexpected === "no loop end") { await f.start(); await f.turn([threadCall]); }
 		else await f.loop([threadCall]);
