@@ -116,6 +116,7 @@ test("package copies reject unconditional reference and single-track duties", ()
     assert.ok(omitsAll(source, forbidden), file);
   }
   assert.equal(omitsAll("Red. Blue.", ["Blue."]), false, "forbidden sample phrase");
+  assert.equal(omitsAll("Red.", ["Red.", "Blue."]), false, "one forbidden phrase is present");
 });
 
 for (const [file, rules] of Object.entries(duties)) {
@@ -124,6 +125,7 @@ for (const [file, rules] of Object.entries(duties)) {
     assert.ok(includesAll(source, rules));
     if (file === "track-workflow.md") {
       assert.equal(includesAll("Red.", ["Blue."]), false, "missing sample duty");
+      assert.equal(includesAll("Red.", ["Red.", "Blue."]), false, "one required phrase is absent");
     }
   });
 }

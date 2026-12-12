@@ -3999,11 +3999,13 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				["missing", "## Color\nRed.\n", sampleSplit],
 				["repeated", "## Color\n" + sampleSplitBlock(samplePointer).repeat(2), sampleSplit],
 				["outside owner", "## Color\nRed.\n## Other\n" + sampleSplitBlock(samplePointer), sampleSplit],
+				["duplicate across owners", "## Color\n" + sampleSplitBlock(samplePointer) + "## Other\n" + sampleSplitBlock(samplePointer), sampleSplit],
 				["wrong export", "## Color\n" + sampleSplitBlock(sampleWrongPointer), { ...sampleSplit, expected: sampleWrongPointer }],
+				["wrong text", "## Color\n" + sampleSplitBlock("[recursive-workflow.md](recursive-workflow.md) Blue."), sampleSplit],
 			].map(([id, source, unit]) => ({ id, passed: !acceptsSplitPointer(unit, source) }));
 			checkAll("contract-recursive-split-pointers", "both split options require loading the exported recursive document before a proposal, at their owned locations", [
 				["both pointers resolve at the split option and name the export", splitPointers.every((unit) => acceptsSplitPointer(unit, unit.source)), recursiveFilename],
-			["independent examples reject absence, duplication, relocation, and wrong export", splitPointerExamples.every(({ passed }) => passed), splitPointerExamples],
+			["independent examples reject absence, duplication, relocation, wrong export, and wrong text", splitPointerExamples.every(({ passed }) => passed), splitPointerExamples],
 				["unrelated outside edits pass", splitPointers.every((unit) => acceptsSplitPointer(unit, `${unit.source}\n<!-- Outside split control. -->`)), "outside controls"],
 			]);
 
@@ -4046,6 +4048,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				["missing heading", sampleDelivery, "Red.\n", false],
 				["repeated heading", sampleDelivery, "## Color\nRed.\n## Color\nRed.\n", false],
 				["complete final section", sampleFinalDelivery, sampleFinal, true],
+				["missing final heading", sampleFinalDelivery, "Red.\n" + sampleFinalEnd + "\n", false],
 				["visible final tail", sampleFinalDelivery, sampleFinal + "Blue.\n", false],
 				["repeated final marker", sampleFinalDelivery, sampleFinal + sampleFinalEnd, false],
 			].map(([id, unit, source, accepted]) => ({ id, passed: acceptsRecursiveDelivery(unit, source) === accepted }));
