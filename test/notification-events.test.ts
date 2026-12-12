@@ -227,10 +227,10 @@ test("real factory suppresses print and RPC notifications even with a UI", { tim
 	assert.equal(start.mock.callCount(), 0); assert.equal(settled.mock.callCount(), 0);
 });
 
-function policy(t: TestContext) {
+function policy(t: TestContext, config = {}) {
 	const f = host(t); let time = 0, recovering = false, current = true;
 	const timers = new Set<{ at: number; callback: () => void }>(), delivered: string[] = [];
-	const config = {}; bindNotificationSettings(config, { minimumDelayMs: 30, detail: "message" }, undefined, () => {});
+	bindNotificationSettings(config, { minimumDelayMs: 30, detail: "message" }, undefined, () => {});
 	const events = registerNotificationEvents(f.pi, { currentLifecycle: () => current, recovering: () => recovering,
 		channels: [{ name: "native", prepare: async (text) => () => { delivered.push(`${text.title}:${text.body}`); } }],
 		now: () => time, schedule: (delay, callback) => { const timer = { at: time + delay, callback }; timers.add(timer); return () => { timers.delete(timer); }; },
@@ -241,8 +241,250 @@ function policy(t: TestContext) {
 		for (const timer of [...timers]) if (timer.at <= time) { timers.delete(timer); timer.callback(); }
 		for (let i = 0; i < 8; i++) await Promise.resolve();
 	};
-	return { ...f, events, config, delivered, timers, advance, setRecovering: (value: boolean) => { recovering = value; }, loseOwner: () => { current = false; } };
+	return { ...f, handlers: f.events, events, config, delivered, timers, advance, setRecovering: (value: boolean) => { recovering = value; }, loseOwner: () => { current = false; } };
 }
+
+const threadCall = { type: "toolCall", name: "thread" };
+const textBlock = { type: "text", text: "What should I do?" };
+
+function evidenceTrace(t: TestContext, config?: object) {
+	const f = policy(t, config);
+	const prepare = () => f.emit("before_agent_start");
+	const start = () => f.emit("agent_start");
+	const end = () => f.emit("agent_end");
+	const settle = (event = {}) => f.emit("agent_settled", event);
+	const turn = async (content: unknown, stopReason = "toolUse") => {
+		await f.emit("turn_start");
+		const message = { role: "assistant", stopReason, content };
+		await f.emit("message_end", { message });
+		await f.emit("turn_end", { message });
+	};
+	const loop = async (...turns: unknown[]) => {
+		await start();
+		for (const content of turns) await turn(content);
+		await end();
+	};
+	const run = async (...turns: unknown[]) => { await prepare(); await loop(...turns); await settle(); };
+	return { ...f, prepare, start, end, settle, turn, loop, run };
+}
+
+test("only finalized assistant calls and visible text determine an isolated run wait", { timeout: 5000 }, async (t) => {
+	for (const [label, turns, wait] of [
+		["one call", [[threadCall]], 0],
+		["several calls", [[threadCall, threadCall]], 0],
+		["mixed batch", [[threadCall, { ...threadCall, name: "read" }]], 1],
+		["near match", [[{ ...threadCall, name: "thread_extra" }]], 1],
+		["upper case", [[{ ...threadCall, name: "THREAD" }]], 1],
+		["empty tool name", [[{ ...threadCall, name: "" }], [threadCall]], 1],
+		["no call", [[{ type: "thinking", thinking: "plan" }]], 1],
+		["earlier call", [[threadCall], []], 1],
+		["final text", [[textBlock, threadCall]], 1],
+		["earlier text", [[textBlock], [threadCall]], 1],
+		["white space", [[{ ...textBlock, text: " \n\t " }, threadCall]], 0],
+		["thinking", [[{ type: "thinking", thinking: "plan" }, threadCall]], 0],
+		["redacted thinking", [[{ type: "thinking", thinking: "[redacted]", redacted: true }, threadCall]], 0],
+		["malformed content", [undefined, [threadCall]], 1],
+		["malformed block", [[null], [threadCall]], 1],
+		["bad text", [[{ type: "text" }], [threadCall]], 1],
+		["bad tool name", [[{ type: "toolCall", name: 42 }], [threadCall]], 1],
+		["throwing block", [[{ get type(): never { throw new Error("unreadable"); } }], [threadCall]], 1],
+	] as const) {
+		const f = evidenceTrace(t);
+		for (const name of ["getEntries", "getBranch", "getLeafEntry", "getEntry"]) {
+			Object.assign(f.ctx.sessionManager, { [name]: () => assert.fail("run evidence must not read history") });
+		}
+		await f.run(...turns);
+		assert.equal(f.timers.size, wait, label);
+		await f.advance(30); await f.advance(0);
+		assert.equal(f.delivered.length, wait, label);
+		f.events.retire();
+	}
+});
+
+test("a turn report without assistant completion makes the run uncertain", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.start(); await f.emit("turn_start");
+	await f.emit("turn_end", { message: { role: "assistant", stopReason: "stop", content: [] } });
+	await f.turn([threadCall]); await f.end(); await f.settle();
+	assert.equal(f.timers.size, 1);
+});
+
+test("a non-assistant turn report makes the run uncertain", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.start(); await f.emit("turn_start");
+	await f.emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [] } });
+	await f.emit("turn_end", { message: { role: "custom", content: "not a response" } });
+	await f.turn([threadCall]); await f.end(); await f.settle();
+	assert.equal(f.timers.size, 1);
+});
+
+test("a run replaces the prior wait without inheriting its evidence or reading the scheduling flag", { timeout: 5000 }, async (t) => {
+	for (const asyncThreadScheduling of [false, true]) {
+		const f = evidenceTrace(t, { workflow: { asyncThreadScheduling } });
+		await f.run([textBlock]); assert.equal(f.timers.size, 1, "first question");
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, "new run cancels the first wait and does not inherit text");
+		await f.run([]); assert.equal(f.timers.size, 1, "third run does not inherit calls");
+		f.events.retire();
+	}
+});
+
+test("overlap accounting drains in either order without sharing proof during recovery", { timeout: 5000 }, async (t) => {
+	for (const order of [["a", "b"], ["b", "a"]]) {
+		const f = evidenceTrace(t), a = {}, b = {};
+		const settlements = { a, b };
+		await f.prepare(); await f.loop([threadCall]); f.setRecovering(true);
+		await f.prepare();
+		const [first, last] = order as ["a" | "b", "a" | "b"];
+		await f.settle(settlements[first]); assert.equal(f.timers.size, 0, "recovery holds the wait");
+		await f.settle(settlements[first]); // The same event is not a second request.
+		await f.loop([threadCall]); await f.settle(settlements[last]);
+		assert.equal(f.timers.size, 0, "the next settlement also waits for recovery");
+		f.setRecovering(false); f.events.recoveryFinished();
+		assert.equal(f.timers.size, 1, "release has no proof from either overlapping request");
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, "a fresh request can qualify");
+		f.events.retire();
+	}
+});
+
+test("replayed lifecycle events cannot alter complete evidence", { timeout: 5000 }, async (t) => {
+	for (const duplicate of ["before_agent_start", "agent_start", "turn_start", "message_end", "turn_end", "agent_end"]) {
+		const f = evidenceTrace(t);
+		const message = { role: "assistant", content: [threadCall], stopReason: "toolUse" };
+		for (const name of ["before_agent_start", "agent_start", "turn_start", "message_end", "turn_end", "agent_end"]) {
+			const event = { message };
+			await f.emit(name, event);
+			if (name === duplicate) await f.emit(name, event);
+		}
+		await f.settle(); assert.equal(f.timers.size, 0, duplicate);
+		f.events.retire();
+	}
+});
+
+test("recovery release cannot decide before settlement or replace proof on replay", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t), settled = {};
+	f.setRecovering(true);
+	await f.prepare(); await f.loop([threadCall]);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "no decision before settlement");
+	f.setRecovering(true); await f.settle(settled); await f.settle(settled);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "replay cannot replace qualifying proof");
+});
+
+test("a later loop with no turn cannot reuse an earlier call batch", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.loop([threadCall]); await f.loop(); await f.settle();
+	assert.equal(f.timers.size, 1);
+});
+
+test("a lost boundary clears held proof and retirement resets uncertainty", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	f.setRecovering(true); await f.run([threadCall]);
+	f.setSignal(new AbortController().signal); await f.settle(); f.setSignal(undefined);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 1, "an unmatched settlement clears held proof");
+	f.events.retire(); f.events.start(f.config, f.ctx);
+	await f.run([threadCall]); assert.equal(f.timers.size, 0, "retirement clears the lost boundary");
+});
+
+test("installation during pi activity keeps the wait until the uncounted request settles", { timeout: 5000 }, async (t) => {
+	for (const activity of ["active run", "live loop"]) {
+		const f = evidenceTrace(t); f.events.retire();
+		if (activity === "live loop") f.setSignal(new AbortController().signal);
+		else Object.assign(f.ctx, { isIdle: () => false });
+		f.events.start(f.config, f.ctx);
+		f.setSignal(undefined); Object.assign(f.ctx, { isIdle: () => true });
+		await f.prepare(); // Request B waits before its first loop.
+		await f.loop([threadCall]); await f.settle();
+		assert.equal(f.timers.size, 1, `${activity}: an uncounted request cannot use the preparation of B`);
+		await f.loop([threadCall]); await f.settle();
+		assert.equal(f.timers.size, 1, `${activity}: B cannot prove its own boundary`);
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, `${activity}: a later isolated request qualifies`);
+		f.events.retire();
+	}
+});
+
+test("uncertainty ends only when a settlement leaves no counted request and pi reports no activity", { timeout: 5000 }, async (t) => {
+	for (const activity of ["none", "active run", "live loop", "counted request"]) {
+		const f = evidenceTrace(t), live = new AbortController().signal;
+		await f.loop([threadCall]); // The adapter did not count the request that owns this loop.
+		if (activity === "counted request") { await f.prepare(); await f.prepare(); await f.settle(); }
+		if (activity === "active run") Object.assign(f.ctx, { isIdle: () => false });
+		if (activity !== "none" && activity !== "active run") f.setSignal(live);
+		await f.settle();
+		f.setSignal(undefined); Object.assign(f.ctx, { isIdle: () => true });
+		assert.equal(f.timers.size, 1, `${activity}: the uncounted request keeps the wait`);
+		if (activity !== "none") {
+			await f.run([threadCall]); assert.equal(f.timers.size, 1, `${activity}: the settlement did not end the uncertainty`);
+		}
+		await f.run([threadCall]); assert.equal(f.timers.size, 0, `${activity}: a later isolated request qualifies`);
+		f.events.retire();
+	}
+});
+
+test("preparation during suspension cannot qualify after restoration", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.events.ownReplacement(f.ctx, async () => {
+		await f.emit("session_before_switch"); await f.prepare();
+	});
+	await f.loop([threadCall]); await f.settle();
+	assert.equal(f.timers.size, 1);
+	await f.run([threadCall]); assert.equal(f.timers.size, 0);
+});
+
+test("settlement observes a cancellation signal first seen at that boundary", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.loop([threadCall]);
+	const controller = new AbortController(); controller.abort(); f.setSignal(controller.signal);
+	await f.settle(); assert.equal(f.timers.size, 0);
+});
+
+test("competing preparation clears held proof and a recovery continuation uses only its own proof", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	f.setRecovering(true); await f.run([threadCall]);
+	await f.prepare(); f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 1, "a competing preparation invalidates proof before its loop starts");
+	await f.loop([textBlock]); await f.settle();
+	f.setRecovering(true); await f.run([textBlock]); assert.equal(f.timers.size, 0);
+	await f.run([threadCall]); f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "the continuation qualifies without earlier text");
+	f.setRecovering(true); await f.run([threadCall]); await f.run([]);
+	f.setRecovering(false); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 1, "the continuation cannot borrow the earlier calls");
+});
+
+test("unmatched events and a live signal cannot prove settlement ownership", { timeout: 5000 }, async (t) => {
+	for (const unexpected of ["agent_start", "live signal", "no loop end"]) {
+		const f = evidenceTrace(t);
+		if (unexpected === "agent_start") await f.emit(unexpected);
+		await f.prepare();
+		if (unexpected === "no loop end") { await f.start(); await f.turn([threadCall]); }
+		else await f.loop([threadCall]);
+		if (unexpected === "live signal") f.setSignal(new AbortController().signal);
+		await f.settle();
+		assert.equal(f.timers.size, 1, unexpected);
+		f.events.retire();
+	}
+});
+
+test("restoration preserves outstanding accounting without qualifying a partial run", { timeout: 5000 }, async (t) => {
+	const f = evidenceTrace(t);
+	await f.prepare(); await f.loop([threadCall]);
+	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.loop([threadCall]); await f.settle();
+	assert.equal(f.timers.size, 1, "restoration does not prove complete observation");
+	await f.run([threadCall]); assert.equal(f.timers.size, 0, "a complete later run qualifies");
+	await f.prepare(); // This request never reports settlement.
+	await f.run([threadCall]); await f.run([threadCall]);
+	assert.equal(f.timers.size, 1, "unmatched preparation leaves later runs uncertain");
+	f.events.retire(); await f.settle(); f.events.recoveryFinished();
+	assert.equal(f.timers.size, 0, "late settlement cannot revive retired policy");
+	const oldContext = { ...f.ctx, sessionManager: f.ctx.sessionManager };
+	Object.assign(f.ctx, { sessionManager: { ...oldContext.sessionManager } });
+	f.events.start(f.config, f.ctx);
+	for (const handler of f.handlers.get("before_agent_start") ?? []) await handler({}, oldContext);
+	await f.run([threadCall]); assert.equal(f.timers.size, 0, "fresh policy ignores an old session preparation");
+});
 
 test("event adapter routes admission failures to visible content-free diagnostics", { timeout: 1000 }, async (t) => {
 	for (const hasUI of [true, false]) {
