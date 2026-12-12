@@ -1045,60 +1045,40 @@ rows use three distinct texts. They exercise the same phrase and owner
 predicates. These three current clauses have no generated edits or restoration
 checks.
 
-Generated rule mutations change current rule text to test rejection. The
-following inventory groups the remaining cases by owning track and run mode.
-The changed text may come from a copy or rendering of current rules. The
-inventory excludes controlled inputs for rendering, reference selection and size
-limits, neutral framing, and edits to copies of executable source.
+Generated rule mutations change the wording, placement, or repetition of a
+current workflow rule and require the check to reject the change. They may
+change a copy or rendering of current rules. This inventory excludes controlled
+inputs for rendering, reference selection and size limits, neutral framing,
+and edits to copies of executable source.
 
-Track 9 owns mutations whose changed rule concerns only publishing and migration
-order with recorded-workflow compatibility, recursive delivery, acceptance and
-transfer order, earlier nodes and track design authority, or context limits.
-Track 5 owns the other mutations, including those that combine these topics
-with other topics.
+Issue SLA-649 tracks the removal of the remaining cases.
 
 **Resolver checks**
 
-The full resolver suite runs all checks below. The presentation mutations in
-`contract-delivery-packages` also run when that check is selected.
+The full resolver suite runs the remaining cases in:
+- `contract-publishing-migration`, `contract-recursive-acceptance-transfer`,
+  `contract-recursive-delivery`, `contract-recursive-records`,
+  `contract-dispatch-context`, `contract-risk-lifecycle`,
+  `contract-recursive-owner-agreement`, `contract-recursive-split-pointers`,
+  `contract-repair-authorization`, `contract-escalation-routing`,
+  `contract-requirement-investigation`, `contract-review-structure`,
+  `contract-review-charters`, `contract-review-inputs`,
+  `contract-review-destinations`, `contract-delivery-packages`, and
+  `worker-preamble`.
+- `contract-duty-S01` through `contract-duty-S40`.
 
-- Track 9 owns `contract-publishing-migration` and
-  `contract-recursive-acceptance-transfer`.
-- In `contract-recursive-delivery`, Track 9 owns `issues`, `sources`,
-  `workflow-accounting`, `notes-accounting`, `publishing-sync`, `public-roadmap`
-  and `issues-after-owned-end`. Track 5 owns `repairs`.
-- In `contract-recursive-records`, Track 9 owns `deliveryAuthorityEdit`.
-- In `contract-dispatch-context`, Track 9 owns the `applicability` entry in
-  `productionRemovals`. Track 5 owns the other mutations.
-- Track 5 owns `contract-risk-lifecycle`, `contract-recursive-owner-agreement`,
-  `contract-recursive-split-pointers`, `contract-repair-authorization`,
-  `contract-escalation-routing`, `contract-requirement-investigation`,
-  `contract-review-structure`, `contract-review-charters`, `contract-review-inputs`,
-  `contract-review-destinations`, `contract-delivery-packages` and `worker-preamble`.
-  The `worker-preamble` recovery edits affect its verdict. The results on
-  edited guidance variants do not affect the verdict.
-- Track 5 owns `contract-duty-S01` through `contract-duty-S40`.
-  `verification/record-mutation-roster.mjs` generates their shared successor
-  replacements once. The native test `test/active-owner-contract.test.ts`
-  uses the same replacements.
+Selecting `contract-delivery-packages` also runs its presentation mutations.
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
-- In `test/doctrine-contract.test.ts`, Track 9 owns `compatibility`,
-  `recordedBaseline`, `migrationRange`, `migrationBytes`, `migrationHash`,
-  `migrationCorrection` and `earlierNode` wherever used. Track 9 also owns the
-  migration and compatibility rows in `record policy names copy, identity,
-  adoption and migration duties`. Track 5 owns the other mutations.
-- In `test/focused-decisions-contract.test.ts`, Track 9 owns rows whose changed
-  rule concerns only Track 9 topics. Track 5 owns the other mutations.
-- In `test/workflow-context-budget.test.ts`, Track 9 owns the mutations in
-  `workflow phase budgets, reference coverage, and exact publication`.
-  Track 5 owns the mutations in `design-reference permissions do not follow
-  occurrence registration`.
-- In `test/workflow-changes.test.ts`, Track 9 owns removal of the rule that map
-  duties apply in new or migrated changes. Track 5 owns the other mutations.
-- Track 5 owns `test/active-owner-contract.test.ts`,
-  `test/review-authority-contract.test.ts` and `test/review-perspectives.test.ts`.
+The native process runs the remaining cases in
+`test/doctrine-contract.test.ts`, `test/focused-decisions-contract.test.ts`,
+`test/workflow-context-budget.test.ts`, `test/workflow-changes.test.ts`,
+`test/active-owner-contract.test.ts`, `test/review-authority-contract.test.ts`,
+and `test/review-perspectives.test.ts`.
+
+`verification/record-mutation-roster.mjs` supplies the same successor
+replacements to the resolver duty checks and the native active-owner test.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch
