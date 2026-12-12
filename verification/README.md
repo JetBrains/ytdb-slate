@@ -977,32 +977,104 @@ in the second document. Only the full resolver suite runs these fabricated
 examples. No selected check runs them. `contract-inspection-destination`
 checks the exact bodies of `private-set` and `workflow-accounting`.
 
+The full resolver suite runs the following current-text checks and fabricated
+examples. No selected check runs these examples. Row totals count evaluations.
+Distinct input totals count source texts unless they name reader results or input
+sets.
+
+- `contract-focus-gates` requires one begin and end marker and exact normalized
+  handoff text, including the pause rule. One reflow row and three framing rows
+  use four distinct accepted versions of the current source. Eleven fabricated
+  rows use eleven distinct texts to check marker counts, order and later content.
+- `contract-recursive-owner-agreement` checks twelve bounded owner and summary
+  relations against independent phrases. Three protected repair relations also
+  require both digests. Eight fabricated rejection rows use eight distinct
+  phrase or count pairs alongside one reused valid pair. Three digest rows use
+  three distinct pairs. Three common relation rows use three distinct fabricated
+  document pairs. The opening section must match its complete independent text.
+  Its eleven fabricated rows use eleven texts to check boundaries, order and
+  later content. Outside controls preserve the opening and agreement checks.
+- `contract-recursive-records` checks eight bounded regions from three documents
+  against independent digests. It also checks 68 named rule counts. Four headed
+  sample calls use two distinct texts and two distinct synthetic reader results.
+  Four marked rows use four texts to check late content and marker counts. The
+  authority check requires the named phrases in each of four current views. Six
+  fabricated rows use six distinct view sets to check all five sample phrases.
+  The marker command needs one exact visible display and one matching extracted
+  command. Seven fabricated rows use seven texts to check display, count and
+  command equality.
+- `contract-nested-pointers` checks three complete pointers in one document.
+  `contract-common-preservation` checks two independent body digests in a second
+  document. Both require one nonempty region per heading and accept unrelated
+  outside text. The whole-document digests run in separate checks. Each region
+  comparison mode runs fourteen fabricated calls on the same three distinct
+  texts and eleven distinct synthetic reader-result sets. Each mode also checks
+  the same two distinct late-paragraph inputs.
+- `contract-common-headings` checks six heading rows in two current documents
+  and separately checks privacy placement. Four fabricated rows each check two
+  headings in each of two documents. Four distinct texts supply the second
+  document. The first document reuses the complete text. The later heading
+  examples check missing, duplicate and empty results.
+- `contract-section-targets` counts 65 exact level-two targets in eight current
+  files and separately checks both privacy destinations. Three fabricated rows
+  use three distinct later texts and one fixed earlier text to check zero, one
+  and two matches beside a lookalike. The escaping control and its unescaped
+  comparison use the same fabricated heading text.
+- `contract-escalation-routing` checks eight historical rows in three regions
+  of two current documents. It requires one region and one anchor per row and
+  rejects named phrases and a named heading pattern. Eight accepted control
+  rows use seven distinct texts. Seven fabricated cases check two rows each.
+  They use six distinct later texts and one fixed earlier text. The wrapped
+  form runs with and without normalization. The fourteen evaluations cover nine
+  distinct combinations of entry, text and normalization. They check late
+  phrases, a forbidden heading and anchor counts. Review history also has its
+  independent check. Five delivery boundary rows use five current documents.
+  The identity rule uses exact bounded text and commit discipline uses a
+  bounded digest. Four distinct fabricated texts run in both comparison modes
+  for eight evaluations of complete, late, missing and duplicate regions. Three
+  valid commit-body rows use three bodies. One separate body permits later
+  identity mentions. Ten negative commit-body rows use eight distinct bodies
+  to check the first line and the remaining body text.
+
+Under `npm test`, the native process of `verification/run-tests.sh` runs
+`test/doctrine-contract.test.ts`. It checks the current trusted handoff and
+retained-record privacy clauses for presence, exact counts, accepted framing
+and placement in their owner. It checks the handoff exception for presence.
+Three fabricated phrase rows use three distinct texts. Three fabricated owner
+rows use three distinct texts. They exercise the same phrase and owner
+predicates. These three current clauses have no generated edits or restoration
+checks.
+
 Generated rule mutations run without a global count. Their remaining owners in
 this change are:
 
-- Track 10: handoff and pause cases in `contract-focus-gates`.
-  `contract-recursive-owner-agreement` runs non-repair agreement substitutions
-  and the prefix edits `level copy`, `missing glossary term`,
-  `incorrect glossary term`, and `migration copy`.
-  `contract-recursive-records` runs bounded-record cases, displayed command
-  edits, and the publishing authority edit.
-  `contract-nested-pointers`, `contract-common-headings`,
-  `contract-common-preservation`, and `contract-section-targets` run pointer,
-  heading, body, and section target cases, respectively.
-  `contract-escalation-routing` runs historical restorations, boundary rows
-  other than deferral destinations, and identity edits.
-  `npm test` runs the trusted handoff clause, retained-record privacy clause,
-  and handoff exception variants in `test/doctrine-contract.test.ts` in the
-  native process of `verification/run-tests.sh`.
-- Track 9: publishing and migration order, recorded-workflow compatibility,
-  recursive delivery, acceptance and transfer order, and context limits.
-  `contract-recursive-records` checks the current earlier-node rule and rejects
-  removal of track design authority. `npm test` runs the earlier-node removal
-  and replacement cases in `test/doctrine-contract.test.ts` in the native process
-  of `verification/run-tests.sh`.
+- Track 9: publishing and migration in `contract-publishing-migration`,
+  including the missing and duplicate boundaries. `contract-recursive-delivery`
+  covers sentence and boundary cases for `issues`, `sources`,
+  `workflow-accounting`, `notes-accounting`, `publishing-sync` and
+  `public-roadmap`, and the separate `issues-after-owned-end` case.
+  `contract-recursive-acceptance-transfer` covers transfer and sequential
+  acceptance. `contract-recursive-records` keeps the standalone track design
+  authority removal, separate from its positive earlier-node rule check.
+  The native `test/doctrine-contract.test.ts` selectors are `compatibility`,
+  `recordedBaseline`, `migrationRange`, `migrationBytes`, `migrationHash`,
+  `migrationCorrection` and `earlierNode`. Each runs two changed inputs and two
+  separate restoration checks. The owner-placement loop also moves
+  `compatibility` to two outside positions. The mixed record policy test covers
+  migration duties. `test/workflow-context-budget.test.ts` and
+  `test/focused-decisions-contract.test.ts` check published context limits.
 - Track 5: assigned forms, dispatch, repair and review authority, reviewer
-  inputs and perspectives, user decision presentation, maps, worker guidance,
-  and remaining workflow-change cases. Map and dispatch cases cover interrupted
+  inputs and perspectives, user decision and package presentation, maps,
+  worker guidance, and remaining workflow-change cases.
+  `contract-recursive-owner-agreement` runs eight repair agreement edits,
+  four retained-phrase cases and the `budget copy` edit.
+  `contract-recursive-delivery` covers the `repairs` sentence and boundary
+  cases. `contract-recursive-split-pointers`, `contract-repair-authorization`
+  and `contract-requirement-investigation` cover repair and investigation
+  rules, including missing and duplicate investigation markers. The native
+  policy selectors include `singleTrack` and `unresolvedHistory`. The native
+  artifact summary test runs four trigger and pointer edits and a separate
+  artifact exception edit. Map and dispatch cases cover interrupted
   edits, the same-attempt report check, report destinations and the roles that
   may log hashes or check successor records. Nine worker-guidance edits do not
   feed a verdict. The successor checks change the missing map report rule, the
