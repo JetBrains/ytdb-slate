@@ -439,104 +439,58 @@ checks.
 
 Generated rule mutations change current rule text to test rejection. The
 following inventory groups the remaining cases by owning track and run mode.
-Counts name rows unless the text names distinct inputs or evaluations.
+The changed text may come from a copy or rendering of current rules. The
+inventory excludes controlled inputs for rendering, reference selection and size
+limits, neutral framing, and edits to copies of executable source.
 
-**Full resolver suite only, Track 9**
+Track 9 owns mutations whose changed rule concerns only publishing and migration
+order with recorded-workflow compatibility, recursive delivery, acceptance and
+transfer order, earlier nodes and track design authority, or context limits.
+Track 5 owns the other mutations, including those that combine these topics
+with other topics.
 
-- `contract-publishing-migration`: ten publishing and seven migration
-  replacements, plus missing and duplicate boundaries. Three missing-boundary
-  rows use three input pairs. Three duplicate-region results share one input pair.
-- `contract-recursive-delivery`: sentence and boundary cases for `issues`,
-  `sources`, `workflow-accounting`, `notes-accounting`, `publishing-sync` and
-  `public-roadmap`, plus the separate `issues-after-owned-end` case.
-- `contract-recursive-acceptance-transfer`: five transfer rows and three
-  sequential acceptance rows use eight distinct edited texts.
-- `contract-recursive-records`: standalone track design authority removal,
-  separate from the positive earlier-node rule check.
-- `contract-dispatch-context`: `productionRemovals` includes the recorded-workflow
-  applicability removal. The bounded charter measurements reject a duplicate
-  charter and a changed boundary.
+**Resolver checks**
 
-**Full resolver suite only, Track 5**
+The full resolver suite runs all checks below. The presentation mutations in
+`contract-delivery-packages` also run when that check is selected.
 
-- `contract-risk-lifecycle`: the automatic repair rule's eleven replacements.
-- `contract-recursive-owner-agreement`: eight repair agreement edits, four
-  retained-phrase cases and the `budget copy` edit. `contract-recursive-delivery`
-  checks the sentence and boundary cases for `repairs`.
-- `contract-recursive-split-pointers` checks split pointer edits.
-  `contract-repair-authorization` checks the repair authorization table and
-  boundary cases. `contract-requirement-investigation` checks four policy
-  replacements, a conflicting escalation row, and missing or duplicate markers.
-- `contract-escalation-routing`: six deferral destination rows use six edited
-  sources. The standalone dropped escalation target uses another edited source.
-  A separate isolation control removes the whole acceptance unit and checks that
-  both routing rules remain.
-- `contract-dispatch-context`: `policyMutationSources`, the four missing-unit
-  cases and the duplicate-unit input pair. Track 5 also owns the map reading,
-  placement, presentation and no-read pointer cases and the `productionRemovals`
-  rows other than recorded-workflow applicability. The assigned-form families
-  are `formVariants`, the rejection probes, the sentence and word sweep,
-  task-note attacks, model copy disagreement and the published count prohibition.
-  Layout controls check accepted rewrapping separately.
-- `contract-review-inputs`: six targeted edits and ten paragraph edits, plus
-  the audit control that repeats one anchor before applying a replacement.
-  `contract-review-destinations` checks six policy edits, one separate rewording
-  and a private-reference insertion into the generated destination.
-  `contract-review-charters` checks two reviewer policy or charter substitutions.
-  `contract-review-structure` checks removal of the Reviewer I questions.
-- `worker-preamble`: four recovery-rule edits use four distinct preambles and
-  affect the verdict. A separate report stop rule removal affects the verdict.
-  Nine change-guidance variants produce changed inputs whose verdicts are not
-  used. The check uses their original anchor counts. The shell launch controls
-  check executable behavior and remain separate.
-
-**Full and selected resolver modes, Track 5**
-
-- `contract-delivery-packages`: 25 track presentation mutations use 25 edited
-  input pairs. They cover order, identifiers, positions, counts, headings and
-  single-track package scope. No other selected check runs these mutations.
+- Track 9 owns `contract-publishing-migration` and
+  `contract-recursive-acceptance-transfer`.
+- In `contract-recursive-delivery`, Track 9 owns `issues`, `sources`,
+  `workflow-accounting`, `notes-accounting`, `publishing-sync`, `public-roadmap`
+  and `issues-after-owned-end`. Track 5 owns `repairs`.
+- In `contract-recursive-records`, Track 9 owns `deliveryAuthorityEdit`.
+- In `contract-dispatch-context`, Track 9 owns the `applicability` entry in
+  `productionRemovals`. Track 5 owns the other mutations.
+- Track 5 owns `contract-risk-lifecycle`, `contract-recursive-owner-agreement`,
+  `contract-recursive-split-pointers`, `contract-repair-authorization`,
+  `contract-escalation-routing`, `contract-requirement-investigation`,
+  `contract-review-structure`, `contract-review-charters`, `contract-review-inputs`,
+  `contract-review-destinations`, `contract-delivery-packages` and `worker-preamble`.
+  The `worker-preamble` recovery edits affect its verdict. The results on
+  edited guidance variants do not affect the verdict.
+- Track 5 owns `contract-duty-S01` through `contract-duty-S40`.
+  `verification/record-mutation-roster.mjs` generates their shared successor
+  replacements once. The native test `test/active-owner-contract.test.ts`
+  uses the same replacements.
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
-- `test/doctrine-contract.test.ts`: `laterPolicyCases` selects 26 clauses.
-  Track 9 owns `compatibility`, `recordedBaseline`, `migrationRange`,
-  `migrationBytes`, `migrationHash`, `migrationCorrection` and `earlierNode`.
-  Track 5 owns the other seven `change-records` selectors, the other ten
-  `track-workflow` selectors and the other two `delivery-packages` selectors.
-  Track 5 also owns the separate eight `maps` duties. Each clause runs two
-  changed inputs and two restoration checks. The owner-placement test moves
-  all eight selected `change-records` clauses in two ways each.
-  Track 9 owns the two `compatibility` placements. Track 5 owns the others.
-  The mixed record test has 35 rows, of which 12 run replacements. Track 9
-  owns eight: implicit migration, omitted recorded design, track opening,
-  recorded filename evidence, and the four migration extraction duties.
-  Track 5 owns the four report and map replacements and the four artifact
-  summary edits plus the separate artifact exception edit.
-- `test/focused-decisions-contract.test.ts`: the `duties` table has 72
-  replacement rows, including one context-budget row. Track 9 owns the context
-  limit and rows on publishing order, recursive delivery, and acceptance and
-  transfer order. Track 5 owns the other rows. The `unconditionalCopies` table
-  has 13 forbidden additions. Track 9 owns the additions on recursive delivery
-  and aggregate accepted-range or level accounting. Track 5 owns the remaining
-  package presentation and single-track additions.
-- `test/workflow-context-budget.test.ts`: Track 9 owns the context limit,
-  measurement publication and context reference accounting cases. The exact
-  publication test has eight changed table inputs. Its map classification and
-  design-reference access cases belong to Track 5.
-- `test/review-authority-contract.test.ts`: Track 5 owns the approval-before-repair
-  edits, delegated map access, shared map prohibition and dispatch pointer cases.
-  `test/review-perspectives.test.ts`: Track 5 owns the delivered input permission,
-  structure, extra instructions and heading cases, including charter headings.
-- `test/workflow-changes.test.ts`: Track 5 owns the edited dispatched report and
-  map text in both source states, including the role, pause fields, interrupted
-  edit rule, fixer duties and record-only authority checks. The measurements
-  themselves check context limits.
-- `verification/record-mutation-roster.mjs`: Track 5 owns the three successor
-  replacements in `successorAttacks`, on missing map reports, same-attempt
-  binding and stored map agreement. The cases run in the full resolver's
-  `contract-duty-*` results and in the native
-  `test/active-owner-contract.test.ts`. Fabricated owner and parser inputs
-  and copies of checker code test different conditions.
+- In `test/doctrine-contract.test.ts`, Track 9 owns `compatibility`,
+  `recordedBaseline`, `migrationRange`, `migrationBytes`, `migrationHash`,
+  `migrationCorrection` and `earlierNode` wherever used. Track 9 also owns the
+  migration and compatibility rows in `record policy names copy, identity,
+  adoption and migration duties`. Track 5 owns the other mutations.
+- In `test/focused-decisions-contract.test.ts`, Track 9 owns rows whose changed
+  rule concerns only Track 9 topics. Track 5 owns the other mutations.
+- In `test/workflow-context-budget.test.ts`, Track 9 owns the mutations in
+  `workflow phase budgets, reference coverage, and exact publication`.
+  Track 5 owns the mutations in `design-reference permissions do not follow
+  occurrence registration`.
+- In `test/workflow-changes.test.ts`, Track 9 owns removal of the rule that map
+  duties apply in new or migrated changes. Track 5 owns the other mutations.
+- Track 5 owns `test/active-owner-contract.test.ts`,
+  `test/review-authority-contract.test.ts` and `test/review-perspectives.test.ts`.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.

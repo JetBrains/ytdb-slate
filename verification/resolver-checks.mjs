@@ -3576,8 +3576,12 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			const lateRegionFailures = (fingerprint, acceptsSource) => {
 				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
-				return sampleRegions.flatMap(({ start, text }, index) =>
-					acceptsSource(sampleRegionSource(index, `${text}\n\nBlue square.`), units) ? [{ start, form: "late paragraph" }] : []);
+				return sampleRegions.flatMap(({ start, text }, index) => {
+					const input = sampleRegionSource(index, `${text}\n\nBlue square.`);
+					const expected = false;
+					const observed = acceptsSource(input, units);
+					return observed !== expected ? [{ row: start, form: "late paragraph", input, expected, observed }] : [];
+				});
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
