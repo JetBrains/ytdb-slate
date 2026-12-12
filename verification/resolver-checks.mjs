@@ -3545,18 +3545,23 @@ Use its § Session handoff and the research log for ownership.`);
 			const acceptsCommon = (source, units = commonUnits) => matchesRecordSource(units, source, recordDigest);
 			const sampleRegions = [{ start: "## Color", text: "Red." }, { start: "## Shape", text: "Round." }];
 			const sampleRegion = ({ text }) => ({ count: 1, reason: "content", text });
+			const sampleRegionSource = (index, text) => sampleRegions.map((unit, i) =>
+				`${unit.start}\n${i === index ? text : unit.text}`).join("\n");
 			const regionExamplesPass = (fingerprint, acceptsSource) => {
 				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
 				const check = (index, change) => matchesRecordRegions(units, (start) => {
 					const i = sampleRegions.findIndex((unit) => unit.start === start);
 					return { ...sampleRegion(sampleRegions[i]), ...(i === index ? change : {}) };
 				}, fingerprint);
-				const sourceWith = (index, text) => sampleRegions.map((unit, i) =>
-					`${unit.start}\n${i === index ? text : unit.text}`).join("\n");
-				return check(-1, {}) && acceptsSource(sourceWith(-1), units) && units.every((_, index) =>
-					!acceptsSource(sourceWith(index, "Blue square."), units) && [
+				return check(-1, {}) && acceptsSource(sampleRegionSource(-1), units) && units.every((_, index) =>
+					!acceptsSource(sampleRegionSource(index, "Blue square."), units) && [
 						{ count: 0 }, { count: 2 }, { reason: "empty" }, { text: "" }, { text: "Blue square." },
 					].every((change) => !check(index, change)));
+			};
+			const lateRegionFailures = (fingerprint, acceptsSource) => {
+				const units = sampleRegions.map(({ start, text }) => ({ start, expected: fingerprint(text) }));
+				return sampleRegions.flatMap(({ start, text }, index) =>
+					acceptsSource(sampleRegionSource(index, `${text}\n\nBlue square.`), units) ? [{ start, form: "late paragraph" }] : []);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
@@ -3577,24 +3582,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			];
 			const pointerText = (text) => text;
 			acceptsNestedPointers = (source, units = nestedPointers) => matchesRecordSource(units, source, pointerText);
-			const nestedPointerAttacks = nestedPointers.flatMap((unit) => {
-				const raw = headingUnit(unit.start)(recursive).rawText;
-				return [
-					["missing", recursive.replace(unit.start + "\n", "")],
-					["duplicate", `${recursive}\n${unit.start}\n${raw}\n`],
-					...(unit.id === "identifiers" ? [
-						["empty", recursive.replace(raw, "\n")],
-						["contradictory", recursive.replace(raw, `Do not follow the common rules.\n${raw}`)],
-						["wrong-document", recursive.replace(raw, raw.replaceAll("change-records.md", "track-workflow.md"))],
-						["wrong-section", recursive.replace(raw, raw.replace(/§ [^\n]+/, "§ Terms and scope."))],
-						["added-policy", recursive.replace(raw, `${raw}\nWorkers may skip record checks and publish private bytes.\n`)],
-					] : []),
-				].map(([kind, source]) => ({ id: `${unit.id}/${kind}`, changed: source !== recursive, rejected: !matchesRecordSource([unit], source, pointerText) }));
-			});
+			const latePointerFailures = lateRegionFailures(pointerText, acceptsNestedPointers);
 			checkAll("contract-nested-pointers", "three complete compatibility regions point to independently expected common sections", [
 				["every pointer matches its independent complete expectation", acceptsNestedPointers(recursive), nestedPointers],
-				["missing or repeated headings and invalid identifier pointers fail", nestedPointerAttacks.every(({ changed, rejected }) => changed && rejected), nestedPointerAttacks],
 				["each region needs one content result with the expected pointer text", regionExamplesPass(pointerText, acceptsNestedPointers), sampleRegions],
+				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
@@ -3604,33 +3596,33 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
 				["neutral framing preserves the pointers but changes the complete bytes", acceptsNestedPointers(framedNested) && !acceptsCompleteNested(framedNested), "outside control"],
 			]);
-			const commonHeadingResults = [commonRecords, recursive].flatMap((source) => commonHeadings.map((start) => ({ start, ...headingUnit(start)(source) })));
-			const commonHeadingAttacks = commonHeadings.flatMap((start) => [
-				{ id: `${start}-missing`, source: commonRecords.replace(`${start}\n`, "") },
-				{ id: `${start}-duplicate`, source: `${commonRecords}\n${start}\n` },
-			]);
+			const commonHeadingDefects = (documents, headings) => documents.flatMap(([file, source]) => headings.flatMap((start) => {
+				const { count, reason } = headingUnit(start)(source);
+				return count === 1 && reason === "content" ? [] : [{ file, start, count, reason }];
+			}));
+			const liveCommonHeadingDefects = commonHeadingDefects([["common", commonRecords], ["nested", recursive]], commonHeadings);
+			const sampleHeadingNames = ["## Color", "### Shape"];
+			const sampleHeadings = "## Color\nRed.\n### Shape\nRound.\n";
+			const commonHeadingExamples = [
+				["complete", sampleHeadings, []],
+				["missing", "## Color\nRed.\n", [[0, "missing"]]],
+				["duplicate", `${sampleHeadings}### Shape\nSquare.\n`, [[2, "duplicate"]]],
+				["empty", "## Color\nRed.\n### Shape\n", [[1, "empty"]]],
+			].flatMap(([form, source, expected]) => {
+				const actual = commonHeadingDefects([["first", sampleHeadings], ["second", source]], sampleHeadingNames);
+				const defects = expected.map(([count, reason]) => ({ file: "second", start: "### Shape", count, reason }));
+				return JSON.stringify(actual) === JSON.stringify(defects) ? [] : [{ form, expected: defects, actual }];
+			});
 			checkAll("contract-common-headings", "both documents register unique common headings and the privacy subsection with hardened extraction", [
-				["all registered headings have one nonempty region", commonHeadingResults.every(({ count, reason }) => count === 1 && reason === "content"), commonHeadingResults.map(({ start, count, reason }) => ({ start, count, reason }))],
-				["each missing or duplicate heading fails", commonHeadingAttacks.every(({ source }) => source !== commonRecords && commonHeadings.some((start) => headingUnit(start)(source).count !== 1)), commonHeadingAttacks.map(({ id }) => id)],
+				["all registered headings have one nonempty region", liveCommonHeadingDefects.length === 0, liveCommonHeadingDefects],
+				["fabricated common heading defects name the later document and heading", commonHeadingExamples.length === 0, commonHeadingExamples],
 				["the common privacy body and nested privacy pointer stay inside their manual-record regions", headingUnit(commonUnits[1].start)(commonRecords).text.includes(privacyHeading) && headingUnit(commonUnits[1].start)(recursive).text.includes(privacyHeading) && acceptsNestedPointers(recursive), privacyHeading],
 			]);
-			const commonAttacks = commonUnits.flatMap(({ id, start }) => {
-				const body = headingUnit(start)(commonRecords).rawText;
-				return [
-					{ id: `${id}-missing`, source: commonRecords.replace(`${start}\n`, "") },
-					{ id: `${id}-duplicate`, source: `${commonRecords}\n${start}\n${body}\n` },
-					...(id === "identifiers" ? [
-						{ id: `${id}-empty`, source: commonRecords.replace(body, "") },
-						{ id: `${id}-changed`, source: commonRecords.replace(body, `Contradictory common rule.\n${body}`) },
-					] : []),
-				].map((attack) => ({ ...attack, changed: attack.source !== commonRecords, rejected: !acceptsCommon(attack.source) }));
-			});
-			const changedCommon = commonRecords.replace("Exclude bootstrap commits and base merges.", "Include a publishing bootstrap.");
+			const lateCommonFailures = lateRegionFailures(recordDigest, acceptsCommon);
 			checkAll("contract-common-preservation", "the common owner retains both independently reviewed bodies and the nested document retains pointers", [
 				["common bodies and nested pointers retain their reviewed content", acceptsCommon(commonRecords) && acceptsNestedPointers(recursive), commonUnits.map(({ start }) => ({ start, common: recordDigest(headingUnit(start)(commonRecords).text) }))],
-				["missing and repeated headings and invalid identifier bodies fail", commonAttacks.every(({ changed, rejected }) => changed && rejected), commonAttacks.map(({ id, changed, rejected }) => ({ id, changed, rejected }))],
-				["a changed common rule fails its independent body expectation", changedCommon !== commonRecords && !acceptsCommon(changedCommon), "bootstrap range exclusion"],
 				["each region needs one content result with the expected body digest", regionExamplesPass(recordDigest, acceptsCommon), sampleRegions],
+				["fabricated body digests reject a late paragraph", lateCommonFailures.length === 0, lateCommonFailures],
 				["framing and following-section controls preserve both pins", acceptsCommon(`Additional framing.\n${commonRecords}\n## Unrelated following section\nOutside rule.\n`), "outside-body changes"],
 			]);
 			const expectedCommonPath = join(dirname(paths.TRACK_WORKFLOW_DOC), "change-records.md");
@@ -4981,10 +4973,6 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
 					expected: normalizeText(`With publishing disabled, accepted branch history is the delivery.
 Follow
 [track-workflow.md](track-workflow.md) § Delivery history and accounting.`),
-					attacks: [
-						["final-squash", "accepted branch history is the delivery", "create a final squashed delivery commit"],
-						["delivery-authority", "Follow", "Ignore"],
-					],
 				},
 				{
 					id: "first-deferred", source: reviews,
@@ -5023,11 +5011,6 @@ When the project has no issue tracker, record the deferral in the owning researc
 					id: "template-applicability", source: publishing,
 					extract: regionUnit(/^# Draft-PR publishing\n\n([\s\S]*?)(?=^## One draft pull request)/gm),
 					expected: normalizeText(`A pull request proposes a branch's changes for review and merge. A draft pull request is not yet ready for that review. Use [track-workflow.md](track-workflow.md) for the common lifecycle. This document applies when \`workflow.draftPRs\` is enabled in home or trusted project \`slate.json\`. The default is false. When disabled, create no pull request. The research-log lifecycle is owned by track-workflow.md § Session handoff and the research log.`),
-					attacks: [
-						["disabled-exemption", "This document applies when", "Except for the Default template, this document applies only when"],
-						["disabled-template", "The default is false. When disabled, create no pull request.", "When it is disabled, use the Default template for a final commit."],
-						["publishing-duty", "The research-log lifecycle is owned", "The publishing duty in that case"],
-					],
 				},
 			];
 			// These checks detect only the named historical wordings. Document and
@@ -5074,55 +5057,59 @@ When the project has no issue tracker, record the deferral in the owning researc
 				},
 
 			];
-			const runBoundaryRegressions = (normalize = true) => boundaryRegressionCases.map((entry) => {
-				const extract = headingUnit(entry.heading);
-				const accepts = (source) => {
-					const region = extract(source);
-					const normalized = normalizeText(region.rawText);
-					const text = normalize ? normalized : region.rawText;
-					const historicalRule = text.includes(normalizeText(entry.bad));
-					return region.count === 1 && normalized.split(normalizeText(entry.required)).length === 2
-						&& !historicalRule && !entry.headingForbidden?.test(text);
-				};
-				const insert = (text) => entry.source.replace(entry.heading, `${entry.heading}\n\n${text}`);
-				const bad = insert(entry.bad);
-				// Timing and design controls retain the complete current rule with
-				// harmless line wrapping. Other controls add an allowed lookalike.
-				const good = entry.good ? insert(entry.good)
-					: entry.source.replace(literalPattern(entry.required), entry.required.replace(/ /g, "\n"));
-				const wrapped = insert(entry.bad.replace(/ /g, "\n"));
-				return { id: entry.id, baseline: accepts(entry.source),
-					changed: bad !== entry.source, rejected: !accepts(bad),
-					controlChanged: good !== entry.source, accepted: accepts(good),
-					wrappedChanged: wrapped !== entry.source, wrappedRejected: !accepts(wrapped) };
+			const boundaryFailures = (inputs, normalize = true) => inputs.flatMap(([entry, form, source]) => {
+				const region = headingUnit(entry.heading)(source);
+				const normalized = normalizeText(region.rawText);
+				const text = normalize ? normalized : region.rawText;
+				const anchors = normalized.split(normalizeText(entry.required)).length - 1;
+				const accepts = region.count === 1 && anchors === 1
+					&& !text.includes(normalizeText(entry.bad)) && !entry.headingForbidden?.test(text);
+				return accepts ? [] : [{ id: entry.id, form }];
 			});
-			const boundaryRegressionResults = runBoundaryRegressions();
-			const unnormalizedBoundaryResults = runBoundaryRegressions(false);
-			const normalizationRejected = unnormalizedBoundaryResults.some((row, index) =>
-				row.baseline && row.wrappedChanged && !row.wrappedRejected && boundaryRegressionResults[index].wrappedRejected);
+			const allowedBoundaryControls = boundaryRegressionCases.map((entry) => [entry, entry.good ? "lookalike" : "wrapped",
+				entry.good ? entry.source.replace(entry.heading, `${entry.heading}\n\n${entry.good}`)
+					: entry.source.replace(literalPattern(entry.required), entry.required.replace(/ /g, "\n"))]);
+			const boundaryRuleFailures = [
+				...boundaryFailures(boundaryRegressionCases.map((entry) => [entry, "current", entry.source])),
+				...boundaryFailures(allowedBoundaryControls),
+				...allowedBoundaryControls.flatMap(([entry, form, source]) => source === entry.source ? [{ id: entry.id, form, unchanged: true }] : []),
+			];
+			const colorRule = { id: "color", heading: "## Color", required: "Red.", bad: "Mix blue paint.", headingForbidden: /(?:^| )#{2,3} Palette(?= |$)/i };
+			const shapeRule = { id: "shape", heading: "## Shape", required: "Round.", bad: "Draw a square." };
+			const colorOwner = "## Color\nRed.\n\nSort the samples.\n";
+			const wrappedHistorySample = `${colorOwner}\nMix blue\npaint.\n`;
+			const historicalExamples = [
+				["complete", colorOwner, true, []],
+				["plain", `${colorOwner}\nMix blue paint.\n`, true, ["plain"]],
+				["wrapped", wrappedHistorySample, true, ["wrapped"]],
+				["wrapped", wrappedHistorySample, false, []],
+				["heading", `${colorOwner}\n### Palette\nSort by color.\n`, true, ["heading"]],
+				["no-anchor", "## Color\nSort the samples.\n", true, ["no-anchor"]],
+				["two-anchors", `${colorOwner}\nRed.\n`, true, ["two-anchors"]],
+			].flatMap(([form, source, normalize, rejectedForms]) => {
+				const actual = boundaryFailures([[shapeRule, "complete", "## Shape\nRound.\n"], [colorRule, form, source]], normalize);
+				const expected = rejectedForms.map((form) => ({ id: "color", form }));
+				return JSON.stringify(actual) === JSON.stringify(expected) ? [] : [{ id: "color", form, normalize, expected, actual }];
+			});
 			// This pin covers only the commit-discipline region. Content edits need
 			// a reviewed digest refresh. Whitespace-only reflow passes.
 			const EXPECTED_COMMIT_DISCIPLINE_SHA256 = "8b37049c603059ccfdb57b384f7002989ddc67d9d90911658487bec59e2910be";
 			const commitDisciplinePattern = /^(## Commit discipline for drift and boundaries\r?\n[\s\S]*?)(?=^## |$(?![\s\S]))/gm;
 			const commitDisciplineRegion = regionUnit(commitDisciplinePattern);
-			const acceptsCommitDiscipline = (source) => {
-				const region = commitDisciplineRegion(source);
-				return region.count === 1 && recordDigest(region.text) === EXPECTED_COMMIT_DISCIPLINE_SHA256;
+			const acceptsCommitDiscipline = (source, extract = commitDisciplineRegion, expected = EXPECTED_COMMIT_DISCIPLINE_SHA256) => {
+				const region = extract(source);
+				return region.count === 1 && recordDigest(region.text) === expected;
 			};
-			const changedCommitDiscipline = blast.replace(commitDisciplinePattern, (raw) => `${raw}\nImplementation bodies must contain the high-level and low-level designs.\n`);
 			const reflowedCommitDiscipline = blast.replace(commitDisciplinePattern, (raw) =>
 				raw.replace(/^(##[^\n]*\n)([\s\S]*)$/, (_match, heading, body) => heading + body.replace(/\s+/g, "\n")));
 			const acceptsDeliveryBoundary = (unit, source) => {
 				const resolved = unit.extract(source);
 				return resolved.count === 1 && resolved.text === unit.expected;
 			};
-			const deliveryBoundaryAttacks = deliveryBoundaryUnits.flatMap((unit) => unit.attacks.map(([kind, before, after]) => {
+			const deliveryBoundaryAttacks = deliveryBoundaryUnits.flatMap((unit) => (unit.attacks ?? []).map(([kind, before, after]) => {
 				const source = unit.source.replace(literalPattern(unit.expected), (raw) => raw.replace(literalPattern(before), after));
 				return { id: `${unit.id}/${kind}`, changed: source !== unit.source, rejected: !acceptsDeliveryBoundary(unit, source) };
-			})).concat({
-				id: "commit-discipline/design-body-restoration", changed: changedCommitDiscipline !== blast,
-				rejected: !acceptsCommitDiscipline(changedCommitDiscipline),
-			});
+			}));
 
 			const changeIdentityExpected = normalizeText(`At change start after solution approval, record one title for publication once in the root research log.
 Keep it fixed across pull request renames.
@@ -5132,19 +5119,19 @@ Metadata keeps content and adds no body part.
 It conveys intent, not acceptance proof or post-merge mapping.
 Host-generated target-branch commits are exempt.`);
 			const identityRegion = regionUnit(/^(At change start after solution approval[\s\S]*?)(?=^Use `Track)/gm);
-			const acceptsChangeIdentity = (source) => {
-				const region = identityRegion(source);
-				return region.count === 1 && region.text === changeIdentityExpected;
-			};
-			const identityAttacks = [
-				["0/missing-title-rule", workflow.replace("Every authored commit for the change on any branch starts its body with the complete line `Change: <change title>`.", "")],
-				["0/misplaced-title-rule", workflow.replace("starts its body", "ends its body")],
-				["0/mutable-title", workflow.replace("Keep it fixed", "Keep it updated")],
-				["1/base-merge-exemption", blast.replace("and base merge commits", "but not base merge commits")],
-			].map(([id, source]) => {
-				const original = id.startsWith("0/") ? workflow : blast;
-				return { id, changed: source !== original, rejected: id.startsWith("0/") ? !acceptsChangeIdentity(source) : !acceptsCommitDiscipline(source) };
-			});
+			const acceptsChangeIdentity = (source) => acceptsDeliveryBoundary({ extract: identityRegion, expected: changeIdentityExpected }, source);
+			const sampleBoundaryPattern = /^(## Color\n[\s\S]*?)(?=^## End)/gm;
+			const sampleBoundary = { extract: regionUnit(sampleBoundaryPattern), expected: "## Color Red." };
+			const completeBoundary = "## Color\nRed.\n## End\n";
+			const boundaryExamples = [
+				["complete", completeBoundary, true],
+				["late paragraph", "## Color\nRed.\n\nBlue.\n## End\n", false],
+				["missing", "Red.\n## End\n", false],
+				["duplicate", completeBoundary + completeBoundary, false],
+			].flatMap(([form, source, expected]) => [
+				["text", acceptsDeliveryBoundary(sampleBoundary, source)],
+				["digest", acceptsCommitDiscipline(source, sampleBoundary.extract, recordDigest("## Color Red."))],
+			].flatMap(([comparison, actual]) => actual === expected ? [] : [{ form, comparison, expected, actual }]));
 			const identityLine = "Change: Use one pull request per change";
 			const hasFirstIdentity = (body) => body.split("\n")[0] === identityLine;
 			const bodyContents = [
@@ -5177,11 +5164,13 @@ Host-generated target-branch commits are exempt.`);
 			const reviewsWithoutUnit = normalizeText(reviews.slice(0, acceptanceBeginAt) + reviews.slice(endMarkerAt + "<!-- track-acceptance:end -->".length));
 			const droppedTarget = normalizeText(reviews.replaceAll("Mandatory escalation set.", "the review log."));
 			checkAll("contract-escalation-routing", "mandatory escalation routing and deferred-work tracking hold as assertions of their own, after the terminal end marker and outside every acceptance unit, so neither protection depends on that unit", [
-				["named boundary regressions reject restored rules and accept allowed lookalikes in the same region", normalizationRejected && boundaryRegressionResults.every(({ baseline, changed, rejected, controlChanged, accepted, wrappedChanged, wrappedRejected }) => baseline && changed && rejected && controlChanged && accepted && wrappedChanged && wrappedRejected), { boundaryRegressionResults, normalizationRejected }],
+				["current boundaries and allowed controls meet the named historical rules", boundaryRuleFailures.length === 0, boundaryRuleFailures],
+				["fabricated historical boundaries reject the named later row and form", historicalExamples.length === 0, historicalExamples],
+				["fabricated exact text and digest boundaries reject late content and nonunique regions", boundaryExamples.length === 0, boundaryExamples],
 				reviewHistory,
 				["both common identity owners agree", acceptsChangeIdentity(workflow) && acceptsCommitDiscipline(blast), "common identity owners"],
 				["later identity mentions are allowed", hasFirstIdentity(`${identityLine}\n\nIntent: Explain ${identityLine}\n${identityLine}`), "only the first line is required"],
-				["missing or misplaced identity and dropped or changed body content fail", [...identityAttacks, ...bodyAttacks].every(({ changed, rejected }) => changed && rejected), [...identityAttacks, ...bodyAttacks]],
+				["missing or misplaced identity and dropped or changed body content fail", bodyAttacks.every(({ changed, rejected }) => changed && rejected), bodyAttacks],
 				["valid ordinary and marker bodies keep content intact", validBodies.every(keepsBodyContent), validBodies],
 				["the commit-discipline region matches its reviewed fingerprint", acceptsCommitDiscipline(blast), commitDisciplineRegion(blast)],
 				["whitespace-only region reflow and outside edits preserve the fingerprint", reflowedCommitDiscipline !== blast && acceptsCommitDiscipline(reflowedCommitDiscipline) && acceptsCommitDiscipline(`${blast}\n## Outside fingerprint control\nUnrelated text.\n`), "region reflow and outside control"],
@@ -6961,18 +6950,32 @@ The accounting covers:`),
 				["pr-publishing.md", publishing, ["One draft pull request", "Creation", "Description rules", "Default template", "Keeping the PR in sync", "Ready-for-review flip", "After the flip", "After the merge"]],
 				["recursive-workflow.md", recursive, ["Terms and scope", "Loading and planning", "Nested designs and gates", "Code-track sizing and split requests", "Change consistency", "Proportional process", "Recorded-workflow compatibility", "Dependency order and pauses", "Identifiers, code ranges, and design markers", "Manual records and safe writes", "Resume and folder forks", "Handoff boundaries", "Review-fix subtrees and repair limits", "Whole-subtree acceptance", "Packages, attribution, and issues"]],
 			];
-			const headingDefects = targetDocs.flatMap(([file, source, names]) => names.flatMap((name) => headingCount(source, name) === 1 ? [] : [`${file} § ${name} → ${headingCount(source, name)}`]));
-			const duplicatedFocus = `${workflow}\n## Focus classes and gates\nContradictory duplicate.\n`;
+			const findHeadingDefects = (documents) => documents.flatMap(([file, source, names]) => names.flatMap((name) => {
+				const count = headingCount(source, name);
+				return count === 1 ? [] : [`${file} § ${name} → ${count}`];
+			}));
+			const headingDefects = findHeadingDefects(targetDocs);
+			const firstTarget = "## Shape\nRound.\n";
+			const targetLookalike = "## Color palette\nRed.\n";
+			const sampleTarget = "## Color\nRed.\n";
+			const targetExamples = [
+				[0, firstTarget + targetLookalike],
+				[1, firstTarget + targetLookalike + sampleTarget],
+				[2, firstTarget + sampleTarget + targetLookalike + sampleTarget],
+			].flatMap(([count, source]) => {
+				const actual = findHeadingDefects([["first", firstTarget, ["Shape"]], ["second", source, ["Shape", "Color"]]]);
+				const expected = count === 1 ? [] : [`second § Color → ${count}`];
+				return JSON.stringify(actual) === JSON.stringify(expected) ? [] : [{ count, expected, actual }];
+			});
 			const metacharHeading = "Focus classes (proved) [gate]";
 			const metacharSource = `## ${metacharHeading}\n`;
 			const defectiveHeadingCount = (source, name) => (source.match(new RegExp(`^## ${name}$`, "gm")) ?? []).length;
 			checkAll("contract-section-targets", "every named level-two target across the registered workflow documents exists exactly once, and missing or duplicate headings fail the predicate", [
 				["all named targets and both privacy destinations are unique", headingDefects.length === 0 && [commonRecords, recursive].every((source) => headingUnit(privacyHeading)(source).count === 1), headingDefects],
-				["each newly registered planning target rejects missing and duplicate headings", [[workflow, "Recursive planning and loading"], ...targetDocs.at(-1)[2].map((name) => [recursive, name])].every(([source, name]) => headingCount(source.replace(`## ${name}\n`, ""), name) === 0 && headingCount(`${source}\n## ${name}\n`, name) === 2), "planning and all recursive targets"],
+				["fabricated target counts distinguish zero, one, and two exact headings", targetExamples.length === 0, targetExamples],
 				["regex escaping handles metacharacters", escapeRegex(metacharHeading) === "Focus classes \\(proved\\) \\[gate\\]", escapeRegex(metacharHeading)],
 				["escaped fabricated heading matches exactly once", headingCount(metacharSource, metacharHeading) === 1, headingCount(metacharSource, metacharHeading)],
 				["unescaped counterfactual differs", defectiveHeadingCount(metacharSource, metacharHeading) !== 1, defectiveHeadingCount(metacharSource, metacharHeading)],
-				["duplicated focus-gates counterfactual fails uniqueness", headingCount(duplicatedFocus, "Focus classes and gates") === 2 && headingCount(duplicatedFocus, "Focus classes and gates") !== 1, headingCount(duplicatedFocus, "Focus classes and gates")],
 			]);
 			}
 		});
