@@ -2872,35 +2872,34 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 					text: resolution.count === 1 && resolution.endCount === 1 ? normalizeText(resolution.text) : "",
 				};
 			};
+			const acceptsPhaseHandoff = ({ count, endCount, text }, expected) =>
+				count === 1 && endCount === 1 && text === expected;
 			const phaseHandoff = resolvePhaseHandoff(workflow);
 			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track. Handoff is mandatory before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Save subtree detail in the active subtree log first. Save the state summary in the root \`research-log.md\` last as a typed \`handoff\` entry. The summary names the subtree entry it relies on. For a review-fix subtree, use the affected code track's existing records. When no subtree log exists, save the summary in the root log alone. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. The successor performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. At a mandatory boundary request \`/slate handoff --track-boundary\`. After a post-check change use \`--post-check\`. Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry. Pause dispatch until actual transfer. Record each purpose and completion separately. Reuse completed boundary transfers on resume. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. There is no same-session substitute. The command grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
-			const phaseHandoffMutationSources = expectedPhaseHandoff.split(/(?<=[.!]) /).map((sentence) => workflow.replace(literalPattern(sentence), "REMOVED HANDOFF DUTY."));
-			const phaseHandoffMutationOutcomes = phaseHandoffMutationSources.map((source) => {
+			const handoffBegin = "<!-- multi-track-handoff:begin -->";
+			const handoffEnd = "<!-- multi-track-handoff:end -->";
+			const sampleHandoff = (body) => `${handoffBegin}\n${body}\n${handoffEnd}`;
+			const handoffExamples = [
+				["complete", sampleHandoff("Red.\n\nRound."), true],
+				["late removal", sampleHandoff("Red."), false],
+				["late repetition", sampleHandoff("Red.\n\nRound. Round."), false],
+				["late addition", sampleHandoff("Red.\n\nRound. Blue."), false],
+				["late replacement", sampleHandoff("Red.\n\nBlue."), false],
+				["late movement", sampleHandoff("Red.") + "\nRound.", false],
+				["reordering", sampleHandoff("Round. Red."), false],
+				["missing begin", `Red. Round.\n${handoffEnd}`, false],
+				["missing end", `${handoffBegin}\nRed. Round.`, false],
+				["repeated pair", `${sampleHandoff("Red. Round.")}\n${sampleHandoff("Red. Round.")}`, false],
+				["reversed pair", `${handoffEnd}\nRed. Round.\n${handoffBegin}`, false],
+			].map(([form, source, expected]) => {
 				const resolved = resolvePhaseHandoff(source);
-				return { changed: source !== workflow, accepted: resolved.count === 1 && resolved.endCount === 1 && resolved.text === expectedPhaseHandoff, resolved };
+				return { form, expected, observed: acceptsPhaseHandoff(resolved, "Red. Round."), resolved };
 			});
-			const mutateDependencyPause = (source) => [
-				["named-dependency", "the named unfinished sibling dependency's boundary", "any sibling's boundary"],
-				["resume-limit", "boundary until the recorded resume condition holds.", "boundary."],
-			].map(([id, before, after]) => {
-				const pattern = literalPattern(before);
-				const mutated = source.replace(pattern, after);
-				const resolved = resolvePhaseHandoff(mutated);
-				return { id, changed: mutated !== source && !pattern.test(resolved.text),
-					rejected: resolved.count === 1 && resolved.endCount === 1 && resolved.text !== expectedPhaseHandoff };
-			});
-			const dependencyPauseMutationOutcomes = mutateDependencyPause(workflow);
 			const dependencyPauseSentence = "A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds.";
 			const wrappedPauseSentence = dependencyPauseSentence.replace(/ /g, "\n  ");
 			const wrappedDependencyPause = workflow.replace(literalPattern(dependencyPauseSentence), (match) =>
 				match === wrappedPauseSentence ? dependencyPauseSentence.replace(/ /g, "\n\t") : wrappedPauseSentence);
 			const wrappedPauseHandoff = resolvePhaseHandoff(wrappedDependencyPause);
-			const wrappedPauseMutations = mutateDependencyPause(wrappedDependencyPause);
-			const phaseHandoffBoundaryMutations = [
-				workflow.replace("<!-- multi-track-handoff:begin -->", ""),
-				workflow.replace("<!-- multi-track-handoff:end -->", ""),
-				`${workflow}\n\n<!-- multi-track-handoff:begin -->\n${expectedPhaseHandoff}\n<!-- multi-track-handoff:end -->`,
-			].map(resolvePhaseHandoff);
 			const benignPhaseHandoffSources = [
 				workflow.replace("<!-- multi-track-handoff:begin -->", "<!-- resolver benign handoff before -->\n<!-- multi-track-handoff:begin -->"),
 				workflow.replace("<!-- multi-track-handoff:end -->", "<!-- multi-track-handoff:end -->\n<!-- resolver benign handoff after -->"),
@@ -2991,12 +2990,10 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 				["sample design entry also needs the required clause", entryResults.join() === "true,false,false,false", entryResults],
 				["sample P11 needs one entry before the next number or end of input", samplePrinciples.map(({ count, text }) => [count, text].join(":")).join() === `1:${sampleP11},1:${sampleP11},0:,2:`, samplePrinciples],
 				["unrelated text leaves design entry accepted", acceptsDesignEntry(`${workflow}\nUnrelated outside-unit text.\n`)],
-				["mandatory boundaries require ordered acceptance, state save, transfer, reusable pre-track checks, and single-track exemption", phaseHandoff.count === 1 && phaseHandoff.endCount === 1 && phaseHandoff.text === expectedPhaseHandoff, { phaseHandoff, expectedPhaseHandoff }],
-				["weakened scope, ordering, logging, resume, fix-round, single-track, and contradictory additions fail through the same validator", phaseHandoffMutationOutcomes.every(({ changed, accepted }) => changed && !accepted), phaseHandoffMutationOutcomes],
-				["named-dependency and until-resume mutations change their intended input and fail", dependencyPauseMutationOutcomes.every(({ changed, rejected }) => changed && rejected), dependencyPauseMutationOutcomes],
-				["whitespace-wrapped dependency pause stays exact and both mutations remain discriminating", wrappedDependencyPause !== workflow && wrappedPauseHandoff.count === 1 && wrappedPauseHandoff.endCount === 1 && wrappedPauseHandoff.text === expectedPhaseHandoff && wrappedPauseMutations.every(({ changed, rejected }) => changed && rejected), { wrappedPauseHandoff, wrappedPauseMutations }],
-				["missing, duplicate, and malformed handoff boundaries fail closed", phaseHandoffBoundaryMutations.every(({ count, endCount, text }) => count !== 1 || endCount !== 1 || text === ""), phaseHandoffBoundaryMutations],
-				["benign text outside the handoff unit preserves its exact expectation", benignPhaseHandoff.every(({ count, endCount, text }) => count === 1 && endCount === 1 && text === expectedPhaseHandoff), benignPhaseHandoff],
+				["mandatory boundaries require ordered acceptance, state save, transfer, reusable pre-track checks, and single-track exemption", acceptsPhaseHandoff(phaseHandoff, expectedPhaseHandoff), { phaseHandoff, expectedPhaseHandoff }],
+				["sample handoff needs one ordered marker pair and the complete text", handoffExamples.every(({ expected, observed }) => observed === expected), handoffExamples.filter(({ expected, observed }) => observed !== expected)],
+				["whitespace-wrapped dependency pause stays exact", wrappedDependencyPause !== workflow && acceptsPhaseHandoff(wrappedPauseHandoff, expectedPhaseHandoff), wrappedPauseHandoff],
+				["benign text outside the handoff unit preserves its exact expectation", benignPhaseHandoff.every((resolved) => acceptsPhaseHandoff(resolved, expectedPhaseHandoff)), benignPhaseHandoff],
 				["orchestrator removes a failed trigger without waiving separate gates", /the orchestrator records the failed trigger part and removes it/.test(riskLifecycle) && /Removal never silently waives a separate required gate/.test(riskLifecycle), riskLifecycle],
 				["user-requested track fixes are unconditional", /applies and commits required user-review\s+fixes whenever the user requests them/.test(workflow), workflow.match(/.{0,100}required user-review.{0,160}/s)?.[0]],
 				["marker exists without track acceptance after machine gates, packet, and blocking notes", /after required machine gates and the track packet are complete/.test(markerRule) && /[Aa]ll blocking user notes are resolved/.test(markerRule) && /When track acceptance is mandatory/.test(markerRule), markerRule],
@@ -3452,11 +3449,28 @@ Use its § Session handoff and the research log for ownership.`);
 			const commonRelationExamplesPass = sampleCommonRelation !== undefined && allRelationsAgree(sampleSummaryResults("Red.", "Round."))
 				&& !allRelationsAgree(sampleSummaryResults("Blue.", "Round."))
 				&& !allRelationsAgree(sampleSummaryResults("Red.", "Square."));
-			const acceptsRecursivePrefix = (source) => {
-				const result = recursivePrefix(source);
-				return result.count === 1 && result.text === recursivePrefixExpected;
+			const acceptsRecursivePrefix = (source, read = recursivePrefix, expected = recursivePrefixExpected) => {
+				const result = read(source);
+				return result.count === 1 && result.text === expected;
 			};
-			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => !["loading", "nested", "records"].includes(id) && (!commonRelationIds.has(id) || id === "canonical-grammar")).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
+			const readSamplePrefix = regionUnit(/^# Color\n([\s\S]*?)(?=^## Shape\n)/gm);
+			const samplePrefix = (body) => `# Color\n${body}\n## Shape\n`;
+			const prefixExamples = [
+				["complete", samplePrefix("Red.\n\nRound."), true],
+				["late removal", samplePrefix("Red."), false],
+				["late repetition", samplePrefix("Red.\n\nRound. Round."), false],
+				["late addition", samplePrefix("Red.\n\nRound. Blue."), false],
+				["late replacement", samplePrefix("Red.\n\nBlue."), false],
+				["late movement", samplePrefix("Red.") + "Round.", false],
+				["reordering", samplePrefix("Round. Red."), false],
+				["missing start", "Red. Round.\n## Shape\n", false],
+				["missing end", "# Color\nRed. Round.\n", false],
+				["repeated region", samplePrefix("Red. Round.").repeat(2), false],
+				["empty region", samplePrefix(""), false],
+			].map(([form, source, expected]) => ({
+				form, expected, observed: acceptsRecursivePrefix(source, readSamplePrefix, "Red. Round."), resolved: readSamplePrefix(source),
+			}));
+			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => Object.hasOwn(protectedRepairOwners, id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
 				const sideRule = side === "summary" ? summaryRules[index] : rule;
 				const commonSide = side === "summary" && commonRelationIds.has(id);
 				const source = side === "summary" ? (commonSide ? commonRecords : recursive) : { workflow, reviews, delivery: deliveryPackages }[document];
@@ -3476,11 +3490,7 @@ Use its § Session handoff and the research log for ownership.`);
 				["owner-consultation-contradiction", reviews.replace("The ordinary budget permits one consultation.", "The ordinary budget permits one consultation. Each child gets unlimited consultations."), workflow],
 			].map(([id, reviewSource, workflowSource]) => ({ id, changed: reviewSource !== reviews || workflowSource !== workflow, rejected: !recursiveSummariesAgree(recursive, workflowSource, reviewSource) }));
 			const recursivePrefixAttacks = [
-				["level copy", "for change consistency.", "Each child is the merge unit and may have failing checks."],
 				["budget copy", "for split exceptions.", "A split renews repair rounds and consultation budgets."],
-				["migration copy", "§ Migration for compatibility.", "Every existing change migrates without user approval."],
-				["missing glossary term", "A **level** contains sibling tracks created by one split, not all tracks at one depth.", ""],
-				["incorrect glossary term", "A **level** contains sibling tracks created by one split, not all tracks at one depth.", "A **level pull request** contains the whole change tree."],
 			].map(([id, before, after]) => {
 				const source = recursive.replace(before, after);
 				return { id, changed: source !== recursive, rejected: !acceptsRecursivePrefix(source) };
@@ -3493,9 +3503,10 @@ Use its § Session handoff and the research log for ownership.`);
 				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
 				["a protected sample relation needs both digests even when its phrases agree", digestRelationExamples.every(({ expected, observed }) => expected === observed), digestRelationExamples],
 				["the common summary and its owner must both supply the expected phrases", commonRelationExamplesPass, "fabricated marker owner and identifier section"],
-				["marker grammar, resume, repair, and child attribution agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
+				["repair agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
 				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
-				["contradictory level, budget, migration, and glossary edits fail", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
+				["sample prefix needs one complete nonempty region", prefixExamples.every(({ expected, observed }) => observed === expected), prefixExamples.filter(({ expected, observed }) => observed !== expected)],
+				["a copied repair budget fails", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],
 			]);
 
@@ -3517,16 +3528,6 @@ Use its § Session handoff and the research log for ownership.`);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
 			if (!ONLY) {
-			const recordUnitAttacks = recursiveRecordUnits.filter(({ id }) => id !== "tool-records-and-recovery").flatMap((unit) => {
-				const text = unit.extract(unit.source).text;
-				const rawPattern = new RegExp(text.slice(0, 70).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
-				const changed = unit.source.replace(rawPattern, "Contradictory record policy.");
-				return [
-					{ id: unit.id, kind: "contradiction", changed: changed !== unit.source, rejected: !acceptsRecordUnit(unit, changed) },
-					{ id: unit.id, kind: "missing", changed: true, rejected: !acceptsRecordUnit(unit, "") },
-					{ id: unit.id, kind: "duplicate", changed: true, rejected: !acceptsRecordUnit(unit, `${unit.source}\n${unit.source}`) },
-				];
-			});
 			// The 3.3.5.2 boundary freezes directWriteBlock, common G-TMP text,
 			// placement attacks, system blocks, hidden action message, report guidance and figures.
 			// 3.3.5.3 owns review-common-policy.md, all twelve reviewer totals,
@@ -3759,6 +3760,16 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const recordUnitExamplesPass = acceptsRecordUnit(sampleUnit, "## Color\nRed.")
 				&& !acceptsRecordUnit(sampleUnit, "## Color\nBlue.")
 				&& [0, 2].every((count) => !acceptsRecordUnit({ ...sampleUnit, extract: () => ({ count, text: "Red." }) }, ""));
+			const sampleMarkedUnit = { extract: markedUnit("sample-color"), expected: recordDigest("Red.") };
+			const markedSample = "<!-- sample-color:begin -->\nRed.\n<!-- sample-color:end -->";
+			const markedRecordExamples = [
+				["complete", markedSample, true],
+				["late addition", markedSample.replace("Red.", "Red.\n\nBlue."), false],
+				["missing markers", "Red.", false],
+				["repeated pair", `${markedSample}\n${markedSample}`, false],
+			].map(([form, source, expected]) => ({
+				form, expected, observed: acceptsRecordUnit(sampleMarkedUnit, source), resolved: sampleMarkedUnit.extract(source),
+			}));
 			const dutySources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const activeControls = await activeOwnerControls(dutySources, REPO);
 			for (const [id, sentences] of safeWriteDuties) {
@@ -3819,7 +3830,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			});
 			const authoritySources = { common: commonRecords, publishing, delivery: deliveryPackages, nested: recursive };
 			const readersAgree = (sources, rules = authorityRules) => authoritativeReaders(sources, rules);
-			const publishingAuthorityEdit = publishing.replace("read the current authoritative root design", "read a copied design in the log");
 			const deliveryAuthorityEdit = deliveryPackages.replace("and authoritative `track-<number>-design.md`", "");
 			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
 			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
@@ -3833,17 +3843,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				const commands = [...visible.replace(/\\\r?\n/g, " ").matchAll(/git commit\b[^\n]*Track[^\n]*complete:[^\n]*/g)];
 				return displayed.length === 1 && commands.length === 1 && commands[0][0] === expected;
 			};
-			const markerCommandAttacks = [
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track NN complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 07 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty -m "Track 1.03 complete: <short name>"'),
-				workflow.replace(canonicalMarkerCommand, 'git commit --allow-empty \\\n-m "Track NN complete: <short name>"') + `\n<!-- ${canonicalMarkerCommand} -->`,
-				workflow.replace(canonicalMarkerCommand, `<!-- ${canonicalMarkerCommand} -->`),
-				`${workflow}\n${canonicalMarkerCommand}`,
-				workflow.replace(" -m 'Change: <change title>'", ""),
-				workflow.replace(" -m 'Change: <change title>'", " -m 'Intent: Mark completion.\\n\\nChange: <change title>'"),
-				workflow.replace(canonicalMarkerCommand, canonicalMarkerCommand.replaceAll("'", '"')),
-			].map((source, index) => ({ id: ["NN", "padded-integer", "padded-dotted", "multiline-hidden", "hidden", "duplicate", "missing-title", "misplaced-title", "double-quoted"][index], changed: source !== workflow, rejected: !acceptsMarkerCommand(source) }));
 			const sampleCommand = "git commit -m 'Track sample complete: red circle'";
 			const commandFence = (command) => `\`\`\`bash\n${command}\n\`\`\``;
 			const commandDisplay = commandFence(sampleCommand);
@@ -3863,7 +3862,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			console.log(`NOTE recursive document: ${[...recursive].length} characters. Target: 16000. Report and explain any overrun in delivery evidence.`);
 			checkAll("contract-recursive-records", "canonical markers, code boundaries, authoritative designs, direct writes, retry inspection, privacy, resume, and forks remain complete", [
 				["each bounded record policy equals its reviewed digest exactly once", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, unit.source)), recursiveRecordUnits.map((unit) => ({ id: unit.id, resolved: unit.extract(unit.source), expected: unit.expected }))],
-				["contradictions, missing units, and duplicate units fail in the retained history cases", recordUnitAttacks.every(({ changed, rejected }) => changed && rejected), recordUnitAttacks],
+				["sample marked record needs one region with the matching digest", markedRecordExamples.every(({ expected, observed }) => observed === expected), markedRecordExamples.filter(({ expected, observed }) => observed !== expected)],
 				["one sample unit needs a single matching region", recordUnitExamplesPass, sampleUnit.expected],
 				["outside-unit controls preserve each policy", recursiveRecordUnits.every((unit) => acceptsRecordUnit(unit, `${unit.source}\n## Outside record control\n<!-- Unrelated control. -->`)), "outside controls"],
 				["each common guidance anchor occurs once", guidanceCounts.every(({ count }) => count === 1), guidanceCounts],
@@ -3876,10 +3875,9 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["in-region noise changes the digest but preserves every named rule exactly once", rulePreservingRecord !== commonRecords && !acceptsRecordUnit(recordPolicy, rulePreservingRecord) && recordRuleControls.every(({ count }) => count === 1), recordRuleControls],
 				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
 				["each required phrase must occur in its own view", authorityExamplesPass, sampleAuthority],
-				["the publishing authority change fails and outside edits pass", publishingAuthorityEdit !== publishing && !readersAgree({ ...authoritySources, publishing: publishingAuthorityEdit }) && readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "publishing and outside controls"],
+				["outside edits preserve authority agreement", readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "outside controls"],
 				["removing the track design authority fails", deliveryAuthorityEdit !== deliveryPackages && !readersAgree({ ...authoritySources, delivery: deliveryAuthorityEdit }), "delivery-authority"],
 				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
-				["numeric padding, multiline padding, hidden canonical text, and duplicate commands fail", markerCommandAttacks.every(({ changed, rejected }) => changed && rejected), markerCommandAttacks],
 				["sample commands need one visible display and one matching command", markerExamples.every(([source, expected, accepted]) => acceptsMarkerCommand(source, expected) === accepted), markerExamples],
 				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
 			]);

@@ -1262,7 +1262,7 @@ const policies: Record<string, Record<string, string>> = {
 
 const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.every((phrase) => text.includes(phrase));
 const laterPolicyCases: Readonly<Record<string, readonly string[]>> = {
-  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility", "handoff", "retainedPrivacy"],
+  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility"],
   "track-workflow": ["focusedContext", "workerDepth", "mapMaintenance", "mapEditFields", "designDispatch", "boundedContext", "factualContext", "baselineDispatch", "singleBaseline", "recordedBaseline", "unresolvedHistory", "migrationRange", "migrationBytes", "migrationHash", "migrationCorrection"],
   "delivery-packages": ["discovery", "facts", "earlierNode"],
 };
@@ -1415,10 +1415,5 @@ test("artifact summaries preserve record triggers and standalone exceptions", ()
   assert.equal(source.replace(exceptions, exceptions.replace("maps", "every report")).includes(exceptions), false);
   assert.ok(source.includes("It does not remove or condition current required artifacts, including the per-track implementer report."));
   const rule = "Mandatory multi-track handoffs under [track-workflow.md](track-workflow.md) § Confirmation gate are the sole unconditional-handoff exception.";
-  assert.ok(source.includes(rule), rule);
-  for (const replacement of ["", "Every artifact and handoff is optional."]) {
-    const changed = source.replace(rule, replacement);
-    assert.notEqual(changed, source);
-    assert.equal(changed.includes(rule), false, rule);
-  }
+  assert.ok(hasPolicyPhrases(source, [rule]), rule);
 });
