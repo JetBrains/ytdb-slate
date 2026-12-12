@@ -20,6 +20,35 @@ function latestCompletedMessage(ctx: ExtensionContext) {
 	return undefined;
 }
 
+interface RunEvidence {
+	phase: "prepared" | "loop" | "turn" | "ended";
+	hasText: boolean;
+	onlyThreads: boolean;
+}
+
+function readTurn(content: unknown): { hasText: boolean; onlyThreads: boolean } | undefined {
+	if (!Array.isArray(content)) return;
+	let hasText = false, hasThread = false, hasOtherTool = false;
+	for (const block of content) {
+		switch (block?.type) {
+			case "text":
+				if (typeof block.text !== "string") return;
+				hasText ||= block.text.trim().length > 0;
+				break;
+			case "toolCall":
+				if (typeof block.name !== "string" || !block.name) return;
+				if (block.name === "thread") hasThread = true;
+				else hasOtherTool = true;
+				break;
+			case "thinking":
+				break;
+			default:
+				return;
+		}
+	}
+	return { hasText, onlyThreads: hasThread && !hasOtherTool };
+}
+
 /** Register activity before handoff and mode. Earlier extensions can hide input by handling it. */
 export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	currentLifecycle: () => boolean;
@@ -33,6 +62,27 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	let liveConfig: object | undefined;
 	let suspendedConfig: object | undefined;
 	let observedRun = false;
+	let owner: ExtensionContext["sessionManager"] | undefined;
+	let pending = 0, unknownBoundary = false;
+	let run: RunEvidence | undefined;
+	const seen = new WeakSet<object>();
+
+	// Use each event once. The keys do not keep events or messages alive.
+	const belongs = (event: object, ctx: ExtensionContext) => {
+		if (!owner || ctx.sessionManager !== owner || seen.has(event)) return false;
+		seen.add(event);
+		return true;
+	};
+	const loseBoundary = () => {
+		run = undefined;
+		unknownBoundary = true;
+		dispatcher?.discardRunProof();
+	};
+	const move = (phase: RunEvidence["phase"], ...from: RunEvidence["phase"][]) => {
+		if (pending === 0) loseBoundary();
+		if (run && !from.includes(run.phase)) run = undefined;
+		if (run) run.phase = phase;
+	};
 	// Each Slate handoff claims one before-event. Inherited callbacks can start other requests.
 	const ownRequest = new AsyncLocalStorage<{ claimed: boolean }>();
 	let ownPending = 0, foreignPending = false, generation = 0;
@@ -62,6 +112,10 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		generation++;
 		ownPending = 0;
 		foreignPending = false;
+		owner = undefined;
+		pending = 0;
+		unknownBoundary = false;
+		run = undefined;
 		reset();
 	};
 	const start = (config: object, ctx: ExtensionContext, preserveRun = false) => {
@@ -76,6 +130,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			idle: () => ctx.isIdle(), queued: () => ctx.hasPendingMessages(), recovering: options.recovering,
 			now: options.now, schedule: options.schedule,
 		});
+		if (!preserveRun) owner = ctx.sessionManager;
 		dispatcher = owned;
 		liveConfig = config;
 		// resetExtensionUI clears subscriptions. Every session_start installs a fresh listener.
@@ -88,6 +143,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		else request.claimed = true;
 		suspendedConfig = liveConfig ?? suspendedConfig;
 		liveConfig = undefined;
+		run = undefined;
 		// A later handler can cancel replacement. Failover still needs the active run's signals.
 		retireDispatcher();
 	};
@@ -111,21 +167,53 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		if (event.reason === "overflow") observeSignal(event.signal);
 		observeSignal(ctx.signal);
 	});
-	pi.on("agent_start", (_event, ctx) => {
+	pi.on("before_agent_start", (event, ctx) => {
+		if (!belongs(event, ctx)) return;
+		dispatcher?.discardRunProof();
+		// An overlap invalidates every request in the group until all have settled.
+		run = pending === 0 && !unknownBoundary && dispatcher
+			? { phase: "prepared", hasText: false, onlyThreads: false } : undefined;
+		pending++;
+	});
+	pi.on("agent_start", (event, ctx) => {
+		if (belongs(event, ctx)) {
+			move("loop", "prepared", "ended");
+			if (run) run.onlyThreads = false;
+		}
 		observedRun = true;
 		signals.clear();
 		dispatcher?.runStart(ctx.signal);
 		observeSignal(ctx.signal);
 	});
 	const observeContext = (_event: unknown, ctx: ExtensionContext) => { observeSignal(ctx.signal); };
-	pi.on("turn_start", observeContext);
+	pi.on("turn_start", (event, ctx) => {
+		observeContext(event, ctx);
+		if (belongs(event, ctx)) move("turn", "loop");
+	});
 	pi.on("message_start", observeContext);
-	pi.on("agent_end", observeContext);
+	pi.on("agent_end", (event, ctx) => {
+		observeContext(event, ctx);
+		if (belongs(event, ctx)) move("ended", "loop");
+	});
 	pi.on("message_end", observeContext);
 	pi.on("turn_end", (event, ctx) => {
 		observeSignal(ctx.signal);
 		// Pi has applied every message_end replacement to this finalized object.
 		if (event.message.role === "assistant") dispatcher?.message(event.message);
+		if (!belongs(event, ctx)) return;
+		move("loop", "turn");
+		if (!run) return;
+		try {
+			const turn = event.message.role === "assistant" ? readTurn(event.message.content) : undefined;
+			if (!turn) run = undefined;
+			else {
+				run.hasText ||= turn.hasText;
+				run.onlyThreads = turn.onlyThreads;
+			}
+		} catch {
+			// Unreadable content cannot prove that the run had no visible text.
+			run = undefined;
+		}
 	});
 	pi.on("ui_prompt_start", (_event, ctx) => {
 		if (!dispatcher) return;
@@ -156,9 +244,18 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		},
 		/** Register after failover so recovery ownership is visible before settlement arms a wait. */
 		registerSettlement() {
-			pi.on("agent_settled", (_event, ctx) => {
-				observeSignal(ctx.signal);
-				try { dispatcher?.settled(); }
+			pi.on("agent_settled", (event, ctx) => {
+				const signal = ctx.signal;
+				observeSignal(signal);
+				let onlyThreads = false;
+				if (belongs(event, ctx)) {
+					// A settled request has one preparation. A loop end alone does not identify it.
+					onlyThreads = pending === 1 && !signal && run?.phase === "ended" && run.onlyThreads && !run.hasText;
+					if (pending === 0) loseBoundary();
+					else pending--;
+					run = undefined;
+				}
+				try { dispatcher?.settled(onlyThreads); }
 				finally { observedRun = false; signals.clear(); }
 			});
 		},

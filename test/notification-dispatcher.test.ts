@@ -117,6 +117,30 @@ test("Slate recovery holds settlement and successful recovery replaces the error
 	failed.recovering = false; failed.dispatcher.recoveryFinished(); await failed.advance(30); await failed.advance(0);
 	assert.equal(failed.delivered[0]!.title, "Error");
 });
+test("accepted proof survives recovery and affects only the normal run wait", { timeout: 1000 }, async () => {
+	for (const [stopReason, aborted, titles] of [
+		["toolUse", false, ["Input needed"]],
+		["error", false, ["Input needed", "Error"]],
+		["error", true, ["Input needed"]],
+	] as const) {
+		const f = fixture(), abort = new AbortController();
+		f.dispatcher.dialog(true); await f.advance(5);
+		f.recovering = true;
+		f.dispatcher.runStart(abort.signal);
+		f.dispatcher.message({ role: "assistant", stopReason });
+		if (aborted) abort.abort();
+		f.dispatcher.settled(true);
+		assert.equal(f.timers.size, 1, "recovery holds the run decision");
+		f.recovering = false; f.dispatcher.recoveryFinished();
+		await f.advance(25); await f.advance(0);
+		assert.deepEqual(f.delivered.map((item) => item.title), ["Input needed"], "the dialog keeps its own deadline");
+		await f.advance(5); await f.advance(0);
+		assert.deepEqual(f.delivered.map((item) => item.title), titles, stopReason);
+		f.dispatcher.dialog(false); f.dispatcher.dialog(true); f.dispatcher.dialog(false);
+		assert.equal(f.timers.size, 0, "closing a dialog still cancels its wait");
+	}
+});
+
 test("failed admission cancels permanently for idle, queue, recovery, ownership and dialog checks", async () => {
 	for (const flag of ["idle", "queued", "recovering", "current"] as const) {
 		const f = fixture(); f.settle(); f[flag] = flag === "queued" || flag === "recovering";

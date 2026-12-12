@@ -28,8 +28,13 @@ async function within<T>(promise: Promise<T>): Promise<T> {
 }
 const flush = () => within(new Promise<void>((resolve) => setImmediate(resolve)));
 
-// The session emits every policy event. Only rendering, delivery and time use test seams.
-async function live(t: TestContext, realTimers = false) {
+// Pi emits the policy events. The fixture supplies the provider, host hooks, clock and delivery.
+async function live(t: TestContext, realTimers = false, fixture: {
+	threadTurns?: number[];
+	overlap?: boolean;
+	omitFirstTurn?: boolean;
+	hideFailureText?: boolean;
+} = {}) {
 	const root = mkdtempSync(join(tmpdir(), "slate-settled-dialog-")), agent = join(root, "agent");
 	mkdirSync(agent);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -37,6 +42,8 @@ async function live(t: TestContext, realTimers = false) {
 	let held: ReturnType<typeof deferred<void>> | undefined, heldFailure: typeof held;
 	let settling: { entered: ReturnType<typeof deferred<void>>; wait: ReturnType<typeof deferred<void>> } | undefined;
 	const providerEntered = deferred<void>(), failureEntered = deferred<void>();
+	const authEntered = deferred<void>(), authRelease = deferred<void>();
+	const endEntered = deferred<void>(), endRelease = deferred<void>();
 	const trace: Array<{ event: string; at: number }> = [];
 	const now = () => realTimers ? performance.now() : time;
 	const deliveries: Array<{ title: string; body: string; at: number }> = [];
@@ -64,12 +71,26 @@ async function live(t: TestContext, realTimers = false) {
 			void (async () => {
 				if (gate) { (failure ? failureEntered : providerEntered).resolve(); await gate.promise; }
 				if (failure) stream.push({ type: "error", reason: "error", error: message });
-				else stream.push({ type: "done", reason: "stop", message });
+				else {
+					if (fixture.threadTurns?.includes(calls)) {
+						stream.push({ type: "start", partial: message });
+						stream.push({ type: "text_start", contentIndex: 0, partial: message });
+						stream.push({ type: "text_delta", contentIndex: 0, delta: "completed deterministic response", partial: message });
+					}
+					stream.push({ type: "done", reason: "stop", message });
+				}
 				stream.end();
 			})();
 			return stream;
 		},
 	});
+	if (fixture.overlap) {
+		modelRuntime.hasConfiguredAuth = () => false;
+		modelRuntime.checkAuth = async () => {
+			authEntered.resolve(); await authRelease.promise;
+			return { type: "api_key" };
+		};
+	}
 	const config = {};
 	bindNotificationSettings(config, { minimumDelayMs, native: true, terminal: false, bell: false }, undefined, assert.fail);
 	const extension: ExtensionFactory = (pi) => {
@@ -96,14 +117,33 @@ async function live(t: TestContext, realTimers = false) {
 		pi.on("agent_settled", () => { recordSettlementArm = true; });
 		events.registerSettlement();
 		const record = (event: string) => () => { trace.push({ event, at: now() }); };
+		pi.on("before_agent_start", (event) => record(`prepare:${event.messageType}`)());
 		pi.on("agent_start", record("agent_start"));
-		pi.on("agent_end", record("agent_end"));
+		pi.on("turn_start", record("turn_start"));
+		pi.on("turn_end", record("turn_end"));
+		pi.on("message_update", record("message_update"));
+		pi.on("message_end", (event) => {
+			if (event.message.role !== "assistant") return;
+			if (fixture.threadTurns?.includes(calls)) return { message: { ...event.message, content: [
+				{ type: "toolCall" as const, name: "thread", id: `fixture-${calls}`, arguments: {} },
+			] } };
+			if (fixture.hideFailureText && event.message.stopReason === "error") return { message: { ...event.message, content: [] } };
+			return undefined;
+		});
+		pi.on("agent_end", async () => {
+			record("agent_end")();
+			if (!fixture.overlap || calls !== 1) return;
+			pi.sendMessage({ customType: "queued-probe", content: "continue", display: false },
+				{ triggerTurn: true, deliverAs: "followUp" });
+			endEntered.resolve(); await endRelease.promise;
+		});
 		pi.on("agent_before_settle", async () => {
 			trace.push({ event: "agent_before_settle", at: now() });
 			const gate = settling;
 			if (gate) { gate.entered.resolve(); await gate.wait.promise; }
 		});
-		pi.on("agent_settled", () => {
+		pi.on("agent_settled", (_event, ctx) => {
+			if (ctx.signal) record("settled_live_signal")();
 			recordSettlementArm = false; trace.push({ event: "agent_settled", at: now() });
 		});
 		pi.on("ui_prompt_start", record("ui_prompt_start"));
@@ -122,6 +162,20 @@ async function live(t: TestContext, realTimers = false) {
 		});
 		const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
 			model: modelRuntime.getModel("settled-dialog-offline", "main"), thinkingLevel: "off", noTools: "all" });
+		const previous = created.session.agent.finishTurn;
+		if (fixture.threadTurns) created.session.agent.finishTurn = async (turn, signal) => {
+			const result = await previous?.(turn, signal);
+			return fixture.threadTurns?.includes(calls) ? { action: "end" } : result || undefined;
+		};
+		if (fixture.omitFirstTurn) {
+			const session = created.session as unknown as { _findPersistedMessageEntryId(message: { role: string }): string | undefined };
+			const find = session._findPersistedMessageEntryId.bind(session);
+			let omitted = false;
+			t.mock.method(session, "_findPersistedMessageEntryId", (message: { role: string }) => {
+				if (!omitted && calls === 1 && message.role === "assistant") { omitted = true; return undefined; }
+				return find(message);
+			});
+		}
 		await created.session.bindExtensions({ mode: "tui", uiContext: {
 			notify: assert.fail, setWidget() {}, setStatus() {},
 			onTerminalInput(handler: TerminalInputHandler) { inputs.add(handler); return () => { inputs.delete(handler); }; },
@@ -139,10 +193,16 @@ async function live(t: TestContext, realTimers = false) {
 	});
 	t.after(async () => {
 		held?.resolve(); heldFailure?.resolve(); settling?.wait.resolve();
+		authRelease.resolve(); endRelease.resolve();
 		for (const gate of dialogs) gate.resolve(false);
 		await within(runtime.dispose()); unsubscribe(); unsubscribeErrors();
 	});
-	t.after(() => assert.deepEqual(errors, [], "the real extension handlers must succeed"));
+	t.after(() => {
+		if (fixture.omitFirstTurn) {
+			assert.equal(errors.length, 1);
+			assert.match(JSON.stringify(errors[0]), /turn_end could not resolve the persisted assistant entry ID/);
+		} else assert.deepEqual(errors, [], "the real extension handlers must succeed");
+	});
 	assert.equal(inputs.size, 1);
 	const advance = async (amount: number) => {
 		assert.equal(realTimers, false); time += amount;
@@ -177,6 +237,7 @@ async function live(t: TestContext, realTimers = false) {
 	};
 	return { runtime, deliveries, delivered, trace, timers, dialogs, advance, run, open, key,
 		get calls() { return calls; }, get time() { return now(); },
+		authEntered, authRelease, endEntered, endRelease,
 		holdSettlement: () => {
 			settling = { entered: deferred<void>(), wait: deferred<void>() };
 			return { entered: settling.entered.promise, release: () => settling?.wait.resolve() };
@@ -306,6 +367,50 @@ test("dialog input restarts the delay across a real retry and can notify while t
 		await f.advance(minimumDelayMs); assert.equal(f.deliveries.length, 2);
 		assert.equal(f.deliveries[1]!.title, "Input needed", "successful retry replaces the intermediate error");
 	} finally { retry.release(); await within(running); }
+});
+
+test("real finalized edit removes streamed text before a qualifying run settles", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { threadTurns: [1] });
+	await f.run();
+	assert.deepEqual(f.trace.map((item) => item.event).filter((name) => name !== "input"), [
+		"prepare:user", "agent_start", "turn_start", "message_update", "message_update",
+		"turn_end", "agent_end", "agent_before_settle", "agent_settled",
+	]);
+	assert.equal(f.timers.size, 0, "the edit leaves only the thread call");
+	await f.advance(minimumDelayMs); assert.deepEqual(f.deliveries, []);
+	await f.run(); assert.equal(f.timers.size, 1, "the next response does not inherit the calls");
+});
+
+test("real retry uses all loops and an omitted turn invalidates the whole run", { timeout: 10_000 }, async (t) => {
+	for (const [hideFailureText, omitFirstTurn, wait] of [[false, false, 1], [true, false, 0], [true, true, 1]] as const) {
+		const f = await live(t, false, { threadTurns: [2], hideFailureText, omitFirstTurn }), retry = f.holdRetry();
+		const running = f.runtime.session.prompt("retry with a qualifying final turn");
+		try { await within(retry.entered); } finally { retry.release(); await within(running); }
+		const lifecycle = f.trace.map((item) => item.event).filter((name) => /^(prepare|agent_|turn_)/.test(name));
+		assert.deepEqual(lifecycle, [
+			"prepare:user", "agent_start", "turn_start", ...(omitFirstTurn ? [] : ["turn_end"]), "agent_end",
+			"agent_start", "turn_start", "turn_end", "agent_end", "agent_before_settle", "agent_settled",
+		]);
+		assert.equal(f.timers.size, wait, JSON.stringify({ hideFailureText, omitFirstTurn }));
+	}
+});
+
+test("a real rejected overlap does not split the run or change either ordinary wait", { timeout: 10_000 }, async (t) => {
+	const f = await live(t, false, { overlap: true, threadTurns: [2, 3] });
+	const b = assert.rejects(f.runtime.session.prompt("wait in preflight"), /Agent is already processing a prompt/);
+	await within(f.authEntered.promise);
+	const a = f.runtime.session.sendCustomMessage({ customType: "first-probe", content: "start A", display: false }, { triggerTurn: true });
+	try {
+		await within(f.endEntered.promise); f.authRelease.resolve(); await within(b);
+		assert.equal(f.timers.size, 1, "the rejected request keeps the baseline wait");
+	} finally { f.authRelease.resolve(); f.endRelease.resolve(); await within(a); }
+	assert.deepEqual(f.trace.map((item) => item.event).filter((name) => name !== "input" && name !== "message_update"), [
+		"prepare:custom", "agent_start", "turn_start", "turn_end", "agent_end",
+		"prepare:user", "settled_timer_arm", "settled_live_signal", "agent_settled",
+		"agent_start", "turn_start", "turn_end", "agent_end", "agent_before_settle", "settled_timer_arm", "agent_settled",
+	]);
+	assert.equal(f.timers.size, 1, "the true settlement keeps the baseline wait");
+	await f.run(); assert.equal(f.timers.size, 0, "an isolated request qualifies after both settlements");
 });
 
 test("real settled session reaches delivery through the production timers within a generous deadline", { timeout: 10_000 }, async (t) => {

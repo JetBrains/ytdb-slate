@@ -68,7 +68,15 @@ function harness(t: import("node:test").TestContext) {
     project, root, tools, warnings, entries, ctx, active: () => active,
     async event(name: string) { for (const handler of events.get(name) ?? []) await handler({}, ctx); },
     async start(reason: string) { for (const handler of events.get("session_start") ?? []) await handler({ reason }, ctx); },
-    async doctrine() { const results = await Promise.all((events.get("before_agent_start") ?? []).map((handler) => handler({ systemPrompt: "BASE" }, ctx))); return (results[0] as { systemPrompt: string }).systemPrompt; },
+    async doctrine() {
+      let systemPrompt: string | undefined;
+      for (const handler of events.get("before_agent_start") ?? []) {
+        const result = await handler({ systemPrompt: systemPrompt ?? "BASE" }, ctx) as { systemPrompt?: string } | undefined;
+        systemPrompt = result?.systemPrompt ?? systemPrompt;
+      }
+      assert.ok(typeof systemPrompt === "string", "the doctrine handler supplies a system prompt");
+      return systemPrompt;
+    },
     async action(action: "start" | "close") { return tools.get("slate_change")!.execute("id", { action }, undefined, undefined, ctx); },
     async resume() { await commands.get("slate")!.handler("resume", ctx); },
     saved() { return entries.at(-1)!.data; },

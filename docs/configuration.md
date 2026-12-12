@@ -297,6 +297,15 @@ Slate also waits for its own model recovery to finish.
 A normal outcome sends **Input needed**. A final error sends **Error**.
 Successful recovery does not send the intermediate error.
 
+Slate skips the run **Input needed** wait when both conditions hold:
+
+- The last assistant message contains at least one call to `thread` and no calls to another tool. Slate checks the exact tool name, `thread`.
+- No finalized assistant message in the run contains visible text. A text block counts as visible when it is not empty after trimming leading and trailing white space.
+
+Slate keeps the normal wait if it cannot verify both conditions for the whole run.
+The rule does not change **Error** waits, cancellation, dialog waits or delivery checks.
+Slate judges each run alone. A run that only starts threads can cancel an earlier run's pending wait without starting a new wait.
+
 An open extension dialog can also start an **Input needed** wait.
 Slate observes extension dialog start and end events.
 A blocking dialog waits for your answer before work can continue.

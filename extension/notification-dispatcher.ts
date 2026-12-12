@@ -66,6 +66,7 @@ export class NotificationDispatcher {
 	#ends = 0;
 	#observedRun = false;
 	#settled = false;
+	#onlyThreads = false;
 	#runMessage?: NotificationMessage;
 	#lastMessage?: NotificationMessage;
 	readonly #signals = new Set<AbortSignal>();
@@ -106,6 +107,7 @@ export class NotificationDispatcher {
 		this.#cancel("run");
 		this.#observedRun = true;
 		this.#settled = false;
+		this.discardRunProof();
 		this.#runMessage = undefined;
 		this.#signals.clear();
 		this.observeSignal(signal);
@@ -120,9 +122,11 @@ export class NotificationDispatcher {
 	dialogMessage(message: NotificationMessage | undefined): void {
 		if (this.#current()) this.#lastMessage = message?.role === "assistant" ? message : undefined;
 	}
-	settled(): void {
+	discardRunProof(): void { this.#onlyThreads = false; }
+	settled(onlyThreads = false): void {
 		if (!this.#current() || !this.#observedRun || this.#settled) return;
 		this.#settled = true;
+		this.#onlyThreads = onlyThreads;
 		this.recoveryFinished();
 	}
 	/** Release main-session recovery ownership before calling this method. */
@@ -131,7 +135,10 @@ export class NotificationDispatcher {
 		this.#observedRun = false;
 		const outcome = classifyRunOutcome(this.#runMessage, [...this.#signals].some((signal) => signal.aborted));
 		this.#signals.clear();
-		if (outcome !== "cancelled") this.#arm("run", outcome === "error" ? "error" : "input-needed");
+		const onlyThreads = this.#onlyThreads;
+		this.discardRunProof();
+		if (outcome === "error") this.#arm("run", "error");
+		else if (outcome !== "cancelled" && !onlyThreads) this.#arm("run", "input-needed");
 	}
 	dialog(start: boolean): void {
 		if (!this.#current()) return;
@@ -266,6 +273,7 @@ export class NotificationDispatcher {
 			if (!attempt.started) this.#release(name, attempt);
 		}
 		this.#signals.clear();
+		this.discardRunProof();
 		this.#runMessage = this.#lastMessage = undefined;
 	}
 }
