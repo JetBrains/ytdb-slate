@@ -1249,7 +1249,7 @@ exact current production renders are:
 | canonical maximal baseline with all workflow options | 6 | 11279 | 85 |
 | maximal baseline with an open change | 6 | 11477 | 86 |
 | maximal baseline with source and legacy root log | 6 | 11707 | 88 |
-| dogfood config, extension roster and issue rule | 6 | 11430 | 92 |
+| dogfood config, extension roster and issue rule | 6 | 11645 | 92 |
 | 19,400-character policy plus draft, source and legacy log | 6 | 26046 | 86 |
 | same policy plus draft and deferred issues, source and legacy log | 6 | 26120 | 87 |
 | same policy plus routing recommendations, source and legacy log | 5 | 26029 | 86 |

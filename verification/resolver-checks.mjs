@@ -1501,7 +1501,7 @@ try {
 			draftFollowUp: { portable: 11230, lines: 84, paths: 6 }, draftRouting: { portable: 11205, lines: 84, paths: 6 },
 			followUpRouting: { portable: 11213, lines: 84, paths: 5 }, maximal: { portable: 11279, lines: 85, paths: 6 },
 			maximalOpen: { portable: 11477, lines: 86, paths: 6 }, maximalLinked: { portable: 11707, lines: 88, paths: 6 },
-			dogfood: { portable: 11430, lines: 92, paths: 6 },
+			dogfood: { portable: 11645, lines: 92, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [

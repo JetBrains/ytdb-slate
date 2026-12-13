@@ -4,6 +4,11 @@ These rules apply to work on this repository.
 Slate does not ship this file or send it with every request.
 These rules replace no Slate gate (a required check) or approval.
 These rules adapt the workflow of the [YouTrackDB project](https://github.com/JetBrains/youtrackdb), which uses the Apache License, Version 2.0.
+The YouTrackDB notice for the adapted rules is:
+
+> YouTrackDB
+>
+> Copyright JetBrains s.r.o.
 
 The orchestrator is the agent session that plans the change and assigns work.
 A worker thread is a separate agent session that performs an assigned action.
@@ -21,7 +26,7 @@ Do not infer resolution from the field schema, which lists state names but does 
 ## Split assessment
 
 An issue split divides a parent issue into sub-issues that can merge separately.
-Assess every change during initial design after research.
+Assess every change during initial planning after research.
 Finish the assessment before you name the branch or ask for solution approval.
 Solution approval is the user's approval of the plan or design before implementation.
 If a sub-issue comes from an earlier split, assess it again when its change starts.
@@ -36,6 +41,8 @@ That order does not allow unfinished sub-issues to merge as one change.
 
 - More than five estimated tracks: A split is mandatory. Propose a valid split if you find one. If you cannot find one, explain why, ask the user how to proceed and record the decision.
 - Five estimated tracks or fewer: Propose a valid split only if a smaller part can merge on its own. That part must add new value on its own or prevent merge conflicts with other work by merging early.
+
+If the assessment proposes a split, read [Propose and create sub-issues](#propose-and-create-sub-issues) and [Feature flags](#feature-flags).
 
 New value is a change a Slate user can observe or use.
 New extension behavior, a corrected defect and a changed rule in the workflow Slate ships count as new value.
@@ -75,9 +82,11 @@ A draft pull request is a proposal to merge a change that is still in preparatio
 Follow [One draft pull request](../docs/pr-publishing.md#one-draft-pull-request) for each change.
 Final acceptance is the user's approval of the completed change before merge.
 
-If the user approves a split during initial design and before solution approval, record that approval in the research log as the source of the revised request.
+If the user approves a split during initial planning and before solution approval, record that approval in the research log as the source of the revised request.
 Replace the current request with the first sub-issue in dependency order.
-Keep the current worktree, the local Git checkout for the change, and its draft pull request for that sub-issue.
+The first sub-issue keeps the current worktree, which is the local Git checkout for the change.
+Keep its draft pull request if one already exists.
+If no draft exists, create it at the point specified in [Creation](../docs/pr-publishing.md#creation).
 Start each later sub-issue in its own worktree.
 A sub-issue proposed by a goal check always starts as a separate later change.
 Do not reuse the current request, worktree, branch or pull request for it.
@@ -98,16 +107,26 @@ Count every parent goal that needs the flagged behavior as unmet while the flag 
 ## Implementation start
 
 Apply this rule to every change with an `SLA` issue, even if it has no parent.
+For a sub-issue, read [Feature flags](#feature-flags) before implementation.
 The YouTrack field `State` records the issue's status.
 Set the issue's `State` to `In progress` just before the first worker modifies implementation files.
 Set every ancestor's `State` to `In progress` at the same step.
-Report any ancestor a worker cannot read or update.
-Do not claim that the whole chain is in progress after such a failure.
+For the change issue and every ancestor, report each failed read or update to the user.
+Record each failure in the research log.
+Do not claim that a failed update succeeded.
+A failed `State` update does not stop implementation.
 
 ## Parent goal check
 
-Before asking for final acceptance for a sub-issue change, read every other sub-issue of the parent.
-If any is unresolved, defer the parent goal check.
+Before asking for final acceptance for a sub-issue change, read [Feature flags](#feature-flags) and every other sub-issue of the parent.
+If a worker cannot read a sub-issue, treat it as neither resolved nor unresolved.
+Do not run the goal check or request final acceptance yet.
+Report the failed read to the user.
+Ask whether to retry the read or defer the goal check.
+Record the user's decision in a `decision` entry in the research log.
+Name each unreadable sub-issue separately from any unresolved sub-issues.
+
+If any sub-issue is unresolved and all reads succeeded, defer the parent goal check.
 Record the deferral in a `decision` entry in the research log.
 Name every unresolved sub-issue in that entry.
 
