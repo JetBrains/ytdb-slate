@@ -63,6 +63,7 @@ See [Recursive planning and loading](../docs/track-workflow.md#recursive-plannin
 
 ## Propose and create sub-issues
 
+Apply [Feature flags](#feature-flags) to every proposed sub-issue.
 Propose the sub-issues, the order to work on them and which ones depend on others.
 If the request has no `SLA` issue, also propose a parent issue for the whole request.
 Ask the user to approve, change or reject the proposal.
@@ -119,21 +120,30 @@ A failed `State` update does not stop implementation.
 ## Parent goal check
 
 Before asking for final acceptance for a sub-issue change, read [Feature flags](#feature-flags) and every other sub-issue of the parent.
+The change package is the completion summary the user reviews.
 If a worker cannot read a sub-issue, treat it as neither resolved nor unresolved.
-Do not run the goal check or request final acceptance yet.
 Report the failed read to the user.
 Ask whether to retry the read or defer the goal check.
 Record the user's decision in a `decision` entry in the research log.
 Name each unreadable sub-issue separately from any unresolved sub-issues.
+If the user chooses a retry, assign a worker to repeat the read.
+Apply the same rules to the result.
+Do not run the goal check before final acceptance if any sub-issue is unreadable.
+Do not request final acceptance until all reads succeed or the user chooses deferral.
 
 If any sub-issue is unresolved and all reads succeeded, defer the parent goal check.
 Record the deferral in a `decision` entry in the research log.
 Name every unresolved sub-issue in that entry.
 
+A recorded deferral permits the request for final acceptance, whether a sub-issue is unresolved or the user chose deferral because a sub-issue is unreadable.
+State the deferral in the change package and name the unresolved and unreadable sub-issues separately.
+Run the deferred goal check after the merge under [Issue resolution](#issue-resolution).
+
 If all other sub-issues are resolved, check whether the finished sub-issues and the current change meet every parent goal.
+A parent goal that needs behavior behind a [feature flag](#feature-flags) counts as unmet while the flag exists.
+Unmet goals do not block the request for final acceptance of the current change.
 For unmet goals, follow [Propose and create sub-issues](#propose-and-create-sub-issues).
 Report the result in the change package and record it in the research log.
-The change package is the completion summary the user reviews.
 See [Delivery and termination](../docs/track-workflow.md#delivery-and-termination) for the change package and final acceptance.
 
 ## Issue resolution
@@ -141,6 +151,7 @@ See [Delivery and termination](../docs/track-workflow.md#delivery-and-terminatio
 Use [After the merge](../docs/pr-publishing.md#after-the-merge) to verify that the host merged the same source commit the user accepted.
 Nothing in this project changes an issue's `State` automatically.
 A merge does not prove issue resolution.
+Report every issue read or update failure to the user.
 
 If the merged change has an `SLA` issue, ask the user to confirm its resolution.
 Ask even if the issue has no parent.
@@ -149,7 +160,7 @@ Assign a worker to set its `State` to `Fixed` only after the user confirms.
 If the merged issue has a parent, start the ancestor procedure at that parent:
 
 1. Read every sub-issue of the ancestor. Continue the check only if each sub-issue is resolved or counts as finished in this procedure. Count the current merged sub-issue as finished. This count does not set its `State` or replace user confirmation.
-2. Require a passed goal check for the ancestor. If the check did not run before final acceptance, run it now using the sub-issues that qualified in step 1. If any goal remains unmet, use [Propose and create sub-issues](#propose-and-create-sub-issues) and leave the ancestor open.
+2. Require a passed goal check for the ancestor. If the check did not run before final acceptance, run the check defined in [Parent goal check](#parent-goal-check) with the sub-issues that qualified in step 1. Apply [Feature flags](#feature-flags). If any goal remains unmet, use [Propose and create sub-issues](#propose-and-create-sub-issues) and leave the ancestor open.
 3. If both checks pass, add the ancestor to the list of qualifying ancestors. Count it as finished when checking its parent. Repeat at that parent, if it exists.
 
 Stop checking at the first ancestor that does not qualify or that a worker cannot check.
@@ -157,7 +168,7 @@ Tell the user which issue blocked closure.
 List the qualifying ancestors and ask once for confirmation to close them.
 After confirmation, assign a worker to set each confirmed ancestor's `State` to `Fixed` in order from the immediate parent upward.
 Stop those updates at the first failure.
-Report read or update failures and identify where the procedure stopped.
+Identify where the ancestor procedure stopped after a read or update failure.
 Do not claim that the chain is closed after a failure.
 
 Tell the user the result of every goal check that ran after the merge and record each result in the research log.
