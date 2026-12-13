@@ -5736,6 +5736,14 @@ Record each grant in the override log.`,
 					["duplicate", dispatchFixture(index, index < 2 ? repeatedWorkflow : repeatedReviews, 2)],
 				].map(([id, result]) => ({ id: `${index}-${id}`, ...result }));
 			});
+			for (const [id, source] of [
+				["current-locators-with-invented-opener", "Sort boxes: blue labels, round lids and flat bases.\nEvery implementation dispatch carries this focused current-context block:\n" +
+					`${dispatchBodies[0]}\nEach implementation dispatch carries`],
+				["current-rejects-example-frame", framed(0, dispatchBodies[0])],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
+			}
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
