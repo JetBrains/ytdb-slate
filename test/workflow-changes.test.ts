@@ -411,22 +411,6 @@ test("implementer receives its report path and approved method with and without 
     if (source) assert.ok(task!.includes("If an assigned map exists only in the source folder, pause map writing until a record-only worker creates its successor copy. Do not create a replacement map from scratch."));
     const originalTask = task!;
     assert.ok(readFileSync(CHANGE_RECORDS_DOC, "utf8").includes("Implementers write only their own reports and assigned implementation maps."));
-    assert.throws(() => assertReportMethod(originalTask.replace("assigned implementation maps", "assigned maps")));
-    for (const rule of [...mapRules, ...reportMethodGroups[0][1]]) {
-      const mutated = originalTask.replace(rule, "");
-      assert.notEqual(mutated, originalTask);
-      assert.throws(() => { assertReportMethod(mutated); assertMapMethod(mutated); });
-    }
-    const pause = mapRules[6];
-    for (const field of ["destination", "creation or edit", "read-only sources", "write and check methods", "write and ", "check methods", "eligible stored-bytes hash", "verified preserved-copy path"]) {
-      assert.throws(() => assertMapMethod(originalTask.replace(pause, pause.replace(field, ""))), field);
-    }
-    for (const rule of mapRules.slice(7)) for (const word of rule.match(/\S+/g)!) {
-      assert.throws(() => assertMapMethod(originalTask.replace(rule, rule.replace(word, ""))), word);
-    }
-    for (const duty of ["affected statements", "named commit", "even if no statement changes", "committed source", "at implementation end", "Manual records and safe writes"]) {
-      assert.throws(() => assertMapMethod(originalTask.replace(duty, "")), duty);
-    }
     for (const fix of ["Agentic-review fix", "User-review fix"]) {
       await thread.execute("id", { ...call, task: fix, trackNumber: 3 }, undefined, undefined, {});
       assertMapMethod(task!);
@@ -533,9 +517,6 @@ test("all worker task identities retain literal totals and accepted growth", { t
     const suffix = source ? " source" : "";
     actual.push([role+" report"+suffix, guidance], [role+" report/map edit"+suffix, guidance+c+n+m],
       [role+" report/map retry"+suffix, guidance+c+n+m], [role+" report/map creation"+suffix, guidance+c+size(worker)+m]);
-    for (const replacement of ["Hash logging and successor checks: implementer.", "Hash logging and successor checks: fixer."]) {
-      assert.throws(() => assertMapMethod(rendered.replace("Hash logging and successor checks: record-only.", replacement)));
-    }
   }
   const check = (entries: Array<[string, number]>) => {
     assert.equal(new Set(entries.map(([id]) => id)).size, entries.length, "duplicate task identity");

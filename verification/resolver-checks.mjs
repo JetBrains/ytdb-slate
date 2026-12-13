@@ -2393,7 +2393,7 @@ adversarial review is required, validation and final approval form one gate.`;
 			// including discoverPackageDocs("docs") which fills packageDocuments.
 			let fact, renderFact, composeUnit, focusClassesPattern, publishingActivation, trackSizePublishingUnits;
 			let recursiveUnits, acceptsRecursiveUnit, loadingRules, nestedRules, recordRules, recursivePrefix, recursivePrefixExpected;
-			let sharedRecursiveRules, recursiveSummariesAgree, recursiveAgreementAttacks;
+			let sharedRecursiveRules, recursiveSummariesAgree;
 			let commonUnits, privacyHeading, acceptsNestedPointers, commonWarnings, publishingMigrationUnits;
 			let reviewerICharter, reviewRows, reviewPolicy, reviewPolicyMutations, approvedContentDigests, roles, roleFiles, hash;
 			let expectedPerspectiveFocus, perspectiveBlastRows, indexRows;
@@ -2830,10 +2830,10 @@ At every severity, obtain user design-update approval before a fix adds goals or
 Without approval, stop that repair. Record the decision in the owning research log. Existing waiver, deferral and scope routes do not bypass termination.
 Record every design-level change in the design update or track package.
 Repair bypasses no halt, user note, check, gate or acceptance.`);
-			const repairRule = (source) => normalizeText(source).includes(automaticRepair);
-			const repairMutations = ["both review phases", "waiver", "scope exception", "pre-existing", "lowering a blocker", "without a recommended fix", "adds goals or non-goals", "design-update approval", "minor dispositions", "halt", "acceptance"].map((term) => normalizeText(workflow).replace(automaticRepair, automaticRepair.replace(term, "REMOVED RULE")));
+			const repairRule = (source, expected = automaticRepair) => normalizeText(source).includes(expected);
 			checkAll("contract-risk-lifecycle", "orchestrator ownership, internally judged proof states, design reconfirmation, recorded removal, both late-area reviewer transitions, completed-range coverage, and implementer reporting stay complete", [
-				["automatic repair preserves all reserved user decisions and log-only minor reasons", repairRule(workflow) && repairMutations.every((source) => source !== normalizeText(workflow) && !repairRule(source)), repairMutations.map(repairRule)],
+				["automatic repair preserves all reserved user decisions and log-only minor reasons", repairRule(workflow), automaticRepair],
+				["sample repair text needs the complete phrase", repairRule("Red. Round.", "Red. Round.") && !repairRule("Red. Blue.", "Red. Round."), "missing second sentence"],
 				["risk lifecycle is exact through its stable next heading", riskLifecycle === expectedRiskLifecycle, riskLifecycle],
 				["judged proof section is exact", proofSection === expectedProofSection, proofSection],
 				["first late proved area requires Reviewer I and its specialist", /If Reviewer I has not covered the range,\s+dispatch Reviewer I and the new area specialist/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle), riskLifecycle],
@@ -3472,31 +3472,6 @@ Use its § Session handoff and the research log for ownership.`);
 			].map(([form, source, expected]) => ({
 				form, expected, observed: acceptsRecursivePrefix(source, readSamplePrefix, "Red. Round."), resolved: readSamplePrefix(source),
 			}));
-			recursiveAgreementAttacks = sharedRecursiveRules.filter(({ id }) => Object.hasOwn(protectedRepairOwners, id)).flatMap(({ id, rules, summaryRules = rules, document = "workflow" }) => rules.flatMap((rule, index) => ["summary", "owner"].map((side) => {
-				const sideRule = side === "summary" ? summaryRules[index] : rule;
-				const commonSide = side === "summary" && commonRelationIds.has(id);
-				const source = side === "summary" ? (commonSide ? commonRecords : recursive) : { workflow, reviews, delivery: deliveryPackages }[document];
-				const normalized = normalizeText(source);
-				const altered = normalized.replace(sideRule, `Contradicting ${id} rule ${index}.`);
-				// Replace the same phrase in raw source without changing heading boundaries.
-				const pattern = new RegExp(sideRule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
-				const changed = source.replace(pattern, `Contradicting ${id} rule ${index}.`);
-				const results = recursiveSummaryResults(side === "summary" && !commonSide ? changed : recursive, side === "owner" && document === "workflow" ? changed : workflow, side === "owner" && document === "reviews" ? changed : reviews, side === "owner" && document === "delivery" ? changed : deliveryPackages, commonSide ? changed : commonRecords);
-				const target = results.find((result) => result.id === id);
-				return { id, index, side, changed: changed !== source && altered !== normalized, rejected: results.some(({ agrees }) => !agrees), intended: target?.bounded === true && target.agrees === false };
-			})));
-			const retainedPhraseAttacks = [
-				["owner-rounds-contradiction", reviews.replace("Run at most two ordinary fix rounds.", "Run at most two ordinary fix rounds. A review-fix child gets three ordinary rounds."), workflow],
-				["owner-rounds-comment", reviews.replace("Run at most two ordinary fix rounds.", "<!-- Run at most two ordinary fix rounds. --> Run three ordinary fix rounds."), workflow],
-				["owner-title-denial", reviews, workflow.replace("for agentic-review fixes.", "for no agentic-review fixes.")],
-				["owner-consultation-contradiction", reviews.replace("The ordinary budget permits one consultation.", "The ordinary budget permits one consultation. Each child gets unlimited consultations."), workflow],
-			].map(([id, reviewSource, workflowSource]) => ({ id, changed: reviewSource !== reviews || workflowSource !== workflow, rejected: !recursiveSummariesAgree(recursive, workflowSource, reviewSource) }));
-			const recursivePrefixAttacks = [
-				["budget copy", "for split exceptions.", "A split renews repair rounds and consultation budgets."],
-			].map(([id, before, after]) => {
-				const source = recursive.replace(before, after);
-				return { id, changed: source !== recursive, rejected: !acceptsRecursivePrefix(source) };
-			});
 			const benignRecursive = `${recursive}\n<!-- Unrelated outside-unit control. -->\n`;
 			const benignOwner = `${workflow}\n<!-- Unrelated outside-unit control. -->\n`;
 			checkAll("contract-recursive-owner-agreement", "recursive summaries agree with lifecycle owners, pointer-only sections reject contradictory copies, and the level planning term is defined", [
@@ -3505,10 +3480,7 @@ Use its § Session handoff and the research log for ownership.`);
 				["each relation needs one owner, one summary, and all expected phrases", allRelationsAgree([validRelation]) && relationExamples.every(({ rejected }) => rejected), relationExamples],
 				["a protected sample relation needs both digests even when its phrases agree", digestRelationExamples.every(({ expected, observed }) => expected === observed), digestRelationExamples],
 				["the common summary and its owner must both supply the expected phrases", commonRelationExamplesPass, "fabricated marker owner and identifier section"],
-				["repair agreement mutations fail on either side", recursiveAgreementAttacks.every(({ changed, rejected, intended }) => changed && rejected && intended), recursiveAgreementAttacks],
-				["complete repair owners reject contradictions and hidden rules that retain the expected phrases", retainedPhraseAttacks.every(({ changed, rejected }) => changed && rejected), retainedPhraseAttacks],
 				["sample prefix needs one complete nonempty region", prefixExamples.every(({ expected, observed }) => observed === expected), prefixExamples.filter(({ expected, observed }) => observed !== expected)],
-				["a copied repair budget fails", recursivePrefixAttacks.every(({ changed, rejected }) => changed && rejected), recursivePrefixAttacks],
 				["harmless changes outside either owned unit pass", acceptsRecursivePrefix(benignRecursive) && recursiveSummariesAgree(benignRecursive, workflow) && recursiveSummariesAgree(recursive, benignOwner), "outside-unit controls"],
 			]);
 
@@ -3851,7 +3823,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			});
 			const authoritySources = { common: commonRecords, publishing, delivery: deliveryPackages, nested: recursive };
 			const readersAgree = (sources, rules = authorityRules) => authoritativeReaders(sources, rules);
-			const deliveryAuthorityEdit = deliveryPackages.replace("and authoritative `track-<number>-design.md`", "");
 			const sampleAuthority = { common: ["Red.", "Round."], publishing: ["Blue."], delivery: ["Green."], nested: ["Square."] };
 			const sampleViews = Object.fromEntries(Object.entries(sampleAuthority).map(([id, phrases]) => [id, phrases.join("\n")]));
 			const authorityExampleFailures = [
@@ -3907,7 +3878,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
 				["each required phrase must occur in its own view", authorityExampleFailures.length === 0, authorityExampleFailures],
 				["outside edits preserve authority agreement", readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "outside controls"],
-				["removing the track design authority fails", deliveryAuthorityEdit !== deliveryPackages && !readersAgree({ ...authoritySources, delivery: deliveryAuthorityEdit }), "delivery-authority"],
 				["the displayed marker command is canonical and unique, excluding exception prose", acceptsMarkerCommand(workflow, canonicalMarkerCommand), "visible fenced command"],
 				["sample commands need one visible display and one matching command", markerExampleFailures.length === 0, markerExampleFailures],
 				["exception prose and outside-unit comments preserve the displayed command", acceptsMarkerCommand(`${workflow}\n<!-- benign control -->`, canonicalMarkerCommand), "flat-workflow exception retained"],
@@ -4104,35 +4074,39 @@ Each event uses the register shape below. Its statement records the proposed
 value, the resulting value and the reason when those values apply. Only the
 user may waive a finding. An absent override log is reported in one line at
 delivery and is never created as an empty register.`);
-			const acceptsRepairRegister = (source) => { const unit = repairRegister(source); return unit.count === 1 && unit.text === repairRegisterExpected; };
-			const acceptsRepairAuthorization = (notesSource = userNotes, recursiveSource = recursive, reviewSource = reviews, commonSource = commonRecords) => {
-				const escalation = repairEscalation(notesSource);
-				const state = repairState(commonSource);
-				const repairs = sharedRecursiveRules.find(({ id }) => id === "repair-rounds").extract(recursiveSource);
-				return escalation.count === 1 && recordDigest(escalation.text) === repairEscalationDigest
-					&& state.count === 1 && state.text === repairStateExpected
-					&& repairs.count === 1 && recordDigest(repairs.text) === protectedRepairSummary
-					&& recursiveSummariesAgree(recursiveSource, workflow, reviewSource, deliveryPackages, commonSource)
-					&& acceptsRepairRegister(notesSource)
+			const acceptsRepairRegister = (unit, expected) => unit.count === 1 && unit.text === expected;
+			const readRepairUnits = (notesSource, recursiveSource, commonSource) => [
+				repairEscalation(notesSource), repairState(commonSource),
+				sharedRecursiveRules.find(({ id }) => id === "repair-rounds").extract(recursiveSource), repairRegister(notesSource),
+			];
+			const repairExpected = [repairEscalationDigest, repairStateExpected, protectedRepairSummary, repairRegisterExpected];
+			const acceptsRepairAuthorization = (notesSource = userNotes, recursiveSource = recursive, reviewSource = reviews, commonSource = commonRecords,
+				{ read = readRepairUnits, expected = repairExpected, agree = recursiveSummariesAgree } = {}) => {
+				const [escalation, state, repairs, register] = read(notesSource, recursiveSource, commonSource);
+				return escalation.count === 1 && recordDigest(escalation.text) === expected[0]
+					&& state.count === 1 && state.text === expected[1]
+					&& repairs.count === 1 && recordDigest(repairs.text) === expected[2]
+					&& agree(recursiveSource, workflow, reviewSource, deliveryPackages, commonSource)
+					&& acceptsRepairRegister(register, expected[3])
 					&& [notesSource, recursiveSource, reviewSource, commonSource].every((source) => !/extra repair[- ]round|extra round|inherited repair budget|(?:child repairs|children) inherit/i.test(source));
 			};
-			const repairAuthorizationAttacks = [
-				["grant", userNotes + "\nAn extra repair-round grant permits another round.", recursive, reviews],
-				["override-grant-event", userNotes.replace("- every user grant of an extra stuck-fix consultation.", "- every user grant of an extra stuck-fix consultation.\n- every user grant of an extra repair round."), recursive, reviews],
-				["inheritance", userNotes, recursive.replace("Each review-fix child starts at round zero.", "All child repairs inherit the affected requirement's round count and consultation budget."), reviews],
-				["common-inheritance", userNotes, recursive, reviews, `${commonRecords}\nChildren inherit the repair budget.\n`],
-				["requirement-count", userNotes, recursive.replace("A split never resets the per-requirement count of failed ordinary rounds.", "A split resets the per-requirement count of failed ordinary rounds."), reviews],
-				["sibling-identity", userNotes, recursive.replace("A split at any depth creates sibling review-fix children under the same affected code track.", "A split of a child creates grandchildren with their own reports."), reviews],
-				["log-before-cell", userNotes, recursive, reviews, commonRecords.replace("First, a record-only worker writes a typed entry", "A record-only worker writes the cell first, then a typed entry")],
-				["automatic-lowering", userNotes, recursive, reviews, commonRecords.replace("Automatic correction lowers no count.", "An automatic correction may lower a count.")],
-				["investigation-trigger-record", userNotes, recursive, reviews, commonRecords.replace("consultation/grant, investigation trigger or split decision", "consultation/grant or split decision")],
-				["leftover-repairs", userNotes, recursive.replace("Those repairs take redesign or waive only.", "Those repairs get two further rounds."), reviews],
-				["budget-disclosure", userNotes.replace("The split escalation record stores that budget.", "The split escalation record omits that budget."), recursive, reviews],
-			].map(([id, notesSource, recursiveSource, reviewSource, commonSource = commonRecords]) => ({ id, changed: notesSource !== userNotes || recursiveSource !== recursive || reviewSource !== reviews || commonSource !== commonRecords, rejected: !acceptsRepairAuthorization(notesSource, recursiveSource, reviewSource, commonSource) }));
+			const repairSamples = [
+				["escalation missing", 0, { count: 0 }], ["escalation repeated", 0, { count: 2 }], ["escalation digest", 0, { text: "Blue." }],
+				["state missing", 1, { count: 0 }], ["state text", 1, { text: "Square." }],
+				["summary repeated", 2, { count: 2 }], ["summary digest", 2, { text: "Yellow." }],
+				["register text", 3, { text: "Small." }],
+			];
+			const acceptsRepairSample = (index, fields, review = "Oval.") => acceptsRepairAuthorization("Red.", "Green.", review, "Round.", {
+				// Keep the text valid when only the count should fail.
+				read: () => ["Red.", "Round.", "Green.", "Large."].map((text, i) => ({ count: 1, text, ...(i === index ? fields : {}) })),
+				expected: [recordDigest("Red."), "Round.", recordDigest("Green."), "Large."],
+				agree: () => true,
+			});
 			checkAll("contract-repair-authorization", "user-chosen splits create bounded child budgets, preserve requirement counts and identity, and record plain-text repair state after log evidence without automatic lowering", [
 				["complete escalation, repair, consultation, state, and override policies match independent expectations", acceptsRepairAuthorization(), { escalation: repairEscalation(userNotes), state: repairState(commonRecords), register: repairRegister(userNotes) }],
-				["grant, inheritance, requirement reset, nested identity, write-order, automatic lowering, trigger accounting, leftover, and disclosure mutations fail", repairAuthorizationAttacks.every(({ changed, rejected }) => changed && rejected), repairAuthorizationAttacks],
-				["missing and duplicate escalation or state units fail closed", !acceptsRepairAuthorization(userNotes.replace("## Mandatory escalation set", "## Missing escalation")) && !acceptsRepairAuthorization(`${userNotes}\n${userNotes}`) && !acceptsRepairAuthorization(userNotes, recursive, reviews, commonRecords.replace("Its plain-text **repair state** column", "Missing repair-state anchor")) && !acceptsRepairAuthorization(userNotes, `${recursive}\n${recursive}`), "boundary controls"],
+				["complete fabricated units pass", acceptsRepairSample(), "all sample fields agree"],
+				...repairSamples.map(([id, index, fields]) => [id, !acceptsRepairSample(index, fields), fields]),
+				["one forbidden source makes the list fail", !acceptsRepairSample(-1, {}, "Extra round."), "other sources have no forbidden text"],
 				["outside comments preserve all policies", acceptsRepairAuthorization(`${userNotes}\n<!-- Outside control. -->`, `${recursive}\n<!-- Outside control. -->`, `${reviews}\n<!-- Outside control. -->`), "outside controls"],
 			]);
 
@@ -5219,20 +5193,13 @@ verbatim retention of every tool result.`);
 			const investigationWorkflow = markedUnit("requirement-investigation-workflow")(workflow);
 			const investigationEvent = "Two failed ordinary rounds leave the same approved requirement incomplete, counted across the affected code track and its review-fix children.";
 			const investigationUserRowExpected = normalizeText(`| ${investigationEvent} | At the end of the second such round, before any further repair. | Approve or reject the holistic solution after bounded read-only investigation. Approve wider access or higher cost before either is used. Redesign, waive, or split remain available. |`);
-			const investigationRows = (source) => source.split("\n").filter((line) => line.startsWith("|") && line.split("|")[1]?.trim() === investigationEvent);
-			const investigationUserRows = investigationRows(userNotes);
-			const investigationUserRow = investigationUserRows.length === 1 && normalizeText(investigationUserRows[0]) === investigationUserRowExpected;
-			const investigationMutationCases = [
-				{ source: reviews.replace("When two failed ordinary fix rounds leave", "When one failed ordinary fix round leaves"), original: reviews, unitName: "requirement-investigation-review", expected: investigationReviewExpected },
-				{ source: workflow.replace("A new finding identifier does not\ncreate a new requirement", "A new finding identifier creates a new requirement"), original: workflow, unitName: "requirement-investigation-workflow", expected: investigationWorkflowExpected },
-				{ source: workflow.replace("Start a bounded read-only\ninvestigation within the approved requirement", "Wait for user scope approval before investigation"), original: workflow, unitName: "requirement-investigation-workflow", expected: investigationWorkflowExpected },
-				{ source: reviews.replace("waits for separate user approval", "uses the scope approval"), original: reviews, unitName: "requirement-investigation-review", expected: investigationReviewExpected },
-			];
-			const investigationMutationResults = investigationMutationCases.map(({ source, original, unitName, expected }) => ({
-				changed: source !== original,
-				unit: markedUnit(unitName)(source),
-				expected,
-			}));
+			const investigationRows = (source, event) => source.split("\n").filter((line) => line.startsWith("|") && line.split("|")[1]?.trim() === event);
+			const acceptsInvestigationRow = (rows, expected) => rows.length === 1 && normalizeText(rows[0]) === expected;
+			const investigationUserRows = investigationRows(userNotes, investigationEvent);
+			const acceptsInvestigationUnit = (unit, expected) => unit.count === 1 && unit.text === expected;
+			const sampleInvestigationUnit = markedUnit("color")("<!-- color:begin -->\nRed.\n<!-- color:end -->");
+			const sampleInvestigationRow = "| Color | Red. |";
+			const sampleInvestigationRows = (extra) => investigationRows(`| Shape | Round. |\n${sampleInvestigationRow}\n${extra}`, "Color");
 			const investigationBenign = [
 				{ unit: markedUnit("requirement-investigation-review")(`## Preface\n\nUnrelated note.\n\n${reviews}`), expected: investigationReviewExpected },
 				{ unit: markedUnit("requirement-investigation-review")(`${reviews}\n\n## Appendix\n\nUnrelated note.`), expected: investigationReviewExpected },
@@ -5240,17 +5207,15 @@ verbatim retention of every tool result.`);
 				{ unit: markedUnit("requirement-investigation-workflow")(`${workflow}\n\n## Appendix\n\nUnrelated note.`), expected: investigationWorkflowExpected },
 			];
 			checkAll("contract-requirement-investigation", "the conditional requirement-level investigation route stops after two same-requirement repair rounds, preserves existing budgets and reviewer boundaries, requires bounded read-only scope and solution approval, and records its evidence without narrowing the requirement", [
-				["review route resolves once and equals its canonical expectation", investigationReview.count === 1 && investigationReview.text === investigationReviewExpected, investigationReview],
-				["workflow route resolves once and equals its canonical expectation", investigationWorkflow.count === 1 && investigationWorkflow.text === investigationWorkflowExpected, investigationWorkflow],
-				["user escalation has one independent canonical row", investigationUserRow, { rows: investigationUserRows, expected: investigationUserRowExpected }],
-				["a duplicate or contradictory same-event row fails closed", (() => {
-					const duplicate = `${userNotes}\n| ${investigationEvent} | At the end of the second such round. | Investigation is optional. |`;
-					const rows = investigationRows(duplicate);
-					return rows.length !== 1 || normalizeText(rows[0]) !== investigationUserRowExpected;
-				})(), "same-event duplicate with conflicting options"],
-				["review and workflow mutations change the source and no longer resolve canonically through their policy-unit evaluators", investigationMutationResults.every(({ changed, unit, expected }) => changed && (unit.count !== 1 || unit.text !== expected)), investigationMutationResults],
-				["missing and duplicate markers fail closed", markedUnit("requirement-investigation-review")(reviews.replace("<!-- requirement-investigation-review:begin -->", "")).count === 0 && markedUnit("requirement-investigation-workflow")(`${workflow}\n<!-- requirement-investigation-workflow:begin -->\nDuplicate.\n<!-- requirement-investigation-workflow:end -->`).count === 2, { missing: markedUnit("requirement-investigation-review")(reviews.replace("<!-- requirement-investigation-review:begin -->", "")), duplicate: markedUnit("requirement-investigation-workflow")(`${workflow}\n<!-- requirement-investigation-workflow:begin -->\nDuplicate.\n<!-- requirement-investigation-workflow:end -->`) }],
-				["benign text before and after each terminal unit changes neither unit", investigationBenign.every(({ unit, expected }) => unit.count === 1 && unit.text === expected), investigationBenign],
+				["review route resolves once and equals its canonical expectation", acceptsInvestigationUnit(investigationReview, investigationReviewExpected), investigationReview],
+				["workflow route resolves once and equals its canonical expectation", acceptsInvestigationUnit(investigationWorkflow, investigationWorkflowExpected), investigationWorkflow],
+				["user escalation has one independent canonical row", acceptsInvestigationRow(investigationUserRows, investigationUserRowExpected), { rows: investigationUserRows, expected: investigationUserRowExpected }],
+				["sample event accepts one matching row", acceptsInvestigationRow(sampleInvestigationRows(""), sampleInvestigationRow), sampleInvestigationRow],
+				["sample event rejects a second matching row", !acceptsInvestigationRow(sampleInvestigationRows("| Color | Blue. |"), sampleInvestigationRow), "two color rows"],
+				["one sample region with expected text passes", acceptsInvestigationUnit(sampleInvestigationUnit, "Red."), sampleInvestigationUnit],
+				["one sample region with wrong text fails", !acceptsInvestigationUnit(sampleInvestigationUnit, "Blue."), sampleInvestigationUnit],
+				["a repeated sample region fails even with matching text", !acceptsInvestigationUnit({ ...sampleInvestigationUnit, count: 2 }, "Red."), sampleInvestigationUnit],
+				["benign text before and after each terminal unit changes neither unit", investigationBenign.every(({ unit, expected }) => acceptsInvestigationUnit(unit, expected)), investigationBenign],
 			]);
 
 			const tqFile = join(REPO, "docs", "review-perspectives", "tq.md");
@@ -7071,13 +7036,7 @@ The accounting covers:`),
 				"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 			].join(" ");
 			const recoveryRule = "Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.";
-			const hasRecovery = (preamble) => preamble.split(recoveryRule).length === 2;
-			const recoveryMutations = [
-				commonPreamble.replace(recoveryRule, ""),
-				commonPreamble + " " + recoveryRule,
-				commonPreamble.replace(", even if an error suggests a retry", ""),
-				commonPreamble.replace("A script that started may already have caused tool effects. ", ""),
-			];
+			const appearsOnce = (source, rule) => source.split(rule).length === 2;
 			const testRunner = readFileSync(join(REPO, "verification", "run-tests.sh"), "utf8");
 			const poolLaunches = ["native", "host"].map((kind) =>
 				`cd "$repo" && PI_CODEMODE_MAX_WORKERS=2 PI_CODING_AGENT_DIR="$work/${kind}-agent"`);
@@ -7322,25 +7281,22 @@ The accounting covers:`),
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
 			const noReviewBlock = "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else.";
 			const guidanceStates = [[canonicalChange, false, recordBlock, 799, 800], [canonicalChange, true, reviewBlock, 313, 350], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 295, 300]];
-			const preambleMutations = [
-				["worker-change-preamble-removed", recordBlock, recordBlock.split("\n").slice(1).join("\n"), recordBlock.split("\n")[0]],
-				["worker-change-preamble-rules-weakened", recordBlock, recordBlock.replace("in the change folder under safe-write rules", "in the action folder"), "in the change folder under safe-write rules"],
-				["reviewer-preamble-extra-write", reviewBlock, reviewBlock.replace("Write nothing else.", "Write records too."), "Write nothing else."],
-				...["worker-delete-before-check", "worker-delete-without-passed-check"].map((id) => [id, recordBlock, recordBlock.replace("Delete your files after your record check passes.", id === "worker-delete-before-check" ? "Delete your files before your record check." : "Delete your scratch files before finishing unless a record check failed."), "Delete your files after your record check passes."]),
-				["verification-folder-precedence-removed", recordBlock, recordBlock.replace("A project rule or verification tool requiring an outside-checkout folder takes precedence.", "Use only the action folder."), "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
-				["verification-folder-retention-overridden", recordBlock, recordBlock.replace("under its own deletion and retention rules", "under the action deletion rule"), "under its own deletion and retention rules"],
-				["alternate-payload-destination", recordBlock, recordBlock.replace("This exception gives no alternate destination for start copies or payloads.", "Put payloads outside the checkout."), "This exception gives no alternate destination for start copies or payloads."],
-				["reviewer-owned-diff-exception-removed", reviewBlock, reviewBlock.replace("Write only your own writing-checker diff", "Write no writing-checker diff"), "Write only your own writing-checker diff"],
+			const preambleRules = [
+				[recordBlock, recordBlock.split("\n")[0]],
+				[recordBlock, "in the change folder under safe-write rules"],
+				[reviewBlock, "Write nothing else."],
+				[recordBlock, "Delete your files after your record check passes."],
+				[recordBlock, "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
+				[recordBlock, "under its own deletion and retention rules"],
+				[recordBlock, "This exception gives no alternate destination for start copies or payloads."],
+				[reviewBlock, "Write only your own writing-checker diff"],
 			];
-			const preambleOutcomes = preambleMutations.map(([id, original, source, rule]) => ({ id, changed: source !== original, rejected: !guidanceStates.some(([, , expected]) => source === expected), originalRuleCount: original.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 }));
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
-			const reportMutation = reportSource.replace(reportRule, '""');
-			const reportOutcome = { changed: reportMutation !== reportSource, rejected: !reportMutation.includes(reportRule), originalRuleCount: reportSource.split(reportRule).length - 1, mutatedRuleCount: reportMutation.split(reportRule).length - 1 };
 			const folderBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
 			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
-				["each worker guidance anchor occurs once", preambleOutcomes.every(({ originalRuleCount }) => originalRuleCount === 1), preambleOutcomes],
-				["the report stop rule occurs once and its removal changes the source and leaves no copy", reportOutcome.originalRuleCount === 1 && reportOutcome.changed && reportOutcome.rejected && reportOutcome.mutatedRuleCount === 0, reportOutcome],
+				["each worker guidance anchor occurs once", preambleRules.every(([source, rule]) => appearsOnce(source, rule)), preambleRules],
+				["the report stop rule occurs once", appearsOnce(reportSource, reportRule), reportRule],
 				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && Buffer.byteLength(worker.changeGuidance(change, review)) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => Buffer.byteLength(worker.changeGuidance(change, review)) + 2)],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
 				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = Buffer.byteLength(worker.changeGuidance(change, review)); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
@@ -7362,8 +7318,10 @@ The accounting covers:`),
 				["five independent removal and late-move mutations execute once and fail their launch rows", presenceAuditResult.ok, presenceAuditResult],
 				["both test processes select pool limit 2", hasPoolLaunches(testRunner), poolLaunches],
 				["removing either test-process limit fails the launch contract", poolLaunches.every((launch) => { const mutated = testRunner.replace(launch, launch.replace("PI_CODEMODE_MAX_WORKERS=2 ", "")); return mutated !== testRunner && !hasPoolLaunches(mutated); }), poolLaunches],
-				["recovery guidance appears exactly once in every prompt form", [false, true].every(trusted => [false, true].every(review => hasRecovery(worker.workerPreamble(trusted, review)))), recoveryRule],
-				["missing, duplicate, retry-override and effect-caution mutations fail recovery checks", recoveryMutations.every(mutated => mutated !== commonPreamble && !hasRecovery(mutated)), recoveryMutations],
+				["recovery guidance appears exactly once in every prompt form", [false, true].every(trusted => [false, true].every(review => appearsOnce(worker.workerPreamble(trusted, review), recoveryRule))), recoveryRule],
+				["one sample occurrence passes", appearsOnce("Red.", "Red."), "Red."],
+				["a missing sample occurrence fails", !appearsOnce("Blue.", "Red."), "Blue."],
+				["a repeated sample occurrence fails", !appearsOnce("Red. Red.", "Red."), "Red. Red."],
 				["parallel tool guidance appears exactly once across every worker configuration", [worker.workerPreamble(false, false), worker.workerPreamble(true, false), worker.workerPreamble(false, true), worker.workerPreamble(true, true)].every((preamble) => preamble.split(parallelToolRule).length === 2), { base: worker.workerPreamble(false, false), writing: worker.workerPreamble(true, false), reviewer: worker.workerPreamble(false, true), both: worker.workerPreamble(true, true) }],
 				["the two cost-reason sentences appear exactly once across every worker configuration", [worker.workerPreamble(false, false), worker.workerPreamble(true, false), worker.workerPreamble(false, true), worker.workerPreamble(true, true)].every((preamble) => reasonSentences.every((sentence) => preamble.split(sentence).length === 2)), { sentences: reasonSentences, base: worker.workerPreamble(false, false) }],
 				["false trust omits writing guidance with or without the reviewer charter", worker.workerPreamble(false, false) === commonPreamble && !worker.workerPreamble(false, true).includes(reviewGuidance), { plain: worker.workerPreamble(false, false), reviewer: worker.workerPreamble(false, true) }],

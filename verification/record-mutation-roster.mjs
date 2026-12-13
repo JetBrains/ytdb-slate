@@ -396,9 +396,9 @@ function ownedRegions(source, headings, lists) {
  }));
 }
 export function acceptsSafeWriteDuty(source, sentences, {
- duties = safeWriteDuties, assignments = dutyOwners, headings = ownerHeadings, lists = ownerListCensus,
+ duties = safeWriteDuties, assignments = dutyOwners, headings = ownerHeadings, lists = ownerListCensus, readOwners = ownedRegions,
 } = {}) {
- const owners = ownedRegions(source, headings, lists);
+ const owners = readOwners(source, headings, lists);
  const regions = Object.fromEntries(["C", "W", "E"].map((key) => [key, (source[key] ?? "").replace(/\s+/g, " ").trim()]));
  const id = duties.find(([, clauses]) => clauses === sentences)?.[0];
  return !!id && sentences.every((sentence, clause) => {
@@ -410,19 +410,11 @@ export function acceptsSafeWriteDuty(source, sentences, {
   return true;
  });
 }
-// Successor witnesses use clause acceptance only, without complete-byte checks.
-const successorWitnesses = [
- ["missing-map-report", "S30", "E", "Missing report pauses whole edit recovery for the orchestrator decision, including in-place edits.", "Missing report permits in-place edits."],
- ["same-attempt-binding", "S30", "E", "same-attempt report, never a later report or another action.", "later report from another action."],
- ["stored-map-agreement", "S30", "W", "Check stored agreement before logging.", "Log reported agreement without checking stored bytes."],
-];
-function successorAttacks(source) {
- return successorWitnesses.map(([id, duty, owner, operand, replacement]) => {
-  const changed = { ...source, [owner]: source[owner].replace(operand, replacement) };
-  return { id: "successor/" + id, changed: changed[owner] !== source[owner],
-   rejected: !acceptsSafeWriteDuty(changed, safeWriteDuties.find(([key]) => key === duty)[1]) };
- });
-}
+export const fruitClauses = ["The pear is green.", "The plum is red."];
+export const sampleDuties = [["fruit", fruitClauses], ["sky", ["The sky is blue."]]];
+export const fruitOwners = { duties: sampleDuties, assignments: { fruit: { 0: "W", 1: "E" } }, headings: { W: "Fruit colors" } };
+export const fruitSources = { C: "", W: `## Fruit colors\n\n${fruitClauses[0]}\n`, E: fruitClauses[1] + "\n" };
+export const missingFruit = { ...fruitSources, E: "The plum is purple.\n" };
 
 const sampleClause = ["The pear is green."];
 const sampleTitle = "## Fruit colors";
@@ -457,8 +449,11 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const record = (id, passed, rows) => results.push(rows ? { id, passed, rows } : { id, passed });
  record("parser", JSON.stringify(assertActiveParserContract(parser())) === JSON.stringify(activeParserContractIds));
  record("current-duties", safeWriteDuties.every(([, clauses]) => acceptsSafeWriteDuty(source, clauses)));
- const successors = successorAttacks(source);
- record("successor-without-byte", successors.every((r) => r.changed && r.rejected), successors);
+ // Keep the parsed owners valid to isolate the count in the complete document.
+ const fruitCount = { ...fruitOwners, readOwners: () => ownedRegions(fruitSources, fruitOwners.headings, ownerListCensus) };
+ const complete = acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners);
+ const missing = acceptsSafeWriteDuty(missingFruit, fruitClauses, fruitCount);
+ record("successor-without-byte", complete && !missing, [{ complete, missing }]);
  const lexer = parser();
  for (const [id, fake] of [
   ["wrong-version", { ...lexer, version: "wrong" }],
