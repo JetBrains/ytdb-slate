@@ -23,6 +23,19 @@ An issue is resolved only when YouTrack marks it as resolved.
 Check the resolved date, `resolvedAt`, in the issue read.
 Do not infer resolution from the field schema, which lists state names but does not identify resolved states.
 
+## Failed issue reads
+
+Use this rule when a step needs a fact from an issue that a worker cannot read.
+A specific failure rule in the section takes precedence for the case it names.
+Treat the fact as unknown.
+Do not assume a value or count the unreadable issue as resolved, unresolved, existing or absent.
+Report the failed read to the user.
+Ask whether to retry the read or how to proceed.
+If the user chooses a retry, assign a worker to repeat the read and apply the same rule to the result.
+Record the user's decision in a `decision` entry in the research log.
+Name the unreadable issue and the step that needed it.
+Do not complete that step until the read succeeds or the user's decision is recorded.
+
 ## Split assessment
 
 An issue split divides a parent issue into sub-issues that can merge separately.
@@ -30,6 +43,7 @@ Assess every change during initial planning after research.
 Finish the assessment before you name the branch or ask for solution approval.
 Solution approval is the user's approval of the plan or design before implementation.
 If a sub-issue comes from an earlier split, assess it again when its change starts.
+For a failed read during the assessment, follow [Failed issue reads](#failed-issue-reads).
 
 Estimate the tracks for the whole change.
 A track is a bounded unit of implementation or documentation work.
@@ -66,6 +80,7 @@ See [Recursive planning and loading](../docs/track-workflow.md#recursive-plannin
 Apply [Feature flags](#feature-flags) to every proposed sub-issue.
 Propose the sub-issues, the order to work on them and which ones depend on others.
 If the request has no `SLA` issue, also propose a parent issue for the whole request.
+For a failed read during the proposal, creation or linking, follow [Failed issue reads](#failed-issue-reads).
 Ask the user to approve, change or reject the proposal.
 Do not create issues before approval.
 If the user rejects the proposal, record the rejection in the research log and continue without the proposed sub-issues.
@@ -74,6 +89,11 @@ Assign a worker to create the approved issues.
 Use `subtask of` from each sub-issue to its parent.
 Use `is required for` from an earlier sub-issue to each sub-issue that depends on it.
 Create no other type of link directly.
+If creation or linking fails, report the failure to the user.
+Ask the user how to proceed.
+Record the user's decision in a `decision` entry in the research log.
+Do not assume the operation succeeded.
+Do not treat the split as complete until the approved issues and links are in place.
 In each sub-issue, state its goal and scope so a reader can understand both without reading the parent.
 Make sure the sub-issues together cover every parent goal.
 Do no implementation work on the parent itself.
@@ -115,28 +135,30 @@ Set every ancestor's `State` to `In progress` at the same step.
 For the change issue and every ancestor, report each failed read or update to the user.
 Record each failure in the research log.
 Do not claim that a failed update succeeded.
-A failed `State` update does not stop implementation.
+A failed read or `State` update does not stop implementation.
 
 ## Parent goal check
 
-Before asking for final acceptance for a sub-issue change, read [Feature flags](#feature-flags) and every other sub-issue of the parent.
+Before asking for final acceptance for a sub-issue change, read [Feature flags](#feature-flags), the parent issue and every other sub-issue of the parent.
+The goal check needs the goals of the parent issue.
 The change package is the completion summary the user reviews.
-If a worker cannot read a sub-issue, treat it as neither resolved nor unresolved.
+If a worker cannot read an issue needed for the goal check, treat the missing facts as unknown.
+An unreadable parent follows the same rule as an unreadable sub-issue.
 Report the failed read to the user.
 Ask whether to retry the read or defer the goal check.
 Record the user's decision in a `decision` entry in the research log.
-Name each unreadable sub-issue separately from any unresolved sub-issues.
+Name each unreadable issue separately from any unresolved sub-issues.
 If the user chooses a retry, assign a worker to repeat the read.
 Apply the same rules to the result.
-Do not run the goal check before final acceptance if any sub-issue is unreadable.
+Do not run the goal check before final acceptance if any required issue is unreadable.
 Do not request final acceptance until all reads succeed or the user chooses deferral.
 
 If any sub-issue is unresolved and all reads succeeded, defer the parent goal check.
 Record the deferral in a `decision` entry in the research log.
 Name every unresolved sub-issue in that entry.
 
-A recorded deferral permits the request for final acceptance, whether a sub-issue is unresolved or the user chose deferral because a sub-issue is unreadable.
-State the deferral in the change package and name the unresolved and unreadable sub-issues separately.
+A recorded deferral permits the request for final acceptance, whether a sub-issue is unresolved or the user chose deferral because an issue is unreadable.
+State the deferral in the change package and name the unresolved sub-issues and unreadable issues separately.
 Run the deferred goal check after the merge under [Issue resolution](#issue-resolution).
 
 If all other sub-issues are resolved, check whether the finished sub-issues and the current change meet every parent goal.
@@ -152,28 +174,32 @@ Use [After the merge](../docs/pr-publishing.md#after-the-merge) to verify that t
 Nothing in this project changes an issue's `State` automatically.
 A merge does not prove issue resolution.
 Report every issue read or update failure to the user.
+For any failed read not covered by the ancestor goal check rule below, follow [Failed issue reads](#failed-issue-reads).
 
 If the merged change has an `SLA` issue, ask the user to confirm its resolution.
 Ask even if the issue has no parent.
 Assign a worker to set its `State` to `Fixed` only after the user confirms.
+If the update fails, record the actual disposition and do not claim the issue is `Fixed`.
 
 If the merged issue has a parent, start the ancestor procedure at that parent:
 
-1. Read every sub-issue of the ancestor. Continue the check only if each sub-issue is resolved or counts as finished in this procedure. Count the current merged sub-issue as finished. This count does not set its `State` or replace user confirmation.
+1. Read the ancestor and every sub-issue of that ancestor. Continue the check only if each sub-issue is resolved or counts as finished in this procedure. Count the current merged sub-issue as finished. This count does not set its `State` or replace user confirmation.
 2. Require a passed goal check for the ancestor. If the check did not run before final acceptance, run the check defined in [Parent goal check](#parent-goal-check) with the sub-issues that qualified in step 1. Apply [Feature flags](#feature-flags). If any goal remains unmet, use [Propose and create sub-issues](#propose-and-create-sub-issues) and leave the ancestor open.
 3. If both checks pass, add the ancestor to the list of qualifying ancestors. Count it as finished when checking its parent. Repeat at that parent, if it exists.
 
 Stop checking at the first ancestor that does not qualify or that a worker cannot check.
 Tell the user which issue blocked closure.
 
-If a failed read stops the procedure before the goal check for that ancestor runs, ask the user whether to retry the read or leave the goal check undone.
+If a failed read at an ancestor prevents its goal check from running, ask the user whether to retry the read or leave the goal check undone.
+Apply this rule to a failed read of the ancestor itself or of any of its sub-issues.
 Apply this rule to checks deferred before final acceptance and to checks first due after the merge.
+Treat the missing facts as unknown.
 If the user chooses a retry, assign a worker to repeat the read.
 Continue the procedure from that ancestor with the result.
 If the read fails again, report the failure and ask the same question.
 
 If the user chooses to leave the check undone, record the decision in a `decision` entry in the research log.
-Name the ancestor and every unreadable sub-issue.
+Name the ancestor and identify every unreadable issue.
 State that the goal check did not run.
 Leave that ancestor and every ancestor above it open.
 
