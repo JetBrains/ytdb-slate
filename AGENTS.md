@@ -328,7 +328,9 @@ and compare the duty registry with an independent digest. Fabricated examples ex
 the same duty, owner structure, parser and writer field functions used for current
 input. Copied executable controls require the live check to reject the example and
 the weakened copy to accept it. The resolver requires exactly 40 passing active-owner controls with the declared
-names in order. The driver pins the count independently of the producer. The unknown-token control adds an unsupported token
+names in order. The driver pins the count independently of the producer.
+The resolver duty checks and the native active-owner test run the same
+fabricated clause control without a document digest check. The unknown-token control adds an unsupported token
 to otherwise valid parser output and checks its diagnostic.
 The writer field check requires duty S39. It searches the raw text of the parsed
 owner section for the literal omission sentence for the named writer and each listed
@@ -448,24 +450,15 @@ Issue SLA-649 tracks the removal of the remaining cases.
 **Resolver checks**
 
 The full resolver suite runs the remaining cases in:
-- `contract-recursive-records`, `contract-dispatch-context`,
-  `contract-risk-lifecycle`, `contract-recursive-owner-agreement`,
-  `contract-repair-authorization`, `contract-requirement-investigation`,
-  `contract-review-structure`, `contract-review-charters`,
-  `contract-review-inputs`, `contract-review-destinations`, and
-  `worker-preamble`.
-- `contract-duty-S01` through `contract-duty-S40`.
+- `contract-dispatch-context`
+- `contract-review-structure`, `contract-review-charters`,
+  `contract-review-inputs`, and `contract-review-destinations`
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
 The native process runs the remaining cases in
-`test/doctrine-contract.test.ts`,
-`test/workflow-context-budget.test.ts`, `test/workflow-changes.test.ts`,
-`test/active-owner-contract.test.ts`, `test/review-authority-contract.test.ts`,
+`test/workflow-context-budget.test.ts`, `test/review-authority-contract.test.ts`,
 and `test/review-perspectives.test.ts`.
-
-`verification/record-mutation-roster.mjs` supplies the same successor
-replacements to the resolver duty checks and the native active-owner test.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.

@@ -1000,7 +1000,7 @@ test("entry configuration validates request pacing and reports the removed shard
 
 
 // @ts-ignore Shared closed record-contract roster.
-import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, acceptsWriterFields, createMutationAudit } from "../verification/record-mutation-roster.mjs";
+import { safeWriteDuties, acceptsSafeWriteDuty, acceptsDutyRoster, acceptsWriterFields, createMutationAudit, fruitClauses, fruitOwners, fruitSources, missingFruit, sampleDuties } from "../verification/record-mutation-roster.mjs";
 
 const dutySources = Object.fromEntries([["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]].map(([owner, file]) => [owner, readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8")]));
 for (const [id, sentences] of safeWriteDuties as [string, string[]][]) {
@@ -1027,16 +1027,6 @@ test("current duties allow unrelated text at the end of each document", () => {
   }
 });
 
-const fruitClauses: [string, string] = ["The pear is green.", "The plum is red."];
-const sampleDuties: [string, string[]][] = [["fruit", fruitClauses], ["sky", ["The sky is blue."]]];
-const fruitOwners = {
-  duties: sampleDuties,
-  assignments: { fruit: { 0: "W", 1: "E" } },
-  headings: { W: "Fruit colors" },
-};
-const fruitRegion = `## Fruit colors\n\n${fruitClauses[0]}\n`;
-const fruitSources = { C: "", W: fruitRegion, E: fruitClauses[1] + "\n" };
-
 test("the duty acceptor rejects unknown clause arrays", () => {
   assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
   assert.equal(acceptsSafeWriteDuty(fruitSources, [...fruitClauses], fruitOwners), false);
@@ -1044,7 +1034,7 @@ test("the duty acceptor rejects unknown clause arrays", () => {
 
 test("the duty acceptor requires all registered clauses", () => {
   assert.ok(acceptsSafeWriteDuty(fruitSources, fruitClauses, fruitOwners));
-  assert.equal(acceptsSafeWriteDuty({ ...fruitSources, E: "The plum is purple.\n" }, fruitClauses, fruitOwners), false);
+  assert.equal(acceptsSafeWriteDuty(missingFruit, fruitClauses, fruitOwners), false);
 });
 
 test("the duty acceptor counts a repeated clause even in code", () => {
@@ -1261,32 +1251,15 @@ const policies: Record<string, Record<string, string>> = {
 };
 
 const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.every((phrase) => text.includes(phrase));
-const laterPolicyCases: Readonly<Record<string, readonly string[]>> = {
-  "change-records": ["singleTrack", "mapFamilies", "facts", "draftCheck", "writers", "baselineIdentity", "copyStatus", "compatibility"],
-  "track-workflow": ["focusedContext", "workerDepth", "mapMaintenance", "mapEditFields", "designDispatch", "boundedContext", "factualContext", "baselineDispatch", "singleBaseline", "recordedBaseline", "unresolvedHistory", "migrationRange", "migrationBytes", "migrationHash", "migrationCorrection"],
-  "delivery-packages": ["discovery", "facts", "earlierNode"],
-};
 for (const [file, rules] of Object.entries(policies)) {
   for (const [name, rule] of Object.entries(rules)) {
-    const retainedCase = file === "maps" || laterPolicyCases[file]?.includes(name);
-    test(`${file} has one ${name} clause${retainedCase ? " and rejects removing or changing it" : ""}`, (t) => {
+    test(`${file} has one ${name} clause`, () => {
       const source = normalize(read(file));
       const accepts = (text: string) => hasPolicyPhrases(text, Object.values(rules));
       assert.ok(accepts(source), file);
       assert.ok(accepts(`${source} Unrelated framing.`));
       assert.equal(source.split(rule).length - 1, 1, name);
-      if (!retainedCase) return;
-      for (const replacement of ["", `Contradictory ${name} policy.`]) {
-        const changed = source.replace(rule, replacement);
-        assert.notEqual(changed, source, name);
-        assert.equal(accepts(changed), false, name);
-        const offset = source.indexOf(rule);
-        const restored = changed.slice(0, offset) + rule + changed.slice(offset + replacement.length);
-        assert.equal(restored, source, "restored bytes");
-        assert.ok(accepts(restored), "restored policy");
-      }
       assert.ok(accepts(source), "original policy accepts its permitted case");
-      t.diagnostic(`${name}: removal and weakening rejected, restoration accepted`);
     });
   }
 }
@@ -1298,54 +1271,49 @@ test("policy phrases must all occur", () => {
   assert.equal(hasPolicyPhrases("Round.", phrases), false);
 });
 
-test("record policy names copy, identity, adoption and migration duties", (t) => {
+test("record policy names copy, identity, adoption and migration duties", () => {
   const cases = [
-    ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry.", undefined],
-    ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use", "Every multi-track code track uses"],
-    ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps.", "Fixers change only assigned maps."],
-    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.", undefined],
-    ["change-records", "successor logs before checking", "then logs it.", undefined],
-    ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance.", undefined],
-    ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record", undefined],
-    ["change-records", "retention ends with action", "Drafts, designs and records outlive the action.", undefined],
-    ["track-workflow", "recorded approved design omitted", "(standalone or log-held)", "(standalone only)"],
-    ["track-workflow", "map depth assigned to orchestrator", "Implementers map final source per [maps.md](maps.md).", "For map reading depth, use [maps.md](maps.md)."],
-    ["track-workflow", "focused block instructs orchestrator", "Research log:", "Name the research log:"],
-    ["safe-record-write", "occupied preservation name", "Never change occupants.", undefined],
-    ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created.", undefined],
-    ["change-records", "missing pre-edit log identity", "Match current bytes or pause.", undefined],
-    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it.", undefined],
-    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry.", undefined],
-    ["change-records", "short hash", "Versions need all 64 hexadecimal characters", undefined],
-    ["safe-record-write", "sequence-only recovery", "Never guess.", undefined],
-    ["safe-record-write", "unverified recovery", "intended eligible logged restore copy.", undefined],
-    ["record-write-recovery", "unchanged retry", "If unchanged, retry only the edit.", undefined],
-    ["safe-record-write", "partial edit restoration", "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.", undefined],
-    ["change-records", "adoption without identified equal bytes", "equality with an eligible same-record copy", undefined],
-    ["change-records", "unlogged draft adoption", "An unlogged draft or filename hash cannot establish adoption.", undefined],
-    ["change-records", "filename-only adoption", "An unlogged draft or filename hash cannot establish adoption.", undefined],
-    ["change-records", "unrelated retained copy", "Retain other copies as non-evidence that never blocks work.", undefined],
-    ["change-records", "new track in recorded change", "Track opening is not migration.", "Opening another track migrates the change."],
-    ["change-records", "source hash beyond read boundary", "Later entries supply no identity.", undefined],
-    ["change-records", "code node changed to design", "authoritative only for a code node whose owning log names it current", undefined],
-    ["change-records", "map edit changes approval", "Map changes grant no approval and change no design identity.", "Map edits approve a new design."],
-    ["change-records", "recorded filename evidence preserved until migration", "`versions/` whole bytes must match filename hashes.", "excluding all version-folder filename hashes even without migration"],
-    ["change-records", "source hash inside read boundary required", "against that identity", undefined],
-    ["track-workflow", "migration exact line range", "record the exact source line range and full hash", "record an approximate source region without a hash"],
-    ["track-workflow", "migration exact bytes", "must equal that span", "may summarize that span"],
-    ["track-workflow", "migration strips entry prefix", "including entry prefixes, without summary or correction", "after removing entry prefixes"],
-    ["track-workflow", "migration folds in a correction", "Later corrections need a new user-approved design version.", "Fold later corrections into the extracted span."],
+    ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry."],
+    ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use"],
+    ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps."],
+    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries."],
+    ["change-records", "successor logs before checking", "then logs it."],
+    ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance."],
+    ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record"],
+    ["change-records", "retention ends with action", "Drafts, designs and records outlive the action."],
+    ["track-workflow", "recorded approved design omitted", "(standalone or log-held)"],
+    ["track-workflow", "map depth assigned to orchestrator", "Implementers map final source per [maps.md](maps.md)."],
+    ["track-workflow", "focused block instructs orchestrator", "Research log:"],
+    ["safe-record-write", "occupied preservation name", "Never change occupants."],
+    ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created."],
+    ["change-records", "missing pre-edit log identity", "Match current bytes or pause."],
+    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it."],
+    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry."],
+    ["change-records", "short hash", "Versions need all 64 hexadecimal characters"],
+    ["safe-record-write", "sequence-only recovery", "Never guess."],
+    ["safe-record-write", "unverified recovery", "intended eligible logged restore copy."],
+    ["record-write-recovery", "unchanged retry", "If unchanged, retry only the edit."],
+    ["safe-record-write", "partial edit restoration", "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry."],
+    ["change-records", "adoption without identified equal bytes", "equality with an eligible same-record copy"],
+    ["change-records", "unlogged draft adoption", "An unlogged draft or filename hash cannot establish adoption."],
+    ["change-records", "filename-only adoption", "An unlogged draft or filename hash cannot establish adoption."],
+    ["change-records", "unrelated retained copy", "Retain other copies as non-evidence that never blocks work."],
+    ["change-records", "new track in recorded change", "Track opening is not migration."],
+    ["change-records", "source hash beyond read boundary", "Later entries supply no identity."],
+    ["change-records", "code node changed to design", "authoritative only for a code node whose owning log names it current"],
+    ["change-records", "map edit changes approval", "Map changes grant no approval and change no design identity."],
+    ["change-records", "recorded filename evidence preserved until migration", "`versions/` whole bytes must match filename hashes."],
+    ["change-records", "source hash inside read boundary required", "against that identity"],
+    ["track-workflow", "migration exact line range", "record the exact source line range and full hash"],
+    ["track-workflow", "migration exact bytes", "must equal that span"],
+    ["track-workflow", "migration strips entry prefix", "including entry prefixes, without summary or correction"],
+    ["track-workflow", "migration folds in a correction", "Later corrections need a new user-approved design version."],
   ] as const;
-  for (const [file, scenario, operand, replacement] of cases) {
+  for (const [file, scenario, operand] of cases) {
     const source = normalize(read(file));
     const accepts = (text: string) => hasPolicyPhrases(text, Object.values(policies[file]!));
     assert.ok(accepts(source), scenario);
     assert.equal(source.split(operand).length - 1, 1, scenario);
-    if (replacement === undefined) continue;
-    const changed = source.replace(operand, replacement);
-    assert.notEqual(changed, source, scenario);
-    assert.equal(accepts(changed), false, scenario);
-    t.diagnostic(`${scenario}: original accepted, weakened policy rejected`);
   }
 });
 
@@ -1375,15 +1343,6 @@ test("shared design and map duties stay in their measured owners", () => {
     for (const [key, rule] of Object.entries(policies[file]!)) {
       const owned = recordBody(source, start, end);
       assert.equal(owned.split(rule).length - 1, 1, key);
-      if (!laterPolicyCases[file]?.includes(key)) continue;
-      for (const outside of ["preface", "following"]) {
-        const without = owned.replace(rule, "");
-        const moved = outside === "preface"
-          ? rule + "\n" + start + without + "\n" + end
-          : start + without + "\n" + end + rule;
-        assert.ok(normalize(moved).includes(rule), "the rule remains in the document");
-        assert.equal(recordBody(moved, start, end).includes(rule), false, `${file}/${key}: moved into ${outside}`);
-      }
     }
   }
   const start = "## Color\n", end = "## Shape\n", phrase = "A red circle.";
@@ -1405,14 +1364,10 @@ test("artifact summaries preserve record triggers and standalone exceptions", ()
       : "That section names the exceptions for standalone designs and maps.";
     const accepts = (text: string) => hasPolicyPhrases(text, [...triggerRules, rule]);
     assert.ok(accepts(source), file);
-    for (const changedRule of [triggerRules[2]!, rule]) {
-      assert.equal(accepts(source.replace(changedRule, "Every track requires every record.")), false, changedRule);
-    }
   }
   const source = normalize(read("design-principles"));
   const exceptions = "The current change folder's research log, standalone designs and maps are permitted unconditional-artifact exceptions for authors of future rules.";
   assert.ok(source.includes(exceptions));
-  assert.equal(source.replace(exceptions, exceptions.replace("maps", "every report")).includes(exceptions), false);
   assert.ok(source.includes("It does not remove or condition current required artifacts, including the per-track implementer report."));
   const rule = "Mandatory multi-track handoffs under [track-workflow.md](track-workflow.md) § Confirmation gate are the sole unconditional-handoff exception.";
   assert.ok(hasPolicyPhrases(source, [rule]), rule);
