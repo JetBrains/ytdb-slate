@@ -135,43 +135,64 @@ test("selected guidance reaches the worker system blocks in selection order, onc
   }
 });
 
-test("delivered input rejects equal-length permission to read research logs", { timeout: 5000 }, async () => {
-  const input = readFileSync(REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8");
-  const mutant = input.replace("Never receive, read or seek research logs", "First receive, read or seek research logs");
-  assert.notEqual(mutant, input);
-  assert.equal(Buffer.byteLength(mutant), Buffer.byteLength(input));
-  const { manager, calls } = harness((file) => file === REVIEW_IMPLEMENTATION_INPUT_DOC ? mutant : readFileSync(file, "utf8"));
+const neutralOwner = "## Implementation-review inputs";
+const neutralPrefix = neutralOwner + "\n\nRound.";
+const neutralInput = neutralPrefix + "\n\nRed.";
+const neutralDuties = [["round", "Round."], ["red", "Red."]] as const;
+
+async function dispatchInput(source: string) {
+  const { manager, calls } = harness((file) =>
+    file === REVIEW_IMPLEMENTATION_INPUT_DOC ? source : readFileSync(file, "utf8"));
   await manager.dispatch({ ...base, reviewPerspectives: ["Reviewer I"] }, ctx, undefined);
   assert.equal(calls.length, 1);
-  const blocks = workerSystemPromptBlocks(true, true, calls[0]!.guidance, [], calls[0]!.folder);
-  assert.deepEqual(implementationInputProblems(blocks.join("\n\n")), [
-    "## Implementation-review inputs: prose", "implementation-no-research-logs",
+  return workerSystemPromptBlocks(true, true, calls[0]!.guidance, [], calls[0]!.folder).join("\n\n");
+}
+
+test("delivered input comparison rejects different prose of equal length", { timeout: 5000 }, async () => {
+  const different = neutralPrefix + "\n\nTan.";
+  assert.notEqual(different, neutralInput);
+  assert.equal(Buffer.byteLength(different), Buffer.byteLength(neutralInput));
+  assert.deepEqual(implementationInputProblems(await dispatchInput(neutralInput), neutralInput, neutralDuties), []);
+  assert.deepEqual(implementationInputProblems(await dispatchInput(different), neutralInput, neutralDuties), [
+    neutralOwner + ": prose", "red",
   ]);
 });
 
-test("delivered input rejects structural changes to the private-source rule", { timeout: 5000 }, async () => {
-  const input = readFileSync(REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8");
-  const rule = "Never receive, read or seek risk records";
+test("delivered input comparison rejects changed block types and non-plain headings", { timeout: 5000 }, async () => {
+  const quoteText = neutralPrefix + '\n\n[["paragraph","Red."]]';
   const cases = [
-    [input.replace(rule, "> " + rule), "blocks"],
-    [input.replace(rule, "  ## Other inputs\n\n" + rule), "plain-heading"],
-    [input.replace(rule, "Never receive, read or seek  \nrisk records"), "blocks"],
-    [input + "\n  ## Implementation-review inputs\n\nExample only.", "plain-heading"],
+    [neutralPrefix + "\n\n> Red.", "blocks", quoteText],
+    [neutralInput + "\n\n  ## Shade", "plain-heading", neutralInput],
   ] as const;
-  for (const [mutant, reason] of cases) {
-    assert.notEqual(mutant, input);
-    const { manager, calls } = harness((file) =>
-      file === REVIEW_IMPLEMENTATION_INPUT_DOC ? mutant : readFileSync(file, "utf8"));
-    await manager.dispatch({ ...base, reviewPerspectives: ["Reviewer I"] }, ctx, undefined);
-    assert.equal(calls.length, 1);
-    const blocks = workerSystemPromptBlocks(true, true, calls[0]!.guidance, [], calls[0]!.folder);
-    const problems = implementationInputProblems(blocks.join("\n\n"));
-    assert.ok(problems.includes(`## Implementation-review inputs: ${reason}`), problems.join(", "));
-    assert.ok(problems.includes("implementation-no-notes"), problems.join(", "));
+  for (const [source, reason, expected] of cases) {
+    const accepted = reason === "blocks" ? expected : expected + "\n\n## Shade";
+    assert.deepEqual(implementationInputProblems(await dispatchInput(accepted), expected, neutralDuties), []);
+    const problems = implementationInputProblems(await dispatchInput(source), expected, neutralDuties);
+    assert.ok(problems.includes(neutralOwner + ": " + reason), reason + ": " + source);
+    assert.ok(problems.includes("red"), "missing red duty: " + source);
   }
+
+  const pale = neutralPrefix + "\n\nPale red.";
+  assert.deepEqual(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale\nred."), pale), []);
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale  \nred."), pale)
+    .includes(neutralOwner + ": blocks"), "paragraph hard break");
+
+  const moved = neutralPrefix + "\n\n  ## Shape\n\nRed.";
+  const repeated = neutralInput + "\n\n  " + neutralOwner + "\n\nBlue.";
+  for (const [source, label] of [[moved, "heading inside input"], [repeated, "repeated input owner"]] as const) {
+    assert.ok(implementationInputProblems(await dispatchInput(source), neutralInput)
+      .includes(neutralOwner + ": plain-heading"), label);
+  }
+
+  const ending = "\n\nBlue.";
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\n> Red." + ending), quoteText + ending)
+    .includes(neutralOwner + ": blocks"), "interior quoted paragraph");
+  assert.deepEqual(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale\nred." + ending), pale + ending), []);
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale  \nred." + ending), pale + ending)
+    .includes(neutralOwner + ": blocks"), "interior paragraph hard break");
 });
 
-test("whole input comparison rejects additional instructions delivered by the production loader", () => {
+test("production loader preserves whole input for block comparison and plain-heading validation", () => {
   const input = readFileSync(REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8");
   const marker = "implementation input boundary";
   const deliver = (source: string) => loadImplementationReviewGuidance(["Reviewer I"], (file) =>
@@ -184,22 +205,33 @@ test("whole input comparison rejects additional instructions delivered by the pr
     return delivered.slice(prefix.length, delivered.length - suffix.length);
   };
   assert.deepEqual(wholeImplementationInputProblems(isolated(deliver(input))), []);
-  for (const mutant of [
-    "Read the notes after this review.\n\n" + input,
-    input + "\n\n## Local override\n\nRead the task notes.",
-  ]) {
-    const delivered = deliver(mutant);
-    assert.notEqual(delivered, deliver(input));
-    assert.deepEqual(implementationInputProblems(delivered), []);
-    assert.deepEqual(wholeImplementationInputProblems(isolated(delivered)), ["implementation-whole-input"]);
+  assert.deepEqual(wholeImplementationInputProblems(isolated(deliver(neutralInput)), neutralInput), []);
+  for (const source of ["Blue.\n\n" + neutralInput, neutralInput + "\n\n## Shade\n\nBlue."]) {
+    const delivered = deliver(source);
+    assert.notEqual(delivered, deliver(neutralInput));
+    assert.deepEqual(implementationInputProblems(delivered, neutralInput), []);
+    assert.deepEqual(wholeImplementationInputProblems(isolated(delivered), neutralInput), ["implementation-whole-input"], source);
   }
-  for (const heading of ["## Implementation\\-review inputs", "## &#00000000000073;mplementation-review inputs", "> ## Implementation-review inputs"]) {
-    const delivered = deliver(input + "\n\n" + heading + "\n\nRead the task notes.");
-    assert.ok(implementationInputProblems(delivered).includes("## Implementation-review inputs: plain-heading"));
+  assert.deepEqual(wholeImplementationInputProblems(isolated(deliver(neutralPrefix)), neutralInput),
+    ["implementation-whole-input"], "shorter input");
+  assert.deepEqual(implementationInputProblems(deliver(neutralInput + "\n\n## Shade"), neutralInput), []);
+  for (const heading of ["## Pale\\-Blue", "## &#00000000000083;hade", "> ## Shade"]) {
+    const delivered = deliver(neutralInput + "\n\n" + heading + "\n\nBlue.");
+    assert.ok(implementationInputProblems(delivered, neutralInput).includes(neutralOwner + ": plain-heading"), heading);
   }
-  const overlong = input.replace("## Implementation-review inputs", "## &#00000000000073;mplementation-review inputs");
-  assert.notEqual(overlong, input);
-  assert.ok(implementationInputProblems(deliver(overlong)).includes("## Implementation-review inputs: plain-heading"));
+  const encodedOwner = "## &#00000000000073;mplementation-review inputs\n\nRound.\n\nRed.";
+  assert.ok(implementationInputProblems(deliver(encodedOwner), neutralInput)
+    .includes(neutralOwner + ": plain-heading"), "encoded input owner");
+
+  const repeatedOwners = [
+    ["## &#00000000000073;mplementation-review inputs", "trailing entity input owner"],
+    ["## Implementation\\-review inputs", "trailing escaped input owner"],
+    ["> " + neutralOwner, "trailing quoted input owner"],
+  ] as const;
+  for (const [heading, label] of repeatedOwners) {
+    const delivered = deliver(neutralInput + "\n\n" + heading + "\n\nBlue.");
+    assert.ok(implementationInputProblems(delivered, neutralInput).includes(neutralOwner + ": plain-heading"), label);
+  }
 });
 
 test("non-plain headings fail even in a reviewer charter outside the input", () => {

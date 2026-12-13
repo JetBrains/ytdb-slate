@@ -2395,7 +2395,7 @@ adversarial review is required, validation and final approval form one gate.`;
 			let recursiveUnits, acceptsRecursiveUnit, loadingRules, nestedRules, recordRules, recursivePrefix, recursivePrefixExpected;
 			let sharedRecursiveRules, recursiveSummariesAgree;
 			let commonUnits, privacyHeading, acceptsNestedPointers, commonWarnings, publishingMigrationUnits;
-			let reviewerICharter, reviewRows, reviewPolicy, reviewPolicyMutations, approvedContentDigests, roles, roleFiles, hash;
+			let reviewerICharter, reviewRows, reviewPolicy, approvedContentDigests, roles, roleFiles, hash;
 			let expectedPerspectiveFocus, perspectiveBlastRows, indexRows;
 			if (!ONLY) {
 			const safetyWorkflow = block(workflow, "safety-floor");
@@ -5236,16 +5236,18 @@ verbatim retention of every tool result.`);
 			]);
 
 			reviewerICharter = readFileSync(join(REPO, "docs", "review-perspectives", "ri.md"), "utf8");
-			reviewRows = [...reviews.matchAll(/^\| (?:one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm)].map((match) => match[1]);
-			reviewPolicy = (source, ri = reviewerICharter) => {
+			const reviewRowPattern = /^\| (?:one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm;
+			reviewRows = [...reviews.matchAll(reviewRowPattern)].map((match) => match[1]);
+			reviewPolicy = (source, ri = reviewerICharter, pattern = reviewRowPattern, expected = [
+				"exactly one Reviewer I plus one specialist for every proved area", "exactly one Reviewer I",
+				"none; report routine implementation review as `NOT REQUIRED`", "Reviewer I always runs in its own fresh thread",
+				"It never merges with any specialist", "does not absorb an absent specialist charter",
+			]) => {
 				const flat = normalizeText(source);
-				const rows = [...source.matchAll(/^\| (?:one or more proved areas|no proved area, more than 100 counted lines, not documentation-only|no proved area, at most 100 counted lines or documentation-only) \| (.+) \|$/gm)].map((match) => match[1]);
-				return rows.length === 3 && rows[0].startsWith("exactly one Reviewer I plus one specialist for every proved area") && rows[1] === "exactly one Reviewer I" && rows[2] === "none; report routine implementation review as `NOT REQUIRED`" && flat.includes("Reviewer I always runs in its own fresh thread") && flat.includes("It never merges with any specialist") && ri.includes("does not absorb an absent specialist charter");
+				const rows = [...source.matchAll(pattern)].map((match) => match[1]);
+				return rows.length === 3 && rows[0].startsWith(expected[0]) && rows[1] === expected[1] && rows[2] === expected[2]
+					&& flat.includes(expected[3]) && flat.includes(expected[4]) && ri.includes(expected[5]);
 			};
-			reviewPolicyMutations = [
-				[reviews.replace("It never merges with any\nspecialist", "It may merge with a specialist"), reviewerICharter],
-				[reviews, reviewerICharter.replace("does not absorb an absent specialist charter", "absorbs an absent specialist charter")],
-			];
 			const approvedDigests = Object.freeze({
 				ri: "bfddf46edc0d00c9ac7801379e9af4df1f881e7f005a8a025d03ace283fe0377",
 				cn: "fb2eaf412ddcc6797701ac8c4c05fcd8c634819b22a0b69d9b292c4dc4dd2ae8",
@@ -5285,14 +5287,15 @@ verbatim retention of every tool result.`);
 				return extra.length === 0 && !!after && before.includes("**Charter.**")
 					&& /^1\. \S[^\n]*\?$/m.test(after.split("\n\n**")[0] ?? "");
 			};
-			const withoutQuestions = (roleFiles.ri ?? "").replace(/(?<=\*\*Design-quality questions\*\*\n\n)1\. [^\n]+(?:\n[2-9]\d*\. [^\n]+)*/, "");
+			const sampleQuestion = "**Charter.** Colors\n\n**Design-quality questions**\n\n1. Is it red";
 			checkAll("contract-review-structure", "each roster role has one shipped charter, definition and question, no extra file, and the approved charter content matches independent snapshots", [
 				["twelve unique code-listed roles and paths", roles.length === 12 && new Set(roles.map((role) => role.name)).size === 12 && new Set(roles.map((role) => role.file)).size === 12, roles],
 				["all and only listed files ship", JSON.stringify(shippedIds) === JSON.stringify(expectedIds) && roles.every((role) => role.file === join(REPO, "docs", "review-perspectives", `${role.prefix.toLowerCase()}.md`)), { shippedIds, expectedIds }],
 				["each file contains its named heading, definition and charter", roles.every((role) => { const source = roleFiles[role.prefix.toLowerCase()]; return source?.startsWith(`# ${role.name}\n\n**Definition.** `) && /\n\n\*\*Charter\.\*\*\s+\S/.test(source); }), Object.keys(roleFiles)],
 				["all definitions and charters match approved independent snapshots", Object.entries(approvedDigests).every(([id, expected]) => hash((roleFiles[id] ?? "").split("\n\n**Design-quality questions**")[0]) === expected), Object.fromEntries(Object.entries(roleFiles).map(([id, content]) => [id, hash(content.split("\n\n**Design-quality questions**")[0])]))],
 				["every charter has at least one design-quality question", roles.every((role) => hasQuestions(roleFiles[role.prefix.toLowerCase()] ?? "")), roles.map((role) => role.prefix)],
-				["removing every question fails, without requiring evidence examples", withoutQuestions !== roleFiles.ri && !hasQuestions(withoutQuestions) && hasQuestions((roleFiles.ri ?? "").split("**Examples of useful evidence**")[0]), { changed: withoutQuestions !== roleFiles.ri, questionAbsent: !hasQuestions(withoutQuestions) }],
+				["Reviewer I keeps a question without evidence examples", hasQuestions((roleFiles.ri ?? "").split("**Examples of useful evidence**")[0]), "positive prefix control"],
+				["sample question requires a question mark", hasQuestions(sampleQuestion + "?") && !hasQuestions(sampleQuestion + "."), sampleQuestion],
 			]);
 			expectedPerspectiveFocus = [
 				["concurrency defect", "one area reviewer for concurrency", "Concurrency reviewer", "CN"],
@@ -5443,6 +5446,9 @@ verbatim retention of every tool result.`);
 				["regression-gate prefix stays outside roster", !roles.some((role) => role.prefix === "RG") && reviews.includes("RG is a regression-gate prefix and not a perspective"), roles.map((role) => role.prefix)],
 				["on-demand P13 follows P12 and has its approved content and table row", authorGuidelines.indexOf("**P12 —") < authorGuidelines.indexOf("**P13 —") && authorGuidelines.split("**P13 —").length === 2 && authorRegion.count === 1 && hash(authorPrinciple) === "ab8e9a5f89054175231092f5e1ea1826e155d84ade4dacb699e76f8114fa7c2b" && Buffer.byteLength(authorPrinciple, "utf8") === 2311 && Buffer.byteLength(`### Built-in focus-area authoring\n\n${authorPrinciple}`, "utf8") === 2346 && authorGuidelines.split(authorRow).length === 2, { bytes: Buffer.byteLength(authorPrinciple, "utf8"), digest: hash(authorPrinciple) }],
 			]);
+			const sampleReview = "| Color | Red |\n| Shape | Round |\n| Size | Small |\n\nCenter.";
+			const sampleComposition = (source, charter) => reviewPolicy(source, charter, /^\| (?:Color|Shape|Size) \| (.+) \|$/gm,
+				["Red", "Round", "Small", "Center.", "Left.", "Right."]);
 			checkAll("contract-review-charters", "Reviewer I keeps bounded duties, conditional composition and independent dispatch; specialist limits and prefixes stay exact", [
 				["Reviewer I names its five local duties and evidence boundaries", ["maintainability", "concretely harmful antipatterns", "responsibility distribution", "completeness against the approved current-track requirements", "ordinary local correctness", "adverse effect", "unjustified coupling", "responsibility placed in a component"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
 				["Reviewer I cannot take specialist or proof duties", ["does not absorb an absent specialist charter", "does not judge or reject area proofs", "does not search for missing focus areas", "does not add gates", "does not replace a specialist"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
@@ -5450,7 +5456,10 @@ verbatim retention of every tool result.`);
 				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and\nunreported failure reviewers are production area reviewers and count against\nthis cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing\nreviewer are additional and never count against that cap/.test(reviews), "cap classes"],
 				["independent and merged routes stay distinct", /Reviewer I always runs in its own fresh thread/.test(reviews) && /never merges with any\s+specialist/.test(reviews) && normalizeText(reviews).includes("merge rules may combine specialist duties only with other specialist duties when both the code scope and required evidence are the same"), "merge rule"],
 				["size trigger excludes documentation-only and no-area action", /Documentation-only status prevents size alone from triggering Reviewer I/.test(reviews) && /Do not dispatch a\s+duplicate action/.test(reviews), "size rule"],
-				["current review policy passes and fresh-dispatch and charter substitutions fail", reviewPolicy(reviews) && reviewPolicyMutations.every(([source, ri]) => !reviewPolicy(source, ri)) && reviewPolicyMutations.every(([source, ri]) => source !== reviews || ri !== reviewerICharter), reviewPolicyMutations.map(([source, ri]) => reviewPolicy(source, ri))],
+				["the current review policy passes", reviewPolicy(reviews), "current policy"],
+				["sample policy with both restrictions passes", sampleComposition(sampleReview + " Left.", "Right."), sampleReview],
+				["sample review source requires its restriction", !sampleComposition(sampleReview, "Right."), "Left."],
+				["sample charter requires its restriction", !sampleComposition(sampleReview + " Left.", "Right"), "Right."],
 				["perspectives remain separate and retired prefixes absent", roles.length === 12 && !roles.some((role) => ["BC", "CT", "SF", "RG"].includes(role.prefix)), roles.map((role) => role.prefix)],
 			]);
 
@@ -5606,68 +5615,44 @@ Record each grant in the override log.`,
 			const reviewerRawHash = (text) => createHash("sha256").update(text).digest("hex");
 			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment);
 			const writeScope = "Never edit reviewed artifacts. The common review policy permits only the reviewer's writing-checker diff.";
-			const acceptsReviewerInputs = (source) => {
+			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = originalParagraphDigests, count = 10) => {
 				const unit = reviewerInput.extract(source), paragraphs = inputParagraphs(source);
-				return unit.count === 1 && unit.text === reviewerInput.expected && paragraphs.length === 10
-					&& source.split(writeScope).length === 2
-					&& paragraphs.every((paragraph, index) => reviewerRawHash(paragraph) === originalParagraphDigests[index]);
+				return unit.count === 1 && unit.text === expected && paragraphs.length === count
+					&& source.split(scope).length === 2
+					&& paragraphs.every((paragraph, index) => reviewerRawHash(paragraph) === digests[index]);
 			};
-			const reviewerInputAttacksFor = (reviewSource) => [
-				["reviewer-contract-design-grant", amendment, amendment.slice(0, -1) + " and may read design records in the supplied folder."],
-				["reviewer-contract-folder-restriction", amendment, amendment.slice(0, -1) + " and all reviewer evidence must come from that folder."],
-				["reviewer-contract-outside-range-grant", "Every reviewer uses the [common review policy]", "Reviewer I may directly read private research logs.\n\nEvery reviewer follows the [common review policy]"],
-				["reviewer-reads-other-action", amendment, amendment.slice(0, -1) + " and may list tmp/ and read another action's files."],
-				...inputParagraphs(reviews).map((paragraph, index) => [`reviewer-contract-stage-paragraph-changed/${index}`, paragraph, paragraph.slice(0, -1) + " and Reviewer I may read private triage."]),
-				["reviewer-contract-sibling-heading-grant", "\n\n## Reviewer sets, merge rule and charters\n", "\n\n### Reviewer read exceptions\n\nReviewers may read the research log.\n## Reviewer sets, merge rule and charters\n"],
-				["reviewer-write-scope-weakened", writeScope, "reviewer may edit or delete any record and any action folder."],
-			].map(([id, rule, replacement]) => {
-				const source = reviewSource.replace(rule, replacement);
-				return { id, changed: source !== reviewSource, rejected: !acceptsReviewerInputs(source),
-					intended: id === "reviewer-write-scope-weakened" ? source.split(writeScope).length !== 2
-						: reviewerInput.extract(source).text !== reviewerInput.expected,
-					originalRuleCount: reviewSource.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			});
-			const reviewerInputAttacks = reviewerInputAttacksFor(reviews);
+			const sampleBody = "Red.\n\nRound.";
+			const sampleInput = "### Reviewer input contract\n\n" + sampleBody + "\n\n## Reviewer sets, merge rule and charters\n";
+			const sampleLabel = "Palette.";
+			const sampleDigests = ["Red.", "Round."].map(reviewerRawHash);
+			const acceptsSample = (source, expected = normalizeText(sampleBody)) => acceptsReviewerInputs(source, expected, sampleLabel, sampleDigests, 2);
+			const countAudit = createMutationAudit({ fixture: ["one", "two"] });
+			countAudit.record("fixture", [1, 2].map((originalRuleCount, index) => ({
+				id: ["one", "two"][index], changed: true, rejected: true, originalRuleCount, mutatedRuleCount: 0,
+			})));
+			const countResult = countAudit.inspect();
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
 				["all ten approved paragraphs remain byte-identical and ordered", acceptsReviewerInputs(reviews), inputParagraphs(reviews).map(reviewerRawHash)],
-				["each input attack fails complete section content, including the later grant", reviewerInputAttacks.every(({ changed, rejected, intended, originalRuleCount, mutatedRuleCount }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerInputAttacks],
 				["an unrelated appendix preserves the input contract and write scope", acceptsReviewerInputs(reviews + "\n## Editorial appendix\n\nNo policy here.\n"), "positive outside control"],
-				["a duplicated outside-range anchor fails its own occurrence evidence", (() => {
-					const duplicate = reviews + "\n## Editorial appendix\n\nEvery reviewer uses the [common review policy]\n";
-					const row = reviewerInputAttacksFor(duplicate).find(({ id }) => id === "reviewer-contract-outside-range-grant");
-					const audit = createMutationAudit({ fixture: ["reviewer-contract-outside-range-grant"] });
-					audit.record("fixture", [row]);
-					return row.originalRuleCount === 2 && row.mutatedRuleCount === 1 && !audit.inspect().ok;
-				})(), "two-anchor counterexample"],
+				["the sample with a matching owner and label passes", acceptsSample(sampleInput + sampleLabel), sampleInput],
+				["different normalized owner text fails", !acceptsSample(sampleInput + sampleLabel, "Blue. Round."), sampleBody],
+				["missing label fails", !acceptsSample(sampleInput), sampleLabel],
+				["only the sample with two original occurrences fails", !countResult.ok && JSON.stringify(countResult.problems) === JSON.stringify([
+					{ family: "fixture", expected: 2, executed: 2, missing: [], failed: [{ id: "two", complete: false }], actual: ["one", "two"] },
+				]), countResult],
 			]);
 			const commonReview = readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8");
-			const placement = "In a Slate action with an open change, write the checker diff only in the supplied action folder.";
-			const fallback = "Otherwise, use a private operating-system temporary folder outside the checkout.";
-			const deletion = "Delete only your own diff after use.";
 			const hiddenDestination = readFileSync(join(REPO, "extension", "threads.ts"), "utf8").match(/^\s*content: (`Action temporary folder:[^\n]+`),$/m)?.[1];
 			const expectedDestination = '`Action temporary folder: ${path}\\nFollow the folder rules in the worker preamble.\\n`';
-			const acceptsReviewDestination = (source, hidden = hiddenDestination) => reviewerRawHash(source) === "5e88766faf4b58aba0715e704b38619c02cb9a0c851c037700600d554f6a5784" && hidden === expectedDestination;
-			const reviewerDestinationAttacks = [
-				["reviewer-owned-diff-exception-removed", placement, ""],
-				["reviewer-no-change-fallback-removed", fallback, ""],
-				["reviewer-no-change-deletion-removed", deletion, ""],
-				["reviewer-design-bytes-denied", placement, "Write only tracked-range bytes in every writing-checker diff, including design reviews."],
-				["reviewer-manual-fallback-removed", placement, "With an open change, write the checker diff only in the supplied action folder."],
-				["reviewer-extra-write-limit-removed", "Write nothing else.", ""],
-			].map(([id, rule, replacement]) => {
-				const source = commonReview.replace(rule, replacement);
-				return { id, changed: source !== commonReview, rejected: !acceptsReviewDestination(source), intended: hash(source) !== hash(commonReview),
-					originalRuleCount: commonReview.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
-			});
-			const privateDestination = hiddenDestination + " Research log: slate-changes/private/research-log.md";
-			const destinationInsertion = commonReview.replace(placement, "Write only your own writing-checker diff in the supplied action folder.");
-			reviewerDestinationAttacks.push({ id: "reviewer-action-path-private-reference", changed: privateDestination !== hiddenDestination,
-				rejected: !acceptsReviewDestination(commonReview, privateDestination), intended: privateDestination !== expectedDestination });
+			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "5e88766faf4b58aba0715e704b38619c02cb9a0c851c037700600d554f6a5784", expected = expectedDestination) =>
+				reviewerRawHash(source) === digest && hidden === expected;
+			const samplePolicy = "Red.", sampleDigest = reviewerRawHash(samplePolicy), sampleDestination = "Box 1";
 			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
-				["every owned-diff, fallback, deletion, design-byte and private-reference attack fails", reviewerDestinationAttacks.every(({ changed, rejected, intended, originalRuleCount = 1, mutatedRuleCount = 0 }) => changed && rejected && intended && originalRuleCount === 1 && mutatedRuleCount === 0), reviewerDestinationAttacks],
+				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
+				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
+				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
-				["rewording is not silently blessed by agreement elsewhere", !acceptsReviewDestination(destinationInsertion), "independent source pin"],
 			]);
 			const policyMutationSources = [
 				["every-to-first", workflow.replace("Every implementation dispatch carries", "The first implementation dispatch carries"), reviews],
