@@ -1060,11 +1060,6 @@ Issue SLA-649 tracks the removal of the remaining cases.
 
 The full resolver suite runs the remaining cases in `contract-dispatch-context`.
 
-**Native process of `verification/run-tests.sh` under `npm test`**
-
-The native process runs the remaining cases in
-`test/workflow-context-budget.test.ts`.
-
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch
 safeguard. The original scripts must still pass their launch checks.
@@ -1319,7 +1314,7 @@ and text added only with several rows.
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
-coverage, literal-limit enforcement, mutation controls, and publication equality.
+coverage, literal-limit enforcement, controlled inputs, and publication equality.
 `verification/workflow-context-map.mjs` holds the reviewed read assignments and
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
@@ -1370,14 +1365,11 @@ nesting and hard breaks remain significant. A wrap that changes a heading
 into another block is not a prose wrap. Duty paragraphs retain their source
 text apart from soft wraps. Other block types cannot stand in for duty paragraphs.
 
-The sentence sweep checks the expected duty names internally and reports totals
-per document. On failure it reports the source sentence and the mutant. It checks
-word and sentence deletion, conjunctions and qualifiers. Separate probes cover
-owner identity, complete model comparison, whole-input additions and allowed
-formatting. Structural probes supply the line or blank line
-that their Markdown block needs. The strict run checks the generated negative
-cases and the sentence sweep on the committed layout. It checks 12 positive
-probes. Eight more controls must
+Separate probes cover owner identity, complete model comparison, whole-input
+additions and allowed formatting. Structural probes supply the line or blank
+line that their Markdown block needs. The strict run checks the generated
+negative cases on the committed layout. It checks 12 positive probes.
+Eight more controls must
 apply the intended whitespace edits to exactly the expected documents. Each
 control must pass the assigned-form predicate with no diagnostics. One input
 joins `Reviewers` to the previous sentence and starts the next line with

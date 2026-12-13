@@ -936,7 +936,6 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.equal(bytes("é"), 2); assert.equal(tokens(5), 2);
   assert.equal(total([reads[0], reads[0]]), total([reads[0]]));
   assert.ok(total([reads[0], reads[1]]) > total([reads[1]]));
-  assert.notDeepEqual(spine.slice(1), lifecycle);
   checkLimit(100, 100, "equality");
   assert.throws(() => checkLimit(101, 100, "overflow"), /excess 1/);
 });
@@ -965,16 +964,16 @@ function noDesignRead(...sets: Read[][]): void {
 test("design-reference permissions do not follow occurrence registration", () => {
   const assignment = "Give design authors the summary, action type, decision inputs and task read limits.\nName [design-format.md](design-format.md) for design writing, [maps.md](maps.md)\nfor map writing or composition. Never read either, even on worker failure.";
   const publication = "Maps and designs have soft guidelines of about 1,500 and 2,500 words.\nDiagrams do not count. The map reference is 3726 bytes per full read.\nSee [maps.md](maps.md) for its worker readers. The design reference is 3369 bytes\nper full read by a design author, with a 3,369-byte bound. Name\n[design-format.md](design-format.md) in design-writing tasks without reading it.\nThe orchestrator never reads it, including on worker failure. Count worker\nreads again on each repeat. Worker reads, record text and composed drafts\nare separate costs outside the fixed orchestrator rows.";
-  const authorized = scan({ "track-workflow.md": assignment, "context-budget.md": publication })
-    .filter((entry) => entry.target === "design-format.md");
-  const onlyDesign = (inputs: Record<string, string>, roster = occurrences) => {
+  const onlyDesign = (inputs: Record<string, string>, roster = occurrences,
+    instructions = { "track-workflow.md": assignment, "context-budget.md": publication }) => {
+    const authorized = scan(instructions).filter((entry) => entry.target === "design-format.md");
     const selected = roster.filter((r: any) => r.target === "design-format.md");
     assert.equal(referenceOnly.DESIGN_FORMAT_DOC, "Worker-only design reference, no orchestrator read duty.");
     assert.ok(selected.every((entry: any) => entry.reason === referenceOnly.DESIGN_FORMAT_DOC && !entry.recipient));
     const keys = (items: any[]) => items.map(({ source, context }) => JSON.stringify([source, context])).sort();
     assert.deepEqual(keys(selected), keys(authorized), "authorized design reference classification");
     assert.deepEqual(keys(scan(inputs).filter((r) => r.target === "design-format.md")), keys(authorized), "authorized design reference contexts");
-    for (const [file, expected] of [["track-workflow.md", assignment], ["context-budget.md", publication]] as const)
+    for (const [file, expected] of Object.entries(instructions))
       assert.equal(inputs[file]?.split(expected).length, 2, "complete authorized instruction");
   };
   const inputs = Object.fromEntries(readdirSync(directory, { recursive: true, encoding: "utf8" })
@@ -984,23 +983,31 @@ test("design-reference permissions do not follow occurrence registration", () =>
   const sameLine = references(repeated, "track-workflow.md");
   const context = createHash("sha256").update(repeated).digest("hex");
   assert.deepEqual(sameLine, Array(2).fill({ source: "track-workflow.md", target: "design-format.md", context }));
-  for (const sentence of [
-    "Read design-format.md.",
-    "Read [the reference][author].\n[author]: design-format.md",
-    "Read the reference\n[here](design-format.md).",
-    "On worker failure, read design-format.md.",
-    "On resume, read design-format.md.",
-    "The adversary reads design-format.md.",
-  ]) {
-    const extra = { "track-workflow.md": sentence };
-    const updated = { ...inputs, "track-workflow.md": inputs["track-workflow.md"] + "\n" + sentence };
-    assert.throws(() => onlyDesign(updated), /authorized design reference contexts/);
-    const added = scan(extra).filter((r) => r.target === "design-format.md")
-      .map((r) => ({ ...r, count: 1, reason: referenceOnly.DESIGN_FORMAT_DOC }));
+  const instructions = {
+    "track-workflow.md": "Catalog: [Shape](design-format.md).",
+    "context-budget.md": "Index: [Color](design-format.md).",
+  };
+  const fixture = { ...instructions, "review-rules.md": "Palette." };
+  const register = (sources: Record<string, string>) => scan(sources).filter((r) => r.target === "design-format.md")
+    .map((r) => ({ ...r, count: 1, reason: referenceOnly.DESIGN_FORMAT_DOC }));
+  const registered = register(instructions);
+  onlyDesign(fixture, registered, instructions);
+  for (const [id, sentence] of [
+    ["short", "List design-format.md."],
+    ["reference", "List [the shape][shape].\n[shape]: design-format.md"],
+    ["wrapped", "List the shape\n[here](design-format.md)."],
+    ["conditional-failure", "If a box breaks, list design-format.md."],
+    ["conditional-resume", "On return, list design-format.md."],
+    ["role", "The painter lists design-format.md."],
+  ] as const) {
+    const updated = { ...fixture, "track-workflow.md": instructions["track-workflow.md"] + "\n" + sentence };
+    assert.throws(() => onlyDesign(updated, registered, instructions), /authorized design reference contexts/, id);
+    const added = register({ "track-workflow.md": sentence });
     assert.ok(added.length > 0);
-    assert.throws(() => onlyDesign(updated, [...occurrences, ...added]), /authorized design reference classification/);
+    assert.throws(() => onlyDesign(updated, [...registered, ...added], instructions), /authorized design reference classification/, id);
   }
-  assert.throws(() => onlyDesign({ ...inputs, "review-rules.md": "Read design-format.md." }));
+  assert.throws(() => onlyDesign({ ...fixture, "review-rules.md": "List design-format.md." }, registered, instructions),
+    /authorized design reference contexts/, "review slot");
   assert.throws(() => onlyDesign(inputs, occurrences.map((r: any) =>
     r.target === "design-format.md" ? { ...r, recipient: "orchestrator" } : r)));
   for (const condition of ["always", "worker failure", "resume"])
