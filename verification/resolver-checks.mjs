@@ -4107,6 +4107,8 @@ delivery and is never created as an empty register.`);
 				["complete fabricated units pass", acceptsRepairSample(), "all sample fields agree"],
 				...repairSamples.map(([id, index, fields]) => [id, !acceptsRepairSample(index, fields), fields]),
 				["one forbidden source makes the list fail", !acceptsRepairSample(-1, {}, "Extra round."), "other sources have no forbidden text"],
+				["one source with extra repair-round wording makes the list fail", !acceptsRepairSample(-1, {}, "Extra repair-round."), "other sources have no forbidden text"],
+				["one source with child inheritance wording makes the list fail", !acceptsRepairSample(-1, {}, "Children inherit."), "other sources have no forbidden text"],
 				["outside comments preserve all policies", acceptsRepairAuthorization(`${userNotes}\n<!-- Outside control. -->`, `${recursive}\n<!-- Outside control. -->`, `${reviews}\n<!-- Outside control. -->`), "outside controls"],
 			]);
 
@@ -5198,6 +5200,7 @@ verbatim retention of every tool result.`);
 			const investigationUserRows = investigationRows(userNotes, investigationEvent);
 			const acceptsInvestigationUnit = (unit, expected) => unit.count === 1 && unit.text === expected;
 			const sampleInvestigationUnit = markedUnit("color")("<!-- color:begin -->\nRed.\n<!-- color:end -->");
+			const repeatedInvestigationUnit = { ...sampleInvestigationUnit, count: 2 };
 			const sampleInvestigationRow = "| Color | Red. |";
 			const sampleInvestigationRows = (extra) => investigationRows(`| Shape | Round. |\n${sampleInvestigationRow}\n${extra}`, "Color");
 			const investigationBenign = [
@@ -5214,7 +5217,7 @@ verbatim retention of every tool result.`);
 				["sample event rejects a second matching row", !acceptsInvestigationRow(sampleInvestigationRows("| Color | Blue. |"), sampleInvestigationRow), "two color rows"],
 				["one sample region with expected text passes", acceptsInvestigationUnit(sampleInvestigationUnit, "Red."), sampleInvestigationUnit],
 				["one sample region with wrong text fails", !acceptsInvestigationUnit(sampleInvestigationUnit, "Blue."), sampleInvestigationUnit],
-				["a repeated sample region fails even with matching text", !acceptsInvestigationUnit({ ...sampleInvestigationUnit, count: 2 }, "Red."), sampleInvestigationUnit],
+				["a repeated sample region fails even with matching text", !acceptsInvestigationUnit(repeatedInvestigationUnit, "Red."), repeatedInvestigationUnit],
 				["benign text before and after each terminal unit changes neither unit", investigationBenign.every(({ unit, expected }) => acceptsInvestigationUnit(unit, expected)), investigationBenign],
 			]);
 
