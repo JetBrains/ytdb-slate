@@ -217,7 +217,7 @@ characters. Tool names use 64 characters. Descriptions use 140 characters.
 | canonical maximal baseline with all workflow options | 6 | 11,279 | 85 |
 | maximal baseline with an open change | 6 | 11,477 | 86 |
 | maximal baseline with source and legacy root log | 6 | 11,707 | 88 |
-| dogfood `.pi/slate.json` with three extension units and the issue rule | 6 | 11,079 | 90 |
+| dogfood `.pi/slate.json` with three extension units and the issue rule | 6 | 11,430 | 92 |
 | runtime boundary plus draft and capped workers, source and legacy log | 6 | 26,046 | 86 |
 | runtime boundary plus draft and deferred issues, source and legacy log | 6 | 26,120 | 87 |
 | runtime boundary plus routing recommendations, source and legacy log | 5 | 26,029 | 86 |

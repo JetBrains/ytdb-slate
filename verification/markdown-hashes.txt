@@ -1,4 +1,6 @@
-47d960b4f0d70022588a4309552cc77343b17eb72c42cc805a57766b4ab674d3  .pi/issue-workflow.md
+d800ff6d9482ae36d7afb8c4a9102f3a8cf90574bb761d9fefdedf91152b70ba  .pi/issue-workflow.md
+
+f8d1d368f9f4f0cd775ac14a5c437320bf409aa80a02fbd39dda74ddde090aaf  .pi/sub-issue-split.md
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
@@ -18,7 +20,7 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 9258fb9caeffa9dd0adcd1f5ffdc0dc242cbe5544b98a3e4daf73a540fbfec05  docs/configuration.md
 
-895e468f6ce0a8c3eeca91e21bc3d7da5f017f5406e3916e0c3d00c3b216a51d  docs/context-budget.md
+ab98580d46e839cb58de072d80b94d87aa9529d5549ae7f8feb63bb259bf45f7  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
@@ -92,4 +94,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-4470c2226ebd0b2ee0aa8a7a31d00be10f9183b80aae48103c2b02f50d439e9f  verification/README.md
+6d95b69f9d232f302bb42ef728ccdb9582f3b8e3d5c23ad116f0b790798767dc  verification/README.md
