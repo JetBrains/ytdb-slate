@@ -5666,9 +5666,11 @@ Record each grant in the override log.`,
 				["## Stuck-fix consultation\n\n", "## Termination and deferred-work routing\n"],
 			];
 			// Use the same block kinds and sentence positions as the dispatch regions.
+			const boxQuote = "> A box has six sides. The corners are square. The lid is flat. The sides are red.";
+			const colorList = "- Red.\n- Blue.\n- Green.\n- Gold.\n- Silver.\n- White.\n- Black.\n- Gray.";
 			const dispatchBodies = [
-				"\n> A box has six sides. The corners are square. The lid is flat. The sides are red.\n\nThe box is red.\nThe panel is flat and the panel is smooth.\nThe edges are straight.\nThe lid is square.\nThe base is flat.\nThe paint is dry.\nThe handle is long.\nThe latch is shut.\nThe hinge moves.",
-				" of the lid. The lid is red.\n\n- Red.\n- Blue.\n- Green.\n- Gold.\n- Silver.\n- White.\n- Black.\n- Gray.",
+				`\n${boxQuote}\n\nThe box is red.\nThe panel is flat and the panel is smooth.\nThe edges are straight.\nThe lid is square.\nThe base is flat.\nThe paint is dry.\nThe handle is long.\nThe latch is shut.\nThe hinge moves.`,
+				`\nof the lid. The lid is red. The sides are green.\nThe handle is blue. The paint is dry.\nThe hinge is steel. The latch is shut.\n\n${colorList}\n`,
 				[
 					"Boxes hold paints (red, blue or green) and brushes. The lids are square. The boxes have handles. The brushes are soft. The paints are dry.",
 					"The room is large. The walls are white.",
@@ -5697,9 +5699,18 @@ Record each grant in the override log.`,
 				"Every implementation dispatch carries this focused current-context block:",
 				"Start a change with `slate_change start` before the first implementation", "### Reviewer input contract", "## Stuck-fix consultation",
 			];
-			const otherBodies = ["\n> A sphere is round.\n\nThe sphere rolls. The sphere is blue.",
-				dispatchBodies[1].replace("The lid is red.", "The lid is blue."), dispatchBodies[2] + " The cups are gold.", dispatchBodies[3] + " The screws are steel."];
+			const trailingBodies = [
+				`\n${boxQuote}\n\nThe box is blue. The panel is smooth. The lid is flat. The base is wide. The paint is wet. The hinge is new.\n`,
+				` of the lid. The lid is blue. The sides are green. The handle is blue. The paint is dry. The hinge is steel. The latch is shut.\n\n${colorList}\n`,
+				normalizeText(dispatchBodies[2]) + "\n",
+				normalizeText(dispatchBodies[3]) + "\n",
+			];
 			const framed = (index, body, start = dispatchFrames[index][0]) => start + body + "\n" + dispatchFrames[index][1];
+			const repeatedFrames = (first) => [
+				framed(first, dispatchBodies[first]), framed(first + 1, dispatchBodies[first + 1]),
+				framed(first, trailingBodies[first]), framed(first + 1, trailingBodies[first + 1]),
+			].join("\n\n");
+			const repeatedWorkflow = repeatedFrames(0), repeatedReviews = repeatedFrames(2);
 			const matchesDispatchText = ({ text, expected }) => text === expected;
 			const dispatchFixture = (index, source, count, equal = false) => {
 				const actual = resolveDispatchUnits(index < 2 ? source : "", index < 2 ? "" : source)[index];
@@ -5712,7 +5723,7 @@ Record each grant in the override log.`,
 				return [
 					["match", dispatchFixture(index, frame, 1, true)],
 					["missing", dispatchFixture(index, frame.replace(originalOpenings[index], renamedOpenings[index]), 0)],
-					["duplicate", dispatchFixture(index, frame + "\n" + framed(index, otherBodies[index]), 2)],
+					["duplicate", dispatchFixture(index, index < 2 ? repeatedWorkflow : repeatedReviews, 2)],
 				].map(([id, result]) => ({ id: `${index}-${id}`, ...result }));
 			});
 			const [implementationStart] = dispatchFrames[0];
@@ -5851,10 +5862,40 @@ omitted and why.`);
 			const presentationFailures = presentationSamples.flatMap((_, i) =>
 				acceptsMapPresentation(presentationSamples.filter((_, at) => at !== i).join("\n"), presentationSamples) ? [i] : []);
 			const charterTitle = boundedCharters[0][3];
-			const charterSample = `# ${charterTitle}\n\n**Charter.**\n\nRed.`;
+			const charterSample = `# ${charterTitle}
+
+**Shape.** The box has straight edges.
+
+**Charter.** The lid is square. The bottom is flat.
+
+The box holds cups. The cups are blue.
+
+1. The lid closes.
+2. The latch holds.
+3. The hinge moves.
+4. The sides meet.
+5. The base rests on a shelf.
+6. The shelf is level.
+7. The walls are white.
+8. The floor is clean.
+
+**Colors**
+
+1. Red.
+2. Blue.
+3. Green.
+4. White.
+5. Gold.
+
+**Sizes**
+
+The small cups fit in the large cups.
+
+- Small.
+- Large.`;
 			const charterSamples = [
 				["match", charterSample, 1],
-				["duplicate", charterSample + `\n\n# ${charterTitle}\n\nBlue.`, 0],
+				["duplicate", charterSample + "\n\n" + charterSample, 0],
 				["boundary", charterSample.replace("**Charter.**", "**Task.**"), 0],
 			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, charterTitle).count === expected }));
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
