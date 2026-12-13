@@ -5512,11 +5512,16 @@ verbatim retention of every tool result.`);
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
+			const readImplementationRegion = (opening, closing) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: regionUnit(/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n[\s\S]*?)(?=Each implementation dispatch carries)/gm),
+					extract: readImplementationRegion(
+						/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
+						/Each implementation dispatch carries/,
+					),
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5659,8 +5664,12 @@ Record each grant in the override log.`,
 				"Assign maps per code track: facts, not requirements.", "Recorded changes keep their workflow until user-approved migration.",
 				"Edit logged maps:", "eligible stored-bytes hash", "verified preserved-copy path",
 			];
+			const readImplementationExample = readImplementationRegion(
+				/Sort boxes: blue labels, round lids and flat bases.\nEvery shelf has this list:\n/,
+				/Each cabinet has/,
+			);
 			const dispatchFrames = [
-				["Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n", "Each implementation dispatch carries a trigger.\n"],
+				["Sort boxes: blue labels, round lids and flat bases.\nEvery shelf has this list:\n", "Each cabinet has a door.\n"],
 				["Start a change with `slate_change start` before the first implementation", "Open these sections:\n"],
 				["### Reviewer input contract\n\n", "## Reviewer sets, merge rule and charters\n"],
 				["## Stuck-fix consultation\n\n", "## Termination and deferred-work routing\n"],
@@ -5696,7 +5705,7 @@ Record each grant in the override log.`,
 				"Palette reference block:", "Catalog the colors before the first painting", "### Palette inputs", "## Palette choices",
 			];
 			const originalOpenings = [
-				"Every implementation dispatch carries this focused current-context block:",
+				"Every shelf has this list:",
 				"Start a change with `slate_change start` before the first implementation", "### Reviewer input contract", "## Stuck-fix consultation",
 			];
 			const trailingBodies = [
@@ -5713,7 +5722,8 @@ Record each grant in the override log.`,
 			const repeatedWorkflow = repeatedFrames(0), repeatedReviews = repeatedFrames(2);
 			const matchesDispatchText = ({ text, expected }) => text === expected;
 			const dispatchFixture = (index, source, count, equal = false) => {
-				const actual = resolveDispatchUnits(index < 2 ? source : "", index < 2 ? "" : source)[index];
+				const actual = index === 0 ? readImplementationExample(source)
+					: resolveDispatchUnits(index < 2 ? source : "", index < 2 ? "" : source)[index];
 				const expected = normalizeText((index < 2 ? dispatchFrames[index][0] : "") + dispatchBodies[index]);
 				return { count: actual.count, text: actual.text,
 					pass: actual.count === count && (count === 1 ? matchesDispatchText({ ...actual, expected }) === equal : actual.text === "") };
@@ -5728,11 +5738,11 @@ Record each grant in the override log.`,
 			});
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
-				["first", implementationStart.replace("Every implementation dispatch carries", "The first implementation dispatch carries")],
-				["some", implementationStart.replace("Every implementation dispatch carries", "Some implementation dispatches carry")],
-				["prefix", implementationStart.replace("Edit logged maps:", "")],
-				["hash", implementationStart.replace("eligible stored-bytes hash", "")],
-				["copy", implementationStart.replace("verified preserved-copy path", "")],
+				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
+				["some", implementationStart.replace("Every shelf has", "Some shelves have")],
+				["prefix", implementationStart.replace("Sort boxes:", "")],
+				["hash", implementationStart.replace("blue labels", "")],
+				["copy", implementationStart.replace("round lids", "")],
 			]) dispatchSamples.push({ id, ...dispatchFixture(0, framed(0, dispatchBodies[0], start), 0) });
 			for (const [index, id, before, after] of [
 				[0, "wrapped-tail", "the panel is smooth.", "The panel has a soft\nfinish."],
