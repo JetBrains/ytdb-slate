@@ -183,6 +183,13 @@ test("delivered input comparison rejects changed block types and non-plain headi
     assert.ok(implementationInputProblems(await dispatchInput(source), neutralInput)
       .includes(neutralOwner + ": plain-heading"), label);
   }
+
+  const ending = "\n\nBlue.";
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\n> Red." + ending), quoteText + ending)
+    .includes(neutralOwner + ": blocks"), "interior quoted paragraph");
+  assert.deepEqual(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale\nred." + ending), pale + ending), []);
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale  \nred." + ending), pale + ending)
+    .includes(neutralOwner + ": blocks"), "interior paragraph hard break");
 });
 
 test("production loader preserves whole input for block comparison and plain-heading validation", () => {
@@ -215,6 +222,16 @@ test("production loader preserves whole input for block comparison and plain-hea
   const encodedOwner = "## &#00000000000073;mplementation-review inputs\n\nRound.\n\nRed.";
   assert.ok(implementationInputProblems(deliver(encodedOwner), neutralInput)
     .includes(neutralOwner + ": plain-heading"), "encoded input owner");
+
+  const repeatedOwners = [
+    ["## &#00000000000073;mplementation-review inputs", "trailing entity input owner"],
+    ["## Implementation\\-review inputs", "trailing escaped input owner"],
+    ["> " + neutralOwner, "trailing quoted input owner"],
+  ] as const;
+  for (const [heading, label] of repeatedOwners) {
+    const delivered = deliver(neutralInput + "\n\n" + heading + "\n\nBlue.");
+    assert.ok(implementationInputProblems(delivered, neutralInput).includes(neutralOwner + ": plain-heading"), label);
+  }
 });
 
 test("non-plain headings fail even in a reviewer charter outside the input", () => {
