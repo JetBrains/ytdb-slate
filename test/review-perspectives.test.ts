@@ -171,9 +171,21 @@ test("delivered input comparison rejects changed block types and non-plain headi
     assert.ok(problems.includes(neutralOwner + ": " + reason), reason + ": " + source);
     assert.ok(problems.includes("red"), "missing red duty: " + source);
   }
+
+  const pale = neutralPrefix + "\n\nPale red.";
+  assert.deepEqual(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale\nred."), pale), []);
+  assert.ok(implementationInputProblems(await dispatchInput(neutralPrefix + "\n\nPale  \nred."), pale)
+    .includes(neutralOwner + ": blocks"), "paragraph hard break");
+
+  const moved = neutralPrefix + "\n\n  ## Shape\n\nRed.";
+  const repeated = neutralInput + "\n\n  " + neutralOwner + "\n\nBlue.";
+  for (const [source, label] of [[moved, "heading inside input"], [repeated, "repeated input owner"]] as const) {
+    assert.ok(implementationInputProblems(await dispatchInput(source), neutralInput)
+      .includes(neutralOwner + ": plain-heading"), label);
+  }
 });
 
-test("whole input comparison rejects extra blocks delivered by the production loader", () => {
+test("production loader preserves whole input for block comparison and plain-heading validation", () => {
   const input = readFileSync(REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8");
   const marker = "implementation input boundary";
   const deliver = (source: string) => loadImplementationReviewGuidance(["Reviewer I"], (file) =>
@@ -200,6 +212,9 @@ test("whole input comparison rejects extra blocks delivered by the production lo
     const delivered = deliver(neutralInput + "\n\n" + heading + "\n\nBlue.");
     assert.ok(implementationInputProblems(delivered, neutralInput).includes(neutralOwner + ": plain-heading"), heading);
   }
+  const encodedOwner = "## &#00000000000073;mplementation-review inputs\n\nRound.\n\nRed.";
+  assert.ok(implementationInputProblems(deliver(encodedOwner), neutralInput)
+    .includes(neutralOwner + ": plain-heading"), "encoded input owner");
 });
 
 test("non-plain headings fail even in a reviewer charter outside the input", () => {
