@@ -993,21 +993,24 @@ test("design-reference permissions do not follow occurrence registration", () =>
   const registered = register(instructions);
   onlyDesign(fixture, registered, instructions);
   for (const [id, sentence] of [
-    ["short", "List design-format.md."],
-    ["reference", "List [the shape][shape].\n[shape]: design-format.md"],
-    ["wrapped", "List the shape\n[here](design-format.md)."],
-    ["conditional-failure", "If a box breaks, list design-format.md."],
-    ["conditional-resume", "On return, list design-format.md."],
-    ["role", "The painter lists design-format.md."],
+    ["short", "Read design-format.md."],
+    ["reference", "Read [the shape][shape].\n[shape]: design-format.md"],
+    ["wrapped", "Read the shape\n[here](design-format.md)."],
+    ["conditional-failure", "If a box breaks, read design-format.md."],
+    ["conditional-resume", "On return, read design-format.md."],
+    ["role", "The painter reads design-format.md."],
   ] as const) {
     const updated = { ...fixture, "track-workflow.md": instructions["track-workflow.md"] + "\n" + sentence };
     assert.throws(() => onlyDesign(updated, registered, instructions), /authorized design reference contexts/, id);
     const added = register({ "track-workflow.md": sentence });
     assert.ok(added.length > 0);
     assert.throws(() => onlyDesign(updated, [...registered, ...added], instructions), /authorized design reference classification/, id);
+    onlyDesign(updated, [...registered, ...added], { ...instructions, "track-workflow.md": updated["track-workflow.md"] });
   }
-  assert.throws(() => onlyDesign({ ...fixture, "review-rules.md": "List design-format.md." }, registered, instructions),
+  const reviewSlot = { "review-rules.md": "Read design-format.md." };
+  assert.throws(() => onlyDesign({ ...fixture, ...reviewSlot }, registered, instructions),
     /authorized design reference contexts/, "review slot");
+  onlyDesign({ ...fixture, ...reviewSlot }, [...registered, ...register(reviewSlot)], { ...instructions, ...reviewSlot });
   assert.throws(() => onlyDesign(inputs, occurrences.map((r: any) =>
     r.target === "design-format.md" ? { ...r, recipient: "orchestrator" } : r)));
   for (const condition of ["always", "worker failure", "resume"])

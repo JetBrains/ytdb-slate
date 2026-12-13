@@ -5661,59 +5661,98 @@ Record each grant in the override log.`,
 			];
 			const dispatchFrames = [
 				["Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n", "Each implementation dispatch carries a trigger.\n"],
-				["Start a change with `slate_change start` before the first implementation\n", "Open these sections:\n"],
-				["### Reviewer input contract\n", "## Reviewer sets, merge rule and charters\n"],
+				["Start a change with `slate_change start` before the first implementation", "Open these sections:\n"],
+				["### Reviewer input contract\n\n", "## Reviewer sets, merge rule and charters\n"],
 				["## Stuck-fix consultation\n\n", "## Termination and deferred-work routing\n"],
 			];
-			const dispatchBody = "Red, green, blue. Round.\n\nSquare. Solid. Flat.\n\nLarge. Smooth.";
+			// Use the same block kinds and sentence positions as the dispatch regions.
+			const dispatchBodies = [
+				"\n> A box has six sides. The corners are square. The lid is flat. The sides are red.\n\nThe box is red.\nThe panel is flat and the panel is smooth.\nThe edges are straight.\nThe lid is square.\nThe base is flat.\nThe paint is dry.\nThe handle is long.\nThe latch is shut.\nThe hinge moves.",
+				" of the lid. The lid is red.\n\n- Red.\n- Blue.\n- Green.\n- Gold.\n- Silver.\n- White.\n- Black.\n- Gray.",
+				[
+					"Boxes hold paints (red, blue or green) and brushes. The lids are square. The boxes have handles. The brushes are soft. The paints are dry.",
+					"The room is large. The walls are white.",
+					"The shelf is wide. The boxes fit on it. The shelf is level. The shelf is empty. The shelf is clean. The shelf is low.",
+					"The jar holds water. The jar is open. The jar is full.",
+					"The tray holds brushes. The tray is flat. The tray is gray.",
+					"The chairs face the door. The chairs are small. The seats have cushions. The legs are metal. The backs are curved. The feet are black.",
+					"The bowls are round. The bowls are deep. The bowls are warm. The bowls are clean.",
+					"The window is wide. The window is open.",
+					"The floor is dry. The floor is smooth.",
+					"The desk is new. The desk has drawers. The drawers slide.",
+					"The cups are small. The cups are white. The cups are empty. The cups are clean. The cups are stacked.",
+				].join("\n\n"),
+				[
+					"The park has two paths. The paths are wide.",
+					"A path crosses the hill. The hill is steep. The grass is green. The flowers are yellow. The trees are tall. The gate is open. The fence is low.",
+					"The pond is deep. The shore is narrow. The water is cold. Ducks rest here. The reeds bend. The stones are wet. The bridge is\nnot quite level.",
+					"The steps are wide. The steps are dry. The steps are stone. The steps lead up. The railing is low. The landing is flat.",
+					"The bench is old.\nThe wood is rough.\nThe seat is long.\nThe legs are short.\nThe screws are loose.",
+				].join("\n\n"),
+			];
+			const renamedOpenings = [
+				"Palette reference block:", "Catalog the colors before the first painting", "### Palette inputs", "## Palette choices",
+			];
+			const originalOpenings = [
+				"Every implementation dispatch carries this focused current-context block:",
+				"Start a change with `slate_change start` before the first implementation", "### Reviewer input contract", "## Stuck-fix consultation",
+			];
+			const otherBodies = ["\n> A sphere is round.\n\nThe sphere rolls. The sphere is blue.",
+				dispatchBodies[1].replace("The lid is red.", "The lid is blue."), dispatchBodies[2] + " The cups are gold.", dispatchBodies[3] + " The screws are steel."];
+			const framed = (index, body, start = dispatchFrames[index][0]) => start + body + "\n" + dispatchFrames[index][1];
 			const matchesDispatchText = ({ text, expected }) => text === expected;
-			const dispatchFixture = (index, frame, count, body = dispatchBody) => {
-				const [start, end] = dispatchFrames[index];
-				const source = typeof frame === "string" ? frame : start + body + "\n" + end;
+			const dispatchFixture = (index, source, count, equal = false) => {
 				const actual = resolveDispatchUnits(index < 2 ? source : "", index < 2 ? "" : source)[index];
-				const expected = normalizeText((index < 2 ? start : "") + dispatchBody);
+				const expected = normalizeText((index < 2 ? dispatchFrames[index][0] : "") + dispatchBodies[index]);
 				return { count: actual.count, text: actual.text,
-					pass: actual.count === count && (count === 1 ? matchesDispatchText({ ...actual, expected }) === (body === dispatchBody) : actual.text === "") };
+					pass: actual.count === count && (count === 1 ? matchesDispatchText({ ...actual, expected }) === equal : actual.text === "") };
 			};
-			const dispatchSamples = dispatchFrames.flatMap(([start, end], index) => [
-				["match", dispatchFixture(index, null, 1)],
-				["missing", dispatchFixture(index, `${index === 0 ? start.replace("Every implementation dispatch carries this focused current-context block:", "Palette:") : "Palette:\n"}${dispatchBody}\n${end}`, 0)],
-				["duplicate", dispatchFixture(index, `${start}${dispatchBody}\n${end}\n${start}Gold.\n${end}`, 2)],
-			].map(([id, result]) => ({ id: `${index}-${id}`, ...result })));
-			const [implementationStart, implementationEnd] = dispatchFrames[0];
+			const dispatchSamples = dispatchFrames.flatMap((_, index) => {
+				const frame = framed(index, dispatchBodies[index]);
+				return [
+					["match", dispatchFixture(index, frame, 1, true)],
+					["missing", dispatchFixture(index, frame.replace(originalOpenings[index], renamedOpenings[index]), 0)],
+					["duplicate", dispatchFixture(index, frame + "\n" + framed(index, otherBodies[index]), 2)],
+				].map(([id, result]) => ({ id: `${index}-${id}`, ...result }));
+			});
+			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every implementation dispatch carries", "The first implementation dispatch carries")],
 				["some", implementationStart.replace("Every implementation dispatch carries", "Some implementation dispatches carry")],
 				["prefix", implementationStart.replace("Edit logged maps:", "")],
 				["hash", implementationStart.replace("eligible stored-bytes hash", "")],
 				["copy", implementationStart.replace("verified preserved-copy path", "")],
-			]) dispatchSamples.push({ id, ...dispatchFixture(0, start + dispatchBody + "\n" + implementationEnd, 0) });
+			]) dispatchSamples.push({ id, ...dispatchFixture(0, framed(0, dispatchBodies[0], start), 0) });
 			for (const [index, id, before, after] of [
-				[0, "wrapped-tail", "Solid. Flat.", "Solid. The square is\nflat."],
-				[0, "interior-replacement", "Solid.", "Hollow."],
-				[0, "trailing-first-replacement", "Large.", "Small."],
-				[0, "trailing-last-replacement", "Smooth.", "Rough."],
-				[0, "trailing-first-deletion", "Large. ", ""],
-				[0, "trailing-last-deletion", " Smooth.", ""],
-				[0, "interior-first-deletion", "Square. ", ""],
-				[0, "interior-second-deletion", "Solid. ", ""],
-				[2, "leading-list-entry", "green,", "yellow,"],
-				[2, "interior-replacement", "Solid.", "Hollow."],
-				[2, "interior-paragraph-insertion", "Square.", "Gold.\n\nSquare."],
-				[2, "interior-opener", "Flat.", "Slightly flat."],
-				[2, "interior-before", "Square.", "Gold. Square."],
-				[2, "interior-between-a", "Solid.", "Gold. Solid."],
-				[2, "interior-between-b", "Solid.", "Silver. Solid."],
-				[2, "leading-replacement", "Round.", "Oval."],
-				[2, "interior-after", "Flat.", "Gold. Flat."],
-				[3, "interior-replacement", "Solid.", "Hollow."],
-				[3, "trailing-first-replacement", "Large.", "Small."],
-				[3, "trailing-last-replacement", "Smooth.", "Rough."],
-				[3, "interior-paragraph-a", "Square.", "Gold.\n\nSquare."],
-				[3, "interior-paragraph-b", "Square.", "Silver.\n\nSquare."],
-				[3, "interior-before", "Square.", "Gold. Square."],
-				[3, "interior-after", "Solid.", "Gold. Solid."],
-			]) dispatchSamples.push({ id: `${index}-${id}`, ...dispatchFixture(index, null, 1, dispatchBody.replace(before, after)) });
+				[0, "wrapped-tail", "the panel is smooth.", "The panel has a soft\nfinish."],
+				[0, "post-quote", "The box is red.", "The box is blue."],
+				[0, "map-facts", "The handle is long.", "The handle is short. The handle"],
+				[0, "map-stop", "The handle is long.", "The handle is bent. The handle"],
+				[0, "production", "The handle is long.", ""],
+				[0, "maintenance", "The latch is shut.", ""],
+				[0, "assignment", "The edges are straight.", ""],
+				[0, "applicability", "The paint is dry.", ""],
+				[2, "leading-list-entry", "paints (red, blue or green)", "paints of one color"],
+				[2, "implementation-role", "The tray is gray.", "The tray is pink."],
+				[2, "before-adversary-paragraph", "The jar holds water.", "The jar is tall.\n\nThe jar holds water."],
+				[2, "fix-gate-opener", "The seats have", "Some stools have"],
+				[2, "before-adversary-sentence", "The jar holds water.", "The jar is tall. The jar holds water."],
+				[2, "design-between-a", "The boxes fit on it.", "The shelf sags. The boxes fit on it."],
+				[2, "design-between-b", "The boxes fit on it.", "The shelf tilts. The boxes fit on it."],
+				[2, "leading-replacement", "The boxes have handles.", "The boxes have wheels."],
+				[2, "before-implementation", "The tray holds brushes.", "The tray is clean. The tray holds brushes."],
+				[3, "episode-selection", "The gate is open.", "The gate is shut."],
+				[3, "budget-second", "The wood is rough.", "The wood is smooth."],
+				[3, "budget-third", "The seat is long.", "The seat is short."],
+				[3, "before-integrity-paragraph-a", "The pond is deep.", "A stream feeds the pond.\n\nThe pond is deep."],
+				[3, "before-integrity-paragraph-b", "The pond is deep.", "A path circles the pond.\n\nThe pond is deep."],
+				[3, "before-integrity-sentence", "The pond is deep.", "A stream feeds the pond. The pond is deep."],
+				[3, "before-exception", "The bridge is\nnot quite level.", "The bridge has rails. The bridge is\nnot quite level."],
+			]) {
+				const body = dispatchBodies[index].replace(before, after);
+				const result = dispatchFixture(index, framed(index, body), 1);
+				dispatchSamples.push({ id: `${index}-${id}`, ...result, pass: body !== dispatchBodies[index] && result.pass });
+			}
 			// Exact pins include the report and ownership rules after the trigger list.
 			const reportRule = regionUnit(/^For each code track, the implementer creates\n([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
@@ -5811,12 +5850,13 @@ omitted and why.`);
 			const presentationSamples = ["Red. Round.", "Blue. Square.", "Gold. Flat. Smooth. Large."];
 			const presentationFailures = presentationSamples.flatMap((_, i) =>
 				acceptsMapPresentation(presentationSamples.filter((_, at) => at !== i).join("\n"), presentationSamples) ? [i] : []);
-			const charterSample = "# Sample\n\n**Charter.**\n\nRed.";
+			const charterTitle = boundedCharters[0][3];
+			const charterSample = `# ${charterTitle}\n\n**Charter.**\n\nRed.`;
 			const charterSamples = [
 				["match", charterSample, 1],
-				["duplicate", charterSample + "\n\n# Sample\n\nBlue.", 0],
-				["boundary", "# Sample\n\n**Task.**\n\nRed.", 0],
-			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, "Sample").count === expected }));
+				["duplicate", charterSample + `\n\n# ${charterTitle}\n\nBlue.`, 0],
+				["boundary", charterSample.replace("**Charter.**", "**Task.**"), 0],
+			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, charterTitle).count === expected }));
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
 			const formDocs = { workflow, recursive, reviews, design: designReference, map: mapReference,
 				implementation: readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8"),
@@ -6083,9 +6123,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				&& acceptsMapPresentation(sectionText(docs.workflow, lifeHeading))
 				&& acceptsMapPointer(sectionText(docs.workflow, lifeHeading))
 				&& !normalizeText(docs.workflow).includes("Read [design-format.md](design-format.md)");
-			const mutationSpan = (source, target, label) => {
+			const dutySpans = (source, target) => {
 				const pattern = target.trim().split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+)");
-				const matches = [...source.matchAll(new RegExp(pattern, "g"))];
+				return [...source.matchAll(new RegExp(pattern, "g"))];
+			};
+			const mutationSpan = (source, target, label) => {
+				const matches = dutySpans(source, target);
 				if (matches.length !== 1) throw new Error(`Expected one mutation target in ${label}, found ${matches.length}: ${target}`);
 				return matches[0];
 			};
@@ -6406,7 +6449,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["implementation", implementationOwner, "leading", sampleDutyParagraph, "Tan. Round. Large.", "prose"],
 				["implementation", implementationOwner, "trailing", sampleDutyParagraph, "Red. Round. Small.", "prose"],
 				...["## Worker readers and access", "## Private questions"].map((owner) =>
-					["map", owner, "interior", "Red.\n\nRound.\n\nLarge.", "Red.\n\nLarge.", "blocks"]),
+					["map", owner, "interior", sampleDutyParagraph, "Red.\n\nLarge.", "blocks"]),
 				["map", "## Private questions", "type", 'Red.\n\n[["paragraph","Round."]]\n\nLarge.', "Red.\n\n> Round.\n\nLarge.", "blocks"],
 				["implementation", implementationOwner, "type", 'Red.\n\n[["paragraph","Round."]]\n\nLarge.', "Red.\n\n> Round.\n\nLarge.", "blocks"],
 			].map(([file, owner, position, good, bad, reason]) => {
@@ -6416,17 +6459,24 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				const suffix = unaffected === "Blue." ? "\n\nBlue." : "";
 				const fixture = wrap(good + suffix);
 				const sentences = [["affected alias", affected], ["unaffected", unaffected]];
-				const judge = (source) => ownedSentenceProblems(file, owner, ["implementation-private"], wrap(source + suffix), fixture, sentences);
-				const passing = judge(good), observed = judge(bad);
+				const judge = (source, groups, dutyRoster) => ownedSentenceProblems(file, owner, groups, wrap(source + suffix), fixture, dutyRoster);
+				const passing = judge(good, ["implementation-private"], sentences), observed = judge(bad, ["implementation-private"], sentences);
 				// The whole-input comparator also reports the different delivered block.
 				const expected = [`${owner}: ${reason}`, "affected", "alias", ...(file === "implementation" ? ["implementation-whole-input"] : [])];
-				return { file, owner, position, passing, observed, expected, pass: passing.length === 0 && observed.join() === expected.join() };
+				const groups = sentenceOwners.find(([source, heading]) => source === file && heading === owner).slice(2);
+				const reportedNames = groups.flatMap((group) => assignedDutyGroups[group].flatMap(([names]) => names.split(" ")));
+				const defaultPassing = judge(good, groups, undefined), defaultObserved = judge(bad, groups, undefined);
+				const defaultExpected = [expected[0], ...reportedNames, ...expected.slice(3)];
+				return { file, owner, position, passing, observed, expected, defaultPassing, defaultObserved, defaultExpected,
+					pass: passing.length === 0 && observed.join() === expected.join() &&
+						defaultPassing.length === 0 && defaultObserved.join() === defaultExpected.join() };
 			});
 			const dutyOccurrenceFailures = sentenceOwners.flatMap(([file, owner, ...groups]) => {
 				const actual = splitDutySentences(formSection(formDocs[file], owner)?.filter(({ type }) => type === "paragraph")
 					.map(({ raw }) => raw.trim()).join("\n\n") ?? "").map(normalizeText);
 				return groups.flatMap((group) => assignedDutyGroups[group].filter(([, expected]) =>
-					actual.filter((sentence) => sentence === expected).length !== 1).map(([names]) => ({ file, owner, names })));
+					actual.filter((sentence) => sentence === expected).length !== 1 || dutySpans(formDocs[file], expected).length !== 1)
+					.map(([names]) => ({ file, owner, names })));
 			});
 			const rewrapThree = () => {
 				const rewrapped = { ...formDocs };
@@ -6540,7 +6590,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				}],
 				["all assigned-form probes agree with their expected decisions and reasons", allProbesAgree, probeResults.filter(({ agrees }) => !agrees)],
 				["the full model copies disagree on the one-copy reorder and the unequal split", modelPairControl && modelSplitControl, { modelPairControl, modelSplitControl }],
-				["each expected duty sentence occurs once in its owner", dutyOccurrenceFailures.length === 0, dutyOccurrenceFailures],
+				["each expected duty sentence occurs once in its owner and its source document", dutyOccurrenceFailures.length === 0, dutyOccurrenceFailures],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
