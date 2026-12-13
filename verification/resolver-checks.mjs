@@ -4096,7 +4096,7 @@ delivery and is never created as an empty register.`);
 				["summary repeated", 2, { count: 2 }], ["summary digest", 2, { text: "Yellow." }],
 				["register text", 3, { text: "Small." }],
 			];
-			const acceptsRepairSample = (index, fields, review = "Oval.") => acceptsRepairAuthorization("Red.", "Green.", review, "Round.", {
+			const acceptsRepairSample = (index, fields, { notes = "Red.", review = "Oval.", common = "Round." } = {}) => acceptsRepairAuthorization(notes, "Green.", review, common, {
 				// Keep the text valid when only the count should fail.
 				read: () => ["Red.", "Round.", "Green.", "Large."].map((text, i) => ({ count: 1, text, ...(i === index ? fields : {}) })),
 				expected: [recordDigest("Red."), "Round.", recordDigest("Green."), "Large."],
@@ -4106,9 +4106,9 @@ delivery and is never created as an empty register.`);
 				["complete escalation, repair, consultation, state, and override policies match independent expectations", acceptsRepairAuthorization(), { escalation: repairEscalation(userNotes), state: repairState(commonRecords), register: repairRegister(userNotes) }],
 				["complete fabricated units pass", acceptsRepairSample(), "all sample fields agree"],
 				...repairSamples.map(([id, index, fields]) => [id, !acceptsRepairSample(index, fields), fields]),
-				["one forbidden source makes the list fail", !acceptsRepairSample(-1, {}, "Extra round."), "other sources have no forbidden text"],
-				["one source with extra repair-round wording makes the list fail", !acceptsRepairSample(-1, {}, "Extra repair-round."), "other sources have no forbidden text"],
-				["one source with child inheritance wording makes the list fail", !acceptsRepairSample(-1, {}, "Children inherit."), "other sources have no forbidden text"],
+				["one forbidden source makes the list fail", !acceptsRepairSample(-1, {}, { review: "Extra round." }), "other sources have no forbidden text"],
+				["one source with extra repair-round wording makes the list fail", !acceptsRepairSample(-1, {}, { notes: "Extra repair-round." }), "other sources have no forbidden text"],
+				["one source with child inheritance wording makes the list fail", !acceptsRepairSample(-1, {}, { common: "Children inherit." }), "other sources have no forbidden text"],
 				["outside comments preserve all policies", acceptsRepairAuthorization(`${userNotes}\n<!-- Outside control. -->`, `${recursive}\n<!-- Outside control. -->`, `${reviews}\n<!-- Outside control. -->`), "outside controls"],
 			]);
 
