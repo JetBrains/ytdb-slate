@@ -1,6 +1,6 @@
 251bb79c7129e4f6b00490c9481e7a33154942781bccda9206cedb019d8628f7  .pi/issue-workflow.md
 
-be5910ed62f026ea8290387d5a1321712da678c5ea985b67c18ccef9b2332eb8  .pi/sub-issue-split.md
+2f057ebcacbd2eba9cef2afe8a48a48117285a535ae4498d1869aff4013c377c  .pi/sub-issue-split.md
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 

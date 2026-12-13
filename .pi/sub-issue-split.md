@@ -165,12 +165,28 @@ If the merged issue has a parent, start the ancestor procedure at that parent:
 
 Stop checking at the first ancestor that does not qualify or that a worker cannot check.
 Tell the user which issue blocked closure.
+
+If a failed read stops the procedure before the goal check for that ancestor runs, ask the user whether to retry the read or leave the goal check undone.
+Apply this rule to checks deferred before final acceptance and to checks first due after the merge.
+If the user chooses a retry, assign a worker to repeat the read.
+Continue the procedure from that ancestor with the result.
+If the read fails again, report the failure and ask the same question.
+
+If the user chooses to leave the check undone, record the decision in a `decision` entry in the research log.
+Name the ancestor and every unreadable sub-issue.
+State that the goal check did not run.
+Leave that ancestor and every ancestor above it open.
+
 List the qualifying ancestors and ask once for confirmation to close them.
 After confirmation, assign a worker to set each confirmed ancestor's `State` to `Fixed` in order from the immediate parent upward.
 Stop those updates at the first failure.
 Identify where the ancestor procedure stopped after a read or update failure.
 Do not claim that the chain is closed after a failure.
 
-Tell the user the result of every goal check that ran after the merge and record each result in the research log.
+Tell the user the result of every goal check that runs after the merge.
+Record each result in the research log.
 Do not reopen the accepted change package.
-Complete the issue resolution steps and any late goal checks and their records before `slate_change close`, the command that closes the Slate change.
+Complete the issue resolution steps before `slate_change close`, the command that closes the Slate change.
+Before you run that command, record a result for each goal check due after the merge, including any deferred check.
+If a failed read blocks a goal check, record the user's decision to leave the check undone instead of a result.
+If all reads at an ancestor succeed but a sub-issue does not qualify in step 1, the goal check is not due for this merge.
