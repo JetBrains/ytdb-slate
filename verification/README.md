@@ -1058,16 +1058,12 @@ Issue SLA-649 tracks the removal of the remaining cases.
 
 **Resolver checks**
 
-The full resolver suite runs the remaining cases in:
-- `contract-dispatch-context`
-- `contract-review-structure`, `contract-review-charters`,
-  `contract-review-inputs`, and `contract-review-destinations`
+The full resolver suite runs the remaining cases in `contract-dispatch-context`.
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
 The native process runs the remaining cases in
-`test/workflow-context-budget.test.ts`, `test/review-authority-contract.test.ts`,
-and `test/review-perspectives.test.ts`.
+`test/workflow-context-budget.test.ts`.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch

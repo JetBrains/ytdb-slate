@@ -222,9 +222,11 @@ export function splitDutySentences(text: string) {
   return text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
 }
 
-export function sentenceDutyProblems(group: DutyGroup, prose: string) {
+type DutySentences = readonly (readonly [string, string])[];
+
+export function sentenceDutyProblems(group: DutyGroup, prose: string, expected: DutySentences = assignedDutyGroups[group]) {
   const actual = new Set(splitDutySentences(prose).map((sentence) => sentence.replace(/\s+/g, " ")));
-  return assignedDutyGroups[group].flatMap(([names, sentence]) => actual.has(sentence) ? [] : names.split(" "));
+  return expected.flatMap(([names, sentence]) => actual.has(sentence) ? [] : names.split(" "));
 }
 
 function dutyRange(group: DutyGroup, first: number, end?: number) {
@@ -442,25 +444,25 @@ export function sameBlocks(left: Block[] | null, right: Block[] | null) {
     left.every(({ type, text }, index) => right[index]?.type === type && right[index]?.text === text);
 }
 
-export function ownedFormProblems(source: string, owner: string, expected: Block[] | null, groups: DutyGroup[]) {
+export function ownedFormProblems(source: string, owner: string, expected: Block[] | null, groups: DutyGroup[], sentences?: DutySentences) {
   if (!expected) throw new Error(`Invalid assigned form fixture: ${owner}`);
   const actual = formSection(source, owner);
   if (sameBlocks(actual, expected)) return [];
   const prose = actual?.filter(({ type }) => type === "paragraph").map(({ text }) => text).join("\n\n") ?? "";
-  const duties = groups.flatMap((group) => sentenceDutyProblems(group, prose));
+  const duties = groups.flatMap((group) => sentenceDutyProblems(group, prose, sentences));
   const parsed = form(source);
   const reason = typeof parsed === "string" ? parsed : !actual ? "owner" :
     actual.map(({ type }) => type).join() !== expected.map(({ type }) => type).join() ? "blocks" : "prose";
   return [`${owner}: ${reason}`, ...duties];
 }
 
-export function implementationInputProblems(delivered: string) {
-  return ownedFormProblems(delivered, implementationOwner, formSection(implementationFixture, implementationOwner),
-    ["implementation-private"]);
+export function implementationInputProblems(delivered: string, fixture = implementationFixture, sentences?: DutySentences) {
+  return ownedFormProblems(delivered, implementationOwner, formSection(fixture, implementationOwner),
+    ["implementation-private"], sentences);
 }
 
-export function wholeImplementationInputProblems(input: string) {
-  const expected = formBlocks(implementationFixture);
+export function wholeImplementationInputProblems(input: string, fixture = implementationFixture) {
+  const expected = formBlocks(fixture);
   if (!expected) throw new Error("Invalid whole implementation input fixture");
   return sameBlocks(formBlocks(input), expected) ? [] : ["implementation-whole-input"];
 }
