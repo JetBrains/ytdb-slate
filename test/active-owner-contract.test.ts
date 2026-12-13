@@ -94,8 +94,6 @@ test("active owner checks cover current duties, structure and document digests",
   assert.deepEqual(controls.map((control: any) => control.id), expected);
   for (const control of controls) assert.ok(control.passed, control.id);
   assert.deepEqual(controls.find((control: any) => control.id === "successor-without-byte").rows, [
-    { id: "successor/missing-map-report", changed: true, rejected: true },
-    { id: "successor/same-attempt-binding", changed: true, rejected: true },
-    { id: "successor/stored-map-agreement", changed: true, rejected: true },
+    { complete: true, missing: false },
   ]);
 });

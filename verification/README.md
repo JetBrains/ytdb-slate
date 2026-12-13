@@ -909,6 +909,8 @@ Fabricated examples exercise the same duty, owner structure, parser and writer f
 The resolver requires exactly 40 passing active-owner controls with the declared names in order.
 The driver pins that count independently of the control producer.
 Parser and ownership controls run independently of the complete-byte guards.
+The resolver duty checks and the native active-owner test run the same
+fabricated clause control without a document digest check.
 The writer field check requires duty S39.
 It normalizes whitespace in the raw text of the parsed owner section.
 It searches that text for the literal omission sentence for the named writer and each listed field.
@@ -925,8 +927,9 @@ A held real managed operation in `test/single-action-threads.test.ts` checks tha
 
 It also checks the workflow contract for requirement-level investigation after
 two same-requirement repair rounds (`contract-requirement-investigation`). The
-check proves policy text and mutation resistance only. It does not enforce live
-round counting, user interaction, dispatch pausing, or research-log writes.
+check compares the current policy text with independent expectations and tests
+the readers with fabricated text. It does not enforce live round counting, user
+interaction, dispatch pausing, or research-log writes.
 
 ```sh
 bash verification/run-resolver-checks.sh --repo .
@@ -1056,24 +1059,15 @@ Issue SLA-649 tracks the removal of the remaining cases.
 **Resolver checks**
 
 The full resolver suite runs the remaining cases in:
-- `contract-recursive-records`, `contract-dispatch-context`,
-  `contract-risk-lifecycle`, `contract-recursive-owner-agreement`,
-  `contract-repair-authorization`, `contract-requirement-investigation`,
-  `contract-review-structure`, `contract-review-charters`,
-  `contract-review-inputs`, `contract-review-destinations`, and
-  `worker-preamble`.
-- `contract-duty-S01` through `contract-duty-S40`.
+- `contract-dispatch-context`
+- `contract-review-structure`, `contract-review-charters`,
+  `contract-review-inputs`, and `contract-review-destinations`
 
 **Native process of `verification/run-tests.sh` under `npm test`**
 
 The native process runs the remaining cases in
-`test/doctrine-contract.test.ts`,
-`test/workflow-context-budget.test.ts`, `test/workflow-changes.test.ts`,
-`test/active-owner-contract.test.ts`, `test/review-authority-contract.test.ts`,
+`test/workflow-context-budget.test.ts`, `test/review-authority-contract.test.ts`,
 and `test/review-perspectives.test.ts`.
-
-`verification/record-mutation-roster.mjs` supplies the same successor
-replacements to the resolver duty checks and the native active-owner test.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch
