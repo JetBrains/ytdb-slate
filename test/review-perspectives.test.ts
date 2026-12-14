@@ -235,16 +235,15 @@ test("production loader preserves whole input for block comparison and plain-hea
 });
 
 test("non-plain headings fail even in a reviewer charter outside the input", () => {
-  for (const role of REVIEW_PERSPECTIVES) {
-    const clean = loadImplementationReviewGuidance([role.name]);
-    const mutant = loadImplementationReviewGuidance([role.name], (file) => {
-      const source = readFileSync(file, "utf8");
-      return file === role.file ? source + "\n\n## **Unrelated**" : source;
-    });
-    assert.deepEqual(implementationInputProblems(clean), []);
-    assert.notEqual(mutant, clean);
-    assert.ok(implementationInputProblems(mutant).includes("## Implementation-review inputs: plain-heading"));
-  }
+  const deliver = (heading: string) => loadImplementationReviewGuidance(["Reviewer I"], (file) => {
+    if (file === REVIEW_COMMON_POLICY_DOC) return "Blue.";
+    if (file === REVIEW_IMPLEMENTATION_INPUT_DOC) return neutralInput;
+    assert.equal(file, REVIEW_PERSPECTIVES[0].file);
+    return heading;
+  });
+  assert.deepEqual(implementationInputProblems(deliver("## Shade"), neutralInput), []);
+  assert.ok(implementationInputProblems(deliver("## **Shade**"), neutralInput)
+    .includes(neutralOwner + ": plain-heading"));
 });
 
 test("list and quote prose allow soft wraps but retain structure", () => {

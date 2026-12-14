@@ -389,8 +389,9 @@ sets.
   Its eleven fabricated rows use eleven texts to check boundaries, order and
   later content. Outside controls preserve the opening and agreement checks.
 - `contract-recursive-records` checks eight bounded regions from three documents
-  against independent digests. It also checks 68 named rule counts. Four headed
-  sample calls use two distinct texts and two distinct synthetic reader results.
+  against independent digests. It also checks 68 named rule counts. Six headed
+  sample calls use four distinct texts and two distinct synthetic reader results.
+  Two of those calls check an extra line at the end of a heading-owned region.
   Four marked rows use four texts to check late content and marker counts. The
   authority check requires the named phrases in each of four current views. Six
   fabricated rows use six distinct view sets to check all five sample phrases.
@@ -436,16 +437,7 @@ retained-record privacy clauses for presence, exact counts, accepted framing
 and placement in their owner. It checks the handoff exception for presence.
 Three fabricated phrase rows use three distinct texts. Three fabricated owner
 rows use three distinct texts. They exercise the same phrase and owner
-predicates. These three current clauses have no generated edits or restoration
-checks.
-
-Generated rule mutations change the wording, placement, or repetition of a
-current workflow rule and require the check to reject the change. They may
-change a copy or rendering of current rules. This inventory excludes controlled
-inputs for rendering, reference selection and size limits, neutral framing,
-and edits to copies of executable source.
-
-The inventory lists no check while issue SLA-685 audits the repository for remaining cases.
+predicates.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
