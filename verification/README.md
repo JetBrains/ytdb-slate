@@ -1054,11 +1054,7 @@ change a copy or rendering of current rules. This inventory excludes controlled
 inputs for rendering, reference selection and size limits, neutral framing,
 and edits to copies of executable source.
 
-Issue SLA-649 tracks the removal of the remaining cases.
-
-**Resolver checks**
-
-The full resolver suite runs the remaining cases in `contract-dispatch-context`.
+The inventory lists no check while issue SLA-685 audits the repository for remaining cases.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch
@@ -1365,25 +1361,27 @@ nesting and hard breaks remain significant. A wrap that changes a heading
 into another block is not a prose wrap. Duty paragraphs retain their source
 text apart from soft wraps. Other block types cannot stand in for duty paragraphs.
 
-Separate probes cover owner identity, complete model comparison, whole-input
-additions and allowed formatting. Structural probes supply the line or blank
-line that their Markdown block needs. The strict run checks the generated
-negative cases on the committed layout. It checks 12 positive probes.
-Eight more controls must
-apply the intended whitespace edits to exactly the expected documents. Each
+Invented Markdown examples call the same checks as the current documents.
+They check closing hashes in headings, hidden reference definitions, child
+section boundaries and duplicate owners in the assembled review prompt. They
+also check the workflow heading scan, both whole references, both literal
+readers, both word caps, model differences and rejection when diagnostics exist.
+Independent expectations check all 14 literal identifiers and 164 duty rows.
+
+Twelve accepted inputs check permitted forms. Eight more controls must apply
+the intended whitespace edits to exactly the expected documents. Each
 control must pass the assigned-form predicate with no diagnostics. One input
 joins `Reviewers` to the previous sentence and starts the next line with
 `never`. Six inputs break after the first word of a target sentence. If the
 sentence starts its paragraph, one leading space shifts it without joining
 separate blocks. One input rewraps prose in three documents.
-The mutation matcher accepts whitespace changes and requires exactly one
-match. A separate control requires two matches to throw.
+The wrap matcher accepts whitespace changes and requires exactly one match.
+A separate example checks that two matches fail.
 
-"The rule checks do not detect added or contradictory text outside the checked sections."
+Section comparisons do not detect arbitrary contradictions in unrelated text.
+Whole-reference comparisons and file-wide heading checks apply in their stated scope.
 
 "Every heading in a checked document must be a plain heading. Owner uniqueness compares the text and level of plain headings. The rule checks do not detect other constructs that look like a heading."
-
-"The negative tests of the rule checks are built for the committed line layout of the checked documents. A rewrap of a checked document can require an update of these tests. The rule check itself accepts plain rewraps."
 
 Text outside this semantic check remains subject to document digests, other
 applicable controls and human review.
