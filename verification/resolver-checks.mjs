@@ -6044,12 +6044,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				? deliveredProblems(source, fixture, sentences)
 				: ownedFormProblems(source, heading, formSection(fixture, heading), groups, sentences);
 			const expectedModel = formBlocks(dutyParagraph("shared-model"));
-			const modelProblems = (docs, fixtures = sectionFixtures, expected = expectedModel) => {
+			const modelProblems = (docs, fixtures, expected) => {
 				const [workflowModel, designModel] = [["workflow", lifeHeading, 5], ["design", modelHeading, 0]]
 					.map(([file, owner, start]) => {
 						// The section checks pin all prefix and suffix blocks. Compare the
 						// full span between them, including any extra model paragraphs.
-						const suffix = formSection(fixtures[file], owner).length - start - 1;
+						const suffix = formSection(fixtures[file], owner).length - start - expected.length;
 						const actual = formSection(docs[file], owner);
 						return actual?.slice(start, actual.length - suffix) ?? null;
 					});
@@ -6062,7 +6062,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const plainHeadingFiles = ["design", "map", "workflow", "reviews", "recursive", "implementation"];
 			const plainHeadingProblems = (docs) =>
 				plainHeadingFiles.filter((file) => hasNonPlainHeading(docs[file])).map((file) => `${file}: plain-heading`);
-			const wholeReferenceProblems = (docs, references = workerFormReferences) =>
+			const wholeReferenceProblems = (docs, references) =>
 				Object.entries(references).flatMap(([file, expected]) =>
 					sameBlocks(formBlocks(docs[file]), formBlocks(expected)) ? [] : [`${file}-whole-reference`]);
 			const literalProblems = (file, heading, rules, source) => {
@@ -6076,15 +6076,18 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			};
 			const literalIds = formOwners.flatMap(([, , rules]) => rules.map(([id]) => id));
 			const expectedLiteralIds = "model-owner,model-joint-revision,model-retirement-approval,model-retirement-proven-access,form-cue,cue-before-guard,summary-input,triage-route,recursive-gates,level-pointer,levels,evidence,review-route,map-scope-only";
-			const capProblems = (docs, owners = softFormOwners) =>
+			const capProblems = (docs, owners) =>
 				owners.filter(([file, heading]) => hardWordCap.test(sectionText(docs[file], heading))).map(([file]) => `${file}-hard-word-cap`);
-			const assignedFormProblems = (docs) => [
+			const assignedFormProblems = (docs, {
+				duties = sentenceOwners, fixtures = sectionFixtures, sentences,
+				references = workerFormReferences, literals = formOwners, caps = softFormOwners, model = expectedModel,
+			} = {}) => [
 				...plainHeadingProblems(docs),
-				...sentenceOwners.flatMap(([file, heading, ...groups]) => ownedSentenceProblems(file, heading, groups, docs[file])),
-				...wholeReferenceProblems(docs),
-				...formOwners.flatMap(([file, heading, rules]) => literalProblems(file, heading, rules, docs[file])),
-				...capProblems(docs),
-				...modelProblems(docs),
+				...duties.flatMap(([file, heading, ...groups]) => ownedSentenceProblems(file, heading, groups, docs[file], fixtures[file], sentences)),
+				...wholeReferenceProblems(docs, references),
+				...literals.flatMap(([file, heading, rules]) => literalProblems(file, heading, rules, docs[file])),
+				...capProblems(docs, caps),
+				...(model ? modelProblems(docs, fixtures, model) : []),
 			];
 			const acceptsAssignedForms = (docs, problems = assignedFormProblems(docs),
 				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = mapNoRead } = {}) =>
@@ -6168,41 +6171,69 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			}
 			console.log(`NOTE assigned-form probe RG10Ambiguous: expected reject, observed ${ambiguousTargetRejected ? "reject" : "accept"}`);
 			const color = "## Color\n\nRed.", size = "\n\n## Size\n\nLarge.";
-			const ownerExample = (source) => ownedSentenceProblems("design", "## Color", [], source, color);
+			const headingControls = Object.fromEntries(plainHeadingFiles.map((file) => [file, color]));
+			const judgeExample = (docs, expectations) => assignedFormProblems({ ...headingControls, ...docs }, {
+				duties: [], references: {}, literals: [], caps: [], model: null, ...expectations,
+			});
+			const ownerExample = (source) => judgeExample({ design: source }, {
+				duties: [["design", "## Color"]], fixtures: { design: color },
+			});
 			const inputExample = `${implementationOwner}\n\nRed.`;
-			const judgeInput = (source) => ownedSentenceProblems("implementation", implementationOwner, [], source, inputExample, [["red", "Red."]]);
-			const headingDocs = Object.fromEntries(plainHeadingFiles.map((file) => [file, color]));
+			const judgeInput = (source) => judgeExample({ implementation: source }, {
+				duties: [["implementation", implementationOwner]], fixtures: { implementation: inputExample }, sentences: [["red", "Red."]],
+			});
+			const judgeHeading = (heading) => judgeExample({ workflow: `${color}\n\n${heading}` });
 			const modelDocs = (workflowBody, designBody) => ({
 				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\n${workflowBody}\n\nEnd.`,
 				design: `${modelHeading}\n\n${designBody}`,
 			});
-			const modelFixture = modelDocs("Red.", "Red.");
-			const judgeModels = (workflowBody, designBody) => modelProblems(modelDocs(workflowBody, designBody), modelFixture, formBlocks("Red."));
-			const acceptanceDocs = modelDocs("Blue. Round.", "Gold.");
-			const judgeAcceptance = (design) => acceptsAssignedForms(acceptanceDocs, wholeReferenceProblems({ design }, { design: color }),
-				{ credit: "Gold.", presentation: ["Blue."], pointer: "Blue.", noRead: "Round." });
+			const sampleModel = "Red.\n\nRound.\n\nLarge.\n\nPale.";
+			const reorderedModel = "Red.\n\nLarge.\n\nRound.\n\nPale.";
+			const reverseModel = "Red.\n\nPale.\n\nLarge.\n\nRound.";
+			const modelFixture = modelDocs(sampleModel, sampleModel);
+			const modelBlocks = formBlocks(sampleModel);
+			const judgeModels = (workflowBody, designBody) => judgeExample(modelDocs(workflowBody, designBody), {
+				fixtures: modelFixture, model: modelBlocks,
+			});
+			const wholeExample = color + size + "\n\nSmall.";
+			const changedWholeExample = color + "\n\n## Size\n\nSmall.\n\nLarge.";
+			const judgeReference = (file, source) => judgeExample({ [file]: source }, { references: { [file]: wholeExample } });
+			const judgeAcceptance = (map) => {
+				const docs = { ...modelDocs("Blue. Round.", "Gold."), map };
+				return acceptsAssignedForms(docs, judgeExample(docs, { references: { map: wholeExample } }),
+					{ credit: "Gold.", presentation: ["Blue."], pointer: "Blue.", noRead: "Round." });
+			};
 			const assignedExamples = [
-				["closed heading", ownerExample(color + size), ownerExample(color + "\n\n## Size ##"), ["## Color: plain-heading"]],
+				["closed heading", ownerExample(color + size), ownerExample(color + "\n\n## Size ##"), ["design: plain-heading", "## Color: plain-heading"]],
 				["hidden definition", ownerExample(color + size), ownerExample(color + "\n\n[x]: /red"), ["## Color: lexer"]],
 				["child boundary", ownerExample(color + size), ownerExample(color + size.replace("##", "###")), ["## Color: blocks"]],
 				["delivered duplicate owner", judgeInput(inputExample), judgeInput(`${inputExample}\n\n${implementationOwner}\n\nBlue.`),
 					[`${implementationOwner}: owner`, "red", "implementation-whole-input"]],
-				["workflow heading scan", plainHeadingProblems(headingDocs), plainHeadingProblems({ ...headingDocs, workflow: color + "\n\n## **Size**" }),
-					["workflow: plain-heading"]],
+				...[
+					["emphasis", "## **Size**"],
+					["ampersand", "## Size & Color"],
+					["less-than sign", "## Size < Color"],
+					["nonbreaking space", "## Size\u00a0Color"],
+					["zero-width space", "## Size\u200bColor"],
+					["directional controls", "## Size \u202eColor\u202c"],
+					["HTML tag", "## Size <b>Color</b>"],
+					["Setext level one", "Size\n===="],
+					["Setext level two", "Size\n----"],
+				].map(([id, heading]) => [`workflow heading scan: ${id}`, judgeHeading("## Size"), judgeHeading(heading), ["workflow: plain-heading"]]),
 				...["design", "map"].map((file) => [
-					`${file} whole reference`, wholeReferenceProblems({ [file]: color }, { [file]: color }),
-					wholeReferenceProblems({ [file]: color + size }, { [file]: color }), [`${file}-whole-reference`],
+					`${file} whole reference`, judgeReference(file, wholeExample), judgeReference(file, changedWholeExample), [`${file}-whole-reference`],
 				]),
 				...["workflow", "maintenance"].map((file) => {
-					const judge = (source) => literalProblems(file, "## Color", [["red", "Red."]], source);
+					const judge = (source) => judgeExample({ [file]: source }, { literals: [[file, "## Color", [["red", "Red."]]]] });
 					return [`${file} literal presence`, judge(color + size), judge("## Color\n\nBlue.\n\n## Size\n\nRed."), ["red"]];
 				}),
 				...["design", "map"].map((file) => {
-					const judge = (source) => capProblems({ [file]: source }, [[file, "## Color"]]);
-					return [`${file} hard cap`, judge(color), judge(color + "\n\nNEVER exceed 1,200 words."), [`${file}-hard-word-cap`]];
+					const cap = "\n\nNEVER exceed 1,200 words.";
+					const judge = (source) => judgeExample({ [file]: source }, { caps: [[file, "## Color"]] });
+					return [`${file} hard cap`, judge(color), judge(color + cap), [`${file}-hard-word-cap`]];
 				}),
-				["model pair", judgeModels("Red.", "Red."), judgeModels("Red.", "Blue."), ["design-model-rule", "model-copy-mismatch"]],
-				["model split", judgeModels("Red.", "Red."), judgeModels("Tan.\n\nGold.", "Blue.\n\nWhite."),
+				["model pair", judgeModels(sampleModel, sampleModel), judgeModels(sampleModel, reorderedModel), ["design-model-rule", "model-copy-mismatch"]],
+				["model split", judgeModels(sampleModel, sampleModel), judgeModels(reorderedModel, reverseModel),
 					["workflow-model-rule", "design-model-rule", "model-copy-mismatch"]],
 			].map(([id, passing, observed, expected]) => [
 				id, passing.length === 0 && JSON.stringify(observed) === JSON.stringify(expected), { passing, observed, expected },
@@ -6363,7 +6394,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				}],
 				["all twelve accepted forms pass and an ambiguous wrap target fails", probesAgree && ambiguousTargetRejected, probeResults.filter(({ agrees }) => !agrees)],
 				...assignedExamples,
-				["assigned acceptance requires no diagnostics", judgeAcceptance(color) === true && judgeAcceptance(color + size) === false],
+				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
 				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
 					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
