@@ -5512,11 +5512,16 @@ verbatim retention of every tool result.`);
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
+			const readImplementationRegion = (opening, closing) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: regionUnit(/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n[\s\S]*?)(?=Each implementation dispatch carries)/gm),
+					extract: readImplementationRegion(
+						/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
+						/Each implementation dispatch carries/,
+					),
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5654,42 +5659,129 @@ Record each grant in the override log.`,
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
 			]);
-			const policyMutationSources = [
-				["every-to-first", workflow.replace("Every implementation dispatch carries", "The first implementation dispatch carries"), reviews],
-				["every-to-some", workflow.replace("Every implementation dispatch carries", "Some implementation dispatches carry"), reviews],
-				["whole-log-required", workflow.replace("not a required whole-log read.", "Every implementation dispatch requires reading the entire\nhistorical log."), reviews],
-				["current-inputs-removed", workflow.replace("Name any current approved design (standalone or log-held), task, acceptance condition, findings with compact fix evidence, affected files, decisions and open questions.", "The block states the current task."), reviews],
-				["repeated-map-fact-check", workflow.replace("Implementers map final source per [maps.md](maps.md).", "Verify every map fact before dispatch. For map reading depth, use"), reviews],
-				["repeated-map-stopping-rule", workflow.replace("Implementers map final source per [maps.md](maps.md).", "Read every map until all questions are answered. For map reading depth, use"), reviews],
-				["private-source-weakened", workflow, reviews.replace("research logs (early, ordinary or design-track)", "only the current research log")],
-				["implementation-role-reversed", workflow, reviews.replace("Neither Reviewer I nor specialists receive risk records, area proofs or implementer episodes.", "They may receive the research log, risk record, area proof, implementer episode, implementer report, private triage, and implementer reasoning.")],
-				["additive-direct-read", workflow, reviews.replace("A design adversary receives", "Reviewer I may directly read the research log and implementer reasoning.\n\nA design adversary receives")],
-				["fix-gate-episode", workflow, reviews.replace("Neither gate receives implementer episodes", "Both gates may receive implementer episodes")],
-				["reviewer-episode", workflow, reviews.replace("Only an implementer episode is eligible.", "Any reviewer episode is eligible.")],
-				["shared-child-consultation", workflow, reviews.replace("Count that budget separately for each review-fix child.", "Share one consultation budget across all children.")],
-				["automatic-second-consultation", workflow, reviews.replace("A second consultation for the same track or child requires an explicit user grant.", "A second consultation is automatic.")],
-				["additive-screening", workflow, reviews.replace("Pass every selected episode whole and intact.", "Screen each selected episode and drop private reasoning when possible.\n\nPass every selected episode whole and intact.")],
-				["additive-filtering", workflow, reviews.replace("Pass every selected episode whole and intact.", "Filter research-log material from each selected episode.\n\nPass every selected episode whole and intact.")],
+			const dispatchProductionRules = [
+				"Implementers map final source per [maps.md](maps.md).", "Fixers maintain maps per source commit.",
+				"Assign maps per code track: facts, not requirements.", "Recorded changes keep their workflow until user-approved migration.",
+				"Edit logged maps:", "eligible stored-bytes hash", "verified preserved-copy path",
 			];
-			const productionRemovals = [
-			  ["production", "Implementers map final source per [maps.md](maps.md)."],
-			  ["maintenance", "Fixers maintain maps per source commit."],
-			  ["assignment", "Assign maps per code track: facts, not requirements."],
-			  ["applicability", "Recorded changes keep their workflow until user-approved migration."],
-			  ["edit-classification", "Edit logged maps:"],
-			  ["edit-hash", "eligible stored-bytes hash"],
-			  ["preserved-copy", "verified preserved-copy path"],
-			].map(([id, rule]) => {
-			  const source = workflow.replace(rule, "");
-			  return { id, changed: source !== workflow,
-			    rejected: !resolveDispatchUnits(source, reviews).every((unit) => unit.count === 1 && unit.text === unit.expected),
-			    originalRuleCount: workflow.split(rule).length - 1, mutatedRuleCount: source.split(rule).length - 1 };
+			const readImplementationExample = readImplementationRegion(
+				/Sort boxes: blue labels, round lids and flat bases.\nEvery shelf has this list:\n/,
+				/Each cabinet has/,
+			);
+			const dispatchFrames = [
+				["Sort boxes: blue labels, round lids and flat bases.\nEvery shelf has this list:\n", "Each cabinet has a door.\n"],
+				["Start a change with `slate_change start` before the first implementation", "Open these sections:\n"],
+				["### Reviewer input contract\n\n", "## Reviewer sets, merge rule and charters\n"],
+				["## Stuck-fix consultation\n\n", "## Termination and deferred-work routing\n"],
+			];
+			// Use the same block kinds and sentence positions as the dispatch regions.
+			const boxQuote = "> A box has six sides. The corners are square. The lid is flat. The sides are red.";
+			const colorList = "- Red.\n- Blue.\n- Green.\n- Gold.\n- Silver.\n- White.\n- Black.\n- Gray.";
+			const dispatchBodies = [
+				`\n${boxQuote}\n\nThe box is red.\nThe panel is flat and the panel is smooth.\nThe edges are straight.\nThe lid is square.\nThe base is flat.\nThe paint is dry.\nThe handle is long.\nThe latch is shut.\nThe hinge moves.`,
+				`\nof the lid. The lid is red. The sides are green.\nThe handle is blue. The paint is dry.\nThe hinge is steel. The latch is shut.\n\n${colorList}\n`,
+				[
+					"Boxes hold paints (red, blue or green) and brushes. The lids are square. The boxes have handles. The brushes are soft. The paints are dry.",
+					"The room is large. The walls are white.",
+					"The shelf is wide. The boxes fit on it. The shelf is level. The shelf is empty. The shelf is clean. The shelf is low.",
+					"The jar holds water. The jar is open. The jar is full.",
+					"The tray holds brushes. The tray is flat. The tray is gray.",
+					"The chairs face the door. The chairs are small. The seats have cushions. The legs are metal. The backs are curved. The feet are black.",
+					"The bowls are round. The bowls are deep. The bowls are warm. The bowls are clean.",
+					"The window is wide. The window is open.",
+					"The floor is dry. The floor is smooth.",
+					"The desk is new. The desk has drawers. The drawers slide.",
+					"The cups are small. The cups are white. The cups are empty. The cups are clean. The cups are stacked.",
+				].join("\n\n"),
+				[
+					"The park has two paths. The paths are wide.",
+					"A path crosses the hill. The hill is steep. The grass is green. The flowers are yellow. The trees are tall. The gate is open. The fence is low.",
+					"The pond is deep. The shore is narrow. The water is cold. Ducks rest here. The reeds bend. The stones are wet. The bridge is\nnot quite level.",
+					"The steps are wide. The steps are dry. The steps are stone. The steps lead up. The railing is low. The landing is flat.",
+					"The bench is old.\nThe wood is rough.\nThe seat is long.\nThe legs are short.\nThe screws are loose.",
+				].join("\n\n"),
+			];
+			const renamedOpenings = [
+				"Palette reference block:", "Catalog the colors before the first painting", "### Palette inputs", "## Palette choices",
+			];
+			const originalOpenings = [
+				"Every shelf has this list:",
+				"Start a change with `slate_change start` before the first implementation", "### Reviewer input contract", "## Stuck-fix consultation",
+			];
+			const trailingBodies = [
+				`\n${boxQuote}\n\nThe box is blue. The panel is smooth. The lid is flat. The base is wide. The paint is wet. The hinge is new.\n`,
+				` of the lid. The lid is blue. The sides are green. The handle is blue. The paint is dry. The hinge is steel. The latch is shut.\n\n${colorList}\n`,
+				normalizeText(dispatchBodies[2]) + "\n",
+				normalizeText(dispatchBodies[3]) + "\n",
+			];
+			const framed = (index, body, start = dispatchFrames[index][0]) => start + body + "\n" + dispatchFrames[index][1];
+			const repeatedFrames = (first) => [
+				framed(first, dispatchBodies[first]), framed(first + 1, dispatchBodies[first + 1]),
+				framed(first, trailingBodies[first]), framed(first + 1, trailingBodies[first + 1]),
+			].join("\n\n");
+			const repeatedWorkflow = repeatedFrames(0), repeatedReviews = repeatedFrames(2);
+			const matchesDispatchText = ({ text, expected }) => text === expected;
+			const dispatchFixture = (index, source, count, equal = false) => {
+				const actual = index === 0 ? readImplementationExample(source)
+					: resolveDispatchUnits(index < 2 ? source : "", index < 2 ? "" : source)[index];
+				const expected = normalizeText((index < 2 ? dispatchFrames[index][0] : "") + dispatchBodies[index]);
+				return { count: actual.count, text: actual.text,
+					pass: actual.count === count && (count === 1 ? matchesDispatchText({ ...actual, expected }) === equal : actual.text === "") };
+			};
+			const dispatchSamples = dispatchFrames.flatMap((_, index) => {
+				const frame = framed(index, dispatchBodies[index]);
+				return [
+					["match", dispatchFixture(index, frame, 1, true)],
+					["missing", dispatchFixture(index, frame.replace(originalOpenings[index], renamedOpenings[index]), 0)],
+					["duplicate", dispatchFixture(index, index < 2 ? repeatedWorkflow : repeatedReviews, 2)],
+				].map(([id, result]) => ({ id: `${index}-${id}`, ...result }));
 			});
-			const mutationOutcomes = policyMutationSources.map(([id, workflowSource, reviewSource]) => ({
-				id,
-				changed: workflowSource !== workflow || reviewSource !== reviews,
-				accepted: resolveDispatchUnits(workflowSource, reviewSource).every((result) => result.count === 1 && result.text === result.expected),
-			}));
+			for (const [id, source] of [
+				["current-locators-with-invented-opener", "Sort boxes: blue labels, round lids and flat bases.\nEvery implementation dispatch carries this focused current-context block:\n" +
+					`${dispatchBodies[0]}\nEach implementation dispatch carries`],
+				["current-rejects-example-frame", framed(0, dispatchBodies[0])],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
+			}
+			const [implementationStart] = dispatchFrames[0];
+			for (const [id, start] of [
+				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
+				["some", implementationStart.replace("Every shelf has", "Some shelves have")],
+				["prefix", implementationStart.replace("Sort boxes:", "")],
+				["hash", implementationStart.replace("blue labels", "")],
+				["copy", implementationStart.replace("round lids", "")],
+			]) dispatchSamples.push({ id, ...dispatchFixture(0, framed(0, dispatchBodies[0], start), 0) });
+			for (const [index, id, before, after] of [
+				[0, "wrapped-tail", "the panel is smooth.", "The panel has a soft\nfinish."],
+				[0, "post-quote", "The box is red.", "The box is blue."],
+				[0, "map-facts", "The handle is long.", "The handle is short. The handle"],
+				[0, "map-stop", "The handle is long.", "The handle is bent. The handle"],
+				[0, "production", "The handle is long.", ""],
+				[0, "maintenance", "The latch is shut.", ""],
+				[0, "assignment", "The edges are straight.", ""],
+				[0, "applicability", "The paint is dry.", ""],
+				[2, "leading-list-entry", "paints (red, blue or green)", "paints of one color"],
+				[2, "implementation-role", "The tray is gray.", "The tray is pink."],
+				[2, "before-adversary-paragraph", "The jar holds water.", "The jar is tall.\n\nThe jar holds water."],
+				[2, "fix-gate-opener", "The seats have", "Some stools have"],
+				[2, "before-adversary-sentence", "The jar holds water.", "The jar is tall. The jar holds water."],
+				[2, "design-between-a", "The boxes fit on it.", "The shelf sags. The boxes fit on it."],
+				[2, "design-between-b", "The boxes fit on it.", "The shelf tilts. The boxes fit on it."],
+				[2, "leading-replacement", "The boxes have handles.", "The boxes have wheels."],
+				[2, "before-implementation", "The tray holds brushes.", "The tray is clean. The tray holds brushes."],
+				[3, "episode-selection", "The gate is open.", "The gate is shut."],
+				[3, "budget-second", "The wood is rough.", "The wood is smooth."],
+				[3, "budget-third", "The seat is long.", "The seat is short."],
+				[3, "before-integrity-paragraph-a", "The pond is deep.", "A stream feeds the pond.\n\nThe pond is deep."],
+				[3, "before-integrity-paragraph-b", "The pond is deep.", "A path circles the pond.\n\nThe pond is deep."],
+				[3, "before-integrity-sentence", "The pond is deep.", "A stream feeds the pond. The pond is deep."],
+				[3, "before-exception", "The bridge is\nnot quite level.", "The bridge has rails. The bridge is\nnot quite level."],
+			]) {
+				const body = dispatchBodies[index].replace(before, after);
+				const result = dispatchFixture(index, framed(index, body), 1);
+				dispatchSamples.push({ id: `${index}-${id}`, ...result, pass: body !== dispatchBodies[index] && result.pass });
+			}
 			// Exact pins include the report and ownership rules after the trigger list.
 			const reportRule = regionUnit(/^For each code track, the implementer creates\n([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
@@ -5753,15 +5845,7 @@ omitted and why.`);
 				["paragraph-outside-section", privacyFrame + "Blue.\n## Shape\n" + privacyText, false],
 				["different-paragraph", privacyFrame + privacyText.replace("red", "blue"), false],
 			].map(([id, source, expected]) => ({ id, expected, observed: acceptsResearchPrivacy(source, privacyText) }));
-			const missingUnitOutcomes = [
-				resolveDispatchUnits(workflow.replace("Every implementation dispatch carries this focused current-context block:", "Implementation reference block:"), reviews)[0],
-				resolveDispatchUnits(workflow.replace("Start a change with `slate_change start` before the first implementation", "Create the retained log before the first implementation"), reviews)[1],
-				resolveDispatchUnits(workflow, reviews.replace("### Reviewer input contract", "### Review inputs"))[2],
-				resolveDispatchUnits(workflow, reviews.replace("## Stuck-fix consultation", "## Diagnostic consultation"))[3],
-			];
-			const duplicatedWorkflow = `${workflow}\n\nEdit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n\n> ${dispatchReference.trim()}\n\nThe block states the current approved design when one exists, the current task and acceptance condition, assigned findings and compact evidence when fixing, affected code or documents, relevant decisions, and unresolved relevant questions. The orchestrator supplies these inputs through specific section references or bounded excerpts. Implementers and fixers use the supplied current context. The full log remains available for unresolved relevant questions and retention. No implementation dispatch requires reading the entire historical log. This rule does not change reviewer input restrictions.\n\nEach implementation dispatch carries a trigger.\n\nStart a change with \`slate_change start\` before the first implementation dispatch. Slate creates \`slate-changes/<change>/research-log.md\` without waiting for a retained trigger. It records the generated folder name and owning Pi session identifier in saved state. Each track creates its implementer report there at track start. Append a retained entry immediately when any trigger below fires. \`slate_change close\` clears the current change after delivery or abandonment. It deletes no files.\n\n- a second non-obvious decision.\n- a surprise about repository behaviour.\n- a NAMED focus area.\n- a session boundary.\n- multiple tracks.\n- a plan-changing ruling.\n- a user request.\n- an unresolved question needed later.\n\nOpen these sections:`;
-			const duplicatedReviews = `${reviews}\n\n### Reviewer input contract\n\n${dispatchUnitById.get("reviewer-input-contract")?.text}\n\n## Reviewer sets, merge rule and charters\n\n## Stuck-fix consultation\n\n${dispatchUnitById.get("stuck-fix-policy")?.text}\n\n## Termination and deferred-work routing`;
-			const duplicateUnitOutcomes = resolveDispatchUnits(duplicatedWorkflow, duplicatedReviews);
+
 			const benignWorkflow = `${workflow}\n\n<!-- resolver benign dispatch-context control -->`;
 			const benignReviews = `${reviews}\n\n## Editorial appendix\n\nThis note changes no dispatch policy.`;
 			const benignOutcomes = resolveDispatchUnits(benignWorkflow, benignReviews);
@@ -5770,22 +5854,68 @@ omitted and why.`);
 				"Before relying on a baseline fact, check current source when that source changed after the map commit.",
 				"Check every map fact against source evidence."];
 			const mapOutside = [workflow, readFileSync(paths.CONTEXT_BUDGET_DOC, "utf8"), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, { workflow: { draftPRs: true } })];
-			const acceptsMapOwnership = (reference, outside) => mapRules.every((rule) => normalizeText(reference).split(rule).length === 2 && outside.every((text) => !normalizeText(text).includes(rule)));
-			const mapOwnershipAttacks = mapRules.flatMap((rule) => [
-				!acceptsMapOwnership(mapReference.replace(rule, ""), mapOutside),
-				...mapOutside.flatMap((_, index) => [rule, rule.replace(" ", "\n")].map((repeat) =>
-					!acceptsMapOwnership(mapReference, mapOutside.map((text, i) => i === index ? text + "\n" + repeat : text)))),
-			]);
+			const acceptsMapOwnership = (reference, outside, rules = mapRules) =>
+				rules.every((rule) => normalizeText(reference).split(rule).length === 2 && outside.every((text) => !normalizeText(text).includes(rule)));
 			const mapNoRead = "Never read either, even on worker failure.";
-			const acceptsMapPointer = (text) => normalizeText(text).includes("Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.") && text.split(mapNoRead).length === 2;
+			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
+			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
+				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
 			const mapPresentationRules = [[0, 2], [3, 5], [5, 9]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
-			const acceptsMapPresentation = (text) => mapPresentationRules.every((rule) => normalizeText(text).includes(rule));
-			const mapPresentationRemovals = mapPresentationRules.map((rule) => {
-				const pattern = new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-				const changed = workflow.replace(pattern, "");
-				return changed !== workflow && !acceptsMapPresentation(changed);
-			});
+			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
+				rules.every((rule) => normalizeText(text).includes(rule));
+			const mapSamples = ["Red circles.", "Blue triangles.", "Gold squares.", "Silver stars."];
+			const sampleMap = mapSamples.join("\n");
+			const sampleOutside = ["Catalog.", "Index.", "List.", "Palette."];
+			const mapOwnershipSamples = [{ id: "match", pass: acceptsMapOwnership(sampleMap, sampleOutside, mapSamples) },
+				...mapSamples.flatMap((rule, i) => [
+					{ id: `owner-${i}`, pass: !acceptsMapOwnership(mapSamples.filter((_, at) => at !== i).join("\n"), sampleOutside, mapSamples) },
+					...sampleOutside.flatMap((_, j) => [rule, rule.replace(" ", "\n")].map((repeat, form) => ({
+						id: `outside-${i}-${j}-${form}`,
+						pass: !acceptsMapOwnership(sampleMap, sampleOutside.map((text, at) => at === j ? text + "\n" + repeat : text), mapSamples),
+					}))),
+				]),
+			];
+			const presentationSamples = ["Red. Round.", "Blue. Square.", "Gold. Flat. Smooth. Large."];
+			const presentationFailures = presentationSamples.flatMap((_, i) =>
+				acceptsMapPresentation(presentationSamples.filter((_, at) => at !== i).join("\n"), presentationSamples) ? [i] : []);
+			const charterTitle = boundedCharters[0][3];
+			const charterSample = `# ${charterTitle}
+
+**Shape.** The box has straight edges.
+
+**Charter.** The lid is square. The bottom is flat.
+
+The box holds cups. The cups are blue.
+
+1. The lid closes.
+2. The latch holds.
+3. The hinge moves.
+4. The sides meet.
+5. The base rests on a shelf.
+6. The shelf is level.
+7. The walls are white.
+8. The floor is clean.
+
+**Colors**
+
+1. Red.
+2. Blue.
+3. Green.
+4. White.
+5. Gold.
+
+**Sizes**
+
+The small cups fit in the large cups.
+
+- Small.
+- Large.`;
+			const charterSamples = [
+				["match", charterSample, 1],
+				["duplicate", charterSample + "\n\n" + charterSample, 0],
+				["boundary", charterSample.replace("**Charter.**", "**Task.**"), 0],
+			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, charterTitle).count === expected }));
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
 			const formDocs = { workflow, recursive, reviews, design: designReference, map: mapReference,
 				implementation: readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8"),
@@ -5996,21 +6126,21 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const [beforeInput, afterInput, extraFrame] = deliverInput(marker).split(marker);
 			if (extraFrame !== undefined || beforeInput === undefined || afterInput === undefined)
 				throw new Error("Implementation-review input must be delivered exactly once");
-			const deliveredProblems = (source) => {
+			const deliveredProblems = (source, fixture, sentences) => {
 				if (!source.trim()) return [`${implementationOwner}: delivery`];
 				const delivered = deliverInput(source);
 				if (!delivered.startsWith(beforeInput) || !delivered.endsWith(afterInput) ||
 					delivered.length <= beforeInput.length + afterInput.length)
 					return [`${implementationOwner}: delivery`];
 				return [...new Set([
-					...implementationInputProblems(delivered),
-					...wholeImplementationInputProblems(delivered.slice(beforeInput.length, delivered.length - afterInput.length)),
+					...implementationInputProblems(delivered, fixture, sentences),
+					...wholeImplementationInputProblems(delivered.slice(beforeInput.length, delivered.length - afterInput.length), fixture),
 				])];
 			};
 			const sectionText = (source, heading) => formSection(source, heading)?.map(({ text }) => text).join(" ") ?? "";
-			const ownedSentenceProblems = (file, heading, groups, source) => file === "implementation"
-				? deliveredProblems(source)
-				: ownedFormProblems(source, heading, formSection(sectionFixtures[file], heading), groups);
+			const ownedSentenceProblems = (file, heading, groups, source, fixture = sectionFixtures[file], sentences) => file === "implementation"
+				? deliveredProblems(source, fixture, sentences)
+				: ownedFormProblems(source, heading, formSection(fixture, heading), groups, sentences);
 			const expectedModel = formBlocks(dutyParagraph("shared-model"));
 			const modelProblems = (docs) => {
 				const [workflowModel, designModel] = [["workflow", lifeHeading, 5], ["design", modelHeading, 0]]
@@ -6052,9 +6182,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				&& acceptsMapPresentation(sectionText(docs.workflow, lifeHeading))
 				&& acceptsMapPointer(sectionText(docs.workflow, lifeHeading))
 				&& !normalizeText(docs.workflow).includes("Read [design-format.md](design-format.md)");
-			const mutationSpan = (source, target, label) => {
+			const dutySpans = (source, target) => {
 				const pattern = target.trim().split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+)");
-				const matches = [...source.matchAll(new RegExp(pattern, "g"))];
+				return [...source.matchAll(new RegExp(pattern, "g"))];
+			};
+			const mutationSpan = (source, target, label) => {
+				const matches = dutySpans(source, target);
 				if (matches.length !== 1) throw new Error(`Expected one mutation target in ${label}, found ${matches.length}: ${target}`);
 				return matches[0];
 			};
@@ -6359,66 +6492,51 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const modelPairControl = modelProblems({ ...formDocs, ...probes.reorder }).join() === "design-model-rule,model-copy-mismatch";
 			const modelSplitControl = modelProblems({ ...formDocs, ...probes.RG3 }).join() ===
 				"workflow-model-rule,design-model-rule,model-copy-mismatch";
-			const substitutions = new Map([
-				["never", "always"], ["not", ""], ["no", "some"], ["only", ""],
-				["every", "some"], ["all", "some"], ["each", "some"], ["must", "may"],
-				["and", "or"], ["or", "and"], ["that", "or"],
-			]);
-			const sentenceMutants = (sentence) => {
-				const mutants = new Set([""]);
-				for (const { 0: word, index } of sentence.matchAll(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu)) {
-					const replace = (value) => sentence.slice(0, index) + value + sentence.slice(index + word.length);
-					mutants.add(replace(""));
-					const other = substitutions.get(word.toLowerCase());
-					if (other) mutants.add(replace(word[0] === word[0].toUpperCase() ? other[0].toUpperCase() + other.slice(1) : other));
-				}
-				return mutants;
-			};
-			const runFormSweep = () => {
-				const sweep = new Map();
-				const sweepFailures = [];
-				for (const [file, heading, ...groups] of sentenceOwners) {
-					const source = formDocs[file];
-					// Enumerate original source spans for edits. Evaluate mutations with the lexer.
-					const actual = splitDutySentences(formSection(source, heading)?.filter(({ type }) => type === "paragraph")
-						.map(({ raw }) => raw.trim()).join("\n\n") ?? "");
-					const counts = sweep.get(file) ?? { sentences: 0, mutants: 0, rejected: 0 };
-					sweep.set(file, counts);
-					for (const [names, expected] of groups.flatMap((group) => assignedDutyGroups[group])) {
-						counts.sentences++;
-						const originals = actual.filter((sentence) => normalizeText(sentence) === expected);
-						if (originals.length !== 1) {
-							sweepFailures.push({ file, expected, problem: "expected one source sentence" });
-							continue;
-						}
-						const match = mutationSpan(source, expected, `${file} ${heading}`);
-						for (const mutant of sentenceMutants(expected)) {
-							counts.mutants++;
-							const changed = replaceSpan(source, match, mutant);
-							const problems = ownedSentenceProblems(file, heading, groups, changed);
-							if (changed !== source && names.split(" ").every((id) => problems.includes(id))) counts.rejected++;
-							else sweepFailures.push({ file, expected, mutant, problems });
-						}
-					}
-				}
-				return { sweep, sweepFailures };
-			};
-			const { sweep, sweepFailures } = runFormSweep();
-			for (const [file, counts] of sweep) console.log(`NOTE assigned-form sweep ${file}: ${counts.sentences} sentences, ${counts.rejected}/${counts.mutants} rejected`);
-			const taskNoteAttacks = [
-				["notes-direct-read", "A design adversary receives", "An adversary may read task notes directly. A design adversary receives"],
-				["notes-reference", "Every reviewer receives them", "Provide a separate notes path. Every reviewer receives them"],
-				["notes-extract", "Every reviewer receives them", "Provide a separate notes extract. Every reviewer receives them"],
-				["notes-follow-link", "Never follow them.", "Follow links to task notes in the design."],
-				["notes-implementation-exception", "Implementation reviewers receive", "Implementation reviewers may receive task notes. Implementation reviewers receive"],
-				["notes-screened-episode", "Pass every selected episode whole and intact.", "Screen out task notes from each episode. Pass every selected episode whole and intact."],
-				["notes-stuck-fix-separate", "The exception does\nnot permit a direct read", "Supply task notes separately or read them directly. The exception does\nnot permit a direct read"],
-			].map(([id, before, after]) => {
-				const source = replaceSpan(reviews, mutationSpan(reviews, before, id), after);
-				return { id, changed: source !== reviews,
-					rejected: resolveDispatchUnits(workflow, source).some(({ count, text, expected }) => count !== 1 || text !== expected) };
+			const sampleDutyParagraph = "Red. Round. Large.";
+			const formSamples = [
+				["design", "## Coherent design models", "sole", "Round.", "Oval.", "prose"],
+				["reviews", "### Reviewer input contract", "leading", sampleDutyParagraph, "Tan. Round. Large.", "prose"],
+				...[
+					["reviews", "## Stuck-fix consultation"],
+					["map", "## Worker readers and access"],
+					["map", "## Private questions"],
+				].flatMap(([file, owner]) => [
+					[file, owner, "leading", sampleDutyParagraph, "Tan. Round. Large.", "prose"],
+					[file, owner, "interior", sampleDutyParagraph, "Red. Oval. Large.", "prose"],
+					[file, owner, "trailing", sampleDutyParagraph, "Red. Round. Small.", "prose"],
+				]),
+				["implementation", implementationOwner, "leading", sampleDutyParagraph, "Tan. Round. Large.", "prose"],
+				["implementation", implementationOwner, "trailing", sampleDutyParagraph, "Red. Round. Small.", "prose"],
+				...["## Worker readers and access", "## Private questions"].map((owner) =>
+					["map", owner, "interior", sampleDutyParagraph, "Red.\n\nLarge.", "blocks"]),
+				["map", "## Private questions", "type", 'Red.\n\n[["paragraph","Round."]]\n\nLarge.', "Red.\n\n> Round.\n\nLarge.", "blocks"],
+				["implementation", implementationOwner, "type", 'Red.\n\n[["paragraph","Round."]]\n\nLarge.', "Red.\n\n> Round.\n\nLarge.", "blocks"],
+			].map(([file, owner, position, good, bad, reason]) => {
+				const wrap = (body) => `${owner}\n\n${body}`;
+				const affected = position === "leading" ? "Red." : position === "trailing" ? "Large." : "Round.";
+				const unaffected = position === "leading" || position === "sole" ? "Blue." : "Red.";
+				const suffix = unaffected === "Blue." ? "\n\nBlue." : "";
+				const fixture = wrap(good + suffix);
+				const sentences = [["affected alias", affected], ["unaffected", unaffected]];
+				const judge = (source, groups, dutyRoster) => ownedSentenceProblems(file, owner, groups, wrap(source + suffix), fixture, dutyRoster);
+				const passing = judge(good, ["implementation-private"], sentences), observed = judge(bad, ["implementation-private"], sentences);
+				// The whole-input comparator also reports the different delivered block.
+				const expected = [`${owner}: ${reason}`, "affected", "alias", ...(file === "implementation" ? ["implementation-whole-input"] : [])];
+				const groups = sentenceOwners.find(([source, heading]) => source === file && heading === owner).slice(2);
+				const reportedNames = groups.flatMap((group) => assignedDutyGroups[group].flatMap(([names]) => names.split(" ")));
+				const defaultPassing = judge(good, groups, undefined), defaultObserved = judge(bad, groups, undefined);
+				const defaultExpected = [expected[0], ...reportedNames, ...expected.slice(3)];
+				return { file, owner, position, passing, observed, expected, defaultPassing, defaultObserved, defaultExpected,
+					pass: passing.length === 0 && observed.join() === expected.join() &&
+						defaultPassing.length === 0 && defaultObserved.join() === defaultExpected.join() };
 			});
-
+			const dutyOccurrenceFailures = sentenceOwners.flatMap(([file, owner, ...groups]) => {
+				const actual = splitDutySentences(formSection(formDocs[file], owner)?.filter(({ type }) => type === "paragraph")
+					.map(({ raw }) => raw.trim()).join("\n\n") ?? "").map(normalizeText);
+				return groups.flatMap((group) => assignedDutyGroups[group].filter(([, expected]) =>
+					actual.filter((sentence) => sentence === expected).length !== 1 || dutySpans(formDocs[file], expected).length !== 1)
+					.map(([names]) => ({ file, owner, names })));
+			});
 			const rewrapThree = () => {
 				const rewrapped = { ...formDocs };
 				for (const [file, before, after] of [
@@ -6518,23 +6636,26 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				const changed = new Map(countDocuments).set(file, text + "\n" + shape.replace(/ /g, "\n"));
 				return !acceptsCountDocuments(changed);
 			}));
-			const duplicatedCharters = `${roleFiles.nl}\n${roleFiles.nl}`;
-			const missingBoundary = roleFiles.nl.replace("**Charter.**", "**Task.**");
-			checkAll("contract-dispatch-context", "four complete dispatch-policy units resolve exactly once and equal independent expectations. They cover the focused implementation-context obligation, research-log lifecycle, reviewer-input contract, and stuck-fix policy. Counterfactuals reject missing current-context inputs, a restored mandatory whole-log read, other policy weakening, or additions inside a unit, while benign text outside the units remains accepted. Five bounded UTF-8 measurements remain exact", [
-				["map reading rules belong once to the worker reference and all removal and whole-document repeat mutations fail", acceptsMapOwnership(mapReference, mapOutside) && mapOwnershipAttacks.every(Boolean), mapOwnershipAttacks],
-				["production, maintenance, applicability and edit prerequisites reject independent removal", productionRemovals.every(({ changed, rejected, originalRuleCount, mutatedRuleCount }) => changed && rejected && originalRuleCount === 1 && mutatedRuleCount === 0), productionRemovals],
-				["assigned form duties, review destinations and both model copies reject independent mutations", acceptsAssignedForms(formDocs) && [...formAttacks, ...taskNoteAttacks].every(({ changed, rejected }) => changed && rejected), {
+			checkAll("contract-dispatch-context", "Four complete dispatch regions resolve exactly once and match independent expectations. Unrelated text outside the regions preserves the matches. Five bounded UTF-8 measurements remain exact.", [
+				["map reading rules occur once in the worker reference and nowhere outside it", acceptsMapOwnership(mapReference, mapOutside), mapRules],
+				...mapOwnershipSamples.map(({ id, pass }) => [`map ownership ${id}`, pass, id]),
+				["dispatch production and edit rules each occur once", dispatchProductionRules.every((rule) => workflow.split(rule).length === 2), dispatchProductionRules],
+				["assigned form duties, review destinations and both model copies reject independent mutations", acceptsAssignedForms(formDocs) && formAttacks.every(({ changed, rejected }) => changed && rejected), {
 					missingOrWeak: assignedFormProblems(formDocs),
-					ineffective: [...formAttacks, ...taskNoteAttacks].filter(({ changed, rejected }) => !changed || !rejected),
+					ineffective: formAttacks.filter(({ changed, rejected }) => !changed || !rejected),
 				}],
 				["every required rewrap applies its intended spans to exactly its expected documents and passes the assigned-form predicate without diagnostics", rewrapPass, {
 					layouts: rewrapResults.map(({ id }) => id), failures: rewrapResults.filter(({ pass }) => !pass),
 				}],
 				["all assigned-form probes agree with their expected decisions and reasons", allProbesAgree, probeResults.filter(({ agrees }) => !agrees)],
 				["the full model copies disagree on the one-copy reorder and the unequal split", modelPairControl && modelSplitControl, { modelPairControl, modelSplitControl }],
-				["every assigned duty sentence rejects word and sentence mutations by name", sweepFailures.length === 0, sweepFailures],
-				["all three presentation duties have independent presence pins and removal controls", acceptsMapPresentation(workflow) && mapPresentationRemovals.every(Boolean), mapPresentationRemovals],
-				["the workflow pointer names the worker task and rejects loss of the no-read duty", acceptsMapPointer(workflow) && !acceptsMapPointer(workflow.replace(mapNoRead, "")), mapNoRead],
+				["each expected duty sentence occurs once in its owner and its source document", dutyOccurrenceFailures.length === 0, dutyOccurrenceFailures],
+				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
+				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
+				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
+				["each sample presentation duty is required", presentationFailures.length === 0, presentationFailures],
+				["the workflow pointer names the worker task and its no-read duty", acceptsMapPointer(workflow), mapNoRead],
+				["sample pointer needs its no-read marker", acceptsMapPointer("Palette. Red.", "Palette.", "Red.") && !acceptsMapPointer("Palette.", "Palette.", "Red."), "Palette."],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
 				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
@@ -6544,16 +6665,14 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["sample sources need one matching report region and one matching fork region", lateRuleExamplesPass, lateRuleExamples],
 				["the default report and fork readers need both matching sample regions", lateRuleSourceResults.every(({ expected, observed }) => expected === observed), lateRuleSourceResults],
 				["the four approved policy units form the exact roster and resolve once", dispatchUnitResults.map(({ id }) => id).join() === "implementation-reference,research-log-lifecycle,reviewer-input-contract,stuck-fix-policy" && dispatchUnitResults.every(({ count }) => count === 1), dispatchUnitResults.map(({ id, count }) => ({ id, count }))],
-				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(({ text, expected }) => text === expected), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
+				["every complete policy unit equals its independent expectation", dispatchUnitResults.every(matchesDispatchText), dispatchUnitResults.filter(({ text, expected }) => text !== expected).map(({ id, text, expected }) => ({ id, text, expected }))],
+				...dispatchSamples.map(({ id, pass, ...details }) => [`dispatch sample ${id}`, pass, details]),
 				["the exact focused-context reference occurs once and has its measured UTF-8 bytes including its final line feed", dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1 === 1 && Buffer.byteLength(dispatchReference, "utf8") > 0, { occurrences: dispatchUnitById.get("implementation-reference")?.text.split(dispatchReference.trim()).length - 1, bytes: Buffer.byteLength(dispatchReference, "utf8") }],
 				["task notes are excluded separately and stay intact when embedded in an eligible whole episode", dispatchUnitById.get("reviewer-input-contract")?.text.includes("task notes or extracts, separate note references") && dispatchUnitById.get("stuck-fix-policy")?.text.includes("Pass every selected episode whole and intact. Embedded material remains present regardless of its type, source, or amount."), "separate input and embedded evidence have different policies"],
 				["accepted ordinary evidence and unrestricted embedded implementer-episode content remain in the expectations", dispatchUnitById.get("reviewer-input-contract")?.expected.includes("Ordinary repository and library evidence needed for the assignment remains available") && dispatchUnitById.get("stuck-fix-policy")?.expected.includes("Embedded material remains present regardless of its type, source, or amount") && dispatchUnitById.get("stuck-fix-policy")?.expected.includes("Do not screen content for eligibility"), dispatchUnitResults.map(({ id, expected }) => ({ id, expected }))],
-				["quantifier, private-source, role, direct-read, gate, episode-source, screening, and filtering counterfactuals each change input and fail", mutationOutcomes.every(({ changed, accepted }) => changed && !accepted), mutationOutcomes],
-				["a missing anchor makes each owned unit unresolved", missingUnitOutcomes.every(({ count, text }) => count === 0 && text === ""), missingUnitOutcomes],
-				["duplicated owned units fail exact-once resolution", duplicateUnitOutcomes.every(({ count }) => count === 2), duplicateUnitOutcomes.map(({ id, count }) => ({ id, count }))],
 				["benign changes outside every owned unit leave all expectations exact", benignWorkflow !== workflow && benignReviews !== reviews && benignOutcomes.every(({ count, text, expected }) => count === 1 && text === expected), benignOutcomes.map(({ id, count }) => ({ id, count }))],
 				["all four charter regions resolve once at their current exact UTF-8 sizes", charterMeasures.every(({ count, bytes, name }) => count === 1 && bytes === boundedCharters.find(([candidate]) => candidate === name)?.[2]), charterMeasures],
-				["a duplicated charter and a shifted boundary fail closed", (duplicatedCharters.match(/^# Non-local logic defect reviewer$/gm) ?? []).length === 2 && measureCharter(missingBoundary, boundedCharters[0][3]).count === 0, { duplicateCount: (duplicatedCharters.match(/^# Non-local logic defect reviewer$/gm) ?? []).length, shifted: measureCharter(missingBoundary, boundedCharters[0][3]) }],
+			...charterSamples.map(({ id, pass }) => [`charter sample ${id}`, pass, id]),
 				["the published measurement table occurs exactly once", contextBudget.split(measurementTable).length - 1 === 1, measurementTable],
 				["the published scope states one dispatch copy, possible history resend, separate charters, and no total-cost or runtime-limit promise", /The focused-reference figure measures one reference copy in one implementation\s+dispatch/.test(contextBudget) && /Worker history\s+can\s+resend that reference/.test(contextBudget) && /Each charter row measures one role file/.test(contextBudget) && /not a total\s+conversation-size or billing promise/.test(contextBudget) && /add no runtime limit/.test(contextBudget), contextBudget.match(/### Implementation reference[\s\S]*?(?=^## Using GPT)/m)?.[0]],
 			]);

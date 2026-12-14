@@ -451,11 +451,6 @@ Issue SLA-649 tracks the removal of the remaining cases.
 
 The full resolver suite runs the remaining cases in `contract-dispatch-context`.
 
-**Native process of `verification/run-tests.sh` under `npm test`**
-
-The native process runs the remaining cases in
-`test/workflow-context-budget.test.ts`.
-
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
 Re-run the resolver suite after a change to any covered production module,
