@@ -3566,10 +3566,18 @@ Use its § Session handoff and the research log for ownership.`);
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
 			const completeCommonDigest = "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec";
-			const acceptsCompleteCommon = (source) => createHash("sha256").update(source).digest("hex") === completeCommonDigest;
+			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
+			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
+			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
+			const framedSampleCommon = `A new shelf.\n${sampleCommon}`;
+			const sampleCommonUnits = sampleRegions.map(({ start, text }) => ({ start, expected: recordDigest(text) }));
+			const sampleCommonDigest = completeDigest(sampleCommon);
 			checkAll("contract-common-complete", "the entire common authority matches its reviewed bytes, including framing and hidden policy", [
-				["complete reviewed document matches", acceptsCompleteCommon(commonRecords), completeCommonDigest],
-				["harmless outside text preserves body pins but fails complete protection", acceptsCommon(`Additional framing.\n${commonRecords}`) && !acceptsCompleteCommon(`Additional framing.\n${commonRecords}`), "separate body and complete boundaries"],
+				["complete reviewed document matches", acceptsCompleteDocument(commonRecords, completeCommonDigest), completeCommonDigest],
+				["harmless outside text preserves body pins but fails complete protection",
+					acceptsCommon(`Additional framing.\n${commonRecords}`) && acceptsCommon(framedSampleCommon, sampleCommonUnits)
+					&& acceptsCompleteDocument(sampleCommon, sampleCommonDigest) && !acceptsCompleteDocument(framedSampleCommon, sampleCommonDigest),
+					"separate body and complete boundaries"],
 			]);
 			const nestedPointers = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "Use [change-records.md](change-records.md) § Identifiers, code ranges, and design markers." },
@@ -3591,11 +3599,21 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
-			const acceptsCompleteNested = (source) => createHash("sha256").update(source).digest("hex") === completeNestedDigest;
 			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
+			const sampleNested = "# Boxes\n\n## Shape\nSquare.\n\n## Shelf\nBlue.\n\n### Lid\nRound.\n\n## Paint\nGreen.\n<!-- paint:end -->\n";
+			const sampleNestedUnits = [
+				{ start: "## Shape", expected: "Square." },
+				{ start: "## Shelf", expected: "Blue. ### Lid Round." },
+				{ start: "### Lid", expected: "Round." },
+			];
+			const framedSampleNested = `${sampleNested}\n## Wheels\nSteel.\n`;
+			const sampleNestedDigest = completeDigest(sampleNested);
 			checkAll("contract-nested-complete", "the complete nested document matches reviewed bytes beyond the compatibility regions", [
-				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
-				["neutral framing preserves the pointers but changes the complete bytes", acceptsNestedPointers(framedNested) && !acceptsCompleteNested(framedNested), "outside control"],
+				["complete reviewed document matches", acceptsCompleteDocument(recursive, completeNestedDigest), completeNestedDigest],
+				["neutral framing preserves the pointers but changes the complete bytes",
+					acceptsNestedPointers(framedNested) && acceptsNestedPointers(framedSampleNested, sampleNestedUnits)
+					&& acceptsCompleteDocument(sampleNested, sampleNestedDigest) && !acceptsCompleteDocument(framedSampleNested, sampleNestedDigest),
+					"outside control"],
 			]);
 			const commonHeadingDefects = (documents, headings) => documents.flatMap(([file, source]) => headings.flatMap((start) => {
 				const { count, reason } = headingUnit(start)(source);
@@ -3760,8 +3778,9 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				const observed = acceptsRecordUnit(unit, source);
 				return observed === expected ? [] : [{ row: "## Color", form, source, result, expected, observed }];
 			});
-			const headedSample = "## Color\n### Shade\nRed.";
-			const headedSampleUnit = { extract: headingUnit("## Color"), expected: recordDigest("### Shade Red.") };
+			const headedSampleBody = "### Shade\n\nRed.\n[Palette](palette.md) lists the colors.";
+			const headedSample = `## Color\n\n${headedSampleBody}`;
+			const headedSampleUnit = { extract: headingUnit("## Color"), expected: recordDigest(headedSampleBody) };
 			const sampleMarkedUnit = { extract: markedUnit("sample-color"), expected: recordDigest("Red.") };
 			const markedSample = "<!-- sample-color:begin -->\nRed.\n<!-- sample-color:end -->";
 			const markedRecordExamples = [
@@ -6448,7 +6467,24 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			});
 			const countDocuments = new Map(["AGENTS.md", "verification/README.md", "README.md", ...markdownFiles("docs")].map((file) => [file, readFileSync(join(REPO, file), "utf8")]));
 			const acceptsCountDocuments = (documents) => [...documents.values()].every(countFree);
-			const sampleCountDocuments = new Map([...countDocuments.keys()].map((file) => [file, `A sample for ${file}.`]));
+			const sampleCountTail = (file) => {
+				if (file.startsWith("docs/review-perspectives/")) return "- Red.\n- Blue.";
+				if (file === "docs/writing-guidance.md") return "- Red.\n  The box is blue.";
+				if (file === "docs/configuration.md") return "> The box is blue.";
+				if (file === "docs/change-records.md") return "[Colors](colors.md) lists the colors.";
+				if (["docs/delivery-packages.md", "docs/pr-publishing.md", "docs/recursive-workflow.md"].includes(file)) {
+					return "The box is blue.\n<!-- palette:end -->";
+				}
+				return "The box is blue.";
+			};
+			const sampleCountDocuments = new Map([...countDocuments.keys()].map((file) => {
+				const charter = file.startsWith("docs/review-perspectives/");
+				const lower = ["docs/change-records.md", "docs/context-budget.md", "docs/review-implementation-input.md",
+					"docs/safe-record-write.md", "docs/user-notes.md"].includes(file);
+				const blank = ["docs/change-records.md", "docs/context-budget.md", "docs/record-write-recovery.md"].includes(file);
+				const heading = charter ? "" : lower ? "## Box\n\n### Lid\n\n" : "## Box\n\n";
+				return [file, `# Palette\n\n${heading}A sample for ${file}.\n\n${sampleCountTail(file)}\n${blank ? "\n" : ""}`];
+			}));
 			const countStatements = [
 				"all 882 independent `heading-policy` identities",
 				"all 886 independent heading-policy identities",
