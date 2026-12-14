@@ -6178,9 +6178,14 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const ownerExample = (source) => judgeExample({ design: source }, {
 				duties: [["design", "## Color"]], fixtures: { design: color },
 			});
+			const paragraph = "Red. Blue.";
+			const judgeParagraph = (file, body, expected = paragraph) => judgeExample({ [file]: `## Color\n\n${body}` }, {
+				duties: [[file, "## Color"]], fixtures: { [file]: `## Color\n\n${expected}` },
+			});
 			const inputExample = `${implementationOwner}\n\nRed.`;
-			const judgeInput = (source) => judgeExample({ implementation: source }, {
-				duties: [["implementation", implementationOwner]], fixtures: { implementation: inputExample }, sentences: [["red", "Red."]],
+			const twoSentenceInput = `${implementationOwner}\n\n${paragraph}`;
+			const judgeInput = (source, fixture = inputExample) => judgeExample({ implementation: source }, {
+				duties: [["implementation", implementationOwner]], fixtures: { implementation: fixture }, sentences: [["red", "Red."]],
 			});
 			const judgeHeading = (heading) => judgeExample({ workflow: `${color}\n\n${heading}` });
 			const modelDocs = (workflowBody, designBody) => ({
@@ -6190,10 +6195,8 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const sampleModel = "Red.\n\nRound.\n\nLarge.\n\nPale.";
 			const reorderedModel = "Red.\n\nLarge.\n\nRound.\n\nPale.";
 			const reverseModel = "Red.\n\nPale.\n\nLarge.\n\nRound.";
-			const modelFixture = modelDocs(sampleModel, sampleModel);
-			const modelBlocks = formBlocks(sampleModel);
-			const judgeModels = (workflowBody, designBody) => judgeExample(modelDocs(workflowBody, designBody), {
-				fixtures: modelFixture, model: modelBlocks,
+			const judgeModels = (workflowBody, designBody, expected = sampleModel) => judgeExample(modelDocs(workflowBody, designBody), {
+				fixtures: modelDocs(expected, expected), model: formBlocks(expected),
 			});
 			const wholeExample = color + size + "\n\nSmall.";
 			const changedWholeExample = color + "\n\n## Size\n\nSmall.\n\nLarge.";
@@ -6207,10 +6210,47 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["closed heading", ownerExample(color + size), ownerExample(color + "\n\n## Size ##"), ["design: plain-heading", "## Color: plain-heading"]],
 				["hidden definition", ownerExample(color + size), ownerExample(color + "\n\n[x]: /red"), ["## Color: lexer"]],
 				["child boundary", ownerExample(color + size), ownerExample(color + size.replace("##", "###")), ["## Color: blocks"]],
+				["owner trailing paragraph", ownerExample(color), ownerExample(`${color}\n\nBlue.`), ["## Color: blocks"]],
+				...[
+					["backtick fence", "Red.\n\n```\nBlue.\n```"],
+					["tilde fence", "Red.\n\n~~~\nBlue.\n~~~"],
+					["indented code", "Red.\n\n    Blue."],
+					["comment", "Red.\n\n<!-- Blue. -->"],
+					["bullet list", "Red.\n\n- Blue."],
+					["ordered list", "Red.\n\n1. Blue."],
+					["split paragraph", "Red.\n\nGold.\n\nBlue."],
+				].map(([id, body]) => [`owner ${id}`, judgeParagraph("design", paragraph), judgeParagraph("design", body), ["## Color: blocks"]]),
+				["map split paragraph", judgeParagraph("map", paragraph), judgeParagraph("map", "Red.\n\nGold.\n\nBlue."), ["## Color: blocks"]],
+				["workflow inline prefix", judgeParagraph("workflow", paragraph), judgeParagraph("workflow", `Gold. ${paragraph}`), ["## Color: prose"]],
+				["owner repeated sentence", judgeParagraph("design", paragraph), judgeParagraph("design", `${paragraph} Blue.`), ["## Color: prose"]],
+				...[
+					["design", paragraph, "Red. Gold. Blue.", "prose"],
+					["map", paragraph, "Red. Gold. Blue.", "prose"],
+					["workflow", "Red.\n\nBlue.", "Red.\n\nGold.\n\nBlue.", "blocks"],
+				].map(([file, expected, body, reason]) => [`${file} interior addition`, judgeParagraph(file, expected, expected),
+					judgeParagraph(file, body, expected), [`## Color: ${reason}`]]),
+				["owner shortened paragraph", judgeParagraph("design", paragraph), judgeParagraph("design", "Red."), ["## Color: prose"]],
+				...[
+					["preface", `Blue.\n\n${inputExample}`],
+					["trailing section", `${inputExample}\n\n## Size\n\nLarge.`],
+				].map(([id, source]) => [`delivered ${id}`, judgeInput(inputExample), judgeInput(source), ["implementation-whole-input"]]),
 				["delivered duplicate owner", judgeInput(inputExample), judgeInput(`${inputExample}\n\n${implementationOwner}\n\nBlue.`),
 					[`${implementationOwner}: owner`, "red", "implementation-whole-input"]],
+				["delivered leading quote", judgeInput(twoSentenceInput, twoSentenceInput),
+					judgeInput(`${implementationOwner}\n\n> Red.\n\nBlue.`, twoSentenceInput),
+					[`${implementationOwner}: blocks`, "red", "implementation-whole-input"]],
 				...[
 					["emphasis", "## **Size**"],
+					["emphasis with closing hashes", "## Size and *Color* ###"],
+					["list item", "- ## Size"],
+					["hexadecimal entity", "## Siz&#x0000065;"],
+					["code tag with closed entity", "## Siz<code>&#101;</code>"],
+					["code tag with open entity", "## Siz<code>&#101</code>"],
+					["hidden word", "## Size <span hidden>Blue</span>"],
+					["hidden suffix", "## Size<span hidden>x</span>"],
+					["style tag", "## Size<style>x{}</style>"],
+					["word split by break tag", "## Si<br>ze"],
+					["words separated by break tag", "## Size<br>and Color"],
 					["ampersand", "## Size & Color"],
 					["less-than sign", "## Size < Color"],
 					["nonbreaking space", "## Size\u00a0Color"],
@@ -6220,20 +6260,42 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 					["Setext level one", "Size\n===="],
 					["Setext level two", "Size\n----"],
 				].map(([id, heading]) => [`workflow heading scan: ${id}`, judgeHeading("## Size"), judgeHeading(heading), ["workflow: plain-heading"]]),
-				...["design", "map"].map((file) => [
-					`${file} whole reference`, judgeReference(file, wholeExample), judgeReference(file, changedWholeExample), [`${file}-whole-reference`],
-				]),
-				...["workflow", "maintenance"].map((file) => {
+				...["design", "map"].flatMap((file) => [
+					["whole reference", changedWholeExample],
+					["longer reference paragraph", wholeExample.replace("Large.", "Large. Wide.")],
+					["trailing section", wholeExample + "\n\n## Shape\n\nRound."],
+				].map(([id, source]) => [`${file} ${id}`, judgeReference(file, wholeExample), judgeReference(file, source), [`${file}-whole-reference`]])),
+				...[
+					["fenced", "~~~\n## Color\n~~~"],
+					["comment", "<!--\n## Color\n-->"],
+				].map(([id, head]) => [`design ${id} preface`, judgeReference("design", wholeExample),
+					judgeReference("design", `${head}\n\n${wholeExample}`), ["design-whole-reference"]]),
+				...["workflow", "maintenance"].flatMap((file) => {
 					const judge = (source) => judgeExample({ [file]: source }, { literals: [[file, "## Color", [["red", "Red."]]]] });
-					return [`${file} literal presence`, judge(color + size), judge("## Color\n\nBlue.\n\n## Size\n\nRed."), ["red"]];
+					return [
+						[`${file} literal presence`, judge(color + size), judge("## Color\n\nBlue.\n\n## Size\n\nRed."), ["red"]],
+						[`${file} literal absent`, judge(color), judge("## Color\n\nBlue."), ["red"]],
+					];
 				}),
 				...["design", "map"].map((file) => {
 					const cap = "\n\nNEVER exceed 1,200 words.";
 					const judge = (source) => judgeExample({ [file]: source }, { caps: [[file, "## Color"]] });
 					return [`${file} hard cap`, judge(color), judge(color + cap), [`${file}-hard-word-cap`]];
 				}),
+				["model sentence reorder", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "Blue. Red.", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model sentence insertion", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "Red. Gold. Blue.", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model sentence deletion in both copies", judgeModels(paragraph, paragraph, paragraph), judgeModels("Red.", "Red.", paragraph),
+					["workflow-model-rule", "design-model-rule"]],
+				["model block deletion", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
 				["model pair", judgeModels(sampleModel, sampleModel), judgeModels(sampleModel, reorderedModel), ["design-model-rule", "model-copy-mismatch"]],
 				["model split", judgeModels(sampleModel, sampleModel), judgeModels(reorderedModel, reverseModel),
+					["workflow-model-rule", "design-model-rule", "model-copy-mismatch"]],
+				["model pair with overflow", judgeModels(sampleModel, sampleModel), judgeModels(sampleModel, `${sampleModel}\n\nFlat.`),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model split with overflow", judgeModels(sampleModel, sampleModel), judgeModels(`${sampleModel}\n\nWide.`, `${sampleModel}\n\nFlat.`),
 					["workflow-model-rule", "design-model-rule", "model-copy-mismatch"]],
 			].map(([id, passing, observed, expected]) => [
 				id, passing.length === 0 && JSON.stringify(observed) === JSON.stringify(expected), { passing, observed, expected },
