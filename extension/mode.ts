@@ -44,6 +44,7 @@ import {
 	advanceWritingReminderTurn,
 	claimWritingReminder,
 	renderDesignDoctrineRequirements,
+	renderInteractionRequirements,
 	commitWritingReminder,
 	decideWritingReminder,
 	rearmWritingReminder,
@@ -246,7 +247,7 @@ ${renderWritingScopeExclusion("   ")}
    prose decision. Skip it if already in context.`;
 }
 
-/** Render the final trusted doctrine rule for design discipline. */
+/** Render the doctrine rule for design discipline. */
 function buildDesignRule(n: number): string {
 	return `
 ${n}. Follow these design requirements:
@@ -331,6 +332,7 @@ Plan. Workers execute.
 		// project in orchestrator mode, independent of the ignored writing keys.
 		(n) => (trusted ? buildWritingRule(n) : ""),
 		(n) => (trusted ? buildDesignRule(n) : ""),
+		(n) => (trusted ? `\n${n}. Follow these interaction requirements:\n${renderInteractionRequirements("   ")}` : ""),
 	])}`;
 }
 

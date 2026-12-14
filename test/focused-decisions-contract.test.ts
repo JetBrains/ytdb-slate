@@ -10,6 +10,8 @@ const duties: Record<string, string[]> = {
     "Presentation alone grants no approval.",
     "Present each design, plan, and implementation explanation fully once.",
     "Apply this rule to a baseline map when one is supplied.",
+    "For a design or baseline map, explain its full meaning in your own words.",
+    "Omit a detail only if the user can understand the meaning and make the decision without it.",
     "For later presentations, compare with the last shown version, else the last approved or accepted version.",
     "Retain the comparison versions in the state summary across handoffs.",
     "Show only changes. If unchanged, give one short no-change sentence.",
@@ -80,7 +82,7 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 29,381 portable characters exceed the whole-doctrine ceiling by 3,081.",
+    "Its 29,883 portable characters exceed the whole-doctrine ceiling by 3,081.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",

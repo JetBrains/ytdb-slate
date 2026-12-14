@@ -14,7 +14,7 @@ import { registerSlateMode } from "../extension/mode.ts";
 import { BLAST_RADIUS_DOC, CHANGE_RECORDS_DOC, DESIGN_PRINCIPLES_DOC, PR_PUBLISHING_DOC, RECURSIVE_WORKFLOW_DOC, REVIEW_RULES_DOC, TRACK_WORKFLOW_DOC, WRITING_GUIDANCE_DOC } from "../extension/paths.ts";
 import { SlateStore, type SlateConfig } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
-import { DESIGN_REQUIREMENTS, WRITING_REQUIREMENTS } from "../extension/writing-reminder.ts";
+import { DESIGN_REQUIREMENTS, renderWritingReminder, WRITING_REQUIREMENTS } from "../extension/writing-reminder.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "slate-doctrine-contract-"));
 
@@ -136,13 +136,13 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 4938, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 9739, lines: 72, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10241, lines: 77, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11279, lines: 85, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11781, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 11707, lines: 88, paths: 6 });
-  assert.ok(metric(linked).portable * 1.05 < 26300);
+  assert.deepEqual(metric(linked), { portable: 12209, lines: 93, paths: 6 });
+  assert.ok(metric(linked).portable * 1.05 < 26802);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
 });
@@ -218,9 +218,10 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const comparison = (before: string, after: string): boolean[] => {
+  const fullPromptAllowance = 440;
+  const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-    return [reduction >= 0, before.split(basePrefix).length === after.split(prefix).length,
+    return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
       ...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === reduction)];
   };
   const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -242,7 +243,7 @@ test("every declared doctrine composition fits the original production hook", { 
     for (const index of runtime === 3 ? [3, 4] : [runtime]) {
       const before = await renderDoctrine(oldRuntimes[index], config, trusted, paused, undefined, extensions, change, reference.register);
       const after = await renderDoctrine(newRuntimes[index], config, trusted, paused, undefined, extensions, change);
-      assert.deepEqual(comparison(before, after), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
+      assert.deepEqual(comparison(before, after, trusted), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
       if (index === 4) fixedCount++;
       else count++;
     }
@@ -251,25 +252,30 @@ test("every declared doctrine composition fits the original production hook", { 
   assert.equal(fixedCount, 1920);
   const before = await renderDoctrine(oldRuntimes[0], {}, true, false, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
   const normalized = before.split(basePrefix).join(prefix);
-  assert.deepEqual(comparison(before, normalized), [true, true, true, true]);
-  assert.equal(comparison(before, `${normalized}x`)[0], false);
-  assert.equal(comparison(before, `${normalized}${prefix}`)[1], false);
+  const atAllowance = normalized + "x".repeat(fullPromptAllowance);
+  assert.deepEqual(comparison(before, normalized, false), [true, true, true, true]);
+  assert.equal(comparison(before, `${normalized}x`, false)[0], false);
+  assert.deepEqual(comparison(before, atAllowance, true), [true, true, true, true]);
+  assert.equal(comparison(before, `${atAllowance}x`, true)[0], false);
+  assert.equal(comparison(before, `${normalized}${prefix}`, true)[1], false);
   const shipped = newRuntimes[0]!;
+  assert.deepEqual(comparison(before, await renderDoctrine(shipped), true), [true, true, true, true]);
   for (const [name, transform] of [
     ["caution-row renderer growth", (text: string) => text.split("\n").map((line) => /^\| [a-z0-9._-]+ \| \d+ \|/.test(line) && !line.endsWith("| none |") ? line + "x".repeat(40) : line).join("\n")],
     ["several-row renderer growth", (text: string) => text.split("\n").filter((line) => line.startsWith("| ")).length > 3 ? text + "x".repeat(168) : text],
   ] as const) {
     const changed = { ...shipped, promptText: () => transform(shipped.promptText()!) };
-    assert.equal(comparison(before, await renderDoctrine(changed))[0], false, name);
+    assert.equal(comparison(before, await renderDoctrine(changed), true)[0], false, name);
   }
   const fixed = newRuntimes[4]!;
   const grown = { ...fixed, promptText: () => `${fixed.promptText()}${"x".repeat(128)}` };
   const fixedBefore = await renderDoctrine(oldRuntimes[4], {}, true, false, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
-  assert.equal(comparison(fixedBefore, await renderDoctrine(grown))[0], false, "fixed project input exposes logical prompt growth");
+  assert.deepEqual(comparison(fixedBefore, await renderDoctrine(fixed), true), [true, true, true, true]);
+  assert.equal(comparison(fixedBefore, await renderDoctrine(grown), true)[0], false, "fixed project input exposes logical prompt growth");
   for (const paused of domains.paused) {
     const pausedBefore = await renderDoctrine(oldRuntimes[0], {}, true, paused, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
     const changed = `${await renderDoctrine(newRuntimes[0], {}, true, paused)}${paused ? "x".repeat(128) : ""}`;
-    assert.equal(comparison(pausedBefore, changed)[0], !paused, "paused-only growth is visible");
+    assert.equal(comparison(pausedBefore, changed, true)[0], !paused, "paused-only growth is visible");
   }
   for (const ref of ["HEAD", `${original}^`]) assert.throws(() => verifyIdentity(ref), /original commit identity/);
   for (const selected of [{ ...reference, register: registerSlateMode }, { ...reference, create: createLogicalRuntime }, { ...reference, directory: prefix }]) {
@@ -758,6 +764,24 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   );
   assert.ok(normalized.includes(`Rules, limits, and checker: ${WRITING_GUIDANCE_DOC}.`));
   assert.doesNotMatch(normalized, /Give diagrams, tables and prose equal value/);
+  assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
+  const items = [
+    "- In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+    "- Combine forms when a combination is clearer than one form. Aim for the clearest explanation for the user.",
+    "- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
+    "- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+  ];
+  const interaction = (source: string, heading: string, indent: string) => {
+    const sections = source.split(heading + "\n");
+    assert.equal(sections.length, 2);
+    return sections[1]!.split("\n\n")[0]!.split("\n").map((line) => {
+      assert.ok(line.startsWith(indent + "- "));
+      return line.slice(indent.length);
+    });
+  };
+  const promptItems = interaction(doctrine.trimEnd(), "Follow these interaction requirements:", "   ");
+  assert.deepEqual(promptItems, items);
+  assert.deepEqual(promptItems, interaction(renderWritingReminder(), "Interaction requirements:", ""));
   assert.doesNotMatch(normalized, /design-format\.md/);
   assert.doesNotMatch(normalized, /\b\d+\s+words\b/i);
   assert.doesNotMatch(normalized, /\bSENT\d+\b/);
@@ -775,8 +799,8 @@ test("writing guide rosters match the frozen production rosters", () => {
     assert.ok(lines.every((line) => /^- .+$/.test(line)), "invalid roster line; update docs/writing-guidance.md in the same commit");
     return lines.map((line) => line.slice(2));
   };
-  const cue = "The form cue gives diagrams, tables and prose equal value and asks for the clearest set.";
-  const scope = "This exact scope guard follows:";
+  const cue = "The `Interaction requirements:` block follows the design requirements.\nThe block gives four rules for each user interaction.";
+  const scope = "This exact scope guard follows the interaction requirements:";
   assert.equal(guide.split(cue).length, 2);
   assert.ok(guide.includes(cue + "\n" + scope));
   assert.ok(Object.isFrozen(WRITING_REQUIREMENTS) && Object.isFrozen(DESIGN_REQUIREMENTS));

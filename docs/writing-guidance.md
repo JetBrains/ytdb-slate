@@ -160,8 +160,9 @@ contractions.` All ten writing requirements follow. The seven design requirement
 - Present what changed when you update a design.
 - Assume the user knows software but not this project.
 
-The form cue gives diagrams, tables and prose equal value and asks for the clearest set.
-This exact scope guard follows:
+The `Interaction requirements:` block follows the design requirements.
+The block gives four rules for each user interaction.
+This exact scope guard follows the interaction requirements:
 
 `Exclude research logs, worker task text, and the project's own agent instruction file.`
 

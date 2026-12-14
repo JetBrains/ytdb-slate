@@ -337,12 +337,13 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   assert.equal(homeEnabled, trusted);
   assert.match(homeEnabled, /Every `thread` call must name logical/);
   assert.match(homeEnabled, /Check user-facing prose before delivery/);
-  assert.doesNotMatch(withoutHome, /Every `thread` call must name logical|Check user-facing prose before delivery/);
+  assert.match(homeEnabled, /Follow these interaction requirements:/);
+  assert.doesNotMatch(withoutHome, /Every `thread` call must name logical|Check user-facing prose before delivery|Follow these interaction requirements:/);
   const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2711, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 9739, paths: 5, lines: 72 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 10241, paths: 5, lines: 77 });
 });
 
 test("real entry shares home routing, doctrine, writing cadence and startup settings in untrusted sessions", { timeout: 10000 }, async (t) => {

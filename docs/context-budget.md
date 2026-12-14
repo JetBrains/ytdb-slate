@@ -138,10 +138,10 @@ round. The counter restarts after delivery. A trusted handoff sets `forceNext`,
 which bypasses the turn cadence on the next eligible turn. It does not bypass
 the Slate configuration permission, orchestrator mode, or the pause gate.
 
-The hidden message uses 1,429 UTF-8 bytes without findings. The checked worst
-case uses 1,899 bytes and needs 1,994 bytes with five-percent reserve. The
-2,000-byte bound leaves six bytes above that requirement. The case counts the
-header, two capped quotations, writing and design blocks, form cue, retained
+The hidden message uses 1,831 UTF-8 bytes without findings. The checked worst
+case uses 2,301 bytes and needs 2,417 bytes with five-percent reserve. The
+2,417-byte bound meets that requirement. The case counts the
+header, two capped quotations, writing, design and interaction blocks,
 style rules, separators and scope exclusion.
 The count excludes JSONL framing and provider-role overhead. The message enters conversation context only when a
 reminder fires. Later requests resend it with the rest of the conversation.
@@ -204,56 +204,56 @@ characters. Tool names use 64 characters. Descriptions use 140 characters.
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
 | shipped logical section | 0 | 4,938 | 9 |
-| trusted shipped-default doctrine | 5 | 9,739 | 72 |
+| trusted shipped-default doctrine | 5 | 10,241 | 77 |
 | untrusted doctrine without a home configuration file | 4 | 2,711 | 33 |
-| draft pull requests, shipped policy | 6 | 9,809 | 73 |
-| capped workers, shipped policy | 5 | 11,086 | 82 |
-| draft plus capped workers | 6 | 11,156 | 83 |
-| deferred issues plus capped workers | 5 | 11,160 | 83 |
-| routing recommendations plus capped workers | 5 | 11,139 | 83 |
-| draft plus deferred issues and capped workers | 6 | 11,230 | 84 |
-| draft plus routing recommendations and capped workers | 6 | 11,205 | 84 |
-| deferred issues plus routing recommendations and capped workers | 5 | 11,213 | 84 |
-| canonical maximal baseline with all workflow options | 6 | 11,279 | 85 |
-| maximal baseline with an open change | 6 | 11,477 | 86 |
-| maximal baseline with source and legacy root log | 6 | 11,707 | 88 |
-| dogfood `.pi/slate.json` with three extension units and the issue rule | 6 | 11,726 | 92 |
-| runtime boundary plus draft and capped workers, source and legacy log | 6 | 26,046 | 86 |
-| runtime boundary plus draft and deferred issues, source and legacy log | 6 | 26,120 | 87 |
-| runtime boundary plus routing recommendations, source and legacy log | 5 | 26,029 | 86 |
-| runtime boundary plus deferred issues and routing recommendations, source and legacy log | 5 | 26,103 | 87 |
-| runtime boundary plus draft and routing recommendations, source and legacy log | 6 | 26,095 | 87 |
-| same boundary composition plus deferred issues | 6 | 26,169 | 88 |
-| valid shipped policy plus 88 capped worker tools, source and legacy log | 6 | 29,381 | 171 |
+| draft pull requests, shipped policy | 6 | 10,311 | 78 |
+| capped workers, shipped policy | 5 | 11,588 | 87 |
+| draft plus capped workers | 6 | 11,658 | 88 |
+| deferred issues plus capped workers | 5 | 11,662 | 88 |
+| routing recommendations plus capped workers | 5 | 11,641 | 88 |
+| draft plus deferred issues and capped workers | 6 | 11,732 | 89 |
+| draft plus routing recommendations and capped workers | 6 | 11,707 | 89 |
+| deferred issues plus routing recommendations and capped workers | 5 | 11,715 | 89 |
+| canonical maximal baseline with all workflow options | 6 | 11,781 | 90 |
+| maximal baseline with an open change | 6 | 11,979 | 91 |
+| maximal baseline with source and legacy root log | 6 | 12,209 | 93 |
+| dogfood `.pi/slate.json` with three extension units and the issue rule | 6 | 12,228 | 97 |
+| runtime boundary plus draft and capped workers, source and legacy log | 6 | 26,548 | 91 |
+| runtime boundary plus draft and deferred issues, source and legacy log | 6 | 26,622 | 92 |
+| runtime boundary plus routing recommendations, source and legacy log | 5 | 26,531 | 91 |
+| runtime boundary plus deferred issues and routing recommendations, source and legacy log | 5 | 26,605 | 92 |
+| runtime boundary plus draft and routing recommendations, source and legacy log | 6 | 26,597 | 92 |
+| same boundary composition plus deferred issues | 6 | 26,671 | 93 |
+| valid shipped policy plus 88 capped worker tools, source and legacy log | 6 | 29,883 | 176 |
 
 An untrusted session with an empty home `slate.json` receives the same doctrine
-as the trusted shipped-default fixture above. It includes routing and writing
-rules. `test/config-loading.test.ts` renders both through the real entry hooks
+as the trusted shipped-default fixture above. Both prompts include routing,
+writing and interaction rules. `test/config-loading.test.ts` renders both through the real entry hooks
 and checks that equality. Home preferences can change this size, just as trusted
 project preferences can.
 
 The canonical maximal baseline uses all four default logical models, all
 three workflow options, and the fixed capped worker roster. Its largest variant
 has an open change, one direct source folder, and a legacy root log. Its
-five-percent requirement is `ceil(11,707 × 1.05) = 12,293`.
-The 26,300 whole-doctrine ceiling exceeds it. The table pins all eight
+five-percent requirement is `ceil(12,209 × 1.05) = 12,820`.
+The 26,802 whole-doctrine ceiling exceeds it. The table pins all eight
 combinations of the three workflow options with the capped worker roster. The
 dogfood row reads the actual project configuration. Render the doctrine again
 when `.pi/slate.json` or `.pi/issue-workflow.md` changes.
 
-The four routing-enabled rows from 26,029 through 26,169 are
-boundary-composition controls. The 26,046 and 26,120 rows keep the
-routing-recommendation feature off as compatibility controls. The 26,169 row
+The four routing-enabled rows from 26,531 through 26,671 are
+boundary-composition controls. The 26,548 and 26,622 rows keep the
+routing-recommendation feature off as compatibility controls. The 26,671 row
 pins the capped-roster boundary composition. It has 131 characters of headroom.
 Each row combines a valid logical section padded to exactly 19,400 characters with supported doctrine tails. The rows do not define reserve-bearing
-baselines. Every row remains below the 26,300 portable-character ceiling.
-A valid third worker unit with a 125-character label reaches 26,300 exactly
-when all three workflow options are on. A 126-character label reaches 26,301,
+baselines. Every row remains below the 26,802 portable-character ceiling.
+A valid third worker unit with a 125-character label reaches 26,802 exactly
+when all three workflow options are on. A 126-character label reaches 26,803,
 the first value beyond the ceiling.
 
 The over-cap counterfactual uses a valid shipped logical policy and one supported
 worker-extension unit with 88 capped tools. It also includes an open change,
-its source, and the legacy root log. Its 29,381 portable characters exceed
+its source, and the legacy root log. Its 29,883 portable characters exceed
 the whole-doctrine ceiling by 3,081. The check measures the whole doctrine
 directly.
 Worker-extension doctrine has no runtime size cap, so the fixture reaches the
@@ -267,7 +267,7 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The logical-section limits remain 19,400 characters and 105 lines. The
-all-tail limit remains 24,600 characters. The whole-doctrine ceiling is 26,300 characters.
+all-tail limit remains 24,600 characters. The whole-doctrine ceiling is 26,802 characters.
 
 The shipped model policy section has a limit of 5,185 portable characters and
 9 lines. The approval date is 2026-11-25. The character limit adds five percent
@@ -281,13 +281,13 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-It still rejects growth of all other doctrine text and growth caused by the
-policy rendering code. Separate controls reject added text per caution row
-and text added only with several rows.
+The comparison allows up to 440 added portable characters in the full doctrine.
+The reduced doctrine allows no growth. Separate controls reject excess text
+added per caution row or only when several rows appear.
 
 The review-rules cap is 24,403 UTF-8 bytes, enforced by the resolver checks.
 A separate checked ceiling limits the delivered review rules to 24,203 bytes.
-For publishing-off ordinary research, the classification and recovery ceilings are 79,410 required and 152,344 maximum bytes.
+For publishing-off ordinary research, the classification and recovery ceilings are 80,170 required and 153,326 maximum bytes.
 The **protected pool** is context reserved for later workflow documentation.
 The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.
 The safe-write allocation does not draw from that pool.
@@ -615,51 +615,51 @@ The fixed historical safe-write raise G is 2,593 bytes.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start.
 The same approval assigns 410 bytes to the seven funded ordinary maximum limits.
 Each reservation equals its row start plus its approved share.
-The five percent reserve does not apply to these seven increases. All other phase limits stay fixed.
+The phase limits include only the measured growth that each row needs for the interaction requirements.
 The classification and recovery allowance applies independently to each required and maximum row.
-Research candidate ceilings are 79,410 required and 152,344 maximum bytes.
-Actual research totals are 79,210 required and 152,301 maximum bytes.
-Each phase and session row permits at most 566 required and 3,061 maximum bytes above the classification and recovery start. No sibling saving transfers.
+Research candidate ceilings are 80,170 required and 153,326 maximum bytes.
+Actual research totals are 80,170 required and 153,326 maximum bytes.
+Each phase and session row permits at most 1,357 required and 4,074 maximum bytes above the classification and recovery start. No sibling saving transfers.
 The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom. Unused share moves only by recorded user decision.
 
 | Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. Research | off | ordinary | 79210 | 19803 | 79389 | 19848 | 152301 | 38076 | 152344 | 38086 |
-| 1. Research | off | nested | 94454 | 23614 | 129352 | 32338 | 167545 | 41887 | 227750 | 56938 |
-| 1. Research | on | ordinary | 90722 | 22681 | 92915 | 23229 | 163813 | 40954 | 163856 | 40964 |
-| 1. Research | on | nested | 105966 | 26492 | 146196 | 36549 | 179057 | 44765 | 244594 | 61149 |
-| 2. Risk assessment | off | ordinary | 115247 | 28812 | 115341 | 28836 | 188338 | 47085 | 188381 | 47096 |
-| 2. Risk assessment | off | nested | 130491 | 32623 | 167897 | 41975 | 203582 | 50896 | 236534 | 59134 |
-| 2. Risk assessment | on | ordinary | 126759 | 31690 | 131460 | 32865 | 199850 | 49963 | 200097 | 50025 |
-| 2. Risk assessment | on | nested | 142003 | 35501 | 184741 | 46186 | 215094 | 53774 | 253378 | 63345 |
-| 3. Design validation | off | ordinary | 115247 | 28812 | 115341 | 28836 | 188338 | 47085 | 188381 | 47096 |
-| 3. Design validation | off | nested | 130491 | 32623 | 167897 | 41975 | 203582 | 50896 | 236534 | 59134 |
-| 3. Design validation | on | ordinary | 126759 | 31690 | 131460 | 32865 | 199850 | 49963 | 200097 | 50025 |
-| 3. Design validation | on | nested | 142003 | 35501 | 184741 | 46186 | 215094 | 53774 | 253378 | 63345 |
-| 4. Focus reconfirmation | off | ordinary | 115247 | 28812 | 115341 | 28836 | 188338 | 47085 | 188381 | 47096 |
-| 4. Focus reconfirmation | off | nested | 130491 | 32623 | 167897 | 41975 | 203582 | 50896 | 236534 | 59134 |
-| 4. Focus reconfirmation | on | ordinary | 126759 | 31690 | 131460 | 32865 | 199850 | 49963 | 200097 | 50025 |
-| 4. Focus reconfirmation | on | nested | 142003 | 35501 | 184741 | 46186 | 215094 | 53774 | 253378 | 63345 |
-| 5. Adversarial design review | off | ordinary | 139427 | 34857 | 139693 | 34924 | 240394 | 60099 | 240410 | 60103 |
-| 5. Adversarial design review | off | nested | 154671 | 38668 | 192249 | 48063 | 255638 | 63910 | 290059 | 72515 |
-| 5. Adversarial design review | on | ordinary | 150939 | 37735 | 155812 | 38953 | 251906 | 62977 | 253621 | 63406 |
-| 5. Adversarial design review | on | nested | 166183 | 41546 | 209093 | 52274 | 267150 | 66788 | 306903 | 76726 |
-| 6. Final design approval | off | ordinary | 139427 | 34857 | 139693 | 34924 | 240394 | 60099 | 240410 | 60103 |
-| 6. Final design approval | off | nested | 154671 | 38668 | 192249 | 48063 | 255638 | 63910 | 290059 | 72515 |
-| 6. Final design approval | on | ordinary | 150939 | 37735 | 155812 | 38953 | 251906 | 62977 | 253621 | 63406 |
-| 6. Final design approval | on | nested | 166183 | 41546 | 209093 | 52274 | 267150 | 66788 | 306903 | 76726 |
-| 7. Track loop | off | ordinary | 162539 | 40635 | 163599 | 40900 | 268102 | 67026 | 303139 | 75785 |
-| 7. Track loop | off | nested | 177783 | 44446 | 216880 | 54220 | 268102 | 67026 | 303139 | 75785 |
-| 7. Track loop | on | ordinary | 174051 | 43513 | 180443 | 45111 | 279614 | 69904 | 319984 | 79996 |
-| 7. Track loop | on | nested | 189295 | 47324 | 233724 | 58431 | 279614 | 69904 | 319984 | 79996 |
-| 8. Final acceptance | off | ordinary | 162539 | 40635 | 163599 | 40900 | 268102 | 67026 | 303139 | 75785 |
-| 8. Final acceptance | off | nested | 177783 | 44446 | 216880 | 54220 | 268102 | 67026 | 303139 | 75785 |
-| 8. Final acceptance | on | ordinary | 174051 | 43513 | 180443 | 45111 | 279614 | 69904 | 319984 | 79996 |
-| 8. Final acceptance | on | nested | 189295 | 47324 | 233724 | 58431 | 279614 | 69904 | 319984 | 79996 |
-| 9. Delivery | off | ordinary | 162539 | 40635 | 163599 | 40900 | 268102 | 67026 | 303139 | 75785 |
-| 9. Delivery | off | nested | 177783 | 44446 | 216880 | 54220 | 268102 | 67026 | 303139 | 75785 |
-| 9. Delivery | on | ordinary | 174051 | 43513 | 180443 | 45111 | 279614 | 69904 | 319984 | 79996 |
-| 9. Delivery | on | nested | 189295 | 47324 | 233724 | 58431 | 279614 | 69904 | 319984 | 79996 |
+| 1. Research | off | ordinary | 80170 | 20043 | 80170 | 20043 | 153326 | 38332 | 153326 | 38332 |
+| 1. Research | off | nested | 95414 | 23854 | 129352 | 32338 | 168570 | 42143 | 227750 | 56938 |
+| 1. Research | on | ordinary | 91682 | 22921 | 92915 | 23229 | 164838 | 41210 | 164838 | 41210 |
+| 1. Research | on | nested | 106926 | 26732 | 146196 | 36549 | 180082 | 45021 | 244594 | 61149 |
+| 2. Risk assessment | off | ordinary | 116207 | 29052 | 116207 | 29052 | 189363 | 47341 | 189363 | 47341 |
+| 2. Risk assessment | off | nested | 131451 | 32863 | 167897 | 41975 | 204607 | 51152 | 236534 | 59134 |
+| 2. Risk assessment | on | ordinary | 127719 | 31930 | 131460 | 32865 | 200875 | 50219 | 200875 | 50219 |
+| 2. Risk assessment | on | nested | 142963 | 35741 | 184741 | 46186 | 216119 | 54030 | 253378 | 63345 |
+| 3. Design validation | off | ordinary | 116207 | 29052 | 116207 | 29052 | 189363 | 47341 | 189363 | 47341 |
+| 3. Design validation | off | nested | 131451 | 32863 | 167897 | 41975 | 204607 | 51152 | 236534 | 59134 |
+| 3. Design validation | on | ordinary | 127719 | 31930 | 131460 | 32865 | 200875 | 50219 | 200875 | 50219 |
+| 3. Design validation | on | nested | 142963 | 35741 | 184741 | 46186 | 216119 | 54030 | 253378 | 63345 |
+| 4. Focus reconfirmation | off | ordinary | 116207 | 29052 | 116207 | 29052 | 189363 | 47341 | 189363 | 47341 |
+| 4. Focus reconfirmation | off | nested | 131451 | 32863 | 167897 | 41975 | 204607 | 51152 | 236534 | 59134 |
+| 4. Focus reconfirmation | on | ordinary | 127719 | 31930 | 131460 | 32865 | 200875 | 50219 | 200875 | 50219 |
+| 4. Focus reconfirmation | on | nested | 142963 | 35741 | 184741 | 46186 | 216119 | 54030 | 253378 | 63345 |
+| 5. Adversarial design review | off | ordinary | 140387 | 35097 | 140387 | 35097 | 241419 | 60355 | 241419 | 60355 |
+| 5. Adversarial design review | off | nested | 155631 | 38908 | 192249 | 48063 | 256663 | 64166 | 290059 | 72515 |
+| 5. Adversarial design review | on | ordinary | 151899 | 37975 | 155812 | 38953 | 252931 | 63233 | 253621 | 63406 |
+| 5. Adversarial design review | on | nested | 167143 | 41786 | 209093 | 52274 | 268175 | 67044 | 306903 | 76726 |
+| 6. Final design approval | off | ordinary | 140387 | 35097 | 140387 | 35097 | 241419 | 60355 | 241419 | 60355 |
+| 6. Final design approval | off | nested | 155631 | 38908 | 192249 | 48063 | 256663 | 64166 | 290059 | 72515 |
+| 6. Final design approval | on | ordinary | 151899 | 37975 | 155812 | 38953 | 252931 | 63233 | 253621 | 63406 |
+| 6. Final design approval | on | nested | 167143 | 41786 | 209093 | 52274 | 268175 | 67044 | 306903 | 76726 |
+| 7. Track loop | off | ordinary | 163499 | 40875 | 163599 | 40900 | 269127 | 67282 | 303139 | 75785 |
+| 7. Track loop | off | nested | 178743 | 44686 | 216880 | 54220 | 269127 | 67282 | 303139 | 75785 |
+| 7. Track loop | on | ordinary | 175011 | 43753 | 180443 | 45111 | 280639 | 70160 | 319984 | 79996 |
+| 7. Track loop | on | nested | 190255 | 47564 | 233724 | 58431 | 280639 | 70160 | 319984 | 79996 |
+| 8. Final acceptance | off | ordinary | 163499 | 40875 | 163599 | 40900 | 269127 | 67282 | 303139 | 75785 |
+| 8. Final acceptance | off | nested | 178743 | 44686 | 216880 | 54220 | 269127 | 67282 | 303139 | 75785 |
+| 8. Final acceptance | on | ordinary | 175011 | 43753 | 180443 | 45111 | 280639 | 70160 | 319984 | 79996 |
+| 8. Final acceptance | on | nested | 190255 | 47564 | 233724 | 58431 | 280639 | 70160 | 319984 | 79996 |
+| 9. Delivery | off | ordinary | 163499 | 40875 | 163599 | 40900 | 269127 | 67282 | 303139 | 75785 |
+| 9. Delivery | off | nested | 178743 | 44686 | 216880 | 54220 | 269127 | 67282 | 303139 | 75785 |
+| 9. Delivery | on | ordinary | 175011 | 43753 | 180443 | 45111 | 280639 | 70160 | 319984 | 79996 |
+| 9. Delivery | on | nested | 190255 | 47564 | 233724 | 58431 | 280639 | 70160 | 319984 | 79996 |
 
 ### Session starts
 
@@ -689,8 +689,8 @@ differ from the phase totals. Their measured entry totals follow.
 
 | Publishing | Required bytes | Estimated tokens | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 94454 | 23614 | 197307 | 49327 | 227750 | 56938 |
-| on | 105966 | 26492 | 208819 | 52205 | 244594 | 61149 |
+| off | 95414 | 23854 | 198332 | 49583 | 227750 | 56938 |
+| on | 106926 | 26732 | 209844 | 52461 | 244594 | 61149 |
 
 The doctrine requires common change records at every start. Nested planning
 and resume load recursive workflow. Fresh sessions cannot reuse prior context
@@ -715,10 +715,10 @@ implementation input for workers only. It adds no orchestrator read.
 | Conditional set | Bytes | Estimated tokens |
 | --- | ---: | ---: |
 | Rationale | 30142 | 7536 |
-| Unusual prose | 28110 | 7028 |
+| Unusual prose | 28175 | 7044 |
 | Early notes | 10648 | 2662 |
 | Ordinary split | 15244 | 3811 |
-| Manual review | 55986 | 13997 |
+| Manual review | 56051 | 14013 |
 | Record exception | 4191 | 1048 |
 
 Maps and designs have soft guidelines of about 1,500 and 2,500 words.

@@ -40,6 +40,13 @@ export const DESIGN_REQUIREMENTS: readonly WritingRequirement[] = Object.freeze(
 	Object.freeze({ text: "Assume the user knows software but not this project." }),
 ]);
 
+const INTERACTION_REQUIREMENTS: readonly string[] = Object.freeze([
+	"In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+	"Combine forms when a combination is clearer than one form. Aim for the clearest explanation for the user.",
+	"Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
+	"You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+]);
+
 /** The shared exclusion guard for doctrine and hidden reminders. */
 export const WRITING_SCOPE_EXCLUSION =
 	"Exclude research logs, worker task text, and the project's own agent instruction file.";
@@ -240,6 +247,10 @@ export function renderDesignDoctrineRequirements(indent = ""): string {
 	return renderDoctrineRequirements(DESIGN_REQUIREMENTS, indent);
 }
 
+export function renderInteractionRequirements(indent = ""): string {
+	return INTERACTION_REQUIREMENTS.map((item) => `${indent}- ${item}`).join("\n");
+}
+
 export function renderWritingScopeExclusion(indent = ""): string {
 	return `${indent}${WRITING_SCOPE_EXCLUSION}`;
 }
@@ -253,7 +264,9 @@ const WRITING_REQUIREMENT_LINES = [
 	"",
 	"Design requirements:",
 	...DESIGN_REQUIREMENTS.map((requirement) => `- ${requirement.text}`),
-	"- Give diagrams, tables and prose equal value. Choose the clearest set.",
+	"",
+	"Interaction requirements:",
+	renderInteractionRequirements(),
 	"",
 	WRITING_SCOPE_EXCLUSION,
 ];
