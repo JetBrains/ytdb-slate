@@ -70,7 +70,7 @@ Follow `docs/writing-guidance.md` § Current-state documentation rule for facts 
 
 ## Text used by checks and tests
 
-The checks below protect README text. Workflow policy checks protect the owned sections in shipped documents. The four `publishing-*` fixtures require one match per merge method phrase in `docs/pr-publishing.md`, with and without line wrapping.
+The checks below protect README text. Workflow policy checks protect the owned sections in shipped documents. The four `publishing-*` fixtures use the phrases in `docs/pr-publishing.md` § Merge method advice. Each fixture requires exactly one match for its phrase in the full document, with and without line wrapping.
 
 - `contract-focus-table-sync` in `verification/resolver-checks.mjs` (near line 2281) requires exactly one occurrence of “Eleven focus areas name specific risks.” in `README.md`. It also requires a regex match for this wrapped list somewhere in the README. The list need not follow the opener, and the check does not count list occurrences:
   ```text

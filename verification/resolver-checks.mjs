@@ -6448,12 +6448,19 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			});
 			const countDocuments = new Map(["AGENTS.md", "verification/README.md", "README.md", ...markdownFiles("docs")].map((file) => [file, readFileSync(join(REPO, file), "utf8")]));
 			const acceptsCountDocuments = (documents) => [...documents.values()].every(countFree);
-			const countExamples = [
-				["backticked count with independent in the first document", ["101\nindependent\n`heading-policy`", "Blue."]],
-				["count without independent in a later document", ["Red.", "102\nheading-policy"]],
-				["count after a colon in a later document", ["Red.", "heading-policy\ncount:\n103"]],
-				["count after an intervening word in a later document", ["Red.", "heading-policy\nidentities\ntotals\n104"]],
+			const sampleCountDocuments = new Map([...countDocuments.keys()].map((file) => [file, `A sample for ${file}.`]));
+			const countStatements = [
+				"all 882 independent `heading-policy` identities",
+				"all 886 independent heading-policy identities",
+				"886 heading-policy identities",
+				"heading-policy count: 886",
+				"heading-policy identities totals 886",
 			];
+			const countExamples = [...sampleCountDocuments].flatMap(([file, text]) => countStatements.map((statement) => ({
+				file, statement,
+				accepted: acceptsCountDocuments(new Map(sampleCountDocuments).set(file, text + "\n" + statement.replaceAll(" ", "\n"))),
+			})));
+			const acceptedCountExamples = countExamples.filter(({ accepted }) => accepted);
 			checkAll("contract-dispatch-context", "Four complete dispatch regions resolve exactly once and match independent expectations. Unrelated text outside the regions preserves the matches. Five bounded UTF-8 measurements remain exact.", [
 				["map reading rules occur once in the worker reference and nowhere outside it", acceptsMapOwnership(mapReference, mapOutside), mapRules],
 				...mapOwnershipSamples.map(({ id, pass }) => [`map ownership ${id}`, pass, id]),
@@ -6475,8 +6482,10 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["the workflow pointer names the worker task and its no-read duty", acceptsMapPointer(workflow), mapNoRead],
 				["sample pointer needs its no-read marker", acceptsMapPointer("Palette. Red.", "Palette.", "Red.") && !acceptsMapPointer("Palette.", "Palette.", "Red."), "Palette."],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md"), [...countDocuments.keys()]],
-				["a fabricated document set with no count passes", acceptsCountDocuments(new Map(["Red.", "heading-policy\ncount:\nBlue."].entries()))],
-				...countExamples.map(([label, texts]) => [label, !acceptsCountDocuments(new Map(texts.entries())), texts]),
+				["a fabricated document set with no count passes", acceptsCountDocuments(sampleCountDocuments)],
+				["fabricated wrapped count statements fail at every document path",
+					countExamples.length === 5 * sampleCountDocuments.size && acceptedCountExamples.length === 0,
+					{ examples: countExamples.length, accepted: acceptedCountExamples }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
 				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
 				["the default privacy reader accepts only matching sample paragraphs in the requested section", researchPrivacySourceResults.every(({ expected, observed }) => expected === observed), researchPrivacySourceResults],
