@@ -48,8 +48,10 @@ in the implementer report. Designs name no paths, method signatures or lines.
 
 A model is a concept, abstraction, representation or rule set that describes the system. Reuse models first. Use one model per concept. Each model fits all its uses. List special cases. If two models coexist for one concept, state their boundary, how to translate and when the older one ends. Explain why the shared model cannot serve a use before adding a specialized model.
 
-In presentations, plans, packages and decision questions, give text, tables,
-diagrams and neutral pseudocode equal value. Choose the clearest set.
+In every interaction with the user, use text, tables, diagrams and pseudocode actively.
+Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.
+Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.
+You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.
 Pseudocode describes a procedure without executable syntax. Explain diagrams and
 pseudocode in text. Title diagrams and explain arrows. Use top-level Mermaid for
 components, data flow, sequences, states, pipelines and argument structure.
@@ -297,6 +299,8 @@ route governs instead.
 
 Present each design, plan, and implementation explanation fully once.
 Apply this rule to a baseline map when one is supplied.
+For a design or baseline map, explain its full meaning in your own words.
+Omit a detail only if the user can understand the meaning and make the decision without it.
 For later presentations, compare with the last shown version, else the last
 approved or accepted version. Keep those versions distinct from internal revisions.
 Retain the comparison versions in the state summary across handoffs.

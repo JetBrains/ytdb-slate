@@ -9,7 +9,13 @@ const HEADER = "[slate] Reminder:";
 const FINDINGS_HEADING = "Recent writing findings:";
 const REQUIREMENTS_HEADING = "Writing and conversation requirements:";
 const DESIGN_HEADING = "Design requirements:";
-const FORM_CUE = "- Give diagrams, tables and prose equal value. Choose the clearest set.";
+const INTERACTION_HEADING = "Interaction requirements:";
+const INTERACTION_LINES = [
+	"In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+	"Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
+	"Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
+	"You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+].map((item) => `- ${item}`);
 const REQUIREMENT_FRAGMENTS = [
 	"Use short, active language. Keep exact technical terms. Do not use semicolons or contractions.",
 	"Write for a reader whose first language is not English.",
@@ -85,8 +91,10 @@ function reminderInputs(context) {
 function completeRequirementStructure(text) {
 	const writing = text.indexOf(REQUIREMENTS_HEADING);
 	const design = text.indexOf(DESIGN_HEADING);
-	return writing >= 0 && design > writing && text.split(FORM_CUE).length === 2 &&
-		text.split("\n").at(-3) === FORM_CUE && REQUIREMENT_FRAGMENTS.every((fragment) => text.split(fragment).length === 2);
+	const interaction = ["", INTERACTION_HEADING, ...INTERACTION_LINES, ""].join("\n");
+	return writing >= 0 && design > writing && text.indexOf(interaction) > design &&
+		text.split("\n").slice(-8, -1).join("\n") === interaction &&
+		[INTERACTION_HEADING, ...INTERACTION_LINES, ...REQUIREMENT_FRAGMENTS].every((fragment) => text.split(fragment).length === 2);
 }
 
 export default function reminderCanary(pi) {

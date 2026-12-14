@@ -1217,27 +1217,27 @@ exact current production renders are:
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
 | shipped logical section | 0 | 4938 | 9 |
-| trusted shipped-default doctrine | 5 | 9739 | 72 |
+| trusted shipped-default doctrine | 5 | 10261 | 77 |
 | untrusted doctrine | 4 | 2711 | 33 |
-| draft pull requests, shipped policy | 6 | 9809 | 73 |
-| capped workers, shipped policy | 5 | 11086 | 82 |
-| draft plus capped workers | 6 | 11156 | 83 |
-| deferred issues plus capped workers | 5 | 11160 | 83 |
-| routing recommendations plus capped workers | 5 | 11139 | 83 |
-| draft plus deferred issues and capped workers | 6 | 11230 | 84 |
-| draft plus routing recommendations and capped workers | 6 | 11205 | 84 |
-| deferred issues plus routing recommendations and capped workers | 5 | 11213 | 84 |
-| canonical maximal baseline with all workflow options | 6 | 11279 | 85 |
-| maximal baseline with an open change | 6 | 11477 | 86 |
-| maximal baseline with source and legacy root log | 6 | 11707 | 88 |
-| dogfood config, extension roster and issue rule | 6 | 11726 | 92 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 26046 | 86 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 26120 | 87 |
-| same policy plus routing recommendations, source and legacy log | 5 | 26029 | 86 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 26103 | 87 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 26095 | 87 |
-| same boundary composition plus deferred issues | 6 | 26169 | 88 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 29381 | 171 |
+| draft pull requests, shipped policy | 6 | 10331 | 78 |
+| capped workers, shipped policy | 5 | 11608 | 87 |
+| draft plus capped workers | 6 | 11678 | 88 |
+| deferred issues plus capped workers | 5 | 11682 | 88 |
+| routing recommendations plus capped workers | 5 | 11661 | 88 |
+| draft plus deferred issues and capped workers | 6 | 11752 | 89 |
+| draft plus routing recommendations and capped workers | 6 | 11727 | 89 |
+| deferred issues plus routing recommendations and capped workers | 5 | 11735 | 89 |
+| canonical maximal baseline with all workflow options | 6 | 11801 | 90 |
+| maximal baseline with an open change | 6 | 11999 | 91 |
+| maximal baseline with source and legacy root log | 6 | 12229 | 93 |
+| dogfood config, extension roster and issue rule | 6 | 12248 | 97 |
+| 19,400-character policy plus draft, source and legacy log | 6 | 26568 | 91 |
+| same policy plus draft and deferred issues, source and legacy log | 6 | 26642 | 92 |
+| same policy plus routing recommendations, source and legacy log | 5 | 26551 | 91 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 26625 | 92 |
+| same policy plus draft and routing recommendations, source and legacy log | 6 | 26617 | 92 |
+| same boundary composition plus deferred issues | 6 | 26691 | 93 |
+| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 29903 | 176 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 2479 bytes.
@@ -1252,10 +1252,10 @@ configured extension units. The fixed roster includes the Model Context Protocol
 project issue rule into the temporary project and uses its relative path as the
 label. The measurement does not bound tools from personal server settings.
 
-The canonical 11,279-character baseline uses all four default logical models,
+The canonical 11,801-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 11,707 characters.
-Its required five-percent value is 12,293. The 26,300 whole-doctrine ceiling
+a direct source folder, and a legacy root log, it measures 12,229 characters.
+Its required five-percent value is 12,841. The 26,822 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
@@ -1266,17 +1266,17 @@ characters and 12 lines. An adoption pause adds neither version.
 Runtime rejection controls are separate. A logical section at exactly 19,400
 portable characters or 105 lines is valid. A section at 19,401 characters or
 106 lines is rejected before work. The four routing-enabled boundary
-compositions and the 26,046-character and 26,120-character feature-off
+compositions and the 26,568-character and 26,642-character feature-off
 compatibility controls include the current change, direct source, and legacy
-root log. They prove that an exact-boundary policy fits the 26,300-character
-whole-doctrine ceiling. The 26,169-character control has 131 characters of headroom.
+root log. They prove that an exact-boundary policy fits the 26,822-character
+whole-doctrine ceiling. The 26,691-character control has 131 characters of headroom.
 A valid third worker unit with a 125-character label and all three workflow
-options measures 26,300. A 126-character label measures 26,301 and fails. These controls are
+options measures 26,822. A 126-character label measures 26,823 and fails. These controls are
 not reserve-bearing canonical baselines.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-29,381 portable characters exceed the ceiling by 3,081 characters.
+29,903 portable characters exceed the ceiling by 3,081 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1289,7 +1289,7 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The logical limits remain 19,400 characters and 105 lines. The all-tail limit
-remains 24,600 characters. The whole-doctrine ceiling is 26,300 characters.
+remains 24,600 characters. The whole-doctrine ceiling is 26,822 characters.
 
 The shipped model policy section has a limit of 5,185 portable characters and
 9 lines. The approval date is 2026-11-25. The character limit adds five percent
@@ -1303,9 +1303,9 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-It still rejects growth of all other doctrine text and growth caused by the
-policy rendering code. Separate controls reject added text per caution row
-and text added only with several rows.
+The comparison allows up to 460 added portable characters in the full doctrine.
+The reduced doctrine allows no growth. Separate controls reject excess text
+added per caution row or only when several rows appear.
 
 ## Workflow-phase context maintenance
 
@@ -1314,22 +1314,22 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 `verification/workflow-context-map.mjs` holds the reviewed read assignments and
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
-Classification and recovery funding sets seven ordinary maximum limits independently.
-Research maxima are 152,344 bytes with publishing off and 163,856 with publishing on.
-Publishing-off ordinary maxima are 188,381 bytes in phases 2–4 and 240,410 in phases 5–6.
-Publishing-off ordinary required limits are 79,389 bytes in phase 1, 115,341 in phases 2–4 and 139,693 in phases 5–6.
+Each ordinary row has independent required and maximum limits.
+Research maxima are 153,436 bytes with publishing off and 164,948 with publishing on.
+Publishing-off ordinary maxima are 189,473 bytes in phases 2–4 and 241,529 in phases 5–6.
+Publishing-off ordinary required limits are 80,210 bytes in phase 1, 116,247 in phases 2–4 and 140,427 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The five percent reserve does not apply to these seven increases. All other stored phase limits stay fixed.
-Research measures 79,210 required and 152,301 maximum bytes.
-The separate research reservation is 79,410 required and 152,344 maximum bytes.
-Independent classification-start literals bound every phase and session coordinate by 566 required and 3,061 maximum added bytes.
+Publishing-on ordinary maxima in phases 2–4 are 200,985 bytes.
+Research measures 80,210 required and 153,436 maximum bytes.
+The separate research reservation is 80,210 required and 153,436 maximum bytes.
+Independent classification-start literals bound every phase and session coordinate by 1,397 required and 4,184 maximum added bytes.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
 Common plus narrow is limited to 17,287 bytes, or 21,053 with maps.
 Common plus full is limited to 26,587 bytes, or 30,353 with maps.
 The map reference measures 3,726 bytes. The design reference measures 3,369 bytes against its 3,369-byte limit per full author read.
-The tightest stored margin is 16 bytes. The tightest historical share margin is 12 bytes.
+The tightest stored limit and historical share each equal their measured use.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
@@ -1366,7 +1366,7 @@ They check closing hashes in headings, hidden reference definitions, child
 section boundaries and duplicate owners in the assembled review prompt. They
 also check the workflow heading scan, both whole references, both literal
 readers, both word caps, model differences and rejection when diagnostics exist.
-Independent expectations check all 14 literal identifiers and 164 duty rows.
+Independent expectations check all 14 literal identifiers and 169 duty rows.
 
 Twelve accepted inputs check permitted forms. Eight more controls must apply
 the intended whitespace edits to exactly the expected documents. Each

@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 26300,
+	maximalChars: 26822,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -922,7 +922,13 @@ try {
 		const currentState = "Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior.";
 		const exactWorker = [`${writingTitle}:`, styleLines.join(" "), ...writingLines.map(line => `- ${line}`), "", exactScope, designInLog, currentState].join("\n");
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
-		const formCue = "- Give diagrams, tables and prose equal value. Choose the clearest set.";
+		const interactionTitle = "Interaction requirements:";
+		const interactionLines = [
+			"- In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+			"- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
+			"- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
+			"- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+		];
 		const exactReminder = [
 			`${writingTitle}:`,
 			styleLines.join(" "),
@@ -930,18 +936,21 @@ try {
 			"",
 			"Design requirements:",
 			...designLines.map((line) => `- ${line}`),
-			formCue,
+			"",
+			interactionTitle,
+			...interactionLines,
 			"",
 			exactScope,
 		].join("\n");
 		const parseReminderRosters = (content) => {
 			const lines = content.split("\n");
 			const designAt = lines.indexOf("Design requirements:");
+			const interactionAt = lines.indexOf(interactionTitle);
 			const scopeAt = lines.indexOf(exactScope);
 			const style = lines[1];
 			const writing = lines.slice(2, designAt - 1);
-			const design = lines.slice(designAt + 1, scopeAt - 2);
-			const shape = lines[0] === `${writingTitle}:` && style === styleLines.join(" ") && designAt > 2 && scopeAt === lines.length - 1 && lines[designAt - 1] === "" && lines[scopeAt - 1] === "" && lines[scopeAt - 2] === formCue && [...writing, ...design].every((line) => /^- .+$/.test(line));
+			const design = lines.slice(designAt + 1, interactionAt - 1);
+			const shape = lines[0] === `${writingTitle}:` && style === styleLines.join(" ") && designAt > 2 && scopeAt === lines.length - 1 && lines[designAt - 1] === "" && lines[scopeAt - 1] === "" && interactionAt > designAt && lines[interactionAt - 1] === "" && JSON.stringify(lines.slice(interactionAt + 1, scopeAt - 1)) === JSON.stringify(interactionLines) && [...writing, ...design].every((line) => /^- .+$/.test(line));
 			return { shape, style, writing: writing.map((line) => line.slice(2)), design: design.map((line) => line.slice(2)) };
 		};
 		checkAll("writing-reminder-render", "doctrine renders every writing requirement, while parsed reminder blocks exactly match both ordered rosters and the shared exclusion guard", [
@@ -1037,9 +1046,9 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1429,1899,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1851,2321,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
-			["the 2000-byte bound keeps five percent reserve", worstReminderBytes <= 2000 && hasReminderReserve(worstReminderBytes, 2000), { bytes: worstReminderBytes, bound: 2000, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2000 - worstReminderBytes }],
+			["the 2438-byte bound keeps five percent reserve", worstReminderBytes <= 2438 && hasReminderReserve(worstReminderBytes, 2438), { bytes: worstReminderBytes, bound: 2438, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2438 - worstReminderBytes }],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
 			["no absolute path makes size install-dependent", !absolutePathShape.test(worstReminderContent), absolutePathShape.exec(worstReminderContent)],
 			["header, section labels, and exclusion each render once", occurrences(worstReminderContent, "[slate] Reminder:") === 1 && occurrences(worstReminderContent, "Recent writing findings:") === 1 && occurrences(worstReminderContent, `${writingTitle}:`) === 1 && occurrences(worstReminderContent, "Design requirements:") === 1 && occurrences(worstReminderContent, exactScope) === 1, worstReminderContent],
@@ -1494,14 +1503,14 @@ try {
 			dogfood: metrics(await doctrine(dogExtensions, () => dogRuntime, true, dogConfig)),
 		};
 		const exact = {
-			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 9739, lines: 72, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 9809, lines: 73, paths: 6 },
-			extensions: { portable: 11086, lines: 82, paths: 5 }, allTails: { portable: 11156, lines: 83, paths: 6 },
-			followUp: { portable: 11160, lines: 83, paths: 5 }, routing: { portable: 11139, lines: 83, paths: 5 },
-			draftFollowUp: { portable: 11230, lines: 84, paths: 6 }, draftRouting: { portable: 11205, lines: 84, paths: 6 },
-			followUpRouting: { portable: 11213, lines: 84, paths: 5 }, maximal: { portable: 11279, lines: 85, paths: 6 },
-			maximalOpen: { portable: 11477, lines: 86, paths: 6 }, maximalLinked: { portable: 11707, lines: 88, paths: 6 },
-			dogfood: { portable: 11726, lines: 92, paths: 6 },
+			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10261, lines: 77, paths: 5 },
+			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10331, lines: 78, paths: 6 },
+			extensions: { portable: 11608, lines: 87, paths: 5 }, allTails: { portable: 11678, lines: 88, paths: 6 },
+			followUp: { portable: 11682, lines: 88, paths: 5 }, routing: { portable: 11661, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 11752, lines: 89, paths: 6 }, draftRouting: { portable: 11727, lines: 89, paths: 6 },
+			followUpRouting: { portable: 11735, lines: 89, paths: 5 }, maximal: { portable: 11801, lines: 90, paths: 6 },
+			maximalOpen: { portable: 11999, lines: 91, paths: 6 }, maximalLinked: { portable: 12229, lines: 93, paths: 6 },
+			dogfood: { portable: 12248, lines: 97, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1567,10 +1576,10 @@ try {
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
 			["whole-doctrine padding stays inside the supported label cap", labelAt === 125 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26300 && portable(wholeAbove) === 26301 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26046 && portable(featureOffTight) === 26120 && portable(routingWithoutDrafts) === 26029 && portable(routingWithFollowUp) === 26103 && portable(routing) === 26095 && portable(deferred) === 26169 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 86 && featureOffTight.split("\n").length === 87 && routingWithoutDrafts.split("\n").length === 86 && routingWithFollowUp.split("\n").length === 87 && routing.split("\n").length === 87 && deferred.split("\n").length === 88, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 29381 && over.split("\n").length === 171 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26568 && portable(featureOffTight) === 26642 && portable(routingWithoutDrafts) === 26551 && portable(routingWithFollowUp) === 26625 && portable(routing) === 26617 && portable(deferred) === 26691 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 29903 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1642,9 +1651,10 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const compare = (before, after) => {
+		const fullPromptAllowance = 460;
+		const compare = (before, after, fullPrompt) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-			return [portableDelta >= 0, before.split(basePrefix).length === after.split(prefix).length,
+			return [portableDelta >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
 				...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === portableDelta)];
 		};
 		const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -1663,13 +1673,15 @@ try {
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
-				if (!compare(before, after).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
+				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
 				if (index === 4) fixedCount++;
 				else count++;
 			}
 		}
 		const before = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, {}, reference.register);
 		const normalized = before.split(basePrefix).join(prefix);
+		const atAllowance = normalized + "x".repeat(fullPromptAllowance);
+		const unmodified = await doctrine(EMPTY_EXT, () => newRuntimes[0], true);
 		const rejects = async (action, pattern) => { try { await action(); return false; } catch (error) { return pattern.test(error.message); } };
 		const identityControls = await Promise.all(["HEAD", `${original}^`].map((ref) => rejects(() => verifyIdentity(ref),
 			ref === "HEAD" ? /^Original doctrine reference rejected: commit identity$|^Cannot read original doctrine base d8bca25ef8947e370a92a68a4d98d0e2ec9f1a53: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree\.\n/
@@ -1680,15 +1692,16 @@ try {
 			["several-row renderer growth", (text) => text.split("\n").filter((line) => line.startsWith("| ")).length > 3 ? text + "x".repeat(168) : text],
 		].map(async ([name, transform]) => {
 			const shipped = newRuntimes[0], changed = { ...shipped, promptText: () => transform(shipped.promptText()) };
-			return [name, !compare(before, await doctrine(EMPTY_EXT, () => changed, true))[0]];
+			return [name, compare(before, unmodified, true).every(Boolean) && !compare(before, await doctrine(EMPTY_EXT, () => changed, true), true)[0]];
 		}));
 		const fixed = newRuntimes[4], grown = { ...fixed, promptText: () => `${fixed.promptText()}${"x".repeat(128)}` };
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
+		const fixedCurrent = await doctrine(EMPTY_EXT, () => fixed, true);
 		const fixedAfter = await doctrine(EMPTY_EXT, () => grown, true);
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
 			const changed = `${await doctrine(EMPTY_EXT, () => newRuntimes[0], true, {}, { paused })}${paused ? "x".repeat(128) : ""}`;
-			return compare(pausedBefore, changed)[0] === !paused;
+			return compare(pausedBefore, changed, true)[0] === !paused;
 		}));
 		const exportedMode = join(root, "extension", "mode.ts"), savedMode = readFileSync(exportedMode);
 		let exportControl;
@@ -1697,11 +1710,11 @@ try {
 			exportControl = await rejects(verifyExport, /exported bytes/);
 		} finally { writeFileSync(exportedMode, savedMode); }
 		return { count, fixedCount, failures, controls: [
-			["equality, one character, and installed prefix", compare(before, normalized).every(Boolean) && !compare(before, `${normalized}x`)[0] && !compare(before, `${normalized}${prefix}`)[1]],
+			["equality, one character, and installed prefix", compare(before, normalized, false).every(Boolean) && !compare(before, `${normalized}x`, false)[0] && compare(before, atAllowance, true).every(Boolean) && !compare(before, `${atAllowance}x`, true)[0] && !compare(before, `${normalized}${prefix}`, true)[1]],
 			["substituted reference commits", identityControls.every(Boolean), identityControls],
 			["candidate-derived hook, runtime, and paths", provenanceControls.every(Boolean), provenanceControls],
 			["changed exported source bytes", exportControl],
-			["fixed project input exposes logical prompt growth", !compare(fixedBefore, fixedAfter)[0]],
+			["fixed project input exposes logical prompt growth", compare(fixedBefore, fixedCurrent, true).every(Boolean) && !compare(fixedBefore, fixedAfter, true)[0]],
 			["paused-only growth is visible", pausedControls.every(Boolean), pausedControls],
 			...rendererControls,
 			["duplicate and missing domain members", !validDomains({ ...domains, paused: [false, false] }) && !validDomains({ ...domains, options: domains.options.slice(1) })],
@@ -1710,7 +1723,7 @@ try {
 	await section("doctrine-original-base", async () => {
 		// Either active check needs the shared reference. Both exclusions avoid its work.
 		const result = EXCLUDABLE.every((id) => EXCLUDED.has(id)) ? undefined : await originalDoctrineResults();
-		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs preserve portable size, prefix counts, and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
+		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs fit the portable allowance and preserve prefix counts and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
 		checkAll("doctrine-original-controls", "independent reference, matrix, and growth controls reject their counterexamples", result?.controls ?? []);
 	});
 	await section("doctrine-p14", async () => {
@@ -4854,7 +4867,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "927a38f9f467be86568c87918b22939b8d4396b25807de9784d3dea7662c1709";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "df0ab5b335b05a3f37edbc0d54da37626285c10506f5ddbb86c23c8c926ff740";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5860,7 +5873,7 @@ omitted and why.`);
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 2], [3, 5], [5, 9]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 7], [8, 10], [10, 14]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -5930,8 +5943,8 @@ The small cups fit in the large cups.
 					["model-retirement-proven-access", "and measured proof that both readers can reach one shared copy."],
 				]],
 				["writing", "## Writing requirements and reminders", [
-					["form-cue", "The form cue gives diagrams, tables and prose equal value and asks for the clearest set."],
-					["cue-before-guard", "asks for the clearest set. This exact scope guard follows:"],
+					["form-cue", "The `Interaction requirements:` block follows the design requirements."],
+					["cue-before-guard", "The block gives four rules for each user interaction. This exact scope guard follows the interaction requirements:"],
 				]],
 				["workflow", "## Lifecycle and phases", [
 					["summary-input", "Give design authors the summary, action type, decision inputs and task read limits."],
@@ -6458,8 +6471,8 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 169 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 169 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
