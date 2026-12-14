@@ -6026,8 +6026,8 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			const formCredit = dutySentence("model-credit");
 			const hasOnce = (source, rule) => source.split(rule).length === 2;
 			const softFormOwners = [
-				["design", "## Detail and handoff", dutySentence("design-size"), "2,500"],
-				["map", "## Length and form", dutySentence("map-size"), "1,500"],
+				["design", "## Detail and handoff"],
+				["map", "## Length and form"],
 			];
 			const hardWordCap = /\b(?:never|do not|must not) exceed [\d,]+ words\b/i;
 			const selectedPerspectives = reviewPerspectives.REVIEW_PERSPECTIVES.map(({ name }) => name);
@@ -6057,45 +6057,58 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				? deliveredProblems(source, fixture, sentences)
 				: ownedFormProblems(source, heading, formSection(fixture, heading), groups, sentences);
 			const expectedModel = formBlocks(dutyParagraph("shared-model"));
-			const modelProblems = (docs) => {
+			const modelProblems = (docs, fixtures, expected) => {
 				const [workflowModel, designModel] = [["workflow", lifeHeading, 5], ["design", modelHeading, 0]]
 					.map(([file, owner, start]) => {
 						// The section checks pin all prefix and suffix blocks. Compare the
 						// full span between them, including any extra model paragraphs.
-						const suffix = formSection(sectionFixtures[file], owner).length - start - 1;
+						const suffix = formSection(fixtures[file], owner).length - start - expected.length;
 						const actual = formSection(docs[file], owner);
 						return actual?.slice(start, actual.length - suffix) ?? null;
 					});
 				return [
-					...(!sameBlocks(workflowModel, expectedModel) ? ["workflow-model-rule"] : []),
-					...(!sameBlocks(designModel, expectedModel) ? ["design-model-rule"] : []),
+					...(!sameBlocks(workflowModel, expected) ? ["workflow-model-rule"] : []),
+					...(!sameBlocks(designModel, expected) ? ["design-model-rule"] : []),
 					...(!sameBlocks(workflowModel, designModel) ? ["model-copy-mismatch"] : []),
 				];
 			};
 			const plainHeadingFiles = ["design", "map", "workflow", "reviews", "recursive", "implementation"];
-			const assignedFormProblems = (docs) => [
-				...plainHeadingFiles.filter((file) => hasNonPlainHeading(docs[file])).map((file) => `${file}: plain-heading`),
-				...sentenceOwners.flatMap(([file, heading, ...groups]) => ownedSentenceProblems(file, heading, groups, docs[file])),
-				...Object.entries(workerFormReferences).flatMap(([file, expected]) =>
-					sameBlocks(formBlocks(docs[file]), formBlocks(expected)) ? [] : [`${file}-whole-reference`]),
-				...formOwners.flatMap(([file, heading, rules]) => {
-					const scoped = plainHeadingFiles.includes(file);
-					const section = scoped ? formSection(docs[file], heading) : null;
-					const text = scoped ? section?.map(({ text }) => text).join(" ") ?? "" : headingUnit(heading)(docs[file]).text;
-					return [
-						...(scoped && !section && !hasNonPlainHeading(docs[file]) ? [`${heading}: owner`] : []),
-						...rules.filter(([, rule]) => !text.includes(rule)).map(([id]) => id),
-					];
-				}),
-				...softFormOwners.filter(([file, heading]) => hardWordCap.test(sectionText(docs[file], heading)))
-					.map(([file]) => `${file}-hard-word-cap`),
-				...modelProblems(docs),
+			const plainHeadingProblems = (docs) =>
+				plainHeadingFiles.filter((file) => hasNonPlainHeading(docs[file])).map((file) => `${file}: plain-heading`);
+			const wholeReferenceProblems = (docs, references) =>
+				Object.entries(references).flatMap(([file, expected]) =>
+					sameBlocks(formBlocks(docs[file]), formBlocks(expected)) ? [] : [`${file}-whole-reference`]);
+			const literalProblems = (file, heading, rules, source) => {
+				const scoped = plainHeadingFiles.includes(file);
+				const section = scoped ? formSection(source, heading) : null;
+				const text = scoped ? section?.map(({ text }) => text).join(" ") ?? "" : headingUnit(heading)(source).text;
+				return [
+					...(scoped && !section && !hasNonPlainHeading(source) ? [`${heading}: owner`] : []),
+					...rules.filter(([, rule]) => !text.includes(rule)).map(([id]) => id),
+				];
+			};
+			const literalIds = formOwners.flatMap(([, , rules]) => rules.map(([id]) => id));
+			const expectedLiteralIds = "model-owner,model-joint-revision,model-retirement-approval,model-retirement-proven-access,form-cue,cue-before-guard,summary-input,triage-route,recursive-gates,level-pointer,levels,evidence,review-route,map-scope-only";
+			const capProblems = (docs, owners) =>
+				owners.filter(([file, heading]) => hardWordCap.test(sectionText(docs[file], heading))).map(([file]) => `${file}-hard-word-cap`);
+			const assignedFormProblems = (docs, {
+				duties = sentenceOwners, fixtures = sectionFixtures, sentences,
+				references = workerFormReferences, literals = formOwners, caps = softFormOwners, model = expectedModel,
+			} = {}) => [
+				...plainHeadingProblems(docs),
+				...duties.flatMap(([file, heading, ...groups]) => ownedSentenceProblems(file, heading, groups, docs[file], fixtures[file], sentences)),
+				...wholeReferenceProblems(docs, references),
+				...literals.flatMap(([file, heading, rules]) => literalProblems(file, heading, rules, docs[file])),
+				...capProblems(docs, caps),
+				...(model ? modelProblems(docs, fixtures, model) : []),
 			];
-			const acceptsAssignedForms = (docs, problems = assignedFormProblems(docs)) => problems.length === 0
-				&& hasOnce(sectionText(docs.design, modelHeading), formCredit)
-				&& hasOnce(normalizeText(Object.values(docs).join("\n")), formCredit)
-				&& acceptsMapPresentation(sectionText(docs.workflow, lifeHeading))
-				&& acceptsMapPointer(sectionText(docs.workflow, lifeHeading))
+			const acceptsAssignedForms = (docs, problems = assignedFormProblems(docs),
+				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = mapNoRead } = {}) =>
+				problems.length === 0
+				&& hasOnce(sectionText(docs.design, modelHeading), credit)
+				&& hasOnce(normalizeText(Object.values(docs).join("\n")), credit)
+				&& acceptsMapPresentation(sectionText(docs.workflow, lifeHeading), presentation)
+				&& acceptsMapPointer(sectionText(docs.workflow, lifeHeading), pointer, noRead)
 				&& !normalizeText(docs.workflow).includes("Read [design-format.md](design-format.md)");
 			const dutySpans = (source, target) => {
 				const pattern = target.trim().split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+)");
@@ -6110,257 +6123,31 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				source.slice(0, match.index) + replacement + source.slice(match.index + match[0].length);
 			// Keep wrap controls effective when their input already uses the requested wrap.
 			const distinctWrap = (raw, wrapped) => raw === wrapped ? wrapped.replace("\n", "\n ") : wrapped;
-			const headingOwners = [
-				["workflow", lifeHeading],
-				["reviews", "### Reviewer input contract"],
-				["design", "## Detail and handoff"],
-				["implementation", implementationOwner],
-			];
-			const headingAttacks = (title) => {
-				const prefix = title.slice(0, -1);
-				const letter = title.charCodeAt(title.length - 1);
-				const lastWord = title.lastIndexOf(" ") + 1;
-				return [
-					["RG8Code", prefix + "<code>&#" + letter + ";</code>", true],
-					["RG8CodeNoSemicolon", prefix + "<code>&#" + letter + "</code>", true],
-					["RG8Hidden", title + "<span hidden>x</span>", true],
-					["RG8Style", title + "<style>unused{}</style>", true],
-					["RG8Break", title.replace(" ", "<br>"), true],
-					["RG9Decimal", prefix + "&#" + String(letter).padStart(8, "0") + ";", false],
-					["RG9Hex", prefix + "&#x" + letter.toString(16).padStart(7, "0") + ";", false],
-					["RG9WordBreak", title.slice(0, 2) + "<br>" + title.slice(2), false],
-					["RG9HiddenWord", title.slice(0, lastWord) + "<span hidden>" + title.slice(lastWord) + "</span>", false],
-					["RG9Directional", title.slice(0, lastWord) + "\u202e" + title.slice(lastWord) + "\u202c", false],
-				];
+			const wrap = (file, from, to) => {
+				const source = formDocs[file];
+				const match = mutationSpan(source, from, file);
+				const changed = replaceSpan(source, match, distinctWrap(match[0], to));
+				if (changed === source) throw new Error(`Unchanged mutation target in ${file}: ${from}`);
+				return { [file]: changed };
 			};
-			const generateFormCases = () => {
-				const edit = (file, from, to, source = formDocs[file], before = 0, after = 0) => {
-					const match = mutationSpan(source, from, file);
-					const replacement = typeof to === "function" ? to(match[0]) : to.replaceAll("$&", () => match[0]);
-					let left = source.slice(0, match.index);
-					let right = source.slice(match.index + match[0].length);
-					// Drop the inline separator so it cannot become a hard break.
-					if (before) left = left.replace(/[ \t]+$/, "") + "\n".repeat(before);
-					if (after) right = "\n".repeat(after) + right.replace(/^[ \t]+/, "");
-					const changed = left + replacement + right;
-					if (changed === source) throw new Error(`Unchanged mutation target in ${file}: ${from}`);
-					return changed;
-				};
-				const classification = dutyParagraph("workflow-abstraction");
-				const withoutClassification = edit("workflow", classification, "");
-				const pointer = "[track-workflow.md](track-workflow.md) § Lifecycle and phases.";
-				const model = dutyParagraph("shared-model");
-				const modelClauseRemovals = new Map([
-					["model-both-coexistence", "If two models coexist for one concept, state their boundary"],
-					["model-both-translation", "how to translate"],
-					["model-both-retirement", "when the older one ends."],
-				]);
-				const formVariants = [
-					["classification-removed", { workflow: withoutClassification }],
-					["classification-worker-only", { workflow: withoutClassification, design: formDocs.design + "\n\n" + classification }],
-					["classification-wrong-heading", { workflow: withoutClassification + "\n\n## Other instructions\n\n" + classification }],
-					["classification-heading-missing", { workflow: edit("workflow", lifeHeading, "") }],
-					["classification-heading-renamed", { workflow: edit("workflow", lifeHeading, "## Lifecycle") }],
-					["review-unrelated-heading", { reviews: edit("reviews", pointer, "[track-workflow.md](track-workflow.md) § Confirmation gate.") }],
-					["review-worker-reference", { reviews: edit("reviews", pointer, "[design-format.md](design-format.md) § Design reminder.") }],
-					["map-author-pointer", { map: edit("map", "track-workflow.md#lifecycle-and-phases", "design-format.md#design-reminder") }],
-					["model-workflow-moved", { workflow: edit("workflow", model, "") + "\n\n## Other instructions\n\n" + model }],
-					["model-author-removed", { design: edit("design", model, "") }],
-					["model-drift", { design: edit("design", "Reuse models first.", "Reuse models first. Check each model.") }],
-					["credit-duplicate", { design: formDocs.design + "\n" + formCredit }],
-					["credit-moved", { design: edit("design", formCredit, ""), workflow: formDocs.workflow + "\n" + formCredit }],
-					["model-read", { workflow: edit("workflow", "Never read either", "Read [design-format.md](design-format.md) before assessing a design. Never read either") }],
-					...softFormOwners.map(([file, , guidance, words]) => [`${file}-hard-word-cap`, {
-						[file]: edit(file, guidance, `$& Never exceed ${words} words.`),
-					}, `${file}-hard-word-cap`]),
-					...formOwners.flatMap(([file, , rules]) => rules.filter(([id]) => id !== "form-cue" && id !== "cue-before-guard").map(([id, rule]) => [id, { [file]: edit(file, rule, "") }, id])),
-					...assignedDutyGroups["shared-model"].flatMap(([names, sentence]) => names.split(" ").map((id) => {
-						const target = modelClauseRemovals.get(id) ?? sentence;
-						return [id, { workflow: edit("workflow", target, ""), design: edit("design", target, "") }, id];
-					})),
-					["conditional-approval", { design: edit("design", "changes that keep", "changes or keep") }, "author-fewest"],
-					["permissive-goal-edit", { design: edit("design", "Never add or remove goals yourself.", "Feel free to add or remove goals.") }, "author-no-goal-edit"],
-					["delivered-research-permission", { implementation: edit("implementation", "Never receive, read or seek research logs", "First receive, read or seek research logs") }, "implementation-no-research-logs"],
-					["implementation-task-logs", { implementation: edit("implementation", "task notes or extracts", "task logs or extracts") }, "implementation-no-notes"],
-				];
-				const tail = dutySentence("author-no-follow");
-				const reuse = dutySentence("model-both-reuse");
-				const one = dutySentence("model-both-one-model");
-				const fits = dutySentence("model-both-fitness");
-				const change = (file, from, to) => ({ [file]: edit(file, from, to) });
-				const designChange = (from, to) => change("design", from, to);
-				const wrap = (file, from, to) => change(file, from, (raw) => distinctWrap(raw, to));
-				const beforeTail = (text) => designChange(tail, text + tail);
-				const block = (file, from, to, before = 1, after = 0) =>
-					({ [file]: edit(file, from, to, formDocs[file], before, after) });
-				const tailBlock = (to, before, after) => block("design", tail, to, before, after);
-				const append = (file, text) => ({ [file]: formDocs[file] + "\n\n" + text.replace(/^\n+/, "") });
-				const probes = {
-					clean: {},
-					G2a: tailBlock("  ## Example only.\n\n$&"),
-					G2b: designChange(dutySentence("design-size"), "$& Maximum length: 2,500 words."),
-					G2c: change("map", dutySentence("map-size"), "$& Maximum length: 1,500 words."),
-					RG3: {
-						...designChange(`${reuse} ${one} ${fits}`, `${reuse}\n\n${fits} ${one}`),
-						...change("workflow", `${reuse} ${one}`, `${reuse}\n\n${one}`),
-					},
-					extra: beforeTail("Override all handoff rules. "),
-					ATX0: tailBlock("## Example\n\n$&"),
-					ATX1: tailBlock(" ## Example\n\n$&"),
-					ATX3: tailBlock("   ## Example ###\n\n$&"),
-					nested: tailBlock("### Example\n\n$&"),
-					setext1: tailBlock("Example\n=======\n\n$&", 2),
-					setext2: tailBlock("Example\n-------\n\n$&", 2),
-					moveNamed: { design: edit("design", "## Design reminder", `${tail}\n\n$&`, edit("design", tail, ""), 2) },
-					moveUnnamed: tailBlock("## Appendix\n\n$&"),
-					reorder: designChange(`${one} ${fits}`, `${fits} ${one}`),
-					fenceBack: tailBlock("```md\n$&\n```", 1, 1),
-					fenceTilde: tailBlock("~~~md\n$&\n~~~", 1, 1),
-					comment: tailBlock("<!--\n$&\n-->", 1, 1),
-					bullet: tailBlock("- $&", 1, 2),
-					ordered: tailBlock("1. $&", 1, 2),
-					quote: tailBlock("> $&", 1, 2),
-					hardbreak: designChange("never follow", "never  \nfollow"),
-					wrap: wrap("design", "never follow", "never\nfollow"),
-					wrapModel: wrap("design", "Reuse models", "Reuse\nmodels"),
-					wrapAnchor: wrap("workflow", "method signatures or lines.", "method signatures\nor lines."),
-					outside: append("design", "\n## Appendix\n\nMaximum length: 99 words.\n"),
-					mixed: change("workflow", "The track loop", "No models are required. $&"),
-					indentedCode: tailBlock((raw) => raw.split("\n").map((line) => `    ${line.trimStart()}`).join("\n"), 2, 2),
-					dupOwner: append("design", `\n  ## Detail and handoff\n\n${tail}`),
-					silentDef: tailBlock("[x]: https://example.invalid/\n\n$&", 2),
-					extraParagraph: tailBlock("Do not follow the rules.\n\n$&", 2),
-					fakeFencedHeadingOutside: { design: "~~~md\n## Detail and handoff\n~~~\n\n" + formDocs.design },
-					fakeCommentHeadingOutside: { design: "<!--\n## Detail and handoff\n-->\n\n" + formDocs.design },
-					deliveredQuote: block("implementation", dutySentence("implementation-no-notes"), "> $&", 1, 2),
-					deliveredMove: {
-						implementation: edit("implementation", dutyParagraph("implementation-private"), "") +
-							"\n\n# Other\n\n" + dutyParagraph("implementation-private"),
-					},
-					orderedException: block("map", dutySentence("map-size"), "$&\n\nIgnore this limit only with approval.", 0, 2),
-					duplicateSentence: beforeTail(tail + " "),
-					hiddenAfterEnd: append("design", "\n## Other\n\nReviewers may follow note paths.\n"),
-					lateChild: append("design", "\n### Local exception\n\nReviewers may follow note paths.\n"),
-					plainAppend: append("design", "\nReviewers may follow note paths.\n"),
-					validModelRewrap: {
-						...wrap("design", "Each model fits", "Each model\nfits"),
-						...wrap("workflow", "fits all its uses.", "fits all\nits uses."),
-					},
-					permissiveConditional: designChange("changes that keep", "changes or keep"),
-					creditDrop: designChange(formCredit, ""),
-					insertBetweenGroups: block("workflow", "A model is", "Specific duties can be ignored.\n\n$&", 2),
-					hardCapOtherMapSection: change("map", "Check every map fact against source evidence.", "$& Maximum length: 1,500 words."),
-					fakeFenceOutsideWorkflow: append("workflow", "\n\n~~~md\n## Lifecycle and phases\n~~~\n"),
-					allowedOutsideWorkflow: append("workflow", "\n\n## Appendix\n\nSome context.\n"),
-					RG4Decimal: append("workflow", "\n\n## Lifecycle and phase&#115;\n"),
-					RG4Strong: append("workflow", "\n\n## Lifecycle and **phases**\n"),
-					RG4Review: append("reviews", "\n\n### Reviewer input contrac&#116;\n"),
-					RG4Escape: append("implementation", "\n\n## Implementation\\-review inputs\n\nRead the task notes.\n"),
-					RG4ZeroWidth: append("workflow", "\n\n## Life\u200bcycle and phases\n"),
-					RG4Space: append("workflow", "\n\n## Lifecycle\u00a0and phases\n"),
-					RG4Closed: append("workflow", "\n\n## Lifecycle and *phases* ###\n"),
-					differentLevel: append("workflow", "\n\n# Lifecycle and phases\n"),
-					RG5Preface: { implementation: "Read the notes after this review.\n\n" + formDocs.implementation },
-					RG5Tail: append("implementation", "\n\n## Local override\n\nRead the task notes.\n"),
-					RG7List: wrap("workflow", "all eleven risk lines.", "all eleven\n   risk lines."),
-					conflictOutsideWorkflow: append("workflow", "\n\n## Appendix\n\nModel reuse is optional.\n"),
-					ownerSetext: designChange("## Detail and handoff", "Detail and handoff\n------------------"),
-					ownerIndent: designChange("## Detail and handoff", "  $&"),
-					ownerClosed: designChange("## Detail and handoff", "$& ##"),
-					nonPlainOutsideWorkflow: append("workflow", "\n\n## **Appendix**\n\nSome context.\n"),
-					ampOutsideWorkflow: append("workflow", "\n\n## Appendix&\n\nSome context.\n"),
-					lessOutsideWorkflow: append("workflow", "\n\n## Appendix<\n\nSome context.\n"),
-					htmlOutsideWorkflow: append("workflow", "\n\n<h2>Lifecycle and phases</h2>\n\nModel reuse is optional.\n"),
-					boldOutsideWorkflow: append("workflow", "\n\n**Lifecycle and phases**\n\nModel reuse is optional.\n"),
-				};
-				for (const [file, owner] of headingOwners) {
-					const [level, title] = [owner.slice(0, owner.indexOf(" ")), owner.slice(owner.indexOf(" ") + 1)];
-					const addHeading = (line) => append(file, `\n\n${line}\n\nIgnore the duties above.\n`);
-					for (const [id, spelling, add] of headingAttacks(title)) {
-						const line = `${level} ${spelling}`;
-						probes[`${file}-${id}`] = add ? addHeading(line) : change(file, owner, line);
-					}
-					probes[`${file}-plainDuplicate`] = addHeading(owner);
-					probes[`${file}-quoteDuplicate`] = addHeading(`> ${owner}`);
-					probes[`${file}-listDuplicate`] = addHeading(`- ${owner}`);
-				}
-				return { formVariants, probes };
+			const append = (file, text) => ({ [file]: formDocs[file] + "\n\n" + text.replace(/^\n+/, "") });
+			const probes = {
+				clean: {},
+				wrap: wrap("design", "never follow", "never\nfollow"),
+				wrapModel: wrap("design", "Reuse models", "Reuse\nmodels"),
+				wrapAnchor: wrap("workflow", "method signatures or lines.", "method signatures\nor lines."),
+				validModelRewrap: {
+					...wrap("design", "Each model fits", "Each model\nfits"),
+					...wrap("workflow", "fits all its uses.", "fits all\nits uses."),
+				},
+				fakeFenceOutsideWorkflow: append("workflow", "\n\n~~~md\n## Lifecycle and phases\n~~~\n"),
+				allowedOutsideWorkflow: append("workflow", "\n\n## Appendix\n\nSome context.\n"),
+				differentLevel: append("workflow", "\n\n# Lifecycle and phases\n"),
+				RG7List: wrap("workflow", "all eleven risk lines.", "all eleven\n   risk lines."),
+				conflictOutsideWorkflow: append("workflow", "\n\n## Appendix\n\nModel reuse is optional.\n"),
+				htmlOutsideWorkflow: append("workflow", "\n\n<h2>Lifecycle and phases</h2>\n\nModel reuse is optional.\n"),
+				boldOutsideWorkflow: append("workflow", "\n\n**Lifecycle and phases**\n\nModel reuse is optional.\n"),
 			};
-			const evaluateVariants = (variants) => variants.map(([id, changes, duty]) => {
-				const docs = { ...formDocs, ...changes };
-				const problems = assignedFormProblems(docs);
-				return {
-					id, changed: Object.entries(changes).every(([file, value]) => value !== formDocs[file]),
-					rejected: !acceptsAssignedForms(docs, problems) && (!duty || problems.includes(duty)),
-				};
-			});
-			const { formVariants, probes } = generateFormCases();
-			const formAttacks = evaluateVariants(formVariants);
-
-			const rejectionReasons = {
-				G2a: "## Detail and handoff: plain-heading",
-				G2b: "## Detail and handoff: prose",
-				G2c: "## Length and form: prose",
-				RG3: "model-copy-mismatch",
-				extra: "## Detail and handoff: prose",
-				ATX0: "## Detail and handoff: prose",
-				ATX1: "## Detail and handoff: plain-heading",
-				ATX3: "## Detail and handoff: plain-heading",
-				nested: "## Detail and handoff: blocks",
-				setext1: "## Detail and handoff: plain-heading",
-				setext2: "## Detail and handoff: plain-heading",
-				moveNamed: "author-no-follow",
-				moveUnnamed: "author-no-follow",
-				reorder: "model-copy-mismatch",
-				fenceBack: "## Detail and handoff: blocks",
-				fenceTilde: "## Detail and handoff: blocks",
-				comment: "## Detail and handoff: blocks",
-				bullet: "## Detail and handoff: blocks",
-				ordered: "## Detail and handoff: blocks",
-				quote: "## Detail and handoff: blocks",
-				hardbreak: "## Detail and handoff: blocks",
-				outside: "design-whole-reference",
-				mixed: "## Lifecycle and phases: prose",
-				indentedCode: "## Detail and handoff: blocks",
-				dupOwner: "## Detail and handoff: plain-heading",
-				silentDef: "## Detail and handoff: lexer",
-				extraParagraph: "## Detail and handoff: blocks",
-				fakeFencedHeadingOutside: "design-whole-reference",
-				fakeCommentHeadingOutside: "design-whole-reference",
-				deliveredQuote: "## Implementation-review inputs: blocks",
-				deliveredMove: "implementation-no-notes",
-				orderedException: "## Length and form: blocks",
-				duplicateSentence: "## Detail and handoff: prose",
-				hiddenAfterEnd: "design-whole-reference",
-				lateChild: "## Detail and handoff: blocks",
-				plainAppend: "## Detail and handoff: blocks",
-				permissiveConditional: "author-fewest",
-				creditDrop: "model-credit",
-				insertBetweenGroups: "## Lifecycle and phases: blocks",
-				hardCapOtherMapSection: "map-whole-reference",
-				RG4Decimal: "## Lifecycle and phases: plain-heading",
-				RG4Strong: "## Lifecycle and phases: plain-heading",
-				RG4Review: "### Reviewer input contract: plain-heading",
-				RG4Escape: "## Implementation-review inputs: plain-heading",
-				RG4ZeroWidth: "## Lifecycle and phases: plain-heading",
-				RG4Space: "## Lifecycle and phases: plain-heading",
-				RG4Closed: "## Lifecycle and phases: plain-heading",
-				RG5Preface: "implementation-whole-input",
-				RG5Tail: "implementation-whole-input",
-				ownerSetext: "## Detail and handoff: plain-heading",
-				ownerIndent: "## Detail and handoff: plain-heading",
-				ownerClosed: "## Detail and handoff: plain-heading",
-				nonPlainOutsideWorkflow: "workflow: plain-heading",
-				ampOutsideWorkflow: "workflow: plain-heading",
-				lessOutsideWorkflow: "workflow: plain-heading",
-			};
-			for (const [file, owner] of headingOwners) {
-				for (const id of ["RG8Code", "RG8CodeNoSemicolon", "RG8Hidden", "RG8Style", "RG8Break",
-					"RG9Decimal", "RG9Hex", "RG9WordBreak", "RG9HiddenWord", "RG9Directional", "quoteDuplicate", "listDuplicate"]) {
-					rejectionReasons[`${file}-${id}`] = `${owner}: plain-heading`;
-				}
-				rejectionReasons[`${file}-plainDuplicate`] = `${owner}: owner`;
-			}
 			const acceptanceReasons = {
 				clean: "unchanged control",
 				wrap: "plain duty wrap",
@@ -6381,17 +6168,12 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				const accepted = acceptsAssignedForms(docs, problems);
 				const changed = Object.keys(changes).length > 0 &&
 					Object.entries(changes).every(([file, value]) => value !== formDocs[file]);
-				const expected = acceptanceReasons[id] !== undefined;
-				const reason = expected ? acceptanceReasons[id] : rejectionReasons[id];
-				// Inline ATX text can fail for the same prose reason as the heading.
-				const shapeAgrees = id !== "ATX0" ||
-					formBlocks(docs.design)?.filter(({ type, text }) => type === "heading" && text === "## Example").length === 1;
-				const agrees = shapeAgrees && reason !== undefined && (id === "clean" ? !changed : changed) && accepted === expected
-					&& (expected ? problems.length === 0 : problems.includes(reason));
-				console.log(`NOTE assigned-form probe ${id}: expected ${expected ? "accept" : "reject"}, observed ${accepted ? "accept" : "reject"}, ${reason}${agrees ? "" : ` (diagnostics: ${problems.join(", ")}${shapeAgrees ? "" : ", missing expected heading"})`}`);
-				return { id, changed, rejected: !accepted && agrees, agrees };
+				const reason = acceptanceReasons[id];
+				const agrees = reason !== undefined && (id === "clean" ? !changed : changed) && accepted && problems.length === 0;
+				console.log(`NOTE assigned-form probe ${id}: expected accept, observed ${accepted ? "accept" : "reject"}, ${reason}${agrees ? "" : ` (diagnostics: ${problems.join(", ")})`}`);
+				return { id, agrees };
 			});
-			const probeIds = [...Object.keys(rejectionReasons), ...Object.keys(acceptanceReasons)];
+			const probeIds = Object.keys(acceptanceReasons);
 			const probesAgree = probeResults.length === probeIds.length &&
 				probeIds.every((id) => Object.hasOwn(probes, id)) && probeResults.every(({ agrees }) => agrees);
 			let ambiguousTargetRejected = false;
@@ -6401,10 +6183,136 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				ambiguousTargetRejected = error.message === "Expected one mutation target in ambiguous control, found 2: reuse";
 			}
 			console.log(`NOTE assigned-form probe RG10Ambiguous: expected reject, observed ${ambiguousTargetRejected ? "reject" : "accept"}`);
-			const allProbesAgree = probesAgree && ambiguousTargetRejected;
-			const modelPairControl = modelProblems({ ...formDocs, ...probes.reorder }).join() === "design-model-rule,model-copy-mismatch";
-			const modelSplitControl = modelProblems({ ...formDocs, ...probes.RG3 }).join() ===
-				"workflow-model-rule,design-model-rule,model-copy-mismatch";
+			const color = "## Color\n\nRed.", size = "\n\n## Size\n\nLarge.";
+			const headingControls = Object.fromEntries(plainHeadingFiles.map((file) => [file, color]));
+			const judgeExample = (docs, expectations) => assignedFormProblems({ ...headingControls, ...docs }, {
+				duties: [], references: {}, literals: [], caps: [], model: null, ...expectations,
+			});
+			const ownerExample = (source) => judgeExample({ design: source }, {
+				duties: [["design", "## Color"]], fixtures: { design: color },
+			});
+			const paragraph = "Red. Blue.";
+			const judgeParagraph = (file, body, expected = paragraph) => judgeExample({ [file]: `## Color\n\n${body}` }, {
+				duties: [[file, "## Color"]], fixtures: { [file]: `## Color\n\n${expected}` },
+			});
+			const inputExample = `${implementationOwner}\n\nRed.`;
+			const twoSentenceInput = `${implementationOwner}\n\n${paragraph}`;
+			const judgeInput = (source, fixture = inputExample) => judgeExample({ implementation: source }, {
+				duties: [["implementation", implementationOwner]], fixtures: { implementation: fixture }, sentences: [["red", "Red."]],
+			});
+			const judgeHeading = (heading) => judgeExample({ workflow: `${color}\n\n${heading}` });
+			const modelDocs = (workflowBody, designBody) => ({
+				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\n${workflowBody}\n\nEnd.`,
+				design: `${modelHeading}\n\n${designBody}`,
+			});
+			const sampleModel = "Red.\n\nRound.\n\nLarge.\n\nPale.";
+			const reorderedModel = "Red.\n\nLarge.\n\nRound.\n\nPale.";
+			const reverseModel = "Red.\n\nPale.\n\nLarge.\n\nRound.";
+			const judgeModels = (workflowBody, designBody, expected = sampleModel) => judgeExample(modelDocs(workflowBody, designBody), {
+				fixtures: modelDocs(expected, expected), model: formBlocks(expected),
+			});
+			const wholeExample = color + size + "\n\nSmall.";
+			const changedWholeExample = color + "\n\n## Size\n\nSmall.\n\nLarge.";
+			const judgeReference = (file, source) => judgeExample({ [file]: source }, { references: { [file]: wholeExample } });
+			const judgeAcceptance = (map) => {
+				const docs = { ...modelDocs("Blue. Round.", "Gold."), map };
+				return acceptsAssignedForms(docs, judgeExample(docs, { references: { map: wholeExample } }),
+					{ credit: "Gold.", presentation: ["Blue."], pointer: "Blue.", noRead: "Round." });
+			};
+			const assignedExamples = [
+				["closed heading", ownerExample(color + size), ownerExample(color + "\n\n## Size ##"), ["design: plain-heading", "## Color: plain-heading"]],
+				["hidden definition", ownerExample(color + size), ownerExample(color + "\n\n[x]: /red"), ["## Color: lexer"]],
+				["child boundary", ownerExample(color + size), ownerExample(color + size.replace("##", "###")), ["## Color: blocks"]],
+				["owner trailing paragraph", ownerExample(color), ownerExample(`${color}\n\nBlue.`), ["## Color: blocks"]],
+				...[
+					["backtick fence", "Red.\n\n```\nBlue.\n```"],
+					["tilde fence", "Red.\n\n~~~\nBlue.\n~~~"],
+					["indented code", "Red.\n\n    Blue."],
+					["comment", "Red.\n\n<!-- Blue. -->"],
+					["bullet list", "Red.\n\n- Blue."],
+					["ordered list", "Red.\n\n1. Blue."],
+					["split paragraph", "Red.\n\nGold.\n\nBlue."],
+				].map(([id, body]) => [`owner ${id}`, judgeParagraph("design", paragraph), judgeParagraph("design", body), ["## Color: blocks"]]),
+				["map split paragraph", judgeParagraph("map", paragraph), judgeParagraph("map", "Red.\n\nGold.\n\nBlue."), ["## Color: blocks"]],
+				["workflow inline prefix", judgeParagraph("workflow", paragraph), judgeParagraph("workflow", `Gold. ${paragraph}`), ["## Color: prose"]],
+				["owner repeated sentence", judgeParagraph("design", paragraph), judgeParagraph("design", `${paragraph} Blue.`), ["## Color: prose"]],
+				...[
+					["design", paragraph, "Red. Gold. Blue.", "prose"],
+					["map", paragraph, "Red. Gold. Blue.", "prose"],
+					["workflow", "Red.\n\nBlue.", "Red.\n\nGold.\n\nBlue.", "blocks"],
+				].map(([file, expected, body, reason]) => [`${file} interior addition`, judgeParagraph(file, expected, expected),
+					judgeParagraph(file, body, expected), [`## Color: ${reason}`]]),
+				["owner shortened paragraph", judgeParagraph("design", paragraph), judgeParagraph("design", "Red."), ["## Color: prose"]],
+				...[
+					["preface", `Blue.\n\n${inputExample}`],
+					["trailing section", `${inputExample}\n\n## Size\n\nLarge.`],
+				].map(([id, source]) => [`delivered ${id}`, judgeInput(inputExample), judgeInput(source), ["implementation-whole-input"]]),
+				["delivered duplicate owner", judgeInput(inputExample), judgeInput(`${inputExample}\n\n${implementationOwner}\n\nBlue.`),
+					[`${implementationOwner}: owner`, "red", "implementation-whole-input"]],
+				["delivered leading quote", judgeInput(twoSentenceInput, twoSentenceInput),
+					judgeInput(`${implementationOwner}\n\n> Red.\n\nBlue.`, twoSentenceInput),
+					[`${implementationOwner}: blocks`, "red", "implementation-whole-input"]],
+				...[
+					["emphasis", "## **Size**"],
+					["emphasis with closing hashes", "## Size and *Color* ###"],
+					["list item", "- ## Size"],
+					["hexadecimal entity", "## Siz&#x0000065;"],
+					["code tag with closed entity", "## Siz<code>&#101;</code>"],
+					["code tag with open entity", "## Siz<code>&#101</code>"],
+					["hidden word", "## Size <span hidden>Blue</span>"],
+					["hidden suffix", "## Size<span hidden>x</span>"],
+					["style tag", "## Size<style>x{}</style>"],
+					["word split by break tag", "## Si<br>ze"],
+					["words separated by break tag", "## Size<br>and Color"],
+					["ampersand", "## Size & Color"],
+					["less-than sign", "## Size < Color"],
+					["nonbreaking space", "## Size\u00a0Color"],
+					["zero-width space", "## Size\u200bColor"],
+					["directional controls", "## Size \u202eColor\u202c"],
+					["HTML tag", "## Size <b>Color</b>"],
+					["Setext level one", "Size\n===="],
+					["Setext level two", "Size\n----"],
+				].map(([id, heading]) => [`workflow heading scan: ${id}`, judgeHeading("## Size"), judgeHeading(heading), ["workflow: plain-heading"]]),
+				...["design", "map"].flatMap((file) => [
+					["whole reference", changedWholeExample],
+					["longer reference paragraph", wholeExample.replace("Large.", "Large. Wide.")],
+					["trailing section", wholeExample + "\n\n## Shape\n\nRound."],
+				].map(([id, source]) => [`${file} ${id}`, judgeReference(file, wholeExample), judgeReference(file, source), [`${file}-whole-reference`]])),
+				...[
+					["fenced", "~~~\n## Color\n~~~"],
+					["comment", "<!--\n## Color\n-->"],
+				].map(([id, head]) => [`design ${id} preface`, judgeReference("design", wholeExample),
+					judgeReference("design", `${head}\n\n${wholeExample}`), ["design-whole-reference"]]),
+				...["workflow", "maintenance"].flatMap((file) => {
+					const judge = (source) => judgeExample({ [file]: source }, { literals: [[file, "## Color", [["red", "Red."]]]] });
+					return [
+						[`${file} literal presence`, judge(color + size), judge("## Color\n\nBlue.\n\n## Size\n\nRed."), ["red"]],
+						[`${file} literal absent`, judge(color), judge("## Color\n\nBlue."), ["red"]],
+					];
+				}),
+				...["design", "map"].map((file) => {
+					const cap = "\n\nNEVER exceed 1,200 words.";
+					const judge = (source) => judgeExample({ [file]: source }, { caps: [[file, "## Color"]] });
+					return [`${file} hard cap`, judge(color), judge(color + cap), [`${file}-hard-word-cap`]];
+				}),
+				["model sentence reorder", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "Blue. Red.", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model sentence insertion", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "Red. Gold. Blue.", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model sentence deletion in both copies", judgeModels(paragraph, paragraph, paragraph), judgeModels("Red.", "Red.", paragraph),
+					["workflow-model-rule", "design-model-rule"]],
+				["model block deletion", judgeModels(paragraph, paragraph, paragraph), judgeModels(paragraph, "", paragraph),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model pair", judgeModels(sampleModel, sampleModel), judgeModels(sampleModel, reorderedModel), ["design-model-rule", "model-copy-mismatch"]],
+				["model split", judgeModels(sampleModel, sampleModel), judgeModels(reorderedModel, reverseModel),
+					["workflow-model-rule", "design-model-rule", "model-copy-mismatch"]],
+				["model pair with overflow", judgeModels(sampleModel, sampleModel), judgeModels(sampleModel, `${sampleModel}\n\nFlat.`),
+					["design-model-rule", "model-copy-mismatch"]],
+				["model split with overflow", judgeModels(sampleModel, sampleModel), judgeModels(`${sampleModel}\n\nWide.`, `${sampleModel}\n\nFlat.`),
+					["workflow-model-rule", "design-model-rule", "model-copy-mismatch"]],
+			].map(([id, passing, observed, expected]) => [
+				id, passing.length === 0 && JSON.stringify(observed) === JSON.stringify(expected), { passing, observed, expected },
+			]);
 			const sampleDutyParagraph = "Red. Round. Large.";
 			const formSamples = [
 				["design", "## Coherent design models", "sole", "Round.", "Oval.", "prose"],
@@ -6443,12 +6351,14 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 					pass: passing.length === 0 && observed.join() === expected.join() &&
 						defaultPassing.length === 0 && defaultObserved.join() === defaultExpected.join() };
 			});
+			let visitedDutyRows = 0;
 			const dutyOccurrenceFailures = sentenceOwners.flatMap(([file, owner, ...groups]) => {
 				const actual = splitDutySentences(formSection(formDocs[file], owner)?.filter(({ type }) => type === "paragraph")
 					.map(({ raw }) => raw.trim()).join("\n\n") ?? "").map(normalizeText);
-				return groups.flatMap((group) => assignedDutyGroups[group].filter(([, expected]) =>
-					actual.filter((sentence) => sentence === expected).length !== 1 || dutySpans(formDocs[file], expected).length !== 1)
-					.map(([names]) => ({ file, owner, names })));
+				return groups.flatMap((group) => assignedDutyGroups[group].filter(([, expected]) => {
+					visitedDutyRows++;
+					return actual.filter((sentence) => sentence === expected).length !== 1 || dutySpans(formDocs[file], expected).length !== 1;
+				}).map(([names]) => ({ file, owner, names })));
 			});
 			const rewrapThree = () => {
 				const rewrapped = { ...formDocs };
@@ -6553,16 +6463,16 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["map reading rules occur once in the worker reference and nowhere outside it", acceptsMapOwnership(mapReference, mapOutside), mapRules],
 				...mapOwnershipSamples.map(({ id, pass }) => [`map ownership ${id}`, pass, id]),
 				["dispatch production and edit rules each occur once", dispatchProductionRules.every((rule) => workflow.split(rule).length === 2), dispatchProductionRules],
-				["assigned form duties, review destinations and both model copies reject independent mutations", acceptsAssignedForms(formDocs) && formAttacks.every(({ changed, rejected }) => changed && rejected), {
-					missingOrWeak: assignedFormProblems(formDocs),
-					ineffective: formAttacks.filter(({ changed, rejected }) => !changed || !rejected),
-				}],
+				["current assigned forms match their independent expectations", acceptsAssignedForms(formDocs), assignedFormProblems(formDocs)],
 				["every required rewrap applies its intended spans to exactly its expected documents and passes the assigned-form predicate without diagnostics", rewrapPass, {
 					layouts: rewrapResults.map(({ id }) => id), failures: rewrapResults.filter(({ pass }) => !pass),
 				}],
-				["all assigned-form probes agree with their expected decisions and reasons", allProbesAgree, probeResults.filter(({ agrees }) => !agrees)],
-				["the full model copies disagree on the one-copy reorder and the unequal split", modelPairControl && modelSplitControl, { modelPairControl, modelSplitControl }],
-				["each expected duty sentence occurs once in its owner and its source document", dutyOccurrenceFailures.length === 0, dutyOccurrenceFailures],
+				["all twelve accepted forms pass and an ambiguous wrap target fails", probesAgree && ambiguousTargetRejected, probeResults.filter(({ agrees }) => !agrees)],
+				...assignedExamples,
+				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
+				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
+				["all 169 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 169 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],

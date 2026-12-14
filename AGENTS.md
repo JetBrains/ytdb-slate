@@ -445,11 +445,7 @@ change a copy or rendering of current rules. This inventory excludes controlled
 inputs for rendering, reference selection and size limits, neutral framing,
 and edits to copies of executable source.
 
-Issue SLA-649 tracks the removal of the remaining cases.
-
-**Resolver checks**
-
-The full resolver suite runs the remaining cases in `contract-dispatch-context`.
+The inventory lists no check while issue SLA-685 audits the repository for remaining cases.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
