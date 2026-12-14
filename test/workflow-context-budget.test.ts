@@ -173,7 +173,7 @@ test("preservation share controls every phase and session coordinate", async () 
   const actual = [size + total(required), size + total(maximum)];
   const start = classificationStart[key]!;
   assert.deepEqual(start, preservationStart[key]!.map((n) => n - 1), `source-stage preservation proof ${key}`);
-  const ceilings = [start[0] + 1357, start[1] + extra + 4074];
+  const ceilings = [start[0] + 1397, start[1] + extra + 4184];
   assert.deepEqual(actual, [phaseTotals[key]![0], phaseTotals[key]![1]! + extra]);
   actual.forEach((value, i) => {
    checkLimit(value, ceilings[i]!, key);
@@ -385,7 +385,7 @@ const formDelta = (key: string, side: number) => {
     + (nesting === "nested" || side === 1 && Number(phase) >= 7 ? 4 : 0);
 };
 const phaseTotals = Object.fromEntries(Object.entries(classificationStart)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + [960, 1025][side]! + workflowDoctrineDelta + formDelta(key, side))]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + [1000, 1135][side]! + workflowDoctrineDelta + formDelta(key, side))]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -407,7 +407,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
     const key = `${phase} ${scenario}`, start = classificationStart[key]!;
     assert.deepEqual(start, placementTotals[key], `source-stage placement proof ${key}`);
     assert.deepEqual(pair, phaseTotals[key]);
-    assert.ok(pair[0]! <= start[0] + 1357 && pair[1]! <= start[1] + 4074, key);
+    assert.ok(pair[0]! <= start[0] + 1397 && pair[1]! <= start[1] + 4184, key);
     pair.forEach((n, side) => checkLimit(n, limits[key][side], key));
   }
   for (const entry of sessionEntries) for (const scenario of scenarios.filter((s: string) => entry.plans.includes(s.split(" ")[1]))) {
@@ -443,20 +443,20 @@ test("placement keeps exception membership, phase shares and literal worker ceil
 });
 
 const checkChildCeiling = (required: number, maximum: number) => {
-  checkLimit(required, 80170, "child required reservation");
-  checkLimit(maximum, 153326, "child maximum reservation");
+  checkLimit(required, 80210, "child required reservation");
+  checkLimit(maximum, 153436, "child maximum reservation");
 };
 const interactionLimits: Record<string, [number, number]> = {
-  "1 off ordinary": [80170, 153326],
-  "1 on ordinary": [92915, 164838],
-  "2 off ordinary": [116207, 189363],
-  "2 on ordinary": [131460, 200875],
-  "3 off ordinary": [116207, 189363],
-  "3 on ordinary": [131460, 200875],
-  "4 off ordinary": [116207, 189363],
-  "4 on ordinary": [131460, 200875],
-  "5 off ordinary": [140387, 241419],
-  "6 off ordinary": [140387, 241419],
+  "1 off ordinary": [80210, 153436],
+  "1 on ordinary": [92915, 164948],
+  "2 off ordinary": [116247, 189473],
+  "2 on ordinary": [131460, 200985],
+  "3 off ordinary": [116247, 189473],
+  "3 on ordinary": [131460, 200985],
+  "4 off ordinary": [116247, 189473],
+  "4 on ordinary": [131460, 200985],
+  "5 off ordinary": [140427, 241529],
+  "6 off ordinary": [140427, 241529],
 };
 function exactLimits(key: string, pair: number[]): void {
   const maximums: Record<string, number> = {
@@ -579,9 +579,9 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "Each reservation equals its row start plus its approved share.",
     "The phase limits include only the measured growth that each row needs for the interaction requirements.",
     "The classification and recovery allowance applies independently to each required and maximum row.",
-    "Research candidate ceilings are 80,170 required and 153,326 maximum bytes.",
-    "Actual research totals are 80,170 required and 153,326 maximum bytes.",
-    "Each phase and session row permits at most 1,357 required and 4,074 maximum bytes above the classification and recovery start. No sibling saving transfers.",
+    "Research candidate ceilings are 80,210 required and 153,436 maximum bytes.",
+    "Actual research totals are 80,210 required and 153,436 maximum bytes.",
+    "Each phase and session row permits at most 1,397 required and 4,184 maximum bytes above the classification and recovery start. No sibling saving transfers.",
     "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom. Unused share moves only by recorded user decision.",
     "",
     "| Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |",
@@ -703,7 +703,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     sources[documentName(exported[id]!)] = union(entries.flatMap((r) => sections(source(id), r[4]))).map(([a, b]) => source(id).slice(a, b)).join("");
   }
   const doctrines = await Promise.all([render(false), render(true)]);
-  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [10439, 10509]);
+  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [10459, 10529]);
   doctrines.forEach((text, i) => { sources[`doctrine-${i}`] = text; });
   sources["maps.md"] = source("MAPS_DOC").split("\n").find((line) => line.includes("for shared forms."))!;
   sources["context-budget.md"] = source("CONTEXT_BUDGET_DOC").split("\n").filter((line) =>
@@ -722,8 +722,8 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(approved, limits[key][1], key);
     assert.throws(() => checkLimit(approved + 1, limits[key][1], key));
   }
-  assert.deepEqual(limits["1 off ordinary"], [80170, 153326]);
-  assert.deepEqual([80170 - 78844, 153326 - 149283], [1326, 4043]);
+  assert.deepEqual(limits["1 off ordinary"], [80210, 153436]);
+  assert.deepEqual([80210 - 78844, 153436 - 149283], [1366, 4153]);
   for (const delta of [-1, 1]) for (const side of [0, 1]) {
     const pair = [...limits["1 off ordinary"]];
     pair[side] += delta;
@@ -778,25 +778,25 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 80170, maximumBytes: 153326, proposed: [84179, 160993] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 80210, maximumBytes: 153436, proposed: [84221, 161108] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
-  checkChildCeiling(80169, 153325);
-  checkChildCeiling(80170, 153326);
-  assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 80,170 required and 153,326 maximum bytes."));
+  checkChildCeiling(80209, 153435);
+  checkChildCeiling(80210, 153436);
+  assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 80,210 required and 153,436 maximum bytes."));
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("G is 2,593 bytes."));
   const budget = source("CONTEXT_BUDGET_DOC");
   const ownership = "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.";
   assert.equal(budget.split(ownership).length - 1, 2);
   assert.match(budget, /reserved for later workflow documentation\.\nThe protected pool owns/);
   assert.doesNotMatch(budget, /retains 187 bytes|allocates 15 of 202 bytes/);
-  assert.throws(() => checkChildCeiling(80171, 144496), /child required reservation/);
-  assert.throws(() => checkChildCeiling(75532, 153327), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(80211, 144496), /child required reservation/);
+  assert.throws(() => checkChildCeiling(75532, 153437), /child maximum reservation/);
   checkLimit(75856, limits["1 off ordinary"][0], "wider required control");
   checkLimit(144492, limits["1 off ordinary"][1], "wider maximum control");
-  assert.throws(() => checkChildCeiling(80171, 153326), /child required reservation/);
-  assert.throws(() => checkChildCeiling(80170, 153327), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(80211, 153436), /child required reservation/);
+  assert.throws(() => checkChildCeiling(80210, 153437), /child maximum reservation/);
   const publication = table(rows, costs, entries);
   assert.equal(bytes(publication), 12559, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
@@ -1130,11 +1130,11 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
 });
 
 test("approved research limits reject further growth", () => {
-  assert.deepEqual(limits["1 off ordinary"], [80170, 153326]);
-  assert.doesNotThrow(() => checkLimit(80170, 80170, "required boundary"));
-  assert.doesNotThrow(() => checkLimit(153326, 153326, "maximum boundary"));
-  assert.throws(() => checkLimit(80171, 80170, "required overflow"), /excess 1/);
-  assert.throws(() => checkLimit(153327, 153326, "maximum overflow"), /excess 1/);
+  assert.deepEqual(limits["1 off ordinary"], [80210, 153436]);
+  assert.doesNotThrow(() => checkLimit(80210, 80210, "required boundary"));
+  assert.doesNotThrow(() => checkLimit(153436, 153436, "maximum boundary"));
+  assert.throws(() => checkLimit(80211, 80210, "required overflow"), /excess 1/);
+  assert.throws(() => checkLimit(153437, 153436, "maximum overflow"), /excess 1/);
 });
 
 test("both original-base Git helpers isolate German parent settings", { timeout: 10000 }, () => {

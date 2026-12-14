@@ -202,7 +202,7 @@ test("reminder requirement block keeps its structural roster", () => {
   for (const entry of DESIGN_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   const items = [
     "In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
-    "Combine forms when a combination is clearer than one form. Aim for the clearest explanation for the user.",
+    "Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
     "Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
     "You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
   ].map((item) => `- ${item}`);
@@ -242,8 +242,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1831, 2301]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [1923, 2417]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1851, 2321]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [1944, 2438]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 

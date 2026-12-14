@@ -79,7 +79,8 @@ export const assignedDutyGroups = {
   ],
   "workflow-form": [
     ["interaction-forms", "In every interaction with the user, use text, tables, diagrams and pseudocode actively."],
-    ["interaction-combine", "Combine forms when a combination is clearer than one form."],
+    ["interaction-single", "Use one form when it is clearest."],
+    ["interaction-combine", "Combine forms when a combination is clearer."],
     ["interaction-aim", "Aim for the clearest explanation for the user."],
     ["interaction-no-copy", "Do not present a design or baseline map word for word."],
     ["interaction-own-words", "Read it, assess it, and present its full meaning in your own wording and forms."],

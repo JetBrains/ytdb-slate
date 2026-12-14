@@ -136,13 +136,13 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 4938, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10241, lines: 77, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10261, lines: 77, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11781, lines: 90, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11801, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 12209, lines: 93, paths: 6 });
-  assert.ok(metric(linked).portable * 1.05 < 26802);
+  assert.deepEqual(metric(linked), { portable: 12229, lines: 93, paths: 6 });
+  assert.ok(metric(linked).portable * 1.05 < 26822);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
 });
@@ -218,7 +218,7 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 440;
+  const fullPromptAllowance = 460;
   const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
     return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -767,7 +767,7 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
   const items = [
     "- In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
-    "- Combine forms when a combination is clearer than one form. Aim for the clearest explanation for the user.",
+    "- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
     "- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
     "- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
   ];

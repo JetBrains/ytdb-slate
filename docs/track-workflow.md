@@ -49,7 +49,7 @@ in the implementer report. Designs name no paths, method signatures or lines.
 A model is a concept, abstraction, representation or rule set that describes the system. Reuse models first. Use one model per concept. Each model fits all its uses. List special cases. If two models coexist for one concept, state their boundary, how to translate and when the older one ends. Explain why the shared model cannot serve a use before adding a specialized model.
 
 In every interaction with the user, use text, tables, diagrams and pseudocode actively.
-Combine forms when a combination is clearer than one form. Aim for the clearest explanation for the user.
+Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.
 Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.
 You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.
 Pseudocode describes a procedure without executable syntax. Explain diagrams and
