@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -77,7 +77,7 @@ test("accepts both an empty selection and selected documents without rules", t =
   assert.deepEqual(readWorkflowRules(root), { documents: [A], rules: new Map() });
 });
 
-test("rejects an unmerged workflow document", t => {
+test("rejects two index entries for one workflow document path", t => {
   const { root, git } = fixture(t, { [A]: "Text\n" });
   const blob = git(["rev-parse", `:${A}`]).trim();
   git(["update-index", "--index-info"], `0 ${"0".repeat(blob.length)}\t${A}\n100644 ${blob} 1\t${A}\n100644 ${blob} 2\t${A}\n`);
@@ -110,6 +110,16 @@ test("removes only the list wrapper spaces for different marker columns", t => {
   ]);
 });
 
+test("keeps leading blank lines when the first list text line is aligned", t => {
+  const { root } = fixture(t, { [A]: "- " + begin("r-a") + "\n  \t \n  Text.\n  " + end("r-a") });
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("\n\t \nText.\n"));
+});
+
+test("accepts a list body without a text line", t => {
+  const { root } = fixture(t, { [A]: "- " + begin("r-a") + "\n\t\n  " + end("r-a") });
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("\n\t\n"));
+});
+
 const boundaries: readonly [string, string, number, RegExp][] = [
   ["wrong spacing", "<!--slate-rule: r-a:begin deps: -->", 2, /Malformed/],
   ["wrong separator", "<!-- slate-rule = r-a:begin deps: -->", 2, /Malformed/],
@@ -124,7 +134,8 @@ const boundaries: readonly [string, string, number, RegExp][] = [
   ["oversize number marker", "1234567890. " + begin("r-a"), 2, /Malformed/],
   ["closing list marker", "- " + begin("r-a") + "- " + end("r-a"), 3, /Malformed/],
   ["closing column", "  12. " + begin("r-nested") + "      Text.\n       " + end("r-nested"), 4, /opening marker column/],
-  ["first body column", "+ " + begin("r-a") + "   Text.\n  " + end("r-a"), 3, /First body line/],
+  ["first text column", "+ " + begin("r-a") + "   Text.\n  " + end("r-a"), 3, /First text line/],
+  ["first text column after a blank line", "- " + begin("r-a") + "  \n   Text.\n  " + end("r-a"), 4, /First text line/],
   ["missing opener", end("r-a"), 2, /no opening marker/],
   ["missing closer", begin("r-a") + "Body\n", 2, /no closing marker/],
   ["mismatched closer", begin("r-a") + end("r-b"), 3, /r-b does not match r-a/],
@@ -139,10 +150,22 @@ for (const [label, source, line, detail] of boundaries) {
   });
 }
 
-test("rejects a byte order mark at line one", t => {
-  const { root } = fixture(t, { [A]: "\ufeff" + rule("r-a") });
-  expectFault(root, A, 1, /Byte order mark/);
-});
+const signedRule = "\ufeff" + rule("r-a");
+const signedRule32 = Buffer.alloc(signedRule.length * 4);
+for (let i = 0; i < signedRule.length; i++) signedRule32.writeUInt32LE(signedRule.charCodeAt(i), i * 4);
+const signedDocuments = {
+  "UTF-8": Buffer.from(signedRule, "utf8"),
+  "UTF-16LE": Buffer.from(signedRule, "utf16le"),
+  "UTF-16BE": Buffer.from(signedRule, "utf16le").swap16(),
+  "UTF-32LE": signedRule32,
+  "UTF-32BE": Buffer.from(signedRule32).swap32(),
+};
+for (const [encoding, source] of Object.entries(signedDocuments)) {
+  test(`rejects a ${encoding} byte order mark at line one`, t => {
+    const { root } = fixture(t, { [A]: source });
+    expectFault(root, A, 1, /Byte order mark/);
+  });
+}
 
 test("reports both locations for a repeated rule identifier", t => {
   const { root } = fixture(t, { [A]: "Outside\n" + rule("r-a"), [B]: rule("r-a") });
@@ -165,9 +188,15 @@ test("reports the closing edge of a cycle across documents and of a self-depende
   expectFault(root, B, 2, /Dependency cycle: r-b -> r-b/);
 });
 
-test("the checkout has a valid, nonempty workflow rule set", () => {
-  const { documents, rules } = readWorkflowRules(process.cwd());
+test("the checkout returns one valid rule per opening marker", () => {
+  const root = process.cwd();
+  const { documents, rules } = readWorkflowRules(root);
   assert.ok(documents.includes("docs/design-principles.md"));
   assert.ok(documents.includes(".pi/review-perspectives/workflow-structure.md"));
-  assert.equal(rules.get("dp-workflow-scope")?.path, "docs/design-principles.md");
+  let openings = 0;
+  for (const path of documents) {
+    const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
+    openings += lines.filter(line => /^(?: *(?:[-+*]|\d{1,9}[.)]) )?<!-- slate-rule: [a-z0-9-]+:begin deps:/.test(line)).length;
+  }
+  assert.equal(rules.size, openings);
 });

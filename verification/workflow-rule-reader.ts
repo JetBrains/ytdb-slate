@@ -68,7 +68,9 @@ function readDocument(root: string, raw: string, path: string): Buffer {
 }
 
 function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowRule>): void {
-  if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) {
+  // Little-endian UTF-16 and UTF-32 byte order marks both start with FF FE.
+  const signature = bytes.subarray(0, 4).toString("hex");
+  if (/^(?:efbbbf|fffe|feff|0000feff)/.test(signature)) {
     fault({ path, line: 1 }, "Byte order mark at the start of a workflow document");
   }
   // Latin-1 keeps the byte values intact while the reader examines source lines.
@@ -95,10 +97,13 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
     if (end[2] !== rule.id) fault(at, `Closing marker for ${end[2]} does not match ${rule.id}`);
     if (end[1] !== prefix) fault(at, `Closing marker for ${rule.id} must start in the opening marker column`);
     const body = lines.slice(rule.line, index);
-    const first = body[0];
-    if (prefix && first !== undefined &&
-        (!first.startsWith(prefix) || /^[ \t]/.test(first.slice(prefix.length)))) {
-      fault({ path, line: rule.line + 1 }, `First body line for ${rule.id} must start in the opening marker column`);
+    if (prefix) {
+      const firstText = body.findIndex(line => /[^ \t]/.test(line));
+      const first = body[firstText];
+      if (first !== undefined &&
+          (!first.startsWith(prefix) || /^[ \t]/.test(first.slice(prefix.length)))) {
+        fault({ path, line: rule.line + firstText + 1 }, `First text line for ${rule.id} must start in the opening marker column`);
+      }
     }
     const bodyText = body.map(line => (line.startsWith(prefix) ? line.slice(prefix.length) : line) + "\n").join("");
     rules.set(rule.id, { ...rule, body: Buffer.from(bodyText, "latin1") });
