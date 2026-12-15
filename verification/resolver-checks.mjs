@@ -6483,7 +6483,7 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 					"docs/safe-record-write.md", "docs/user-notes.md"].includes(file);
 				const blank = ["docs/change-records.md", "docs/context-budget.md", "docs/record-write-recovery.md"].includes(file);
 				const heading = charter ? "" : lower ? "## Box\n\n### Lid\n\n" : "## Box\n\n";
-				return [file, `# Palette\n\n${heading}A sample for ${file}.\n\n${sampleCountTail(file)}\n${blank ? "\n" : ""}`];
+				return [file, `# Palette\n\n${heading}A sample for \`${file}\`.\n\n${sampleCountTail(file)}\n${blank ? "\n" : ""}`];
 			}));
 			const countStatements = [
 				"all 882 independent `heading-policy` identities",
