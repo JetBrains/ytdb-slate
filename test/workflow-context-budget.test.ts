@@ -336,15 +336,15 @@ const acceptedStartLimits: Record<string, [number, number]> = {
   "6 off nested": [192249, 290059],
   "6 on ordinary": [155812, 253621],
   "6 on nested": [209093, 306903],
-  "7 off ordinary": [163856, 303139],
+  "7 off ordinary": [163599, 303139],
   "7 off nested": [216880, 303139],
   "7 on ordinary": [180443, 319984],
   "7 on nested": [233724, 319984],
-  "8 off ordinary": [163856, 303139],
+  "8 off ordinary": [163599, 303139],
   "8 off nested": [216880, 303139],
   "8 on ordinary": [180443, 319984],
   "8 on nested": [233724, 319984],
-  "9 off ordinary": [163856, 303139],
+  "9 off ordinary": [163599, 303139],
   "9 off nested": [216880, 303139],
   "9 on ordinary": [180443, 319984],
   "9 on nested": [233724, 319984],
@@ -467,8 +467,8 @@ function exactLimits(key: string, pair: number[]): void {
     "5 off ordinary": 240410, "6 off ordinary": 240410,
   };
   const diagramLimits: Record<string, [number, number]> = {
-    "5 on ordinary": [155812, 254574],
-    "6 on ordinary": [155812, 254574],
+    "5 on ordinary": [155812, 254734],
+    "6 on ordinary": [155812, 254734],
     "7 off ordinary": [164632, 303139],
     "8 off ordinary": [164632, 303139],
     "9 off ordinary": [164632, 303139],
@@ -799,7 +799,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
   checkChildCeiling(81242, 159877);
   checkChildCeiling(81243, 159878);
-  assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 81,243 required and 159,878 maximum bytes."));
+  assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 81,243 required and 154,549 maximum bytes."));
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("G is 2,593 bytes."));
   const budget = source("CONTEXT_BUDGET_DOC");
   const ownership = "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.";

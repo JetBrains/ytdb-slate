@@ -287,7 +287,7 @@ added per caution row or only when several rows appear.
 
 The review-rules cap is 24,403 UTF-8 bytes, enforced by the resolver checks.
 A separate checked ceiling limits the delivered review rules to 24,203 bytes.
-For publishing-off ordinary research, the classification and recovery ceilings are 81,243 required and 159,878 maximum bytes.
+For publishing-off ordinary research, the classification and recovery ceilings are 81,243 required and 154,549 maximum bytes.
 The **protected pool** is context reserved for later workflow documentation.
 The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.
 The safe-write allocation does not draw from that pool.
@@ -644,11 +644,11 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 | 4. Focus reconfirmation | on | nested | 144036 | 36009 | 184741 | 46186 | 222671 | 55668 | 258707 | 64677 |
 | 5. Adversarial design review | off | ordinary | 141460 | 35365 | 141460 | 35365 | 247971 | 61993 | 247971 | 61993 |
 | 5. Adversarial design review | off | nested | 156704 | 39176 | 192249 | 48063 | 263215 | 65804 | 295388 | 73847 |
-| 5. Adversarial design review | on | ordinary | 152972 | 38243 | 155812 | 38953 | 259483 | 64871 | 259903 | 64976 |
+| 5. Adversarial design review | on | ordinary | 152972 | 38243 | 155812 | 38953 | 259483 | 64871 | 260063 | 65016 |
 | 5. Adversarial design review | on | nested | 168216 | 42054 | 209093 | 52274 | 274727 | 68682 | 312232 | 78058 |
 | 6. Final design approval | off | ordinary | 141460 | 35365 | 141460 | 35365 | 247971 | 61993 | 247971 | 61993 |
 | 6. Final design approval | off | nested | 156704 | 39176 | 192249 | 48063 | 263215 | 65804 | 295388 | 73847 |
-| 6. Final design approval | on | ordinary | 152972 | 38243 | 155812 | 38953 | 259483 | 64871 | 259903 | 64976 |
+| 6. Final design approval | on | ordinary | 152972 | 38243 | 155812 | 38953 | 259483 | 64871 | 260063 | 65016 |
 | 6. Final design approval | on | nested | 168216 | 42054 | 209093 | 52274 | 274727 | 68682 | 312232 | 78058 |
 | 7. Track loop | off | ordinary | 164572 | 41143 | 164632 | 41158 | 275679 | 68920 | 308468 | 77117 |
 | 7. Track loop | off | nested | 179816 | 44954 | 216880 | 54220 | 275679 | 68920 | 308468 | 77117 |
