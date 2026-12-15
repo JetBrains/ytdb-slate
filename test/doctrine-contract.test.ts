@@ -1199,6 +1199,8 @@ const policies: Record<string, Record<string, string>> = {
     further: "Read further only for open or reopened questions.",
     access: "Follow the input contract in [review-rules.md](review-rules.md).",
     length: "Aim for about 1,500 words. Count prose and tables, not diagrams.",
+  },
+  "diagram-rules": {
     nodes: "Use under 40 nodes and labels under 28 characters.",
   },
   "change-records": {

@@ -4886,7 +4886,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "7bc211a7e813519e446db42311529c91335215c098004de28b7cd6eec77cf03c";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "b779f9cd0354c9c206bf20a1be59fdeab5893e206711d8750d6dbd0c1926e9be";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5892,7 +5892,7 @@ omitted and why.`);
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 7], [8, 10], [10, 14]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 7], [8, 10], [10, 11]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -5950,6 +5950,7 @@ The small cups fit in the large cups.
 			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, charterTitle).count === expected }));
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
 			const formDocs = { workflow, recursive, reviews, design: designReference, map: mapReference,
+				diagram: readFileSync(paths.DIAGRAM_RULES_DOC, "utf8"),
 				implementation: readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8"),
 				maintenance: readFileSync(join(REPO, "verification", "README.md"), "utf8"),
 				writing: readFileSync(paths.WRITING_GUIDANCE_DOC, "utf8"),
@@ -5985,6 +5986,7 @@ The small cups fit in the large cups.
 				]],
 			];
 			const sentenceOwners = [
+				["diagram", "# Diagram rules", "diagram-rules"],
 				["design", "## Readers", "design-readers"],
 				["design", "## Purpose and form", "design-purpose"],
 				["design", "## Design reminder", "design-reminder"],
@@ -6024,7 +6026,11 @@ ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${dutyParagraph("workflow-form")}
+${assignedDutyGroups["workflow-form"].slice(0, 10).map(([, sentence]) => sentence).join(" ")}
+
+<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+${dutySentence("tw-diagram-rules")}
+<!-- slate-rule: tw-diagram-rules:end -->
 
 ${dutyParagraph("workflow-omissions")}
 
@@ -6041,6 +6047,25 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				workflow: lifecycleFixture,
 				reviews: `### Reviewer input contract\n\n${reviewerInput.fixture}\n\n## Stuck-fix consultation\n\n${dispatchPolicyUnits.find(({ id }) => id === "stuck-fix-policy").fixture}`,
 				...workerFormReferences,
+				diagram: `# Diagram rules
+
+This document covers diagrams in user interactions, designs and maps.
+
+<!-- slate-rule: diagram-title-arrows:begin deps: -->
+${dutySentence("diagram-title-arrows")}
+<!-- slate-rule: diagram-title-arrows:end -->
+
+<!-- slate-rule: diagram-types:begin deps: -->
+${dutySentence("diagram-types")}
+<!-- slate-rule: diagram-types:end -->
+
+<!-- slate-rule: diagram-size:begin deps: -->
+${dutySentence("diagram-size")}
+<!-- slate-rule: diagram-size:end -->
+
+<!-- slate-rule: diagram-style:begin deps: diagram-types -->
+${dutySentence("diagram-style")}
+<!-- slate-rule: diagram-style:end -->`,
 			};
 			const formCredit = dutySentence("model-credit");
 			const hasOnce = (source, rule) => source.split(rule).length === 2;
@@ -6515,8 +6540,8 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 169 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 169 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],

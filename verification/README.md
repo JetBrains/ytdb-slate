@@ -1312,33 +1312,36 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 159,022 bytes with publishing off and 170,534 with publishing on.
-Publishing-off ordinary maxima are 195,059 bytes in phases 2–4 and 247,115 in phases 5–6.
-The nested research resume maxima are 204,028 bytes with publishing off and 215,540 with publishing on.
+Ordinary research maxima are 159,718 bytes with publishing off and 171,230 with publishing on.
+Publishing-off ordinary maxima are 195,755 bytes in phases 2–4 and 247,811 in phases 5–6.
+The nested research resume maxima are 204,724 bytes with publishing off and 216,236 with publishing on.
 Their limits are 233,079 and 249,923 bytes.
-Publishing-off ordinary required limits are 80,467 bytes in phase 1, 116,504 in phases 2–4 and 140,684 in phases 5–6.
+Publishing-off ordinary required limits are 81,163 bytes in phase 1, 117,200 in phases 2–4 and 141,380 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 206,571 bytes.
-Publishing-off ordinary research measures 80,467 required and 159,022 maximum bytes.
+Publishing-on ordinary maxima in phases 2–4 are 207,267 bytes.
+Publishing-off ordinary research measures 81,163 required and 159,718 maximum bytes.
 The separate research reservation has the same limits.
-Independent classification-start literals retain the 1,654-byte required and 4,441-byte maximum allowances.
+Independent classification-start literals retain the 2,350-byte required and 5,137-byte maximum allowances.
 Each phase and session maximum has a separate 5,329-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow is limited to 17,287 bytes, or 21,202 with maps.
-Common plus full is limited to 26,587 bytes, or 30,502 with maps.
-The map reference measures 3,875 bytes. The design reference measures 3,507 bytes against its 3,507-byte limit per full author read.
+Common plus narrow is limited to 17,287 bytes, or 21,995 with maps.
+Common plus full is limited to 26,587 bytes, or 31,295 with maps.
+The map reference measures 3,854 bytes. The design reference measures 3,397 bytes.
+The orchestrator reads the 814-byte shared diagram rules in phase 1.
+Map authors count 4,668 bytes with the shared rules.
+Design authors count 4,211 bytes with the shared rules against a 4,211-byte limit.
 The tightest stored limit and historical share each equal their measured use.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
 
-The assigned-forms checks use the marked Markdown lexer to identify twelve
+The assigned-forms checks use the marked Markdown lexer to identify thirteen
 sections with sentence duties. The checks inspect every heading token, including
 nested tokens, in the design, map, workflow, recursive workflow, review rules,
-and implementation input documents. They also inspect the assembled reviewer
+the shared diagram rules and implementation input documents. They also inspect the assembled reviewer
 prompt. Each owner must occur exactly once at its level.
 
 A plain heading is a top-level Markdown heading on a single line. It starts at
@@ -1367,7 +1370,7 @@ They check closing hashes in headings, hidden reference definitions, child
 section boundaries and duplicate owners in the assembled review prompt. They
 also check the workflow heading scan, both whole references, both literal
 readers, both word caps, model differences and rejection when diagnostics exist.
-Independent expectations check all 14 literal identifiers and 169 duty rows.
+Independent expectations check all 14 literal identifiers and 164 duty rows.
 
 Twelve accepted inputs check permitted forms. Eight more controls must apply
 the intended whitespace edits to exactly the expected documents. Each

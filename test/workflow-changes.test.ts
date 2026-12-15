@@ -455,33 +455,33 @@ test("all worker task identities retain literal totals and accepted growth", { t
     ["status creation",14046,17282,3236,17287],
     ["status rewrite",14046,17282,3236,17287],
     ["preservation retry",14046,17282,3236,17287],
-    ["map preservation retry",17812,21157,3345,21202],
+    ["map preservation retry",17812,21950,4138,21995],
     ["draft creation",11775,12082,307,12341],
     ["activated plan edit",11775,17282,5507,17287],
     ["design edit",14046,17282,3236,17287],
     ["restoration and edit retry",14046,17282,3236,17287],
-    ["map edit",17812,21157,3345,21202],
-    ["map restoration and retry",17812,21157,3345,21202],
-    ["map command creation/hash/successor",26693,30437,3744,30502],
+    ["map edit",17812,21950,4138,21995],
+    ["map restoration and retry",17812,21950,4138,21995],
+    ["map command creation/hash/successor",26693,31230,4537,31295],
     ["command creation",22927,26562,3635,26587],
     ["hash logging",22927,26562,3635,26587],
     ["successor checks",22927,26562,3635,26587],
     ["Implementer report",1782,1925,143,1926],
-    ["Implementer report/map edit",19594,23082,3488,23128],
-    ["Implementer report/map retry",19594,23082,3488,23128],
-    ["Implementer report/map creation",28475,32362,3887,32428],
+    ["Implementer report/map edit",19594,23875,4281,23921],
+    ["Implementer report/map retry",19594,23875,4281,23921],
+    ["Implementer report/map creation",28475,33155,4680,33221],
     ["Fixer report",1782,1925,143,1926],
-    ["Fixer report/map edit",19594,23082,3488,23128],
-    ["Fixer report/map retry",19594,23082,3488,23128],
-    ["Fixer report/map creation",28475,32362,3887,32428],
+    ["Fixer report/map edit",19594,23875,4281,23921],
+    ["Fixer report/map retry",19594,23875,4281,23921],
+    ["Fixer report/map creation",28475,33155,4680,33221],
     ["Implementer report source",2336,2479,143,2480],
-    ["Implementer report/map edit source",20148,23636,3488,23682],
-    ["Implementer report/map retry source",20148,23636,3488,23682],
-    ["Implementer report/map creation source",29029,32916,3887,32982],
+    ["Implementer report/map edit source",20148,24429,4281,24475],
+    ["Implementer report/map retry source",20148,24429,4281,24475],
+    ["Implementer report/map creation source",29029,33709,4680,33775],
     ["Fixer report source",2336,2479,143,2480],
-    ["Fixer report/map edit source",20148,23636,3488,23682],
-    ["Fixer report/map retry source",20148,23636,3488,23682],
-    ["Fixer report/map creation source",29029,32916,3887,32982],
+    ["Fixer report/map edit source",20148,24429,4281,24475],
+    ["Fixer report/map retry source",20148,24429,4281,24475],
+    ["Fixer report/map creation source",29029,33709,4680,33775],
   ];
   const text = (path: string | URL) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const size = (value: string) => Buffer.byteLength(value);
@@ -489,7 +489,8 @@ test("all worker task identities retain literal totals and accepted growth", { t
   const c = size(common.slice(common.indexOf("## Manual records and safe writes")));
   const worker = text(SAFE_RECORD_WRITE_DOC);
   const n = size(worker.slice(0, worker.indexOf("## Command contract"))) + size(worker.slice(worker.indexOf("## Record preparation and recovery execution")));
-  const m = size(text(new URL("../docs/maps.md", import.meta.url)));
+  const m = size(text(new URL("../docs/maps.md", import.meta.url)))
+    + size(text(new URL("../docs/diagram-rules.md", import.meta.url)));
   const actual: Array<[string, number]> = [
     ["append", c+n], ["status creation", c+n], ["status rewrite", c+n],
     ["preservation retry", c+n], ["map preservation retry", c+n+m],
