@@ -185,13 +185,13 @@ required reviews, ordered gates, user authority, or final acceptance.
 Apply P17 to new or changed text in Slate workflow documents.
 A Slate workflow document is a Markdown file under `docs/` at any depth, except `docs/configuration.md`, `docs/context-budget.md`, `docs/model-routing.md`, `docs/roadmap.md` and `docs/safety-and-trust.md`.
 The project files `.pi/issue-workflow.md`, `.pi/sub-issue-split.md` and `.pi/review-perspectives/workflow-structure.md` also qualify.
-Custom workflows stay free-form.
+Authors may use any structure for workflow documents outside this set.
+The two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates) are exempt from P17.
 <!-- slate-rule: dp-workflow-scope:end -->
 
 <!-- slate-rule: dp-rule-owner:begin deps: dp-workflow-scope -->
 State each rule in one authoritative place, which is the source that governs the action.
-Link to that place from elsewhere instead of restating the rule.
-For the two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates), keep the tables equal and use only their existing table markers.
+Refer to that place from elsewhere instead of restating the rule.
 <!-- slate-rule: dp-rule-owner:end -->
 
 <!-- slate-rule: dp-rule-unit:begin deps: dp-workflow-scope -->
@@ -226,9 +226,18 @@ Do not nest or overlap rule blocks.
 Declare each direct dependency, which is another rule needed to apply the duty.
 After `deps:`, insert a space and comma-separated identifiers with no spaces around commas, or insert nothing for no dependencies.
 Use each dependency once and require it to name an identified rule.
-For a needed rule with no identifier, link to its source instead of listing it in `deps:`.
+For a needed rule with no identifier, refer to its source instead of listing it in `deps:`.
 Do not allow a dependency path to lead back to its own rule.
 <!-- slate-rule: dp-rule-dependencies:end -->
+
+<!-- slate-rule: dp-rule-references:begin deps: dp-rule-owner,dp-rule-unit -->
+In prose, refer to one identified rule by a rule reference, which is code text of the form `PATH::ID`.
+Replace `PATH` with the relative path that a link from the referring document to the owning document uses.
+Replace `ID` with the identifier of the rule.
+Link to a heading to refer to a section or to a rule with no identifier.
+<!-- slate-rule: dp-rule-references:end -->
+
+A search for `slate-rule: ID:` finds the rule, and a search for `::ID` finds each reference to it.
 
 <!-- slate-rule: dp-rule-concern:begin deps: dp-workflow-scope -->
 Put one concern in each paragraph or list item.
@@ -252,7 +261,7 @@ Mutation tests of inputs other than workflow rules remain allowed.
 <!-- slate-rule: dp-workflow-tests:end -->
 
 <!-- slate-rule: dp-exact-tests:begin deps: dp-workflow-scope -->
-Keep exact-match tests, which compare actual rules with expected text without changing the input.
+For Slate workflow documents, keep exact-match tests, which compare actual rules with expected text without changing the input.
 <!-- slate-rule: dp-exact-tests:end -->
 
 ### Built-in focus-area authoring
