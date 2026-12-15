@@ -998,8 +998,10 @@ sets.
   Its eleven fabricated rows use eleven texts to check boundaries, order and
   later content. Outside controls preserve the opening and agreement checks.
 - `contract-recursive-records` checks eight bounded regions from three documents
-  against independent digests. It also checks 68 named rule counts. Four headed
-  sample calls use two distinct texts and two distinct synthetic reader results.
+  against independent digests. It also checks 68 named rule counts. Six headed
+  sample calls use four distinct texts and two distinct synthetic reader results.
+  Two of those calls compare a region that ends with a link line and the same
+  region with one more line.
   Four marked rows use four texts to check late content and marker counts. The
   authority check requires the named phrases in each of four current views. Six
   fabricated rows use six distinct view sets to check all five sample phrases.
@@ -1009,7 +1011,9 @@ sets.
 - `contract-nested-pointers` checks three complete pointers in one document.
   `contract-common-preservation` checks two independent body digests in a second
   document. Both require one nonempty region per heading and accept unrelated
-  outside text. The whole-document digests run in separate checks. Each region
+  outside text. Separate checks compare whole-document digests. They use one
+  invented document with a new opening line and one with a new final section.
+  Both additions leave the bounded regions valid. Each region
   comparison mode runs fourteen fabricated calls on the same three distinct
   texts and eleven distinct synthetic reader-result sets. Each mode also checks
   the same two distinct late-paragraph inputs.
@@ -1045,16 +1049,7 @@ retained-record privacy clauses for presence, exact counts, accepted framing
 and placement in their owner. It checks the handoff exception for presence.
 Three fabricated phrase rows use three distinct texts. Three fabricated owner
 rows use three distinct texts. They exercise the same phrase and owner
-predicates. These three current clauses have no generated edits or restoration
-checks.
-
-Generated rule mutations change the wording, placement, or repetition of a
-current workflow rule and require the check to reject the change. They may
-change a copy or rendering of current rules. This inventory excludes controlled
-inputs for rendering, reference selection and size limits, neutral framing,
-and edits to copies of executable source.
-
-The inventory lists no check while issue SLA-685 audits the repository for remaining cases.
+predicates.
 
 The `worker-preamble` check audits five shell launch cases against an explicit
 list. Each case must change the script text and fail the check for the launch

@@ -2351,7 +2351,6 @@ try {
 			const publishing = readFileSync(join(REPO, "docs", "pr-publishing.md"), "utf8");
 			const principles = readFileSync(join(REPO, "docs", "design-principles.md"), "utf8");
 			const projectReadme = readFileSync(join(REPO, "README.md"), "utf8");
-			const workflowDocs = [workflow, reviews, blast, userNotes, deliveryPackages, publishing].join("\n");
 			const designReviewPolicyBegin = "<!-- design-review-policy:begin -->";
 			const designReviewPolicyEnd = "<!-- design-review-policy:end -->";
 			const designReviewPolicyFixture = `The user validates the design and judges whether it is the simplest solution.
@@ -3515,11 +3514,7 @@ Use its § Session handoff and the research log for ownership.`);
 				return resolved.count === 1 && recordDigest(resolved.text) === unit.expected;
 			};
 			if (!ONLY) {
-			// The 3.3.5.2 boundary freezes directWriteBlock, common G-TMP text,
-			// placement attacks, system blocks, hidden action message, report guidance and figures.
-			// 3.3.5.3 owns review-common-policy.md, all twelve reviewer totals,
-			// review-rules.md input amendments and RG9 common-text mutations.
-			// Independent reviewed pins protect the common owner.
+			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
 				{ id: "records", start: "## Manual records and safe writes", expected: "8e3110856b1ada9b18e464d2bd7adb0f055eb4d1eaf042baccb4f0c68f7ec736" },
@@ -3571,10 +3566,18 @@ Use its § Session handoff and the research log for ownership.`);
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
 			const completeCommonDigest = "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec";
-			const acceptsCompleteCommon = (source) => createHash("sha256").update(source).digest("hex") === completeCommonDigest;
+			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
+			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
+			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
+			const framedSampleCommon = `A new shelf.\n${sampleCommon}`;
+			const sampleCommonUnits = sampleRegions.map(({ start, text }) => ({ start, expected: recordDigest(text) }));
+			const sampleCommonDigest = completeDigest(sampleCommon);
 			checkAll("contract-common-complete", "the entire common authority matches its reviewed bytes, including framing and hidden policy", [
-				["complete reviewed document matches", acceptsCompleteCommon(commonRecords), completeCommonDigest],
-				["harmless outside text preserves body pins but fails complete protection", acceptsCommon(`Additional framing.\n${commonRecords}`) && !acceptsCompleteCommon(`Additional framing.\n${commonRecords}`), "separate body and complete boundaries"],
+				["complete reviewed document matches", acceptsCompleteDocument(commonRecords, completeCommonDigest), completeCommonDigest],
+				["harmless outside text preserves body pins but fails complete protection",
+					acceptsCommon(`Additional framing.\n${commonRecords}`) && acceptsCommon(framedSampleCommon, sampleCommonUnits)
+					&& acceptsCompleteDocument(sampleCommon, sampleCommonDigest) && !acceptsCompleteDocument(framedSampleCommon, sampleCommonDigest),
+					"separate body and complete boundaries"],
 			]);
 			const nestedPointers = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "Use [change-records.md](change-records.md) § Identifiers, code ranges, and design markers." },
@@ -3596,11 +3599,21 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
 			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
-			const acceptsCompleteNested = (source) => createHash("sha256").update(source).digest("hex") === completeNestedDigest;
 			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
+			const sampleNested = "# Boxes\n\n## Shape\nSquare.\n\n## Shelf\nBlue.\n\n### Lid\nRound.\n\n## Paint\nGreen.\n<!-- paint:end -->\n";
+			const sampleNestedUnits = [
+				{ start: "## Shape", expected: "Square." },
+				{ start: "## Shelf", expected: "Blue. ### Lid Round." },
+				{ start: "### Lid", expected: "Round." },
+			];
+			const framedSampleNested = `${sampleNested}\n## Wheels\nSteel.\n`;
+			const sampleNestedDigest = completeDigest(sampleNested);
 			checkAll("contract-nested-complete", "the complete nested document matches reviewed bytes beyond the compatibility regions", [
-				["complete reviewed document matches", acceptsCompleteNested(recursive), completeNestedDigest],
-				["neutral framing preserves the pointers but changes the complete bytes", acceptsNestedPointers(framedNested) && !acceptsCompleteNested(framedNested), "outside control"],
+				["complete reviewed document matches", acceptsCompleteDocument(recursive, completeNestedDigest), completeNestedDigest],
+				["neutral framing preserves the pointers but changes the complete bytes",
+					acceptsNestedPointers(framedNested) && acceptsNestedPointers(framedSampleNested, sampleNestedUnits)
+					&& acceptsCompleteDocument(sampleNested, sampleNestedDigest) && !acceptsCompleteDocument(framedSampleNested, sampleNestedDigest),
+					"outside control"],
 			]);
 			const commonHeadingDefects = (documents, headings) => documents.flatMap(([file, source]) => headings.flatMap((start) => {
 				const { count, reason } = headingUnit(start)(source);
@@ -3668,7 +3681,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 			const noRecipeReferences = (...sources) => sources.every((source) => !/safe-record-recipe|safe-record\.py|runnable recipe/i.test(source));
 			const recordPolicy = recursiveRecordUnits.find((unit) => unit.id === "tool-records-and-recovery");
 			const directWriteRegion = headingUnit("## Manual records and safe writes");
-			const directWriteBlock = directWriteRegion(commonRecords).rawText;
 			const hasDirectWriteBlock = (source) => directWriteRegion(source).rawText.length > 0;
 			const recordContractRules = new Map([
 				["record-only-task-record-names-removed", { owner: "C", rule: "Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries." }],
@@ -3766,6 +3778,9 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				const observed = acceptsRecordUnit(unit, source);
 				return observed === expected ? [] : [{ row: "## Color", form, source, result, expected, observed }];
 			});
+			const headedSampleBody = "### Shade\n\nRed.\n[Palette](palette.md) lists the colors.";
+			const headedSample = `## Color\n\n${headedSampleBody}`;
+			const headedSampleUnit = { extract: headingUnit("## Color"), expected: recordDigest(headedSampleBody) };
 			const sampleMarkedUnit = { extract: markedUnit("sample-color"), expected: recordDigest("Red.") };
 			const markedSample = "<!-- sample-color:begin -->\nRed.\n<!-- sample-color:end -->";
 			const markedRecordExamples = [
@@ -3805,8 +3820,6 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["the unchanged common and manual-record owners pass", acceptsCommon(commonRecords) && acceptsRecordUnit(recordPolicy, commonRecords), "positive control"],
 				["each of the four temporary entries has one occurrence in the common owner", temporaryCounts.length === 4 && temporaryCounts.every(({ count }) => count === 1), temporaryCounts],
 			]);
-			const rulePreservingRecord = commonRecords.replace(directWriteBlock, `${directWriteBlock}\nThe worker reads plain text.`);
-			const recordRuleControls = [...recordContractRules].map(([id, entry]) => ({ id, count: recordRuleCount({ ...namedSources, C: rulePreservingRecord }, entry) }));
 			const authorityRules = {
 				common: [
 					"`versions/` whole bytes must match filename hashes.",
@@ -3887,7 +3900,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["the direct-write block needs content in its own section", hasDirectWriteBlock("## Manual records and safe writes\nRed.") && !hasDirectWriteBlock("## Manual records and safe writes\n## Color\nRed."), "sample section"],
 				["all 68 named entries occur exactly once in the original record policy", recordContractRules.size === 68 && namedCounts.every(({ count }) => count === 1), namedCounts],
 				["named counts include only occurrences inside the requested region", sampleRuleCounts.every(({ expected, count }) => expected === count), sampleRuleCounts],
-				["in-region noise changes the digest but preserves every named rule exactly once", rulePreservingRecord !== commonRecords && !acceptsRecordUnit(recordPolicy, rulePreservingRecord) && recordRuleControls.every(({ count }) => count === 1), recordRuleControls],
+				["fabricated heading record needs the entire body", acceptsRecordUnit(headedSampleUnit, headedSample) && !acceptsRecordUnit(headedSampleUnit, `${headedSample}\nGold.`), headedSample],
 				["all views retain authoritative design files and source restrictions", readersAgree(authoritySources), "root and entered design-track files"],
 				["each required phrase must occur in its own view", authorityExampleFailures.length === 0, authorityExampleFailures],
 				["outside edits preserve authority agreement", readersAgree({ ...authoritySources, common: `${commonRecords}\n<!-- Outside reader control. -->`, publishing: `${publishing}\n<!-- Outside reader control. -->`, delivery: `${deliveryPackages}\n<!-- Outside reader control. -->` }), "outside controls"],
@@ -6454,11 +6467,36 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 			});
 			const countDocuments = new Map(["AGENTS.md", "verification/README.md", "README.md", ...markdownFiles("docs")].map((file) => [file, readFileSync(join(REPO, file), "utf8")]));
 			const acceptsCountDocuments = (documents) => [...documents.values()].every(countFree);
-			const countShapes = ["all 882 independent `heading-policy` identities", "all 886 independent heading-policy identities", "886 heading-policy identities", "heading-policy count: 886", "heading-policy identities totals 886"];
-			const countAttacks = [...countDocuments].flatMap(([file, text]) => countShapes.map((shape) => {
-				const changed = new Map(countDocuments).set(file, text + "\n" + shape.replace(/ /g, "\n"));
-				return !acceptsCountDocuments(changed);
+			const sampleCountTail = (file) => {
+				if (file.startsWith("docs/review-perspectives/")) return "- Red.\n- Blue.";
+				if (file === "docs/writing-guidance.md") return "- Red.\n  The box is blue.";
+				if (file === "docs/configuration.md") return "> The box is blue.";
+				if (file === "docs/change-records.md") return "[Colors](colors.md) lists the colors.";
+				if (["docs/delivery-packages.md", "docs/pr-publishing.md", "docs/recursive-workflow.md"].includes(file)) {
+					return "The box is blue.\n<!-- palette:end -->";
+				}
+				return "The box is blue.";
+			};
+			const sampleCountDocuments = new Map([...countDocuments.keys()].map((file) => {
+				const charter = file.startsWith("docs/review-perspectives/");
+				const lower = ["docs/change-records.md", "docs/context-budget.md", "docs/review-implementation-input.md",
+					"docs/safe-record-write.md", "docs/user-notes.md"].includes(file);
+				const blank = ["docs/change-records.md", "docs/context-budget.md", "docs/record-write-recovery.md"].includes(file);
+				const heading = charter ? "" : lower ? "## Box\n\n### Lid\n\n" : "## Box\n\n";
+				return [file, `# Palette\n\n${heading}A sample for \`${file}\`.\n\n${sampleCountTail(file)}\n${blank ? "\n" : ""}`];
 			}));
+			const countStatements = [
+				"all 882 independent `heading-policy` identities",
+				"all 886 independent heading-policy identities",
+				"886 heading-policy identities",
+				"heading-policy count: 886",
+				"heading-policy identities totals 886",
+			];
+			const countExamples = [...sampleCountDocuments].flatMap(([file, text]) => countStatements.map((statement) => ({
+				file, statement,
+				accepted: acceptsCountDocuments(new Map(sampleCountDocuments).set(file, text + "\n" + statement.replaceAll(" ", "\n"))),
+			})));
+			const acceptedCountExamples = countExamples.filter(({ accepted }) => accepted);
 			checkAll("contract-dispatch-context", "Four complete dispatch regions resolve exactly once and match independent expectations. Unrelated text outside the regions preserves the matches. Five bounded UTF-8 measurements remain exact.", [
 				["map reading rules occur once in the worker reference and nowhere outside it", acceptsMapOwnership(mapReference, mapOutside), mapRules],
 				...mapOwnershipSamples.map(({ id, pass }) => [`map ownership ${id}`, pass, id]),
@@ -6479,7 +6517,11 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				["each sample presentation duty is required", presentationFailures.length === 0, presentationFailures],
 				["the workflow pointer names the worker task and its no-read duty", acceptsMapPointer(workflow), mapNoRead],
 				["sample pointer needs its no-read marker", acceptsMapPointer("Palette. Red.", "Palette.", "Red.") && !acceptsMapPointer("Palette.", "Palette.", "Red."), "Palette."],
-				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md") && countAttacks.every(Boolean), { files: [...countDocuments.keys()], attacks: countAttacks.length }],
+				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md"), [...countDocuments.keys()]],
+				["a fabricated document set with no count passes", acceptsCountDocuments(sampleCountDocuments)],
+				["fabricated wrapped count statements fail at every document path",
+					countExamples.length === 5 * sampleCountDocuments.size && acceptedCountExamples.length === 0,
+					{ examples: countExamples.length, accepted: acceptedCountExamples }],
 				["the complete research-log privacy paragraph matches an independent literal in its owning section", acceptsResearchPrivacy(workflow), researchPrivacy(workflow)],
 				["sample paragraphs need the exact text once in the requested section", researchPrivacyExamplesPass, samplePrivacyCases],
 				["the default privacy reader accepts only matching sample paragraphs in the requested section", researchPrivacySourceResults.every(({ expected, observed }) => expected === observed), researchPrivacySourceResults],
