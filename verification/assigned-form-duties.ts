@@ -31,11 +31,15 @@ export const assignedDutyGroups = {
     ["design-clearest-forms", "Choose the clearest forms."],
     ["design-helpful-diagram", "Use component or data-flow diagrams if helpful."],
     ["design-diagram-explain", "Explain diagrams and pseudocode in text."],
-    ["design-diagram-arrows", "Title diagrams and explain arrows."],
     ["design-diagram-placement", "Use top-level Mermaid blocks for components, data flow, sequences, state changes, pipelines and argument structure."],
-    ["design-diagram-types", "Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram and erDiagram."],
-    ["design-diagram-size", "Use under 40 nodes and labels under 28 characters."],
-    ["design-diagram-style", "No classDef, style or linkStyle."],
+    ["design-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
+  ],
+  "diagram-rules": [
+    ["diagram-title", "Title diagrams in a frontmatter `title:` line."],
+    ["diagram-arrows", "Explain arrows."],
+    ["diagram-types", "Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline and gitGraph."],
+    ["diagram-size", "Use under 40 nodes and labels under 28 characters."],
+    ["diagram-style", "Allow `classDef` only in flowchart, stateDiagram-v2 and classDiagram, and forbid `style` and `linkStyle`."],
   ],
   "shared-model": [
     ["model-both-definition", "A model is a concept, abstraction, representation or rule set that describes the system."],
@@ -87,11 +91,8 @@ export const assignedDutyGroups = {
     ["interaction-omit", "You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision."],
     ["pseudocode-definition", "Pseudocode describes a procedure without executable syntax."],
     ["presentation-explanation", "Explain diagrams and pseudocode in text."],
-    ["presentation-arrows", "Title diagrams and explain arrows."],
     ["presentation-placement", "Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure."],
-    ["presentation-types", "Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram and erDiagram."],
-    ["presentation-size", "Use under 40 nodes and labels under 28 characters."],
-    ["presentation-style", "No classDef, style or linkStyle."],
+    ["tw-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
   ],
   "workflow-omissions": [
     ["omissions", "Report every omitted map question and inadequate code-track detail."],
@@ -190,11 +191,8 @@ export const assignedDutyGroups = {
     ["map-linked-ideas", "Link ideas by cause, order or condition."],
     ["map-equal-forms", "Choose among text, tables, diagrams and pseudocode on equal terms."],
     ["map-pseudocode", "Explain diagrams and pseudocode."],
-    ["map-arrows", "Title diagrams and explain arrows."],
-    ["map-diagram-placement map-diagram-types", "Use top-level Mermaid blocks: flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram or erDiagram."],
-    ["map-diagram-purposes", "Use them for components, data flow, sequences, states, pipelines or arguments."],
-    ["map-diagram-size", "Use under 40 nodes and labels under 28 characters."],
-    ["map-diagram-style", "No classDef, style or linkStyle."],
+    ["map-diagram-placement map-diagram-purposes", "Use top-level Mermaid blocks for components, data flow, sequences, states, pipelines or arguments."],
+    ["map-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
     ["map-pointer", "See [track-workflow.md](track-workflow.md#lifecycle-and-phases) for shared forms."],
   ],
   "map-questions": [
@@ -256,7 +254,11 @@ ${dutyRange("design-reminder", 0, 6)}
 
 ${dutyRange("design-reminder", 6, 10)}
 
-${dutyRange("design-reminder", 10)}
+${dutyRange("design-reminder", 10, 15)}
+
+<!-- slate-rule: design-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
+${dutySentence("design-diagram-rules")}
+<!-- slate-rule: design-diagram-rules:end -->
 
 ## Coherent design models
 
@@ -321,7 +323,17 @@ A map is neither a test report nor a low-level design.
 
 ## Length and form
 
-${dutyParagraph("map-form")}
+${dutyRange("map-form", 0, 13)}
+
+<!-- slate-rule: map-diagram-placement:begin deps: -->
+${dutySentence("map-diagram-placement")}
+<!-- slate-rule: map-diagram-placement:end -->
+
+<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
+${dutySentence("map-diagram-rules")}
+<!-- slate-rule: map-diagram-rules:end -->
+
+${dutySentence("map-pointer")}
 
 ## Private questions
 

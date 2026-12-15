@@ -41,7 +41,7 @@ export const DESIGN_REQUIREMENTS: readonly WritingRequirement[] = Object.freeze(
 ]);
 
 const INTERACTION_REQUIREMENTS: readonly string[] = Object.freeze([
-	"In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+	"In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 	"Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
 	"Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
 	"You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",

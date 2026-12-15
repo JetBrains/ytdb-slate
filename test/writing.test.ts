@@ -95,7 +95,7 @@ function assistant(content: unknown): TurnEndEvent["message"] {
 test("malformed writing config warns and uses all defaults", () => {
   assert.deepEqual(sanitize("invalid"), {
     result: DEFAULT_CONFIG,
-    warnings: ['slate: ignoring writing — expected an object like { "remindTurns": 4, "remindOnFinding": true, "sentenceWordLimit": 25, "statusWindowTurns": 10, "findings": true }'],
+    warnings: ['slate: ignoring writing — expected an object like { "remindTurns": 5, "remindOnFinding": true, "sentenceWordLimit": 25, "statusWindowTurns": 10, "findings": true }'],
   });
 });
 
@@ -201,7 +201,7 @@ test("reminder requirement block keeps its structural roster", () => {
   for (const entry of WRITING_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   for (const entry of DESIGN_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   const items = [
-    "In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+    "In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
     "Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
     "Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
     "You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
@@ -242,8 +242,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1851, 2321]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [1944, 2438]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1970, 2440]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2069, 2562]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 
@@ -554,6 +554,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
   await complete("The report is ready.");
   await complete([]);
   await complete("The report remains ready.");
+  await complete("The report remains ready.");
   assert.equal(sent.length, 0);
   await complete("The report is final.");
   assert.equal(sent.length, 1);
@@ -585,7 +586,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
 
   await t.test("an error with an aborted signal defers writing cadence until settlement", async () => {
     await emit("session_start", {});
-    store.writingReminder.turnsSinceDelivery = 3;
+    store.writingReminder.turnsSinceDelivery = 4;
     const sentBefore = sent.length;
     const controller = new AbortController();
     controller.abort();
@@ -595,7 +596,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
       await handler({ message: retryError, toolResults: [] }, cancelledCtx);
     }
     assert.equal(sent.length, sentBefore, "turn_end sends no reminder for the pending error");
-    assert.equal(store.writingReminder.turnsSinceDelivery, 3, "turn_end leaves cadence unchanged");
+    assert.equal(store.writingReminder.turnsSinceDelivery, 4, "turn_end leaves cadence unchanged");
     await emit("agent_settled", {});
     assert.equal(sent.length, sentBefore + 1, "settlement counts the final error and sends the reminder");
     assert.equal(store.writingReminder.turnsSinceDelivery, 0);

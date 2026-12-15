@@ -924,7 +924,7 @@ try {
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
-			"- In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+			"- In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 			"- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
 			"- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
 			"- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
@@ -1046,9 +1046,9 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1851,2321,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1970,2440,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
-			["the 2438-byte bound keeps five percent reserve", worstReminderBytes <= 2438 && hasReminderReserve(worstReminderBytes, 2438), { bytes: worstReminderBytes, bound: 2438, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2438 - worstReminderBytes }],
+			["the 2562-byte bound keeps five percent reserve", worstReminderBytes <= 2562 && hasReminderReserve(worstReminderBytes, 2562), { bytes: worstReminderBytes, bound: 2562, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2562 - worstReminderBytes }],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
 			["no absolute path makes size install-dependent", !absolutePathShape.test(worstReminderContent), absolutePathShape.exec(worstReminderContent)],
 			["header, section labels, and exclusion each render once", occurrences(worstReminderContent, "[slate] Reminder:") === 1 && occurrences(worstReminderContent, "Recent writing findings:") === 1 && occurrences(worstReminderContent, `${writingTitle}:`) === 1 && occurrences(worstReminderContent, "Design requirements:") === 1 && occurrences(worstReminderContent, exactScope) === 1, worstReminderContent],
@@ -1507,14 +1507,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10261, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10331, lines: 78, paths: 6 },
-			extensions: { portable: 11608, lines: 87, paths: 5 }, allTails: { portable: 11678, lines: 88, paths: 6 },
-			followUp: { portable: 11682, lines: 88, paths: 5 }, routing: { portable: 11661, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 11752, lines: 89, paths: 6 }, draftRouting: { portable: 11727, lines: 89, paths: 6 },
-			followUpRouting: { portable: 11735, lines: 89, paths: 5 }, maximal: { portable: 11801, lines: 90, paths: 6 },
-			maximalOpen: { portable: 11999, lines: 91, paths: 6 }, maximalLinked: { portable: 12229, lines: 93, paths: 6 },
-			dogfood: { portable: 12417, lines: 99, paths: 6 },
+			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10380, lines: 77, paths: 5 },
+			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10450, lines: 78, paths: 6 },
+			extensions: { portable: 11727, lines: 87, paths: 5 }, allTails: { portable: 11797, lines: 88, paths: 6 },
+			followUp: { portable: 11801, lines: 88, paths: 5 }, routing: { portable: 11780, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 11871, lines: 89, paths: 6 }, draftRouting: { portable: 11846, lines: 89, paths: 6 },
+			followUpRouting: { portable: 11854, lines: 89, paths: 5 }, maximal: { portable: 11920, lines: 90, paths: 6 },
+			maximalOpen: { portable: 12118, lines: 91, paths: 6 }, maximalLinked: { portable: 12348, lines: 93, paths: 6 },
+			dogfood: { portable: 12536, lines: 99, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1581,11 +1581,11 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 125 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 6 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26568 && portable(featureOffTight) === 26642 && portable(routingWithoutDrafts) === 26551 && portable(routingWithFollowUp) === 26625 && portable(routing) === 26617 && portable(deferred) === 26691 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26687 && portable(featureOffTight) === 26761 && portable(routingWithoutDrafts) === 26670 && portable(routingWithFollowUp) === 26744 && portable(routing) === 26736 && portable(deferred) === 26810 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 29903 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 30022 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1657,7 +1657,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 460;
+		const fullPromptAllowance = 579;
 		const compare = (before, after, fullPrompt) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -2208,7 +2208,7 @@ try {
 		await section("writing-config", async () => {
 			const ignoredNotice = "slate: writing.check and writing.remind are ignored writing keys. Remove them from slate.json. Slate controls writing checks and reminders automatically for trusted projects in orchestrator mode.";
 			const percentNotice = "slate: writing.remindPercent is ignored. Remove it from slate.json. The reminder cadence changed from a token share to a turn count.";
-			const defaults = { remindTurns: 4, remindOnFinding: true, sentenceWordLimit: 25, statusWindowTurns: 10, showStatus: false, findings: true };
+			const defaults = { remindTurns: 5, remindOnFinding: true, sentenceWordLimit: 25, statusWindowTurns: 10, showStatus: false, findings: true };
 			const sanitize = (raw) => {
 				const warned = [];
 				const result = writing.sanitizeWritingConfig(raw, (message) => warned.push(message));
@@ -2223,9 +2223,9 @@ try {
 
 			const intervals = [sanitize({ remindTurns: 1 }), sanitize({ remindTurns: 20 })];
 			const invalidIntervals = [0, 21, 1.5, "4", true, null].map((raw) => ({ raw, ...sanitize({ remindTurns: raw }) }));
-			checkAll("writing-config-reminder-turns", "remindTurns accepts whole numbers from 1 to 20 and defaults invalid values to 4", [
+			checkAll("writing-config-reminder-turns", "remindTurns accepts whole numbers from 1 to 20 and defaults invalid values to 5", [
 				["both boundaries survive", intervals.map((x) => x.result.remindTurns).join(",") === "1,20" && intervals.every((x) => x.warned.length === 0), intervals],
-				["invalid forms warn and default", invalidIntervals.every(({ result, warned }) => result.remindTurns === 4 && warned.length === 1 && /whole number from 1 to 20/.test(warned[0])), invalidIntervals],
+				["invalid forms warn and default", invalidIntervals.every(({ result, warned }) => result.remindTurns === 5 && warned.length === 1 && /whole number from 1 to 20/.test(warned[0])), invalidIntervals],
 			]);
 
 			const triggers = [sanitize({ remindOnFinding: true }), sanitize({ remindOnFinding: false })];
@@ -4886,7 +4886,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "df0ab5b335b05a3f37edbc0d54da37626285c10506f5ddbb86c23c8c926ff740";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "194041489a4244ba842bc49921a531c9b4997a885fb88ba1081706dad77e3d4a";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5892,7 +5892,7 @@ omitted and why.`);
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 7], [8, 10], [10, 14]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 7], [8, 10], [10, 11]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -5950,6 +5950,7 @@ The small cups fit in the large cups.
 			].map(([id, source, expected]) => ({ id, pass: measureCharter(source, charterTitle).count === expected }));
 			const designReference = readFileSync(paths.DESIGN_FORMAT_DOC, "utf8");
 			const formDocs = { workflow, recursive, reviews, design: designReference, map: mapReference,
+				diagram: readFileSync(paths.DIAGRAM_RULES_DOC, "utf8"),
 				implementation: readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8"),
 				maintenance: readFileSync(join(REPO, "verification", "README.md"), "utf8"),
 				writing: readFileSync(paths.WRITING_GUIDANCE_DOC, "utf8"),
@@ -5985,6 +5986,7 @@ The small cups fit in the large cups.
 				]],
 			];
 			const sentenceOwners = [
+				["diagram", "# Diagram rules", "diagram-rules"],
 				["design", "## Readers", "design-readers"],
 				["design", "## Purpose and form", "design-purpose"],
 				["design", "## Design reminder", "design-reminder"],
@@ -6024,7 +6026,11 @@ ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${dutyParagraph("workflow-form")}
+${assignedDutyGroups["workflow-form"].slice(0, 10).map(([, sentence]) => sentence).join(" ")}
+
+<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
+${dutySentence("tw-diagram-rules")}
+<!-- slate-rule: tw-diagram-rules:end -->
 
 ${dutyParagraph("workflow-omissions")}
 
@@ -6041,6 +6047,29 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				workflow: lifecycleFixture,
 				reviews: `### Reviewer input contract\n\n${reviewerInput.fixture}\n\n## Stuck-fix consultation\n\n${dispatchPolicyUnits.find(({ id }) => id === "stuck-fix-policy").fixture}`,
 				...workerFormReferences,
+				diagram: `# Diagram rules
+
+This document covers diagrams in user interactions, designs and maps.
+
+<!-- slate-rule: diagram-title:begin deps: -->
+${dutySentence("diagram-title")}
+<!-- slate-rule: diagram-title:end -->
+
+<!-- slate-rule: diagram-arrows:begin deps: -->
+${dutySentence("diagram-arrows")}
+<!-- slate-rule: diagram-arrows:end -->
+
+<!-- slate-rule: diagram-types:begin deps: -->
+${dutySentence("diagram-types")}
+<!-- slate-rule: diagram-types:end -->
+
+<!-- slate-rule: diagram-size:begin deps: -->
+${dutySentence("diagram-size")}
+<!-- slate-rule: diagram-size:end -->
+
+<!-- slate-rule: diagram-style:begin deps: diagram-types -->
+${dutySentence("diagram-style")}
+<!-- slate-rule: diagram-style:end -->`,
 			};
 			const formCredit = dutySentence("model-credit");
 			const hasOnce = (source, rule) => source.split(rule).length === 2;
@@ -6515,8 +6544,8 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 169 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 169 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 165 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 165 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
