@@ -60,6 +60,7 @@ test("project configuration selects the exact approved logical defaults", () => 
     workflow: { draftPRs: true, routingRecommendations: true },
     workerExtensions: ["pi-smart-fetch", "pi-web-search", "pi-mcp-adapter"],
     doctrineExtraPath: ".pi/issue-workflow.md",
+    reviewPerspectivesPath: ".pi/review-perspectives/workflow-structure.md",
     workerPromptDocs: [".pi/worker-mcp-guidance.md"],
   });
   assert.equal(Object.hasOwn(config, "router"), false);
@@ -863,7 +864,8 @@ test("a late resolver import fault fails the run without changing its result ros
   const root = mkdtempSync(join(tmpdir(), "slate-resolver-late-import-"));
   try {
     for (const path of [
-      ".pi/issue-workflow.md", ".pi/slate.json", "AGENTS.md", "README.md", "docs", "extension", "package.json", "test", "verification",
+      ".pi/issue-workflow.md", ".pi/review-perspectives/workflow-structure.md", ".pi/slate.json",
+      "AGENTS.md", "README.md", "docs", "extension", "package.json", "test", "verification",
     ]) {
       cpSync(join(REPOSITORY_ROOT, path), join(root, path), { recursive: true });
     }

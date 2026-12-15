@@ -14,8 +14,8 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
     for (const path of ["extension", "verification", "docs", "test", "README.md", "AGENTS.md", "package.json"]) {
       cpSync(join(repo, path), join(fixture, path), { recursive: true });
     }
-    mkdirSync(join(fixture, ".pi"));
-    for (const path of [".pi/slate.json", ".pi/issue-workflow.md"]) {
+    mkdirSync(join(fixture, ".pi/review-perspectives"), { recursive: true });
+    for (const path of [".pi/slate.json", ".pi/issue-workflow.md", ".pi/review-perspectives/workflow-structure.md"]) {
       cpSync(join(repo, path), join(fixture, path));
     }
     symlinkSync(join(repo, "node_modules"), join(fixture, "node_modules"), "dir");

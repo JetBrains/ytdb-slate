@@ -177,6 +177,72 @@ required reviews, ordered gates, user authority, or final acceptance.
   approved or accepted version. Give one no-change sentence when unchanged.
   Presentation grants no approval. Supply the context needed for each decision.
 
+### Workflow text and tests
+
+#### P17 — Structure workflow text
+
+<!-- slate-rule: dp-workflow-scope:begin deps: -->
+Apply P17 to new or changed text in Slate workflow documents.
+A Slate workflow document is a Markdown file under `docs/` at any depth, except `docs/configuration.md`, `docs/context-budget.md`, `docs/model-routing.md`, `docs/roadmap.md` and `docs/safety-and-trust.md`.
+The project files `.pi/issue-workflow.md`, `.pi/sub-issue-split.md` and `.pi/review-perspectives/workflow-structure.md` also qualify.
+Custom workflows stay free-form.
+<!-- slate-rule: dp-workflow-scope:end -->
+
+<!-- slate-rule: dp-rule-owner:begin deps: dp-workflow-scope -->
+State each rule in one authoritative place, which is the source that governs the action.
+Link to that place from elsewhere instead of restating the rule.
+<!-- slate-rule: dp-rule-owner:end -->
+
+<!-- slate-rule: dp-rule-unit:begin deps: dp-workflow-scope -->
+Give each rule a unique identifier across all Slate workflow documents.
+Identify one complete duty, normally one paragraph or list item.
+Keep the identifier when the duty moves or its wording changes.
+<!-- slate-rule: dp-rule-unit:end -->
+
+<!-- slate-rule: dp-rule-boundary:begin deps: dp-rule-unit -->
+Keep a duty with its condition, the actor who must act and every exception that changes the duty.
+<!-- slate-rule: dp-rule-boundary:end -->
+
+<!-- slate-rule: dp-rule-rationale:begin deps: dp-rule-unit -->
+Keep reasons and examples outside the binding text, which states what an actor must do.
+<!-- slate-rule: dp-rule-rationale:end -->
+
+<!-- slate-rule: dp-rule-dependencies:begin deps: dp-rule-unit -->
+Declare each direct dependency, which is another rule needed to apply the duty.
+Use the HyperText Markup Language (HTML) comment lines `<!-- slate-rule: ID:begin deps: -->` and `<!-- slate-rule: ID:end -->` around the duty.
+Replace `ID` with the same identifier on both lines.
+Use lowercase ASCII letters and digits in groups separated by single hyphens, with a letter first.
+ASCII is the American Standard Code for Information Interchange.
+Start each comment in column one and keep the spaces shown.
+After `deps:`, insert a space and comma-separated identifiers with no spaces around commas, or insert nothing for no dependencies.
+Use each dependency once and require it to name an identified rule.
+Use these comment lines only as rule boundaries, not as examples.
+Do not nest or overlap rule blocks.
+Do not allow a dependency path to lead back to its own rule.
+<!-- slate-rule: dp-rule-dependencies:end -->
+
+<!-- slate-rule: dp-rule-concern:begin deps: dp-workflow-scope -->
+Put one concern in each paragraph or list item.
+A concern covers one actor, one phase of the work or one gate, which is a decision or check needed before work proceeds.
+<!-- slate-rule: dp-rule-concern:end -->
+
+<!-- slate-rule: dp-sentence-lines:begin deps: dp-workflow-scope -->
+Put each sentence on its own source line.
+<!-- slate-rule: dp-sentence-lines:end -->
+
+Git merges by line.
+Separate sentence lines let an edit leave nearby sentences unchanged.
+
+#### P18 — Keep exact-match workflow tests
+
+<!-- slate-rule: dp-workflow-tests:begin deps: dp-workflow-scope -->
+Do not add workflow mutation tests for Slate workflow documents.
+A mutation test changes a valid input and requires that a check detects the change.
+A workflow mutation test changes the wording, the place or the repetition of a workflow rule.
+Keep exact-match tests, which compare actual rules with expected text without changing the input.
+Mutation tests of inputs other than workflow rules remain allowed.
+<!-- slate-rule: dp-workflow-tests:end -->
+
 ### Built-in focus-area authoring
 
 - **P13 — Research and define built-in focus areas by risk.** *(Repo-local note, not from the report.)* When proposing a new built-in focus area and its reviewer, apply these rules:
@@ -218,6 +284,8 @@ required reviews, ordered gates, user authority, or final acceptance.
 | P13 risk-based focus-area authorship | no runtime code home for author research or approval. Focus definitions, reviewer content, the code roster, and structure and agreement checks apply the rule. |
 | P15 needed workflow details | The lifecycle and delivery-package rules govern user messages. |
 | P16 current information need | The lifecycle comparison rule governs later presentations. |
+| P17 workflow structure | The [structuring principle](#p17--structure-workflow-text) governs authors. |
+| P18 workflow tests | The [test principle](#p18--keep-exact-match-workflow-tests) governs test authors. |
 | P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |
 
 Repo-local note (not from the report): `maxConcurrent` defaults to 8.

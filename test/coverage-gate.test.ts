@@ -776,6 +776,7 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
   mkdirSync(join(repo, ".pi"));
   for (const path of [
     ".pi/settings.json", ".pi/slate.json", ".pi/mcp-adapter.json", ".pi/issue-workflow.md", ".pi/worker-mcp-guidance.md",
+    ".pi/review-perspectives/workflow-structure.md",
   ]) {
     cpSync(join(CHECKOUT, path), join(repo, path));
   }
