@@ -1,5 +1,7 @@
 251bb79c7129e4f6b00490c9481e7a33154942781bccda9206cedb019d8628f7  .pi/issue-workflow.md
 
+f56217ee6a6548b716b5ba07636f146450ef1e91664ef62ca29d38509e9a6c30  .pi/review-perspectives/workflow-structure.md
+
 078505cc28ff22fa725770993cc4e103c24ec9f3c9160f15cb71d4364322abcc  .pi/sub-issue-split.md
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
@@ -20,13 +22,13 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 9258fb9caeffa9dd0adcd1f5ffdc0dc242cbe5544b98a3e4daf73a540fbfec05  docs/configuration.md
 
-5c2acbbf9165de95d46f759c072eeb764b4edacbd941eca1044544df41b1aad4  docs/context-budget.md
+e6d16a0f84bf615b984cbcbb080e527a41d4b7a07ceeb76aaebe40288ad3eb71  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
 e97df0a6e32d0d13e1edb60be741a0ff918e4d2278f16caf2c7d07a927b853ba  docs/design-format.md
 
-7544335666b51c4e8a1c4cb482910d011ff80d5db4a54bc9ec641ef3dde9a688  docs/design-principles.md
+8daf9abb192450f5640580098fbc411d88c35fd6b2a03746bfbe9c4083685f16  docs/design-principles.md
 
 d99c8f7c89106038dafecb7c75f53d3a46d97bd9348bef2f15d41f19e000cfbd  docs/maps.md
 
@@ -94,4 +96,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-11c5c1294d6a6f681108e2d16b589cd946884d33b9247ddc99fe282d13f52b78  verification/README.md
+1d01ca5eae8bdf7653b40e207823a0eb8b9da1fe1eecbf9326a1cc5a18067147  verification/README.md

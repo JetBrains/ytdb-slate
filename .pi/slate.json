@@ -3,5 +3,6 @@
   "workflow": { "draftPRs": true, "routingRecommendations": true },
   "workerExtensions": ["pi-smart-fetch", "pi-web-search", "pi-mcp-adapter"],
   "doctrineExtraPath": ".pi/issue-workflow.md",
+  "reviewPerspectivesPath": ".pi/review-perspectives/workflow-structure.md",
   "workerPromptDocs": [".pi/worker-mcp-guidance.md"]
 }
