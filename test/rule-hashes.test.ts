@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { checkRuleHashes, updateRuleHashes } from "../verification/rule-hashes.ts";
+
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const command = join(repo, "verification/update-rule-hashes.ts");
+const store = (root: string) => join(root, "verification", "rule-hashes");
+const entry = (root: string, id: string) => join(store(root), `rule-${id}.sha256`);
+const opts = { timeout: 15_000 };
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, timeout: 5_000 });
+function fixture(t: TestContext): string {
+  const root = mkdtempSync(join(tmpdir(), "slate-rule-hashes-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-q");
+  return root;
+}
+function put(path: string, content: string | Buffer): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+function doc(root: string, name: string, content: string | Buffer): void {
+  const path = `docs/${name}.md`;
+  put(join(root, path), content);
+  git(root, "add", "--", path);
+}
+const begin = (id: string, deps = "") => `<!-- slate-rule: ${id}:begin deps:${deps && " " + deps} -->\n`;
+const end = (id: string) => `<!-- slate-rule: ${id}:end -->\n`;
+const rule = (id: string, body: string, deps = "") => begin(id, deps) + body + end(id);
+
+// Python's JSON, Base64 and hash libraries produced these expected digests.
+const hashes = {
+  "r-a": "74ba3be9260611cabb98a63c9d59a63e82a416ea87fafff1fa8823fd4652a707",
+  "r-b": "ea57f0b560d1757473f15d28f7e59107eab4890ccde1322a0c12cddc9ce65795",
+  "r-c": "d7fa493b1991a81ef795c2fb198c3e74a231590923019317a005cc1a34649b5f",
+  "r-d": "1e68a5a8c7643c059a7fdc2997a340da4414e2783f9f85bce3795112ad4c107d",
+  "r-e": "9b86247d196afa587dcfb75b6648d30ea7af5a695900b4decb573a677ca70230",
+};
+const red = rule("r-a", "Use a red label.\n");
+const e = rule("r-e", "E\n");
+const b = rule("r-b", "B\n", "r-a");
+const c = rule("r-c", "C\n", "r-a,r-b");
+const d = rule("r-d", "D\n", "r-c");
+const save = (root: string, id: keyof typeof hashes, newline = "\n") =>
+  put(entry(root, id), hashes[id] + newline);
+function rejects(root: string, ids: string[], detail?: RegExp): string {
+  let message = "";
+  assert.throws(() => checkRuleHashes(root), (error: Error) => {
+    message = error.message;
+    assert.match(message, /\nActor: orchestrator$/);
+    assert.deepEqual([...message.matchAll(/^docs\/[^\n]+:\d+: (r-[a-z]+): /gm)].map(m => m[1]), ids);
+    if (detail) assert.match(message, detail);
+    return true;
+  });
+  return message;
+}
+function diamond(t: TestContext): string {
+  const root = fixture(t);
+  doc(root, "a", red + e);
+  doc(root, "b", b + c + d);
+  for (const id of ["r-a", "r-b", "r-c", "r-d", "r-e"] as const) save(root, id);
+  checkRuleHashes(root);
+  return root;
+}
+
+test("rule hashes: real checkout agrees with the store", opts, () => checkRuleHashes(repo));
+
+test("a change reaches direct and indirect dependents and lists matching members", opts, t => {
+  const root = diamond(t);
+  doc(root, "b", b + rule("r-c", "Changed C\n", "r-a,r-b") + d);
+  const message = rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
+  assert.match(message, /docs\/b.md:4: r-c: [^\n]+\n  Current chain:\n    docs\/a.md:1: r-a\n    docs\/b.md:1: r-b\n    docs\/b.md:4: r-c\n/);
+  doc(root, "b", b + c + d);
+  doc(root, "a", rule("r-a", "Changed\n") + e);
+  rejects(root, ["r-a", "r-b", "r-c", "r-d"]);
+  updateRuleHashes(root, ["r-a"]);
+  assert.equal(readFileSync(entry(root, "r-a"), "utf8"),
+    "4a4adba7089516577dfbfb18f3375667cd424c40ff14e5458b46212f03b17733\n");
+  assert.equal(readFileSync(entry(root, "r-d"), "utf8"), hashes["r-d"] + "\n");
+  rejects(root, ["r-b", "r-c", "r-d"]);
+});
+
+test("shared members count once and a redundant edge still affects the hash", opts, t => {
+  const root = diamond(t);
+  for (const [deps, digest] of [
+    ["r-b", "84ae301f6c364dfdfa31a8be51a69b4e0369522fce37581ef29af46cfb2ea71a"],
+    ["r-a", "4d2cc2370d75a686cd2237ed0e2689ec77b045a59ed738ac96107718f4046a6f"],
+  ]) {
+    save(root, "r-c");
+    doc(root, "b", b + rule("r-c", "C\n", deps) + d);
+    rejects(root, ["r-c", "r-d"]);
+    updateRuleHashes(root, ["r-c"]);
+    assert.equal(readFileSync(entry(root, "r-c"), "utf8"), digest + "\n");
+    rejects(root, ["r-d"]);
+  }
+});
+
+test("locations, wrappers, dependency order, outside text and line endings do not affect hashes", opts, t => {
+  const root = diamond(t);
+  doc(root, "a", e);
+  const list = "- " + begin("r-a") + "  Use a red label.\n  " + end("r-a");
+  const moved = "\n" + b + rule("r-c", "C\n", "r-b,r-a") + d + list + "\nOutside.\n";
+  doc(root, "b", moved);
+  checkRuleHashes(root);
+  doc(root, "b", moved.replaceAll("\n", "\r\n"));
+  checkRuleHashes(root);
+  save(root, "r-a", "\r\n");
+  checkRuleHashes(root);
+});
+
+test("body bytes keep whitespace, lone carriage returns and undecodable bytes", opts, t => {
+  const root = fixture(t);
+  for (const [bytes, digest] of [
+    [[], "2aa2ad3fadb8cee6bb18b618fb58f33bdac83362e3f5c57d0553922a19dd824e"],
+    [[10], "20b8bb4b0175e8ee0c5a86ac78cb9cfe98ab2576c87f80b07b1a4e229eed8944"],
+    [[120, 13, 255, 128, 32, 32, 10], "abe0291ddd3894b8edf03d88e3c88ae7e8028559a96570af1e5e40b43b3cc7c9"],
+    [[120, 13, 255, 128, 32, 10], "d3d44084f959693f9a6f49e03386960f9b844af5be78a9b357559d81a878f066"],
+  ] as const) {
+    doc(root, "a", Buffer.concat([Buffer.from(begin("r-a")), Buffer.from(bytes), Buffer.from(end("r-a"))]));
+    if (existsSync(entry(root, "r-a"))) rejects(root, ["r-a"], /does not match/);
+    put(entry(root, "r-a"), digest + "\n");
+    checkRuleHashes(root);
+  }
+});
+
+test("store rejects missing, malformed, extra and nonregular entries and links", opts, t => {
+  const root = fixture(t);
+  checkRuleHashes(root);
+  mkdirSync(store(root), { recursive: true });
+  checkRuleHashes(root);
+  save(root, "r-e");
+  rejects(root, [], /rule-r-e\.sha256: leftover store entry for r-e/);
+  doc(root, "a", "```text\n" + red + "```\n" + e);
+  const wrongCase = join(store(root), "Rule-r-a.sha256");
+  put(wrongCase, hashes["r-a"] + "\n");
+  rejects(root, ["r-a"], /missing stored hash[\s\S]*Rule-r-a\.sha256: leftover/);
+  rmSync(wrongCase);
+  for (const text of [hashes["r-a"], hashes["r-a"] + "\n\n", hashes["r-a"].toUpperCase() + "\n", "bad\n"]) {
+    put(entry(root, "r-a"), text);
+    rejects(root, ["r-a"], /malformed stored hash/);
+  }
+  rmSync(entry(root, "r-a"));
+  mkdirSync(entry(root, "r-a"));
+  rejects(root, ["r-a"], /expected a regular file/);
+  assert.throws(() => updateRuleHashes(root, ["r-a"]), /unsafe hash destination/);
+  rmSync(entry(root, "r-a"), { recursive: true });
+  symlinkSync(entry(root, "r-e"), entry(root, "r-a"), "file");
+  rejects(root, ["r-a"], /expected a regular file/);
+  put(entry(root, "r-e"), "unchanged\n");
+  assert.throws(() => updateRuleHashes(root, ["r-e", "r-a"]), /unsafe hash destination/);
+  assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "unchanged\n");
+});
+
+test("store directory errors do not act like an empty store", opts, t => {
+  const root = fixture(t);
+  put(store(root), "not a directory");
+  rejects(root, [], /expected a directory/);
+  rmSync(store(root));
+  mkdirSync(join(root, "elsewhere"));
+  symlinkSync(join(root, "elsewhere"), store(root), "junction");
+  doc(root, "a", red);
+  rejects(root, [], /expected a directory/);
+  assert.throws(() => updateRuleHashes(root, ["r-a"]), /expected a directory/);
+  assert.deepEqual(readdirSync(join(root, "elsewhere")), []);
+});
+
+test("merged documents use the union of parent entries and still require new entries", opts, t => {
+  const left = fixture(t);
+  doc(left, "a", red);
+  save(left, "r-a");
+  checkRuleHashes(left);
+  const right = fixture(t);
+  doc(right, "e", e);
+  save(right, "r-e");
+  checkRuleHashes(right);
+  const merged = fixture(t);
+  for (const [parent, name, id] of [[left, "a", "r-a"], [right, "e", "r-e"]] as const) {
+    doc(merged, name, readFileSync(join(parent, "docs", name + ".md")));
+    put(entry(merged, id), readFileSync(entry(parent, id)));
+  }
+  checkRuleHashes(merged);
+  doc(merged, "b", b);
+  rejects(merged, ["r-b"], /missing stored hash/);
+});
+
+test("command validates the whole request and writes only the named entry", opts, t => {
+  const root = fixture(t);
+  const run = (...ids: string[]) => spawnSync(process.execPath, [command, ...ids],
+    { cwd: root, encoding: "utf8", timeout: 5_000 });
+  doc(root, "a", red + b + e);
+  put(entry(root, "r-e"), "keep this entry\n");
+  for (const [ids, detail] of [
+    [[], /at least one/], [["r-a", "--all"], /Invalid/], [["r-a", "../bad"], /Invalid/],
+    [["r-a", "r-a\n"], /Invalid/], [["r-a", "r-a"], /Duplicate/], [["r-a", "r-no"], /Unknown/],
+  ] as const) {
+    const result = run(...ids);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, detail);
+    assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
+  }
+  doc(root, "bad", begin("r-unclosed"));
+  assert.equal(run("r-a").status, 1);
+  rejects(root, [], /docs\/bad.md:1: Rule r-unclosed has no closing marker[\s\S]*Repair the rule structure/);
+  assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
+  doc(root, "bad", "No rules\n");
+  const created = run("r-a");
+  assert.equal(created.status, 0, created.stderr);
+  assert.equal(readFileSync(entry(root, "r-a"), "utf8"), hashes["r-a"] + "\n");
+  put(entry(root, "r-a"), "malformed content to replace\n");
+  const replaced = run("r-a");
+  assert.equal(replaced.status, 0, replaced.stderr);
+  assert.equal(readFileSync(entry(root, "r-a"), "utf8"), hashes["r-a"] + "\n");
+  assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "keep this entry\n");
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-e.sha256"]);
+});
