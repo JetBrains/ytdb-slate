@@ -279,3 +279,16 @@ test("command validates the whole request and writes only named entries", opts, 
   assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "keep this entry\n");
   assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.sha256", "rule-r-e.sha256"]);
 });
+
+test("a single command argument leaves absent and stale dependent entries alone", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", red + b + c);
+  const stale = Buffer.from(hashes["r-e"] + "\n");
+  put(entry(root, "r-c"), stale);
+
+  const result = runUpdate(root, "r-a");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(entry(root, "r-a")), Buffer.from(hashes["r-a"] + "\n"));
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-c.sha256"]);
+  assert.deepEqual(readFileSync(entry(root, "r-c")), stale);
+});
