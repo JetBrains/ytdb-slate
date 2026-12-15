@@ -28,10 +28,12 @@ calculations in task notes, not designs.
 
 Give text, tables, diagrams and pseudocode equal value. Choose the clearest forms.
 Use component or data-flow diagrams if helpful. Explain diagrams and pseudocode in text.
-Title diagrams and explain arrows. Use top-level Mermaid blocks for components,
-data flow, sequences, state changes, pipelines and argument structure.
-Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram and erDiagram.
-Use under 40 nodes and labels under 28 characters. No classDef, style or linkStyle.
+Title diagrams in a frontmatter `title:` line and explain arrows. Use top-level
+Mermaid blocks for components, data flow, sequences, state changes, pipelines
+and argument structure. Allow only flowchart (prefer TD), sequenceDiagram,
+stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline and gitGraph.
+Use under 40 nodes and labels under 28 characters. Allow `classDef` only in
+flowchart, stateDiagram-v2 and classDiagram, and forbid `style` and `linkStyle`.
 
 ## Coherent design models
 

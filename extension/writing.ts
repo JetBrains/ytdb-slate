@@ -3,7 +3,7 @@ import { sanitizeForNotify } from "./notify.ts";
 import { WRITING_CHECKER_URL } from "./paths.ts";
 import type { WritingConfig } from "./state.ts";
 
-export const DEFAULT_REMIND_TURNS = 4;
+export const DEFAULT_REMIND_TURNS = 5;
 export const MIN_REMIND_TURNS = 1;
 export const MAX_REMIND_TURNS = 20;
 export const DEFAULT_REMIND_ON_FINDING = true;
@@ -213,7 +213,7 @@ export function sanitizeWritingConfig(
 	};
 	if (raw === undefined) return defaults;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-		warn('slate: ignoring writing — expected an object like { "remindTurns": 4, "remindOnFinding": true, "sentenceWordLimit": 25, "statusWindowTurns": 10, "findings": true }');
+		warn('slate: ignoring writing — expected an object like { "remindTurns": 5, "remindOnFinding": true, "sentenceWordLimit": 25, "statusWindowTurns": 10, "findings": true }');
 		return defaults;
 	}
 	const value = raw as Record<string, unknown>;
@@ -245,7 +245,7 @@ export function sanitizeWritingConfig(
 	const rawRemindTurns = read("remindTurns", DEFAULT_REMIND_TURNS);
 	if (rawRemindTurns !== undefined) {
 		if (isWritingRemindTurns(rawRemindTurns)) remindTurns = rawRemindTurns;
-		else warn("slate: ignoring writing.remindTurns — expected a whole number from 1 to 20 (defaulting to 4)");
+		else warn("slate: ignoring writing.remindTurns — expected a whole number from 1 to 20 (defaulting to 5)");
 	}
 
 	let remindOnFinding = defaults.remindOnFinding;

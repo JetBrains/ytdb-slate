@@ -53,11 +53,13 @@ Use one form when it is clearest. Combine forms when a combination is clearer. A
 Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.
 You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.
 Pseudocode describes a procedure without executable syntax. Explain diagrams and
-pseudocode in text. Title diagrams and explain arrows. Use top-level Mermaid for
-components, data flow, sequences, states, pipelines and argument structure.
-Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram
-and erDiagram. Use under 40 nodes and labels under 28 characters. No classDef,
-style or linkStyle.
+pseudocode in text. Title diagrams in a frontmatter `title:` line and explain
+arrows. Use top-level Mermaid for components, data flow, sequences, states,
+pipelines and argument structure. Allow only flowchart (prefer TD),
+sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline
+and gitGraph. Use under 40 nodes and labels under 28 characters. Allow
+`classDef` only in flowchart, stateDiagram-v2 and classDiagram, and forbid
+`style` and `linkStyle`.
 
 Report every omitted map question and inadequate code-track detail.
 Treat omitted baseline questions as unanswered. Narrow or split scope to resolve them where possible.

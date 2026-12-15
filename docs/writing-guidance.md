@@ -74,7 +74,7 @@ value is `false`. When both keys are present, Slate sends one notice.
 
 `writing.remindTurns` sets the cadence for both recipients. Cadence is the
 number of completed turns that makes writing due. Slate accepts whole numbers
-from 1 through 20. The default is 4. Invalid values warn and use 4.
+from 1 through 20. The default is 5. Invalid values warn and use 5.
 `writing.remindOnFinding` controls the orchestrator finding trigger. It
 defaults to `true` and accepts only booleans. An invalid value warns and uses
 `true`. Slate warns if you set it while `writing.findings` is false.

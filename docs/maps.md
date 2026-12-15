@@ -62,11 +62,13 @@ Report omitted questions and inadequate code-track detail. Link to applicable ta
 Use topic headings in reader order. No terms section. Explain terms at first use.
 Use one idea per sentence. Link ideas by cause, order or condition.
 Choose among text, tables, diagrams and pseudocode on equal terms.
-Explain diagrams and pseudocode. Title diagrams and explain arrows.
-Use top-level Mermaid blocks: flowchart (prefer TD), sequenceDiagram,
-stateDiagram-v2, classDiagram or erDiagram. Use them for components,
-data flow, sequences, states, pipelines or arguments. Use under 40
-nodes and labels under 28 characters. No classDef, style or linkStyle.
+Explain diagrams and pseudocode. Title diagrams in a frontmatter `title:` line
+and explain arrows. Use only these top-level Mermaid blocks: flowchart (prefer
+TD), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap,
+timeline or gitGraph. Use them for components, data flow, sequences, states,
+pipelines or arguments. Use under 40 nodes and labels under 28 characters.
+Allow `classDef` only in flowchart, stateDiagram-v2 and classDiagram, and forbid
+`style` and `linkStyle`.
 See [track-workflow.md](track-workflow.md#lifecycle-and-phases) for shared forms.
 
 ## Private questions
