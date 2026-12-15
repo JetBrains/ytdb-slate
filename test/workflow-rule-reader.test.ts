@@ -190,11 +190,22 @@ test("reports the closing edge of a cycle across documents and of a self-depende
 
 test("the checkout returns one valid rule per opening marker", () => {
   const root = process.cwd();
+  // Document scope: docs/design-principles.md::dp-workflow-scope.
+  const excluded = [
+    "docs/configuration.md", "docs/context-budget.md", "docs/model-routing.md",
+    "docs/roadmap.md", "docs/safety-and-trust.md",
+  ];
+  const projectFiles = [
+    ".pi/issue-workflow.md", ".pi/sub-issue-split.md", ".pi/review-perspectives/workflow-structure.md",
+  ];
+  const indexed = execFileSync("git", ["ls-files", "--cached", "--full-name", "-z"],
+    { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const expected = indexed.split("\0").filter(path => projectFiles.includes(path) ||
+    (path.startsWith("docs/") && path.toLowerCase().endsWith(".md") && !excluded.includes(path)));
   const { documents, rules } = readWorkflowRules(root);
-  assert.ok(documents.includes("docs/design-principles.md"));
-  assert.ok(documents.includes(".pi/review-perspectives/workflow-structure.md"));
+  assert.deepEqual([...documents].sort(), expected.sort());
   let openings = 0;
-  for (const path of documents) {
+  for (const path of expected) {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     openings += lines.filter(line => /^(?: *(?:[-+*]|\d{1,9}[.)]) )?<!-- slate-rule: [a-z0-9-]+:begin deps:/.test(line)).length;
   }
