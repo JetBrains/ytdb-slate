@@ -22,17 +22,17 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 6112aebcd9369fd6e3608721145c0e898ee1949a697c5913e6b747311496e7bc  docs/configuration.md
 
-222583084787c9d0774a9487f4ea7f1e8bff6b6e477f738c3bf22071814896cd  docs/context-budget.md
+4216a8c63c8cc5c3ba005deee008bc4722a476d84c8446ce725a5f407b09746e  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
-0505af75975ae23992b1788a1cb788d95dd627914f968dfa516690b20a16359d  docs/design-format.md
+8f31aa79ceb79da0f2ba0f80f889987c0fe744b51dc5e172371351cf00e60597  docs/design-format.md
 
 8daf9abb192450f5640580098fbc411d88c35fd6b2a03746bfbe9c4083685f16  docs/design-principles.md
 
-f159d833ffb6478d72e35f7c58f8254825bef4a7abe624d00cc0d08ed7363cb3  docs/diagram-rules.md
+cba4157a16ca2999faa1dadeae0027003dee3198c1317babfa31b03959e690ec  docs/diagram-rules.md
 
-e3fda5e58d5930af92c27ad5ded43d4a1ecf3a73f822776b45507d53f92f1b35  docs/maps.md
+f3a29b95f6b32a6cea5d1f82bf965366a870a3ce27bdddbad5f0ff0d542e7764  docs/maps.md
 
 04f5126db184c53c1f75b25be371d43a52d63ae9a579b39603c207aa3bb58ed1  docs/model-routing.md
 
@@ -78,11 +78,11 @@ e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-ru
 
 9f2cfabf9a0d1e3366c10834b71cbbd94ca742a1a5e82fa68037f5cf9686411c  docs/safety-and-trust.md
 
-26575c177042fcb5a29238f067f26102ebc64f9c0ee8b0f55a61a392cf912d1a  docs/track-workflow.md
+c06af06dc7dc3ae3d01dabe05c74aefec2814c35abe447331048228ff1b5a78a  docs/track-workflow.md
 
 f18298e3a2b41c6c77fb92e7410618df557e494374e4392b5085a626d00f01c8  docs/user-notes.md
 
-01f4be66ad41bd20690f89f47573c5f4318a3f9779a9eda4d69e96ce2e430c65  docs/writing-guidance.md
+24b2e0d40e998072936ccec841d3987e40c845e2bd38363acf011cc27dc51f8a  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-9b6e62df0eb0315db5763dd2319d9bd8fa0fbf8730ec7709aa3c6003fea99187  verification/README.md
+b227a9cafd7d205d61d5a2ddd91e0be52eb71852a36fc9d438bb8e7200111ad5  verification/README.md

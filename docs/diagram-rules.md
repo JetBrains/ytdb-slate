@@ -2,9 +2,13 @@
 
 This document covers diagrams in user interactions, designs and maps.
 
-<!-- slate-rule: diagram-title-arrows:begin deps: -->
-Title diagrams in a frontmatter `title:` line and explain arrows.
-<!-- slate-rule: diagram-title-arrows:end -->
+<!-- slate-rule: diagram-title:begin deps: -->
+Title diagrams in a frontmatter `title:` line.
+<!-- slate-rule: diagram-title:end -->
+
+<!-- slate-rule: diagram-arrows:begin deps: -->
+Explain arrows.
+<!-- slate-rule: diagram-arrows:end -->
 
 <!-- slate-rule: diagram-types:begin deps: -->
 Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline and gitGraph.

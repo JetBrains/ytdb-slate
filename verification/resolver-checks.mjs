@@ -4886,7 +4886,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "b779f9cd0354c9c206bf20a1be59fdeab5893e206711d8750d6dbd0c1926e9be";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "194041489a4244ba842bc49921a531c9b4997a885fb88ba1081706dad77e3d4a";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6028,7 +6028,7 @@ ${dutyParagraph("shared-model")}
 
 ${assignedDutyGroups["workflow-form"].slice(0, 10).map(([, sentence]) => sentence).join(" ")}
 
-<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
 ${dutySentence("tw-diagram-rules")}
 <!-- slate-rule: tw-diagram-rules:end -->
 
@@ -6051,9 +6051,13 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 
 This document covers diagrams in user interactions, designs and maps.
 
-<!-- slate-rule: diagram-title-arrows:begin deps: -->
-${dutySentence("diagram-title-arrows")}
-<!-- slate-rule: diagram-title-arrows:end -->
+<!-- slate-rule: diagram-title:begin deps: -->
+${dutySentence("diagram-title")}
+<!-- slate-rule: diagram-title:end -->
+
+<!-- slate-rule: diagram-arrows:begin deps: -->
+${dutySentence("diagram-arrows")}
+<!-- slate-rule: diagram-arrows:end -->
 
 <!-- slate-rule: diagram-types:begin deps: -->
 ${dutySentence("diagram-types")}
@@ -6540,8 +6544,8 @@ ${dutySentence("diagram-style")}
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 165 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 165 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],

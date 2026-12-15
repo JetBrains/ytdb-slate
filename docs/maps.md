@@ -68,7 +68,7 @@ Explain diagrams and pseudocode.
 Use top-level Mermaid blocks for components, data flow, sequences, states, pipelines or arguments.
 <!-- slate-rule: map-diagram-placement:end -->
 
-<!-- slate-rule: map-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
 Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 <!-- slate-rule: map-diagram-rules:end -->
 

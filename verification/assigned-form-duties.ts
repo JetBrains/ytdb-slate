@@ -35,7 +35,8 @@ export const assignedDutyGroups = {
     ["design-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
   ],
   "diagram-rules": [
-    ["diagram-title-arrows", "Title diagrams in a frontmatter `title:` line and explain arrows."],
+    ["diagram-title", "Title diagrams in a frontmatter `title:` line."],
+    ["diagram-arrows", "Explain arrows."],
     ["diagram-types", "Allow only flowchart (prefer TD), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline and gitGraph."],
     ["diagram-size", "Use under 40 nodes and labels under 28 characters."],
     ["diagram-style", "Allow `classDef` only in flowchart, stateDiagram-v2 and classDiagram, and forbid `style` and `linkStyle`."],
@@ -255,7 +256,7 @@ ${dutyRange("design-reminder", 6, 10)}
 
 ${dutyRange("design-reminder", 10, 15)}
 
-<!-- slate-rule: design-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+<!-- slate-rule: design-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
 ${dutySentence("design-diagram-rules")}
 <!-- slate-rule: design-diagram-rules:end -->
 
@@ -328,7 +329,7 @@ ${dutyRange("map-form", 0, 13)}
 ${dutySentence("map-diagram-placement")}
 <!-- slate-rule: map-diagram-placement:end -->
 
-<!-- slate-rule: map-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
 ${dutySentence("map-diagram-rules")}
 <!-- slate-rule: map-diagram-rules:end -->
 

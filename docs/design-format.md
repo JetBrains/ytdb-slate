@@ -30,7 +30,7 @@ Give text, tables, diagrams and pseudocode equal value. Choose the clearest form
 Use component or data-flow diagrams if helpful. Explain diagrams and pseudocode in text.
 Use top-level Mermaid blocks for components, data flow, sequences, state changes, pipelines and argument structure.
 
-<!-- slate-rule: design-diagram-rules:begin deps: diagram-title-arrows,diagram-types,diagram-size,diagram-style -->
+<!-- slate-rule: design-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
 Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 <!-- slate-rule: design-diagram-rules:end -->
 
