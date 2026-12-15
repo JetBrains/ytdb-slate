@@ -1,8 +1,8 @@
-// Reviewed source-read assignments. Initial limits were approved on 2026-10-16.
-// Seven ordinary maxima use the approved recovery limits plus the 410 bytes approved on 2026-11-26.
-// The publishing-off ordinary required limits through phase 6 use their separate approved raises.
-// Other limits retain their approved literals.
-// The initial five-percent reserve rule does not apply to the seven increases.
+// Reviewed source-read assignments and approved literal limits.
+// Seven ordinary maximum limits include the separate 410-byte model policy allowance.
+// The publishing-off ordinary required limits through phase 6 include their separate allowances.
+// All 36 conditional maximum limits include the separate 4,608-byte workflow structure and test allowance.
+// These allowances add no reserve.
 export const phases = ["Research", "Risk assessment", "Design validation", "Focus reconfirmation", "Adversarial design review", "Final design approval", "Track loop", "Final acceptance", "Delivery"];
 export const lifecycle = ["research.", "assess and record all eleven risk lines.", "design and validate for a multi-track change, a proved DESIGN-TRIGGERING area, or a per-track estimate above 100 counted lines.", "when a design exists, reconfirm the focus list against the validated design.", "when a design exists, run one adversarial design review for each proved DESIGN-TRIGGERING area that has not reviewed the applicable design.", "when a design exists, obtain final design approval.", "run the track loop.", "obtain blocking final acceptance.", "deliver."];
 export const scenarios = ["off ordinary", "off nested", "on ordinary", "on nested"];
@@ -87,42 +87,42 @@ export const conditionalSets = [
   ["Record exception", ["RECORD_WRITE_RECOVERY_DOC"]],
 ];
 export const limits = {
-  "1 off ordinary": [80210, 157276],
-  "1 off nested": [129352, 231590],
-  "1 on ordinary": [92915, 168788],
-  "1 on nested": [146196, 248434],
-  "2 off ordinary": [116247, 193313],
-  "2 off nested": [167897, 240374],
-  "2 on ordinary": [131460, 204825],
-  "2 on nested": [184741, 257218],
-  "3 off ordinary": [116247, 193313],
-  "3 off nested": [167897, 240374],
-  "3 on ordinary": [131460, 204825],
-  "3 on nested": [184741, 257218],
-  "4 off ordinary": [116247, 193313],
-  "4 off nested": [167897, 240374],
-  "4 on ordinary": [131460, 204825],
-  "4 on nested": [184741, 257218],
-  "5 off ordinary": [140427, 245369],
-  "5 off nested": [192249, 293899],
-  "5 on ordinary": [155812, 257461],
-  "5 on nested": [209093, 310743],
-  "6 off ordinary": [140427, 245369],
-  "6 off nested": [192249, 293899],
-  "6 on ordinary": [155812, 257461],
-  "6 on nested": [209093, 310743],
-  "7 off ordinary": [163599, 306979],
-  "7 off nested": [216880, 306979],
-  "7 on ordinary": [180443, 323824],
-  "7 on nested": [233724, 323824],
-  "8 off ordinary": [163599, 306979],
-  "8 off nested": [216880, 306979],
-  "8 on ordinary": [180443, 323824],
-  "8 on nested": [233724, 323824],
-  "9 off ordinary": [163599, 306979],
-  "9 off nested": [216880, 306979],
-  "9 on ordinary": [180443, 323824],
-  "9 on nested": [233724, 323824],
+  "1 off ordinary": [80210, 158044],
+  "1 off nested": [129352, 232358],
+  "1 on ordinary": [92915, 169556],
+  "1 on nested": [146196, 249202],
+  "2 off ordinary": [116247, 194081],
+  "2 off nested": [167897, 241142],
+  "2 on ordinary": [131460, 205593],
+  "2 on nested": [184741, 257986],
+  "3 off ordinary": [116247, 194081],
+  "3 off nested": [167897, 241142],
+  "3 on ordinary": [131460, 205593],
+  "3 on nested": [184741, 257986],
+  "4 off ordinary": [116247, 194081],
+  "4 off nested": [167897, 241142],
+  "4 on ordinary": [131460, 205593],
+  "4 on nested": [184741, 257986],
+  "5 off ordinary": [140427, 246137],
+  "5 off nested": [192249, 294667],
+  "5 on ordinary": [155812, 258229],
+  "5 on nested": [209093, 311511],
+  "6 off ordinary": [140427, 246137],
+  "6 off nested": [192249, 294667],
+  "6 on ordinary": [155812, 258229],
+  "6 on nested": [209093, 311511],
+  "7 off ordinary": [163599, 307747],
+  "7 off nested": [216880, 307747],
+  "7 on ordinary": [180443, 324592],
+  "7 on nested": [233724, 324592],
+  "8 off ordinary": [163599, 307747],
+  "8 off nested": [216880, 307747],
+  "8 on ordinary": [180443, 324592],
+  "8 on nested": [233724, 324592],
+  "9 off ordinary": [163599, 307747],
+  "9 off nested": [216880, 307747],
+  "9 on ordinary": [180443, 324592],
+  "9 on nested": [233724, 324592],
 };
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
@@ -318,6 +318,7 @@ export const occurrences = [
   {"source":"user-notes.md","target":"recursive-workflow.md","context":"db32c564f2d721a562841212272c6ebb3842e5b4e04df549dd332c245d97153a","count":1,"recipient":"orchestrator","phase":7,"condition":"ordinary split proposal"},
   {"source":"user-notes.md","target":"delivery-packages.md","context":"fd040a82394444fe5bad3434cf2985634f31d1298a57e04a72e75137b00874c2","count":1,"recipient":"orchestrator","phase":7,"condition":"always"},
   {"source":"user-notes.md","target":"delivery-packages.md","context":"be6ef6d8a2755175a76b04068473e677b68ca70c565737d5bae0d8c665e0b07d","count":1,"recipient":"orchestrator","phase":7,"condition":"always"},
+  {"source":"design-principles.md","target":"blast-radius.md","context":"b89aa07b6005318362b8f47050936ce4cb739559b3dec15c6749cf1916570f06","count":1,"reason":"Source of the focus-area table exception, no orchestrator read duty."},
   {"source":"design-principles.md","target":"docs/configuration.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
   {"source":"design-principles.md","target":"docs/context-budget.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
   {"source":"design-principles.md","target":"docs/model-routing.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},

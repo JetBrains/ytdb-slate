@@ -1246,7 +1246,7 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 2,059-byte project read.
+The charter body is a separate 2,735-byte project read.
 The measurement does not bound tools from personal server settings.
 
 The canonical 11,801-character baseline uses all four default logical models,
@@ -1312,17 +1312,17 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 157,276 bytes with publishing off and 168,788 with publishing on.
-Publishing-off ordinary maxima are 193,313 bytes in phases 2–4 and 245,369 in phases 5–6.
-The nested research resume maxima are 202,282 bytes with publishing off and 213,794 with publishing on.
-Their limits are 231,590 and 248,434 bytes.
+Ordinary research maxima are 158,044 bytes with publishing off and 169,556 with publishing on.
+Publishing-off ordinary maxima are 194,081 bytes in phases 2–4 and 246,137 in phases 5–6.
+The nested research resume maxima are 203,050 bytes with publishing off and 214,562 with publishing on.
+Their limits are 232,358 and 249,202 bytes.
 Publishing-off ordinary required limits are 80,210 bytes in phase 1, 116,247 in phases 2–4 and 140,427 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 204,825 bytes.
-Publishing-off ordinary research measures 80,210 required and 157,276 maximum bytes.
+Publishing-on ordinary maxima in phases 2–4 are 205,593 bytes.
+Publishing-off ordinary research measures 80,210 required and 158,044 maximum bytes.
 The separate research reservation has the same limits.
 Independent classification-start literals retain the 1,397-byte required and 4,184-byte maximum allowances.
-Each phase and session maximum has a separate 3,840-byte allowance for workflow structure and test rules.
+Each phase and session maximum has a separate 4,608-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.

@@ -191,6 +191,7 @@ Custom workflows stay free-form.
 <!-- slate-rule: dp-rule-owner:begin deps: dp-workflow-scope -->
 State each rule in one authoritative place, which is the source that governs the action.
 Link to that place from elsewhere instead of restating the rule.
+For the two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates), keep the tables equal and use only their existing table markers.
 <!-- slate-rule: dp-rule-owner:end -->
 
 <!-- slate-rule: dp-rule-unit:begin deps: dp-workflow-scope -->
@@ -207,17 +208,25 @@ Keep a duty with its condition, the actor who must act and every exception that 
 Keep reasons and examples outside the binding text, which states what an actor must do.
 <!-- slate-rule: dp-rule-rationale:end -->
 
-<!-- slate-rule: dp-rule-dependencies:begin deps: dp-rule-unit -->
-Declare each direct dependency, which is another rule needed to apply the duty.
+<!-- slate-rule: dp-rule-markers:begin deps: dp-rule-unit -->
 Use the HyperText Markup Language (HTML) comment lines `<!-- slate-rule: ID:begin deps: -->` and `<!-- slate-rule: ID:end -->` around the duty.
 Replace `ID` with the same identifier on both lines.
 Use lowercase ASCII letters and digits in groups separated by single hyphens, with a letter first.
 ASCII is the American Standard Code for Information Interchange.
-Start each comment in column one and keep the spaces shown.
-After `deps:`, insert a space and comma-separated identifiers with no spaces around commas, or insert nothing for no dependencies.
-Use each dependency once and require it to name an identified rule.
+Start paragraph markers in column one and keep the spaces shown.
+For a list item, put the opening comment after an ordinary bullet or number marker and one space.
+Start the first text line and the closing comment in the same column as the opening comment.
+Use spaces for indentation.
+Use a marked paragraph for a duty that cannot keep its rendered list form.
 Use these comment lines only as rule boundaries, not as examples.
 Do not nest or overlap rule blocks.
+<!-- slate-rule: dp-rule-markers:end -->
+
+<!-- slate-rule: dp-rule-dependencies:begin deps: dp-rule-markers -->
+Declare each direct dependency, which is another rule needed to apply the duty.
+After `deps:`, insert a space and comma-separated identifiers with no spaces around commas, or insert nothing for no dependencies.
+Use each dependency once and require it to name an identified rule.
+For a needed rule with no identifier, link to its source instead of listing it in `deps:`.
 Do not allow a dependency path to lead back to its own rule.
 <!-- slate-rule: dp-rule-dependencies:end -->
 
@@ -239,9 +248,12 @@ Separate sentence lines let an edit leave nearby sentences unchanged.
 Do not add workflow mutation tests for Slate workflow documents.
 A mutation test changes a valid input and requires that a check detects the change.
 A workflow mutation test changes the wording, the place or the repetition of a workflow rule.
-Keep exact-match tests, which compare actual rules with expected text without changing the input.
 Mutation tests of inputs other than workflow rules remain allowed.
 <!-- slate-rule: dp-workflow-tests:end -->
+
+<!-- slate-rule: dp-exact-tests:begin deps: dp-workflow-scope -->
+Keep exact-match tests, which compare actual rules with expected text without changing the input.
+<!-- slate-rule: dp-exact-tests:end -->
 
 ### Built-in focus-area authoring
 
