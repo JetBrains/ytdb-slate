@@ -844,12 +844,12 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
     configuredApi as unknown as ExtensionAPI,
     configuredStore,
     { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
-    () => ({ writing: { remindTurns: 5 } }),
+    () => ({ writing: { remindTurns: 6 } }),
     () => EMPTY_WORKER_EXTENSION_SET,
     () => undefined,
   );
-  for (let index = 0; index < 4; index++) await configuredApi.emit("turn_end", turn, context);
-  assert.deepEqual(configuredApi.sentMessages, [], "a configured five-turn interval must stay silent through turn four");
+  for (let index = 0; index < 5; index++) await configuredApi.emit("turn_end", turn, context);
+  assert.deepEqual(configuredApi.sentMessages, [], "a configured six-turn interval must stay silent through turn five");
 });
 
 // TQ1: the paused addendum is the orchestrator's only prompt-side statement of
