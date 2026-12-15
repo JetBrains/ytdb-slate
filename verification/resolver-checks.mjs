@@ -1473,10 +1473,13 @@ try {
 			], paths: [], toolNames: [],
 		};
 		const dogConfig = JSON.parse(readFileSync(join(REPO, ".pi", "slate.json"), "utf8"));
-		const dogDoctrinePath = ".pi/issue-workflow.md";
-		const dogDoctrine = join(WORK, dogDoctrinePath);
-		mkdirSync(dirname(dogDoctrine), { recursive: true });
-		copyFileSync(join(REPO, dogDoctrinePath), dogDoctrine);
+		const dogCharter = ".pi/review-perspectives/workflow-structure.md";
+		for (const path of [".pi/issue-workflow.md", dogCharter]) {
+			const destination = join(WORK, path);
+			if (path === dogCharter && !existsSync(join(REPO, path))) continue;
+			mkdirSync(dirname(destination), { recursive: true });
+			copyFileSync(join(REPO, path), destination);
+		}
 		const dogExtensions = { units: [
 			{ path: "/fixture/smart", source: "npm:pi-smart-fetch@0.3.17", isDirectory: true, tools: [{ name: "fetch", description: "Fetch a URL and return readable content." }, { name: "batch_fetch", description: "Fetch multiple URLs concurrently and return readable content." }] },
 			{ path: "/fixture/search", source: "npm:pi-web-search@1.6.0", isDirectory: true, tools: [{ name: "web_search", description: "Search the web and return cited results." }, { name: "web_fetch", description: "Fetch one web page and return readable content." }] },
@@ -1485,6 +1488,7 @@ try {
 		const dogRuntime = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: dogConfig, documentationDirectory: docsDirectory });
 		const openChange = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` };
 		const linkedChange = { ...openChange, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
+		const dogText = await doctrine(dogExtensions, () => dogRuntime, true, dogConfig);
 		const rendered = {
 			prompt: metrics(activeRuntime.promptText()),
 			trusted: metrics(await doctrineFor()),
@@ -1500,7 +1504,7 @@ try {
 			maximal: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } })),
 			maximalOpen: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, openChange)),
 			maximalLinked: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, linkedChange)),
-			dogfood: metrics(await doctrine(dogExtensions, () => dogRuntime, true, dogConfig)),
+			dogfood: metrics(dogText),
 		};
 		const exact = {
 			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10380, lines: 77, paths: 5 },
@@ -1510,10 +1514,12 @@ try {
 			draftFollowUp: { portable: 11871, lines: 89, paths: 6 }, draftRouting: { portable: 11846, lines: 89, paths: 6 },
 			followUpRouting: { portable: 11854, lines: 89, paths: 5 }, maximal: { portable: 11920, lines: 90, paths: 6 },
 			maximalOpen: { portable: 12118, lines: 91, paths: 6 }, maximalLinked: { portable: 12348, lines: 93, paths: 6 },
-			dogfood: { portable: 12367, lines: 97, paths: 6 },
+			dogfood: { portable: 12536, lines: 99, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
+			["project doctrine cites the configured workflow structure charter", dogConfig.reviewPerspectivesPath === dogCharter
+				&& dogText.includes(`\n   Project-specific review perspectives are defined in ${dogCharter} —\n`), dogCharter],
 			["all exact fixture literals match", JSON.stringify(rendered) === JSON.stringify(exact), { rendered, exact }],
 			["published doctrine rows match the production renders", (() => {
  const labels = ["shipped logical section", "trusted shipped-default doctrine", "untrusted doctrine without a home configuration file",
@@ -1522,7 +1528,7 @@ try {
  "draft plus deferred issues and capped workers", "draft plus routing recommendations and capped workers",
  "deferred issues plus routing recommendations and capped workers", "canonical maximal baseline with all workflow options",
  "maximal baseline with an open change", "maximal baseline with source and legacy root log",
- "dogfood `.pi/slate.json` with three extension units and the issue rule"];
+ "dogfood `.pi/slate.json` with three extension units, the issue rule and project review"];
  const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));

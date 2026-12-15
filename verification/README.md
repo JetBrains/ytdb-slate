@@ -1225,7 +1225,7 @@ exact current production renders are:
 | canonical maximal baseline with all workflow options | 6 | 11920 | 90 |
 | maximal baseline with an open change | 6 | 12118 | 91 |
 | maximal baseline with source and legacy root log | 6 | 12348 | 93 |
-| dogfood config, extension roster and issue rule | 6 | 12367 | 97 |
+| dogfood config, extension roster, issue rule and project review | 6 | 12536 | 99 |
 | 19,400-character policy plus draft, source and legacy log | 6 | 26687 | 91 |
 | same policy plus draft and deferred issues, source and legacy log | 6 | 26761 | 92 |
 | same policy plus routing recommendations, source and legacy log | 5 | 26670 | 91 |
@@ -1244,8 +1244,10 @@ characters. Each tool name has 64 characters. Each description has 140
 characters. The dogfood fixture reads `.pi/slate.json` and represents its three
 configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
-project issue rule into the temporary project and uses its relative path as the
-label. The measurement does not bound tools from personal server settings.
+project issue rule and the workflow structure reviewer charter into the temporary project.
+The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
+The charter body is a separate 3,168-byte project read.
+The measurement does not bound tools from personal server settings.
 
 The canonical 11,920-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
@@ -1310,14 +1312,18 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Research maxima are 153,693 bytes with publishing off and 165,205 with publishing on.
-Publishing-off ordinary maxima are 189,730 bytes in phases 2–4 and 241,786 in phases 5–6.
+Ordinary research maxima are 159,022 bytes with publishing off and 170,534 with publishing on.
+Publishing-off ordinary maxima are 195,059 bytes in phases 2–4 and 247,115 in phases 5–6.
+The nested research resume maxima are 204,028 bytes with publishing off and 215,540 with publishing on.
+Their limits are 233,079 and 249,923 bytes.
 Publishing-off ordinary required limits are 80,467 bytes in phase 1, 116,504 in phases 2–4 and 140,684 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 201,242 bytes.
-Research measures 80,467 required and 153,693 maximum bytes.
-The separate research reservation is 80,467 required and 153,693 maximum bytes.
-Independent classification-start literals bound every phase and session coordinate by 1,654 required and 4,441 maximum added bytes.
+Publishing-on ordinary maxima in phases 2–4 are 206,571 bytes.
+Publishing-off ordinary research measures 80,467 required and 159,022 maximum bytes.
+The separate research reservation has the same limits.
+Independent classification-start literals retain the 1,654-byte required and 4,441-byte maximum allowances.
+Each phase and session maximum has a separate 5,329-byte allowance for workflow structure and test rules.
+All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.

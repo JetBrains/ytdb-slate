@@ -177,6 +177,94 @@ required reviews, ordered gates, user authority, or final acceptance.
   approved or accepted version. Give one no-change sentence when unchanged.
   Presentation grants no approval. Supply the context needed for each decision.
 
+### Workflow text and tests
+
+#### P17 — Structure workflow text
+
+<!-- slate-rule: dp-workflow-scope:begin deps: -->
+Apply P17 to new or changed text in Slate workflow documents.
+A Slate workflow document is a Markdown file under `docs/` at any depth, except `docs/configuration.md`, `docs/context-budget.md`, `docs/model-routing.md`, `docs/roadmap.md` and `docs/safety-and-trust.md`.
+The project files `.pi/issue-workflow.md`, `.pi/sub-issue-split.md` and `.pi/review-perspectives/workflow-structure.md` also qualify.
+Authors may use any structure for workflow documents outside this set.
+The two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates) are exempt from P17.
+<!-- slate-rule: dp-workflow-scope:end -->
+
+<!-- slate-rule: dp-rule-owner:begin deps: dp-workflow-scope -->
+State each rule in one authoritative place, which is the source that governs the action.
+Refer to that place from elsewhere instead of restating the rule.
+<!-- slate-rule: dp-rule-owner:end -->
+
+<!-- slate-rule: dp-rule-unit:begin deps: dp-workflow-scope -->
+Give each rule a unique identifier across all Slate workflow documents.
+Identify one complete duty, normally one paragraph or list item.
+Keep the identifier when the duty moves or its wording changes.
+<!-- slate-rule: dp-rule-unit:end -->
+
+<!-- slate-rule: dp-rule-boundary:begin deps: dp-rule-unit -->
+Keep a duty with its condition, the actor who must act and every exception that changes the duty.
+<!-- slate-rule: dp-rule-boundary:end -->
+
+<!-- slate-rule: dp-rule-rationale:begin deps: dp-rule-unit -->
+Keep reasons and examples outside the binding text, which states what an actor must do.
+<!-- slate-rule: dp-rule-rationale:end -->
+
+<!-- slate-rule: dp-rule-markers:begin deps: dp-rule-unit -->
+Use the HyperText Markup Language (HTML) comment lines `<!-- slate-rule: ID:begin deps: -->` and `<!-- slate-rule: ID:end -->` around the duty.
+Replace `ID` with the same identifier on both lines.
+Use lowercase ASCII letters and digits in groups separated by single hyphens, with a letter first.
+ASCII is the American Standard Code for Information Interchange.
+Start paragraph markers in column one and keep the spaces shown.
+For a list item, put the opening comment after an ordinary bullet or number marker and one space.
+Start the first text line and the closing comment in the same column as the opening comment.
+Use spaces for indentation.
+Use a marked paragraph for a duty that cannot keep its rendered list form.
+Use these comment lines only as rule boundaries, not as examples.
+Do not nest or overlap rule blocks.
+<!-- slate-rule: dp-rule-markers:end -->
+
+<!-- slate-rule: dp-rule-dependencies:begin deps: dp-rule-markers -->
+Declare each direct dependency, which is another rule needed to apply the duty.
+After `deps:`, insert a space and comma-separated identifiers with no spaces around commas, or insert nothing for no dependencies.
+Use each dependency once and require it to name an identified rule.
+For a needed rule with no identifier, refer to its source instead of listing it in `deps:`.
+Do not allow a dependency path to lead back to its own rule.
+<!-- slate-rule: dp-rule-dependencies:end -->
+
+<!-- slate-rule: dp-rule-references:begin deps: dp-rule-owner,dp-rule-unit -->
+In prose, refer to one identified rule by a rule reference, which is code text of the form `PATH::ID`.
+Replace `PATH` with the path to the document that holds the rule, relative to the directory of the referring document.
+Replace `ID` with the identifier of the rule.
+Use a link to refer to a section, a document or a rule with no identifier.
+<!-- slate-rule: dp-rule-references:end -->
+
+With the rule identifier in place of `ID`, a search of the Markdown source for `slate-rule: ID:` finds the rule.
+A search for `::ID` finds each rule reference, and a search for the identifier alone also finds each dependency entry.
+
+<!-- slate-rule: dp-rule-concern:begin deps: dp-workflow-scope -->
+Put one concern in each paragraph or list item.
+A concern covers one actor, one phase of the work or one gate, which is a decision or check needed before work proceeds.
+<!-- slate-rule: dp-rule-concern:end -->
+
+<!-- slate-rule: dp-sentence-lines:begin deps: dp-workflow-scope -->
+Put each sentence on its own source line.
+<!-- slate-rule: dp-sentence-lines:end -->
+
+Git merges by line.
+Separate sentence lines let an edit leave nearby sentences unchanged.
+
+#### P18 — Keep exact-match workflow tests
+
+<!-- slate-rule: dp-workflow-tests:begin deps: dp-workflow-scope -->
+Do not add workflow mutation tests for Slate workflow documents.
+A mutation test changes a valid input and requires that a check detects the change.
+A workflow mutation test changes the wording, the place or the repetition of a workflow rule.
+Mutation tests of inputs other than workflow rules remain allowed.
+<!-- slate-rule: dp-workflow-tests:end -->
+
+<!-- slate-rule: dp-exact-tests:begin deps: dp-workflow-scope -->
+For Slate workflow documents, keep exact-match tests, which compare actual rules with expected text without changing the input.
+<!-- slate-rule: dp-exact-tests:end -->
+
 ### Built-in focus-area authoring
 
 - **P13 — Research and define built-in focus areas by risk.** *(Repo-local note, not from the report.)* When proposing a new built-in focus area and its reviewer, apply these rules:
@@ -218,6 +306,8 @@ required reviews, ordered gates, user authority, or final acceptance.
 | P13 risk-based focus-area authorship | no runtime code home for author research or approval. Focus definitions, reviewer content, the code roster, and structure and agreement checks apply the rule. |
 | P15 needed workflow details | The lifecycle and delivery-package rules govern user messages. |
 | P16 current information need | The lifecycle comparison rule governs later presentations. |
+| P17 workflow structure | The [structuring principle](#p17--structure-workflow-text) governs authors. |
+| P18 workflow tests | The [test principle](#p18--keep-exact-match-workflow-tests) governs test authors. |
 | P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |
 
 Repo-local note (not from the report): `maxConcurrent` defaults to 8.

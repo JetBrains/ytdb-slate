@@ -1,8 +1,8 @@
-// Reviewed source-read assignments. Initial limits were approved on 2026-10-16.
-// Seven ordinary maxima use the approved recovery limits plus the 410 bytes approved on 2026-11-26.
-// The publishing-off ordinary required limits through phase 6 use their separate approved raises.
-// Other limits retain their approved literals.
-// The initial five-percent reserve rule does not apply to the seven increases.
+// Reviewed source-read assignments and approved literal limits.
+// Seven ordinary maximum limits include the separate 410-byte model policy allowance.
+// The publishing-off ordinary required limits through phase 6 include their separate allowances.
+// All 36 conditional maximum limits include the separate 5,329-byte workflow structure and test allowance.
+// These allowances add no reserve.
 export const phases = ["Research", "Risk assessment", "Design validation", "Focus reconfirmation", "Adversarial design review", "Final design approval", "Track loop", "Final acceptance", "Delivery"];
 export const lifecycle = ["research.", "assess and record all eleven risk lines.", "design and validate for a multi-track change, a proved DESIGN-TRIGGERING area, or a per-track estimate above 100 counted lines.", "when a design exists, reconfirm the focus list against the validated design.", "when a design exists, run one adversarial design review for each proved DESIGN-TRIGGERING area that has not reviewed the applicable design.", "when a design exists, obtain final design approval.", "run the track loop.", "obtain blocking final acceptance.", "deliver."];
 export const scenarios = ["off ordinary", "off nested", "on ordinary", "on nested"];
@@ -87,42 +87,42 @@ export const conditionalSets = [
   ["Record exception", ["RECORD_WRITE_RECOVERY_DOC"]],
 ];
 export const limits = {
-  "1 off ordinary": [80467, 153693],
-  "1 off nested": [129352, 227750],
-  "1 on ordinary": [92915, 165205],
-  "1 on nested": [146196, 244594],
-  "2 off ordinary": [116504, 189730],
-  "2 off nested": [167897, 236534],
-  "2 on ordinary": [131460, 201242],
-  "2 on nested": [184741, 253378],
-  "3 off ordinary": [116504, 189730],
-  "3 off nested": [167897, 236534],
-  "3 on ordinary": [131460, 201242],
-  "3 on nested": [184741, 253378],
-  "4 off ordinary": [116504, 189730],
-  "4 off nested": [167897, 236534],
-  "4 on ordinary": [131460, 201242],
-  "4 on nested": [184741, 253378],
-  "5 off ordinary": [140684, 241786],
-  "5 off nested": [192249, 290059],
-  "5 on ordinary": [155812, 253621],
-  "5 on nested": [209093, 306903],
-  "6 off ordinary": [140684, 241786],
-  "6 off nested": [192249, 290059],
-  "6 on ordinary": [155812, 253621],
-  "6 on nested": [209093, 306903],
-  "7 off ordinary": [163856, 303139],
-  "7 off nested": [216880, 303139],
-  "7 on ordinary": [180443, 319984],
-  "7 on nested": [233724, 319984],
-  "8 off ordinary": [163856, 303139],
-  "8 off nested": [216880, 303139],
-  "8 on ordinary": [180443, 319984],
-  "8 on nested": [233724, 319984],
-  "9 off ordinary": [163856, 303139],
-  "9 off nested": [216880, 303139],
-  "9 on ordinary": [180443, 319984],
-  "9 on nested": [233724, 319984],
+  "1 off ordinary": [80467, 159022],
+  "1 off nested": [129352, 233079],
+  "1 on ordinary": [92915, 170534],
+  "1 on nested": [146196, 249923],
+  "2 off ordinary": [116504, 195059],
+  "2 off nested": [167897, 241863],
+  "2 on ordinary": [131460, 206571],
+  "2 on nested": [184741, 258707],
+  "3 off ordinary": [116504, 195059],
+  "3 off nested": [167897, 241863],
+  "3 on ordinary": [131460, 206571],
+  "3 on nested": [184741, 258707],
+  "4 off ordinary": [116504, 195059],
+  "4 off nested": [167897, 241863],
+  "4 on ordinary": [131460, 206571],
+  "4 on nested": [184741, 258707],
+  "5 off ordinary": [140684, 247115],
+  "5 off nested": [192249, 295388],
+  "5 on ordinary": [155812, 258950],
+  "5 on nested": [209093, 312232],
+  "6 off ordinary": [140684, 247115],
+  "6 off nested": [192249, 295388],
+  "6 on ordinary": [155812, 258950],
+  "6 on nested": [209093, 312232],
+  "7 off ordinary": [163856, 308468],
+  "7 off nested": [216880, 308468],
+  "7 on ordinary": [180443, 325313],
+  "7 on nested": [233724, 325313],
+  "8 off ordinary": [163856, 308468],
+  "8 off nested": [216880, 308468],
+  "8 on ordinary": [180443, 325313],
+  "8 on nested": [233724, 325313],
+  "9 off ordinary": [163856, 308468],
+  "9 off nested": [216880, 308468],
+  "9 on ordinary": [180443, 325313],
+  "9 on nested": [233724, 325313],
 };
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
@@ -318,6 +318,15 @@ export const occurrences = [
   {"source":"user-notes.md","target":"recursive-workflow.md","context":"db32c564f2d721a562841212272c6ebb3842e5b4e04df549dd332c245d97153a","count":1,"recipient":"orchestrator","phase":7,"condition":"ordinary split proposal"},
   {"source":"user-notes.md","target":"delivery-packages.md","context":"fd040a82394444fe5bad3434cf2985634f31d1298a57e04a72e75137b00874c2","count":1,"recipient":"orchestrator","phase":7,"condition":"always"},
   {"source":"user-notes.md","target":"delivery-packages.md","context":"be6ef6d8a2755175a76b04068473e677b68ca70c565737d5bae0d8c665e0b07d","count":1,"recipient":"orchestrator","phase":7,"condition":"always"},
+  {"source":"design-principles.md","target":"blast-radius.md","context":"954ff7ed89bb208c1655009c40c9a1ce7d117f33861523b1e4e804670c9a1f29","count":1,"reason":"Source of the focus-area table exception, no orchestrator read duty."},
+  {"source":"design-principles.md","target":"docs/configuration.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":"docs/context-budget.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":"docs/model-routing.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":"docs/roadmap.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":"docs/safety-and-trust.md","context":"2287501edb4568a91eae982bad2b66c60cf6b99f5c49be38291525b87eeb289b","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":".pi/issue-workflow.md","context":"361341e7a91ec37dbc0c4497c2b274efd7aeb3ff0ce6b5c9a2a149dc8bbd39b3","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":".pi/sub-issue-split.md","context":"361341e7a91ec37dbc0c4497c2b274efd7aeb3ff0ce6b5c9a2a149dc8bbd39b3","count":1,"reason":"Scope membership, no orchestrator read duty."},
+  {"source":"design-principles.md","target":".pi/review-perspectives/workflow-structure.md","context":"361341e7a91ec37dbc0c4497c2b274efd7aeb3ff0ce6b5c9a2a149dc8bbd39b3","count":1,"reason":"Scope membership, no orchestrator read duty."},
   {"source":"design-principles.md","target":"context-budget.md","context":"33e40e12aefcf0200cd1618655ef72f6197bf2d5fa9f65d6845ce3fad0765ad7","count":1,"reason":"Navigation reference, no orchestrator read duty."},
   {"source":"design-principles.md","target":"track-workflow.md","context":"6278806d7254a526ed668dc0f301883b1faae14e059137d565485006cdf2223f","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"design-principles.md","target":"model-routing.md","context":"0aaf91ce57ac7193a53daf1bced4ab5456d499009556d7e7e46c20ddb0111db5","count":1,"reason":"Navigation reference, no orchestrator read duty."},
