@@ -136,12 +136,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 4938, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10261, lines: 77, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10380, lines: 77, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11801, lines: 90, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11920, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 12229, lines: 93, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 12348, lines: 93, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 26822);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -218,7 +218,7 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 460;
+  const fullPromptAllowance = 579;
   const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
     return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -766,7 +766,7 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.doesNotMatch(normalized, /Give diagrams, tables and prose equal value/);
   assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
   const items = [
-    "- In every interaction with the user, use text, tables, diagrams and pseudocode actively.",
+    "- In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
     "- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
     "- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
     "- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
@@ -816,7 +816,7 @@ test("writing guide rosters match the frozen production rosters", () => {
   );
 });
 
-test("mode uses the four-turn reminder fallback when writing config is absent", { timeout: 5000 }, async () => {
+test("mode uses the five-turn reminder fallback when writing config is absent", { timeout: 5000 }, async () => {
   const api = new FakeExtensionApi();
   const store = new SlateStore(api as unknown as ExtensionAPI);
   store.orchestratorMode = true;
@@ -830,11 +830,11 @@ test("mode uses the four-turn reminder fallback when writing config is absent", 
   );
   const context = extensionContext(scratch);
   const turn = { message: { role: "assistant", content: [], stopReason: "stop" }, toolResults: [] };
-  for (let index = 0; index < 3; index++) await api.emit("turn_end", turn, context);
+  for (let index = 0; index < 4; index++) await api.emit("turn_end", turn, context);
   assert.deepEqual(api.sentMessages, []);
-  assert.equal(store.writingReminder.turnsSinceDelivery, 3);
+  assert.equal(store.writingReminder.turnsSinceDelivery, 4);
   await api.emit("turn_end", turn, context);
-  assert.equal(api.sentMessages.length, 1, "the default interval must fire on turn four");
+  assert.equal(api.sentMessages.length, 1, "the default interval must fire on turn five");
   assert.equal(store.writingReminder.turnsSinceDelivery, 0, "the claim restarts cadence");
 
   const configuredApi = new FakeExtensionApi();
@@ -844,12 +844,12 @@ test("mode uses the four-turn reminder fallback when writing config is absent", 
     configuredApi as unknown as ExtensionAPI,
     configuredStore,
     { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
-    () => ({ writing: { remindTurns: 5 } }),
+    () => ({ writing: { remindTurns: 6 } }),
     () => EMPTY_WORKER_EXTENSION_SET,
     () => undefined,
   );
-  for (let index = 0; index < 4; index++) await configuredApi.emit("turn_end", turn, context);
-  assert.deepEqual(configuredApi.sentMessages, [], "a configured five-turn interval must stay silent through turn four");
+  for (let index = 0; index < 5; index++) await configuredApi.emit("turn_end", turn, context);
+  assert.deepEqual(configuredApi.sentMessages, [], "a configured six-turn interval must stay silent through turn five");
 });
 
 // TQ1: the paused addendum is the orchestrator's only prompt-side statement of
@@ -1199,6 +1199,8 @@ const policies: Record<string, Record<string, string>> = {
     further: "Read further only for open or reopened questions.",
     access: "Follow the input contract in [review-rules.md](review-rules.md).",
     length: "Aim for about 1,500 words. Count prose and tables, not diagrams.",
+  },
+  "diagram-rules": {
     nodes: "Use under 40 nodes and labels under 28 characters.",
   },
   "change-records": {

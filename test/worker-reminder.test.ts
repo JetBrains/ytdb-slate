@@ -218,8 +218,8 @@ test("worker forms and the standalone byte boundary include the header", () => {
 	assert.equal(toolRound(oversized), WORKER_REMINDER_TEXT);
 });
 
-test("worker cadence defaults invalid intervals to four and accepts twenty", () => {
-	for (const [interval, expected] of [[undefined, 4], [0, 4], [1.5, 4], [21, 4], [20, 20]] as const) {
+test("worker cadence defaults invalid intervals to five and accepts twenty", () => {
+	for (const [interval, expected] of [[undefined, 5], [0, 5], [1.5, 5], [21, 5], [20, 20]] as const) {
 		const fixture = reminderFixture(undefined, { interval, standalone: header + REVIEWER_WRITING_GUIDANCE });
 		for (let turn = 0; turn < expected; turn++) {
 			assert.equal(toolRound(fixture), WORKER_REMINDER_TEXT);

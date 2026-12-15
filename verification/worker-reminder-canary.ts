@@ -188,8 +188,8 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 		}
 		if (prior === 5) return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", 220);
 	}
-	if (kind === "worker" && PROFILE === "default" && prior >= 2 && prior <= 5) {
-		if (prior === 5) return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", 220);
+	if (kind === "worker" && PROFILE === "default" && prior >= 2 && prior <= 6) {
+		if (prior === 6) return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", 220);
 		return reply([{ type: "toolCall", id: `worker-read-round-${prior + 1}`, name: "read", arguments: { path: `${PROJECT}/alpha.txt` } }], "toolUse", 220);
 	}
 	if (kind === "worker" && prior >= 2 && OVERFLOW && !LENGTH_CADENCE) {

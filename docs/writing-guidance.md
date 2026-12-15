@@ -72,9 +72,11 @@ They are ignored writing keys and have no effect. Remove them from `slate.json`.
 Either explicitly set key produces one configuration notice, even when its
 value is `false`. When both keys are present, Slate sends one notice.
 
-`writing.remindTurns` sets the cadence for both recipients. Cadence is the
-number of completed turns that makes writing due. Slate accepts whole numbers
-from 1 through 20. The default is 4. Invalid values warn and use 4.
+`writing.remindTurns` sets the cadence for both recipients.
+Cadence is the number of completed turns that makes writing due.
+Slate accepts whole numbers from 1 through 20.
+See the `writing.remindTurns` row in [configuration.md](configuration.md) for the default and the handling of an invalid value.
+
 `writing.remindOnFinding` controls the orchestrator finding trigger. It
 defaults to `true` and accepts only booleans. An invalid value warns and uses
 `true`. Slate warns if you set it while `writing.findings` is false.

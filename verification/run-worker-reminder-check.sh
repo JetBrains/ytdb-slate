@@ -345,7 +345,7 @@ const overflowRetried = lengthCadence || (overflowCase && combined && !overflowF
 const furtherCalls = handlerExtra || modelExtra || oneExtra || overflowRetried;
 const expectedAnswer = ordinaryAnswer + (handlerExtra ? "\nExact handler follow-up answer." : "");
 const expectedStatus = overflowFailed ? "failed" : "ok";
-const tailWorkerCount = (furtherCalls ? 1 : 0) + (lengthCadence ? 2 : defaultCadence ? 3 : 0);
+const tailWorkerCount = (furtherCalls ? 1 : 0) + (lengthCadence ? 2 : defaultCadence ? 4 : 0);
 const expectedCalls = ["orchestrator", "worker", "worker", "worker",
   ...(overflowRetried && !lengthCadence ? ["summary", "summary"] :
     lengthCadence || compacts || profile === "compact-fail" ? ["summary"] : []),
@@ -404,7 +404,7 @@ const containsReminder=(value)=>value.includes(REMINDER_TEXT)||/slate-(?:worker|
 const savedLines=workerFile?fs.readFileSync(workerFile,"utf8").split("\n").filter((line)=>{
   try { const entry=JSON.parse(line);return entry.type==="custom_message"&&entry.customType===REMINDER_TYPE; } catch { return false; }
 }):[];
-const extraReadRounds = defaultCadence ? [3, 4, 5] : lengthCadence ? [4, 5] : [];
+const extraReadRounds = defaultCadence ? [3, 4, 5, 6] : lengthCadence ? [4, 5] : [];
 const roundId = round => `worker-read-round-${round}`;
 const expectedToolResults={"worker-read-alpha":["read","ALPHA_CANARY_RESULT"],"worker-read-beta":["read","BETA_CANARY_RESULT"],"worker-read-again":["read","ALPHA_CANARY_RESULT"],
   ...(modelExtra ? {"worker-read-extra":["read","BETA_CANARY_RESULT"]} : {}),
@@ -424,7 +424,7 @@ if (lengthCadence) expectedReminders.push(
   [REMINDER_TEXT, REMINDER_TEXT], Array(3).fill(REMINDER_TEXT), [...Array(3).fill(REMINDER_TEXT), combinedText]);
 else if (overflowRetried) expectedReminders.push([]);
 if (defaultCadence) expectedReminders.push(
-  Array(3).fill(REMINDER_TEXT), Array(4).fill(REMINDER_TEXT), [...Array(4).fill(REMINDER_TEXT), combinedText]);
+  Array(3).fill(REMINDER_TEXT), Array(4).fill(REMINDER_TEXT), Array(5).fill(REMINDER_TEXT), [...Array(5).fill(REMINDER_TEXT), combinedText]);
 const serialized = workerCalls.map(call => serializedRequestBytes(call.context.messages));
 const inputTokens = serialized.map(n => Math.ceil(n / 4));
 const cutoff = 3000;
@@ -475,7 +475,7 @@ const extraChecks = unsuccessfulCompaction ?
     workerCalls[3]?.context.messages.filter(m => m.content === handler).length === 1 &&
     workerEntries.filter(e => e.type === "custom_message" && e.customType === "canary-handler" && e.content === handler && e.display === false).length === 1) :
   overflowCase ? recoveryChecks : defaultCadence ? !Object.hasOwn(config.writing ?? {}, "remindTurns") : true;
-const expectedSavedReminders = defaultCadence ? [...Array(4).fill(REMINDER_TEXT), combinedText] :
+const expectedSavedReminders = defaultCadence ? [...Array(5).fill(REMINDER_TEXT), combinedText] :
   lengthCadence ? [...Array(3).fill(REMINDER_TEXT), combinedText] :
     [REMINDER_TEXT, combined ? combinedText : REMINDER_TEXT, ...(modelExtra ? [combinedText] : [])];
 const expectedCustomTypes = [
@@ -485,7 +485,7 @@ const expectedCustomTypes = [
 ];
 const expectedStops = ["toolUse", "toolUse",
   overflowFailed || overflowRetried ? (profile === "length" || lengthCadence ? "length" : "error") : modelExtra || defaultCadence ? "toolUse" : "stop",
-  ...Array(defaultCadence || lengthCadence ? 2 : 0).fill("toolUse"),
+  ...Array(defaultCadence ? 3 : lengthCadence ? 2 : 0).fill("toolUse"),
   ...(tailWorkerCount ? ["stop"] : [])];
 const ordinaryMarkers = [overflowFailed ? overflowDiagnostic : answerMarker, "ALPHA_CANARY_RESULT", "BETA_CANARY_RESULT"];
 const episodeFindings = episodeText.match(/^## Key Findings\n([\s\S]*?)\n\n## Artifacts Changed$/m)?.[1];

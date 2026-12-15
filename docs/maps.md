@@ -62,11 +62,16 @@ Report omitted questions and inadequate code-track detail. Link to applicable ta
 Use topic headings in reader order. No terms section. Explain terms at first use.
 Use one idea per sentence. Link ideas by cause, order or condition.
 Choose among text, tables, diagrams and pseudocode on equal terms.
-Explain diagrams and pseudocode. Title diagrams and explain arrows.
-Use top-level Mermaid blocks: flowchart (prefer TD), sequenceDiagram,
-stateDiagram-v2, classDiagram or erDiagram. Use them for components,
-data flow, sequences, states, pipelines or arguments. Use under 40
-nodes and labels under 28 characters. No classDef, style or linkStyle.
+Explain diagrams and pseudocode.
+
+<!-- slate-rule: map-diagram-placement:begin deps: -->
+Use top-level Mermaid blocks for components, data flow, sequences, states, pipelines or arguments.
+<!-- slate-rule: map-diagram-placement:end -->
+
+<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
+Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
+<!-- slate-rule: map-diagram-rules:end -->
+
 See [track-workflow.md](track-workflow.md#lifecycle-and-phases) for shared forms.
 
 ## Private questions
