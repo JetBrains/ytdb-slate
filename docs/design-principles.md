@@ -232,12 +232,13 @@ Do not allow a dependency path to lead back to its own rule.
 
 <!-- slate-rule: dp-rule-references:begin deps: dp-rule-owner,dp-rule-unit -->
 In prose, refer to one identified rule by a rule reference, which is code text of the form `PATH::ID`.
-Replace `PATH` with the relative path that a link from the referring document to the owning document uses.
+Replace `PATH` with the path to the document that holds the rule, relative to the directory of the referring document.
 Replace `ID` with the identifier of the rule.
-Link to a heading to refer to a section or to a rule with no identifier.
+Use a link to refer to a section, a document or a rule with no identifier.
 <!-- slate-rule: dp-rule-references:end -->
 
-A search for `slate-rule: ID:` finds the rule, and a search for `::ID` finds each reference to it.
+With the rule identifier in place of `ID`, a search of the Markdown source for `slate-rule: ID:` finds the rule.
+A search for `::ID` finds each rule reference, and a search for the identifier alone also finds each dependency entry.
 
 <!-- slate-rule: dp-rule-concern:begin deps: dp-workflow-scope -->
 Put one concern in each paragraph or list item.

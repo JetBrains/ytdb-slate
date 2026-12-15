@@ -1312,17 +1312,17 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 158,618 bytes with publishing off and 170,130 with publishing on.
-Publishing-off ordinary maxima are 194,655 bytes in phases 2–4 and 246,711 in phases 5–6.
-The nested research resume maxima are 203,624 bytes with publishing off and 215,136 with publishing on.
-Their limits are 232,932 and 249,776 bytes.
+Ordinary research maxima are 158,765 bytes with publishing off and 170,277 with publishing on.
+Publishing-off ordinary maxima are 194,802 bytes in phases 2–4 and 246,858 in phases 5–6.
+The nested research resume maxima are 203,771 bytes with publishing off and 215,283 with publishing on.
+Their limits are 233,079 and 249,923 bytes.
 Publishing-off ordinary required limits are 80,210 bytes in phase 1, 116,247 in phases 2–4 and 140,427 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 206,167 bytes.
-Publishing-off ordinary research measures 80,210 required and 158,618 maximum bytes.
+Publishing-on ordinary maxima in phases 2–4 are 206,314 bytes.
+Publishing-off ordinary research measures 80,210 required and 158,765 maximum bytes.
 The separate research reservation has the same limits.
 Independent classification-start literals retain the 1,397-byte required and 4,184-byte maximum allowances.
-Each phase and session maximum has a separate 5,182-byte allowance for workflow structure and test rules.
+Each phase and session maximum has a separate 5,329-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.

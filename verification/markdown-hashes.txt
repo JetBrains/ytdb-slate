@@ -22,13 +22,13 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 9258fb9caeffa9dd0adcd1f5ffdc0dc242cbe5544b98a3e4daf73a540fbfec05  docs/configuration.md
 
-87c279435a2f4fccfd766b701b284f863d951c64ec0aacce63644d3505a78e1a  docs/context-budget.md
+e6d16a0f84bf615b984cbcbb080e527a41d4b7a07ceeb76aaebe40288ad3eb71  docs/context-budget.md
 
 a19eef7bf9a86c2cf57f5f510534791c02320b6ce2259eabc3a9e7099d8254c5  docs/delivery-packages.md
 
 e97df0a6e32d0d13e1edb60be741a0ff918e4d2278f16caf2c7d07a927b853ba  docs/design-format.md
 
-f4c2df7fca87563229b6c9560feb4433151d7985c6a9bcbe8307fdc4cbe71641  docs/design-principles.md
+8daf9abb192450f5640580098fbc411d88c35fd6b2a03746bfbe9c4083685f16  docs/design-principles.md
 
 d99c8f7c89106038dafecb7c75f53d3a46d97bd9348bef2f15d41f19e000cfbd  docs/maps.md
 
@@ -96,4 +96,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-7e80958f50c4b4728bff066f071fe405a0798de89d499425e817a2958b99df9e  verification/README.md
+1d01ca5eae8bdf7653b40e207823a0eb8b9da1fe1eecbf9326a1cc5a18067147  verification/README.md
