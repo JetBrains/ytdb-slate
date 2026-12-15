@@ -107,7 +107,7 @@ export function updateRuleHashes(root: string, ids: readonly string[]): void {
     const name = names[index]!;
     const path = join(store, name);
     const entry = lstatSync(path, { throwIfNoEntry: false });
-    if (entry && (!listed.has(name) || !entry.isFile())) {
+    if (entry && (!listed.has(name) || !entry.isFile() || entry.nlink > 1)) {
       throw new Error(`${path}: unsafe hash destination`);
     }
     return { path, exists: entry !== undefined, text: hash(id, chain(rules, id)) + "\n" };
@@ -118,7 +118,8 @@ export function updateRuleHashes(root: string, ids: readonly string[]): void {
     const flags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
     const fd = openSync(path, flags | (exists ? 0 : constants.O_CREAT | constants.O_EXCL));
     try {
-      if (!fstatSync(fd).isFile()) throw new Error(`${path}: unsafe hash destination`);
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.nlink > 1) throw new Error(`${path}: unsafe hash destination`);
       if (exists) ftruncateSync(fd);
       writeFileSync(fd, text);
     } finally {

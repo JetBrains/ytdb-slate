@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  symlinkSync, truncateSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +13,14 @@ import { checkRuleHashes, updateRuleHashes } from "../verification/rule-hashes.t
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const command = join(repo, "verification/update-rule-hashes.ts");
+const runUpdate = (cwd: string, ...ids: string[]) => spawnSync(process.execPath, [command, ...ids],
+  { cwd, encoding: "utf8", timeout: 5_000 });
+function rejectsUpdate(root: string, ids: readonly string[], detail: RegExp): void {
+  const result = runUpdate(root, ...ids);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, detail);
+  assert.match(result.stderr, /^Actor: orchestrator$/m);
+}
 const store = (root: string) => join(root, "verification", "rule-hashes");
 const entry = (root: string, id: string) => join(store(root), `rule-${id}.sha256`);
 const opts = { timeout: 15_000 };
@@ -140,7 +151,7 @@ test("store rejects missing, malformed, extra and nonregular entries and links",
   put(wrongCase, hashes["r-a"] + "\n");
   rejects(root, ["r-a"], /missing stored hash[\s\S]*Rule-r-a\.sha256: leftover/);
   rmSync(wrongCase);
-  for (const text of [hashes["r-a"], hashes["r-a"] + "\n\n", hashes["r-a"].toUpperCase() + "\n", "bad\n"]) {
+  for (const text of ["", hashes["r-a"], hashes["r-a"] + "\n\n", hashes["r-a"].toUpperCase() + "\n", "bad\n"]) {
     put(entry(root, "r-a"), text);
     rejects(root, ["r-a"], /malformed stored hash/);
   }
@@ -169,6 +180,58 @@ test("store directory errors do not act like an empty store", opts, t => {
   assert.deepEqual(readdirSync(join(root, "elsewhere")), []);
 });
 
+for (const hasRule of [true, false]) {
+  test(`unreadable store refuses check and update with ${hasRule ? "one rule" : "zero rules"}`, opts, t => {
+    if (process.getuid?.() === 0) {
+      t.skip("User identifier 0 can list a directory without read permission");
+      return;
+    }
+    const root = fixture(t);
+    doc(root, "a", hasRule ? red : "No rules\n");
+    mkdirSync(store(root), { recursive: true });
+    const stale = hashes["r-e"] + "\n";
+    if (hasRule) put(entry(root, "r-a"), stale);
+    chmodSync(store(root), 0o300);
+    try {
+      rejects(root, [], /EACCES[^\n]*scandir/);
+      rejectsUpdate(root, ["r-a"], /EACCES[^\n]*scandir/);
+    } finally {
+      chmodSync(store(root), 0o700);
+    }
+    assert.deepEqual(readdirSync(store(root)), hasRule ? ["rule-r-a.sha256"] : []);
+    if (hasRule) assert.equal(readFileSync(entry(root, "r-a"), "utf8"), stale);
+  });
+}
+
+test("interrupted update reports the empty and stale entries before recovery", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", red + b + c);
+  for (const id of ["r-a", "r-b", "r-c"] as const) save(root, id);
+  checkRuleHashes(root);
+  doc(root, "a", rule("r-a", "Changed\n") + b + c);
+  rejects(root, ["r-a", "r-b", "r-c"], /stored SHA-256 does not match/);
+  updateRuleHashes(root, ["r-a"]);
+  truncateSync(entry(root, "r-b"), 0);
+  const message = rejects(root, ["r-b", "r-c"]);
+  assert.match(message, /^docs\/a\.md:4: r-b: malformed stored hash \(rule-r-b\.sha256\)$/m);
+  assert.match(message, /^docs\/a\.md:7: r-c: stored SHA-256 does not match \(rule-r-c\.sha256\)$/m);
+  updateRuleHashes(root, ["r-b", "r-c"]);
+  checkRuleHashes(root);
+});
+
+test("update refuses a hard link before writing any named entry", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", red + b + e);
+  save(root, "r-b");
+  linkSync(entry(root, "r-b"), entry(root, "r-a"));
+  put(entry(root, "r-e"), "unchanged\n");
+  rejectsUpdate(root, ["r-e", "r-a"], /rule-r-a\.sha256: unsafe hash destination/);
+  for (const id of ["r-a", "r-b"]) {
+    assert.deepEqual(readFileSync(entry(root, id)), Buffer.from(hashes["r-b"] + "\n"));
+  }
+  assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "unchanged\n");
+});
+
 test("merged documents use the union of parent entries and still require new entries", opts, t => {
   const left = fixture(t);
   doc(left, "a", red);
@@ -188,33 +251,31 @@ test("merged documents use the union of parent entries and still require new ent
   rejects(merged, ["r-b"], /missing stored hash/);
 });
 
-test("command validates the whole request and writes only the named entry", opts, t => {
+test("command validates the whole request and writes only named entries", opts, t => {
   const root = fixture(t);
-  const run = (...ids: string[]) => spawnSync(process.execPath, [command, ...ids],
-    { cwd: root, encoding: "utf8", timeout: 5_000 });
   doc(root, "a", red + b + e);
   put(entry(root, "r-e"), "keep this entry\n");
   for (const [ids, detail] of [
     [[], /at least one/], [["r-a", "--all"], /Invalid/], [["r-a", "../bad"], /Invalid/],
     [["r-a", "r-a\n"], /Invalid/], [["r-a", "r-a"], /Duplicate/], [["r-a", "r-no"], /Unknown/],
   ] as const) {
-    const result = run(...ids);
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, detail);
+    rejectsUpdate(root, ids, detail);
     assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
   }
   doc(root, "bad", begin("r-unclosed"));
-  assert.equal(run("r-a").status, 1);
+  rejectsUpdate(root, ["r-a"], /Rule r-unclosed has no closing marker/);
   rejects(root, [], /docs\/bad.md:1: Rule r-unclosed has no closing marker[\s\S]*Repair the rule structure/);
   assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
   doc(root, "bad", "No rules\n");
-  const created = run("r-a");
+  const created = runUpdate(root, "r-a", "r-b");
   assert.equal(created.status, 0, created.stderr);
-  assert.equal(readFileSync(entry(root, "r-a"), "utf8"), hashes["r-a"] + "\n");
+  for (const id of ["r-a", "r-b"] as const) {
+    assert.deepEqual(readFileSync(entry(root, id)), Buffer.from(hashes[id] + "\n"));
+  }
   put(entry(root, "r-a"), "malformed content to replace\n");
-  const replaced = run("r-a");
+  const replaced = runUpdate(root, "r-a");
   assert.equal(replaced.status, 0, replaced.stderr);
   assert.equal(readFileSync(entry(root, "r-a"), "utf8"), hashes["r-a"] + "\n");
   assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "keep this entry\n");
-  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-e.sha256"]);
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.sha256", "rule-r-e.sha256"]);
 });
