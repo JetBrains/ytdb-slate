@@ -87,8 +87,8 @@ function compareCheckout(root: string) {
     if (!rules) throw error;
     return { rules, failures: [String(error)], dutyFault: true };
   }
-  const { rules } = resolveDependencies(store.names);
-  return { rules, ...compare(store.store, store.names, rules) };
+  const { rules, remaining } = resolveDependencies(store.names);
+  return { rules, ...compare(store.store, remaining, rules) };
 }
 
 export function checkRuleHashes(root: string): void {
@@ -107,8 +107,8 @@ export function updateRuleHashes(root: string, ids: readonly string[]): void {
   if (new Set(ids).size !== ids.length) throw new Error("Duplicate rule identifier in update request");
   const { resolveDependencies } = readWorkflowRuleSources(root);
   const { parent, store, hasParent, hasStore, names: listed } = readRuleStore(root);
-  const { rules, orphanLists } = resolveDependencies(listed);
-  if (orphanLists.length) throw new Error(orphanLists.map(path => `${path}: leftover store entry`).join("\n"));
+  const { rules, unusedLists } = resolveDependencies(listed);
+  if (unusedLists.length) throw new Error(unusedLists.map(path => `${path}: leftover store entry`).join("\n"));
   const writes = ids.map((id, index) => {
     if (!rules.has(id)) throw new Error(`Unknown live rule: ${id}`);
     const name = names[index]!;

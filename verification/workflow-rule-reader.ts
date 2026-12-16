@@ -32,7 +32,13 @@ const END = new RegExp(String.raw`^( *)<!-- slate-rule: (${ID}):end -->(?![\s\S]
 
 const COMPACT_CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?::/;
 const COMPACT = new RegExp(String.raw`^((?: *${ITEM} )?)::(${ID}) ([^ \t\r][\s\S]*)`);
-const ITEM_START = new RegExp(String.raw`^( *)${ITEM}(?:[ \t]|(?![\s\S]))`);
+const ITEM_START = new RegExp(String.raw`^([ \t]*)${ITEM}(?:[ \t]|(?![\s\S]))`);
+
+function indentColumn(indent: string): number {
+  let column = 0;
+  for (const char of indent) column += char === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
 
 const location = ({ path, line }: RuleLocation): string => `${path}:${line}`;
 
@@ -40,7 +46,7 @@ function fault(at: RuleLocation, detail: string): never {
   throw new Error(`${location(at)}: ${detail}\nThe orchestrator must ensure the workflow rule structure is valid.`);
 }
 
-function documentPaths(root: string): Map<string, string> {
+function indexedPaths(root: string): string[] {
   let indexed: Buffer;
   try {
     const cwd = { cwd: root };
@@ -52,8 +58,12 @@ function documentPaths(root: string): Map<string, string> {
   } catch (error) {
     fault({ path: ".", line: 1 }, String(error));
   }
+  return indexed.toString("latin1").split("\0");
+}
+
+function documentPaths(indexed: readonly string[]): Map<string, string> {
   const selected = new Map<string, string>();
-  for (const raw of indexed.toString("latin1").split("\0")) {
+  for (const raw of indexed) {
     const path = Buffer.from(raw, "latin1").toString("utf8");
     if (!PROJECT_FILES.has(path) &&
         !(path.startsWith("docs/") && /\.md$/i.test(path) && !EXCLUDED.has(path))) continue;
@@ -106,7 +116,7 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
     const paired = CANDIDATE.test(line);
     if (compact) {
       const indent = ITEM_START.exec(line)?.[1];
-      if (line === "" || (indent !== undefined && indent.length < compact.prefix.length)) closeCompact(index);
+      if (line === "" || (indent !== undefined && indentColumn(indent) < compact.prefix.length)) closeCompact(index);
       else if (mark || paired) overlap(at, compact.at, compact.id);
     }
     if (mark) {
@@ -214,28 +224,37 @@ function readDependencyList(root: string, path: string, owner: string): string[]
 }
 
 export function readWorkflowRuleSources(root: string) {
-  const paths = documentPaths(root);
+  const indexed = indexedPaths(root);
+  const paths = documentPaths(indexed);
+  const indexedNames = new Set(indexed);
   const parsed = new Map<string, WorkflowRule>();
   const compactIds = new Set<string>();
   for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), parsed, compactIds);
-  const resolveDependencies = (names: Set<string>) => {
+  const resolveDependencies = (names: ReadonlySet<string>) => {
     const rules = new Map(parsed);
-    const orphanLists: string[] = [];
-    for (const name of names) {
-      if (!name.startsWith("rule-") || !name.endsWith(".deps")) continue;
-      const id = name.slice(5, -5);
-      if (!validRuleId(id)) continue;
-      const path = join("verification", "rule-hashes", name);
-      const rule = rules.get(id);
-      if (!rule) orphanLists.push(path);
+    const remaining = new Set(names);
+    const unusedLists: string[] = [];
+    const lists = [...names].filter(name => name.toLowerCase().endsWith(".deps"));
+    const listPath = (name: string) => `verification/rule-hashes/${name}`;
+    for (const name of lists) {
+      const path = listPath(name);
+      if (!indexedNames.has(Buffer.from(path).toString("latin1"))) {
+        fault({ path, line: 1 }, "Dependency list is not in the Git index");
+      }
+    }
+    for (const name of lists) {
+      const path = listPath(name);
+      const id = name.startsWith("rule-") && name.endsWith(".deps") ? name.slice(5, -5) : "";
+      const rule = validRuleId(id) ? rules.get(id) : undefined;
+      if (!rule) unusedLists.push(path);
       else {
         if (!compactIds.has(id)) fault({ path, line: 1 }, `Dependency list for paired rule ${id}`);
         rules.set(id, { ...rule, dependencies: readDependencyList(root, path, id) });
-        names.delete(name);
+        remaining.delete(name);
       }
     }
     validateDependencies(rules);
-    return { rules, orphanLists };
+    return { rules, remaining, unusedLists };
   };
   const pairedRulesForReport = () => {
     if (compactIds.size) return undefined;

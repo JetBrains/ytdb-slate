@@ -207,6 +207,24 @@ test("compact rules keep source bytes and stop at empty lines, siblings and end 
   ]);
 });
 
+test("tab columns end compact list rules without changing retained bytes", t => {
+  const { root } = fixture(t, {
+    [A]: "12345. Parent\n       - ::r-a First.\n\t\t - Child.\n\t   - Sibling.\n" +
+      "       - ::r-b Second.\n     \t- Sibling.\n",
+  });
+  const { rules } = readWorkflowRules(root);
+  assert.deepEqual(rules.get("r-a")?.body, Buffer.from("First.\n\t\t - Child.\n"));
+  assert.deepEqual(rules.get("r-b")?.body, Buffer.from("Second.\n"));
+});
+
+test("accepted compact rules retain their document paths and line numbers", t => {
+  const { root } = fixture(t, { [A]: "::r-a First.", [B]: "Outside.\n\n- ::r-b Second." });
+  const { rules } = readWorkflowRules(root);
+  assert.deepEqual([...rules.values()].map(({ id, path, line }) => [id, path, line]), [
+    ["r-a", A, 1], ["r-b", B, 3],
+  ]);
+});
+
 test("a compact list rule and a paired list rule supply the same body", t => {
   const continuation = "      Keep this.  \n \n";
   const { root, write } = fixture(t, {
