@@ -100,13 +100,13 @@ test("real rules supply the duty in a comparison failure", opts, t => {
   assert.ok(source, path);
   const text = source[1].toString("utf8").replaceAll("\r\n", "\n");
   const mark = `::${dutyId} `;
-  const paragraphs = text.split("\n\n");
-  const matches = paragraphs.filter(paragraph => paragraph.startsWith(mark));
+  const lines = text.split("\n");
+  const matches = lines.flatMap((sourceLine, index) => sourceLine.startsWith(mark) ? [index] : []);
   assert.equal(matches.length, 1, `one hash review duty in ${path}`);
-  const paragraph = matches[0]!;
-  const start = text.indexOf(paragraph);
-  const line = text.slice(0, start).split("\n").length;
-  const body = paragraph.slice(mark.length).replace(/\n?$/, "\n");
+  const start = matches[0]!;
+  const line = start + 1;
+  const end = lines.indexOf("", start + 1);
+  const body = lines.slice(start, end < 0 ? lines.length : end).join("\n").slice(mark.length) + "\n";
   assert.ok(body.trim(), "The real hash review duty must have a nonempty body");
 
   const root = fixture(t);

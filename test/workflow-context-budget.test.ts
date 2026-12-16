@@ -385,7 +385,7 @@ const formDelta = (key: string, side: number) => {
   return 1713 + (Number(phase) >= 5 ? 27 : 0) + (side === 1 ? 12 : 0)
     + (nesting === "nested" || side === 1 && Number(phase) >= 7 ? 4 : 0);
 };
-const compactReadSavings = [507, 1259] as const;
+const compactReadSavings = [507, 1123] as const;
 const phaseTotals = Object.fromEntries(Object.entries(classificationStart)
   .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + [1000, 1135][side]! + workflowDoctrineDelta + formDelta(key, side) + (side === 1 ? workflowStructureMaximum : 0) - compactReadSavings[side]!)]));
 
@@ -591,7 +591,7 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "Each reservation equals its row start plus its approved share.",
     "The phase limits include only the measured growth that each row needs for the interaction requirements.",
     "The classification and recovery allowance applies independently to each required and maximum row.",
-    "Ordinary research with publishing off measures 80,736 required and 159,461 maximum bytes.",
+    "Ordinary research with publishing off measures 80,736 required and 159,597 maximum bytes.",
     "Its limits are 81,243 required and 160,720 maximum bytes.",
     "Each phase and session row permits at most 2,430 required and 5,297 maximum bytes above the classification and recovery start.",
     "Each maximum has a separate 6,171-byte allowance for workflow structure and test rules.",
@@ -795,7 +795,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 80736, maximumBytes: 159461, proposed: [84773, 167435] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 80736, maximumBytes: 159597, proposed: [84773, 167577] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);

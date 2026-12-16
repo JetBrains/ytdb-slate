@@ -205,23 +205,25 @@ Use lowercase ASCII letters and digits in groups separated by single hyphens, wi
 ASCII is the American Standard Code for Information Interchange.
 Start a paragraph mark in column one.
 For a list item, put the mark after a bullet or number marker and one space.
+Put only spaces before that marker.
 Use `-`, `+` or `*` for a bullet marker.
 Use one to nine digits followed by `.` or `)` for a number marker.
 Use spaces for list indentation.
 Use no closing mark.
 End the rule at the next empty line or at the end of the file.
-End a list item rule also at the next item at the same or an outer level.
+End a list item rule also at the next line whose list marker starts to the left of the mark.
 Use no empty line inside a rule.
 An empty line contains no characters before the line break.
 Use a marked paragraph for a duty that cannot keep its rendered list form.
 Use `::` at the start of a line or list item only for a rule mark.
+This also holds after indentation and inside a code block.
 Do not nest or overlap rules.
 
 ::dp-rule-dependencies Declare each direct dependency, which is another rule needed to apply the duty.
 Put the list for a rule in `verification/rule-hashes/rule-<id>.deps`, with the rule identifier in place of `<id>`.
 Keep the list under version control.
 Put one dependency identifier on each line and end each line with a line break.
-Keep no list for a rule without dependencies.
+Keep no list for a rule without dependencies or for a deleted rule.
 Use each dependency once and require it to name an identified rule.
 For a needed rule with no identifier, refer to its source instead of listing it as a dependency.
 Do not allow a dependency path to lead back to its own rule.

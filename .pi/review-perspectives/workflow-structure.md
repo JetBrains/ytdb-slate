@@ -6,7 +6,7 @@ The orchestrator is the agent that coordinates the change.
 Include every fix commit in that comparison.
 Check the difference again after fixes, including [closed-range corrections](../../docs/track-workflow.md#closed-range-corrections) requested during user review.
 A workflow change adds, edits, deletes, moves or renames a Slate workflow document, which `../../docs/design-principles.md::dp-workflow-scope` defines.
-A workflow change also adds, edits or deletes a dependency list beside the stored rule hashes.
+A workflow change also adds, edits or deletes a dependency list, which `../../docs/design-principles.md::dp-rule-dependencies` defines.
 Check both paths of a move or rename.
 
 ::ws-review-evidence For each track whose difference includes a workflow change, the orchestrator records either the review outcome or the user's explicit skip decision with its reason.

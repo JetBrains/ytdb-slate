@@ -618,7 +618,7 @@ The same approval assigns 410 bytes to the seven funded ordinary maximum limits.
 Each reservation equals its row start plus its approved share.
 The phase limits include only the measured growth that each row needs for the interaction requirements.
 The classification and recovery allowance applies independently to each required and maximum row.
-Ordinary research with publishing off measures 80,736 required and 159,461 maximum bytes.
+Ordinary research with publishing off measures 80,736 required and 159,597 maximum bytes.
 Its limits are 81,243 required and 160,720 maximum bytes.
 Each phase and session row permits at most 2,430 required and 5,297 maximum bytes above the classification and recovery start.
 Each maximum has a separate 6,171-byte allowance for workflow structure and test rules.
@@ -627,42 +627,42 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 
 | Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. Research | off | ordinary | 80736 | 20184 | 81243 | 20311 | 159461 | 39866 | 160720 | 40180 |
-| 1. Research | off | nested | 95980 | 23995 | 129352 | 32338 | 174705 | 43677 | 233921 | 58481 |
-| 1. Research | on | ordinary | 92248 | 23062 | 92915 | 23229 | 170973 | 42744 | 172232 | 43058 |
-| 1. Research | on | nested | 107492 | 26873 | 146196 | 36549 | 186217 | 46555 | 250765 | 62692 |
-| 2. Risk assessment | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195498 | 48875 | 196757 | 49190 |
-| 2. Risk assessment | off | nested | 132017 | 33005 | 167897 | 41975 | 210742 | 52686 | 242705 | 60677 |
-| 2. Risk assessment | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207010 | 51753 | 208269 | 52068 |
-| 2. Risk assessment | on | nested | 143529 | 35883 | 184741 | 46186 | 222254 | 55564 | 259549 | 64888 |
-| 3. Design validation | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195498 | 48875 | 196757 | 49190 |
-| 3. Design validation | off | nested | 132017 | 33005 | 167897 | 41975 | 210742 | 52686 | 242705 | 60677 |
-| 3. Design validation | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207010 | 51753 | 208269 | 52068 |
-| 3. Design validation | on | nested | 143529 | 35883 | 184741 | 46186 | 222254 | 55564 | 259549 | 64888 |
-| 4. Focus reconfirmation | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195498 | 48875 | 196757 | 49190 |
-| 4. Focus reconfirmation | off | nested | 132017 | 33005 | 167897 | 41975 | 210742 | 52686 | 242705 | 60677 |
-| 4. Focus reconfirmation | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207010 | 51753 | 208269 | 52068 |
-| 4. Focus reconfirmation | on | nested | 143529 | 35883 | 184741 | 46186 | 222254 | 55564 | 259549 | 64888 |
-| 5. Adversarial design review | off | ordinary | 140953 | 35239 | 141460 | 35365 | 247554 | 61889 | 248813 | 62204 |
-| 5. Adversarial design review | off | nested | 156197 | 39050 | 192249 | 48063 | 262798 | 65700 | 296230 | 74058 |
-| 5. Adversarial design review | on | ordinary | 152465 | 38117 | 155812 | 38953 | 259066 | 64767 | 260905 | 65227 |
-| 5. Adversarial design review | on | nested | 167709 | 41928 | 209093 | 52274 | 274310 | 68578 | 313074 | 78269 |
-| 6. Final design approval | off | ordinary | 140953 | 35239 | 141460 | 35365 | 247554 | 61889 | 248813 | 62204 |
-| 6. Final design approval | off | nested | 156197 | 39050 | 192249 | 48063 | 262798 | 65700 | 296230 | 74058 |
-| 6. Final design approval | on | ordinary | 152465 | 38117 | 155812 | 38953 | 259066 | 64767 | 260905 | 65227 |
-| 6. Final design approval | on | nested | 167709 | 41928 | 209093 | 52274 | 274310 | 68578 | 313074 | 78269 |
-| 7. Track loop | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275262 | 68816 | 309310 | 77328 |
-| 7. Track loop | off | nested | 179309 | 44828 | 216880 | 54220 | 275262 | 68816 | 309310 | 77328 |
-| 7. Track loop | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286774 | 71694 | 326155 | 81539 |
-| 7. Track loop | on | nested | 190821 | 47706 | 233724 | 58431 | 286774 | 71694 | 326155 | 81539 |
-| 8. Final acceptance | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275262 | 68816 | 309310 | 77328 |
-| 8. Final acceptance | off | nested | 179309 | 44828 | 216880 | 54220 | 275262 | 68816 | 309310 | 77328 |
-| 8. Final acceptance | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286774 | 71694 | 326155 | 81539 |
-| 8. Final acceptance | on | nested | 190821 | 47706 | 233724 | 58431 | 286774 | 71694 | 326155 | 81539 |
-| 9. Delivery | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275262 | 68816 | 309310 | 77328 |
-| 9. Delivery | off | nested | 179309 | 44828 | 216880 | 54220 | 275262 | 68816 | 309310 | 77328 |
-| 9. Delivery | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286774 | 71694 | 326155 | 81539 |
-| 9. Delivery | on | nested | 190821 | 47706 | 233724 | 58431 | 286774 | 71694 | 326155 | 81539 |
+| 1. Research | off | ordinary | 80736 | 20184 | 81243 | 20311 | 159597 | 39900 | 160720 | 40180 |
+| 1. Research | off | nested | 95980 | 23995 | 129352 | 32338 | 174841 | 43711 | 233921 | 58481 |
+| 1. Research | on | ordinary | 92248 | 23062 | 92915 | 23229 | 171109 | 42778 | 172232 | 43058 |
+| 1. Research | on | nested | 107492 | 26873 | 146196 | 36549 | 186353 | 46589 | 250765 | 62692 |
+| 2. Risk assessment | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195634 | 48909 | 196757 | 49190 |
+| 2. Risk assessment | off | nested | 132017 | 33005 | 167897 | 41975 | 210878 | 52720 | 242705 | 60677 |
+| 2. Risk assessment | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207146 | 51787 | 208269 | 52068 |
+| 2. Risk assessment | on | nested | 143529 | 35883 | 184741 | 46186 | 222390 | 55598 | 259549 | 64888 |
+| 3. Design validation | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195634 | 48909 | 196757 | 49190 |
+| 3. Design validation | off | nested | 132017 | 33005 | 167897 | 41975 | 210878 | 52720 | 242705 | 60677 |
+| 3. Design validation | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207146 | 51787 | 208269 | 52068 |
+| 3. Design validation | on | nested | 143529 | 35883 | 184741 | 46186 | 222390 | 55598 | 259549 | 64888 |
+| 4. Focus reconfirmation | off | ordinary | 116773 | 29194 | 117280 | 29320 | 195634 | 48909 | 196757 | 49190 |
+| 4. Focus reconfirmation | off | nested | 132017 | 33005 | 167897 | 41975 | 210878 | 52720 | 242705 | 60677 |
+| 4. Focus reconfirmation | on | ordinary | 128285 | 32072 | 131460 | 32865 | 207146 | 51787 | 208269 | 52068 |
+| 4. Focus reconfirmation | on | nested | 143529 | 35883 | 184741 | 46186 | 222390 | 55598 | 259549 | 64888 |
+| 5. Adversarial design review | off | ordinary | 140953 | 35239 | 141460 | 35365 | 247690 | 61923 | 248813 | 62204 |
+| 5. Adversarial design review | off | nested | 156197 | 39050 | 192249 | 48063 | 262934 | 65734 | 296230 | 74058 |
+| 5. Adversarial design review | on | ordinary | 152465 | 38117 | 155812 | 38953 | 259202 | 64801 | 260905 | 65227 |
+| 5. Adversarial design review | on | nested | 167709 | 41928 | 209093 | 52274 | 274446 | 68612 | 313074 | 78269 |
+| 6. Final design approval | off | ordinary | 140953 | 35239 | 141460 | 35365 | 247690 | 61923 | 248813 | 62204 |
+| 6. Final design approval | off | nested | 156197 | 39050 | 192249 | 48063 | 262934 | 65734 | 296230 | 74058 |
+| 6. Final design approval | on | ordinary | 152465 | 38117 | 155812 | 38953 | 259202 | 64801 | 260905 | 65227 |
+| 6. Final design approval | on | nested | 167709 | 41928 | 209093 | 52274 | 274446 | 68612 | 313074 | 78269 |
+| 7. Track loop | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275398 | 68850 | 309310 | 77328 |
+| 7. Track loop | off | nested | 179309 | 44828 | 216880 | 54220 | 275398 | 68850 | 309310 | 77328 |
+| 7. Track loop | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286910 | 71728 | 326155 | 81539 |
+| 7. Track loop | on | nested | 190821 | 47706 | 233724 | 58431 | 286910 | 71728 | 326155 | 81539 |
+| 8. Final acceptance | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275398 | 68850 | 309310 | 77328 |
+| 8. Final acceptance | off | nested | 179309 | 44828 | 216880 | 54220 | 275398 | 68850 | 309310 | 77328 |
+| 8. Final acceptance | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286910 | 71728 | 326155 | 81539 |
+| 8. Final acceptance | on | nested | 190821 | 47706 | 233724 | 58431 | 286910 | 71728 | 326155 | 81539 |
+| 9. Delivery | off | ordinary | 164065 | 41017 | 164632 | 41158 | 275398 | 68850 | 309310 | 77328 |
+| 9. Delivery | off | nested | 179309 | 44828 | 216880 | 54220 | 275398 | 68850 | 309310 | 77328 |
+| 9. Delivery | on | ordinary | 175577 | 43895 | 180443 | 45111 | 286910 | 71728 | 326155 | 81539 |
+| 9. Delivery | on | nested | 190821 | 47706 | 233724 | 58431 | 286910 | 71728 | 326155 | 81539 |
 
 ### Session starts
 
@@ -692,8 +692,8 @@ differ from the phase totals. Their measured entry totals follow.
 
 | Publishing | Required bytes | Estimated tokens | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 95980 | 23995 | 204467 | 51117 | 233921 | 58481 |
-| on | 107492 | 26873 | 215979 | 53995 | 250765 | 62692 |
+| off | 95980 | 23995 | 204603 | 51151 | 233921 | 58481 |
+| on | 107492 | 26873 | 216115 | 54029 | 250765 | 62692 |
 
 The doctrine requires common change records at every start. Nested planning
 and resume load recursive workflow. Fresh sessions cannot reuse prior context
@@ -717,7 +717,7 @@ guidance, and all twelve charters from phase 5. Built-in review loads its
 implementation input for workers only. It adds no orchestrator read.
 | Conditional set | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| Rationale | 35561 | 8891 |
+| Rationale | 35697 | 8925 |
 | Unusual prose | 28325 | 7082 |
 | Early notes | 10648 | 2662 |
 | Ordinary split | 15244 | 3811 |

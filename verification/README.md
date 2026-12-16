@@ -1397,16 +1397,16 @@ literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
 Ordinary research maximum limits are 160,720 bytes with publishing off and 172,232 with publishing on.
-The measured maxima are 159,461 and 170,973 bytes.
+The measured maxima are 159,597 and 171,109 bytes.
 Publishing-off ordinary maximum limits are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
-The measured maxima are 195,498 and 247,554 bytes.
-The nested research resume maxima are 204,467 bytes with publishing off and 215,979 with publishing on.
+The measured maxima are 195,634 and 247,690 bytes.
+The nested research resume maxima are 204,603 bytes with publishing off and 216,115 with publishing on.
 Their limits are 233,921 and 250,765 bytes.
 Publishing-off ordinary required limits are 81,243 bytes in phase 1, 117,280 in phases 2–4 and 141,460 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limit in phases 2–4 is 208,269 bytes.
-The measured maximum is 207,010 bytes.
-Publishing-off ordinary research measures 80,736 required and 159,461 maximum bytes.
+The measured maximum is 207,146 bytes.
+Publishing-off ordinary research measures 80,736 required and 159,597 maximum bytes.
 The separate research reservation limits are 81,243 required and 160,720 maximum bytes.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
 Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
