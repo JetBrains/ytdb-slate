@@ -78,15 +78,8 @@ function reportFailures(rules: Rules, failures: string[], dutyFault: boolean): n
 }
 
 function compareCheckout(root: string) {
-  const { resolveDependencies, pairedRulesForReport } = readWorkflowRuleSources(root);
-  let store: ReturnType<typeof readRuleStore>;
-  try {
-    store = readRuleStore(root);
-  } catch (error) {
-    const rules = pairedRulesForReport();
-    if (!rules) throw error;
-    return { rules, failures: [String(error)], dutyFault: true };
-  }
+  const { resolveDependencies } = readWorkflowRuleSources(root);
+  const store = readRuleStore(root);
   const { rules, remaining } = resolveDependencies(store.names);
   return { rules, ...compare(store.store, remaining, rules) };
 }

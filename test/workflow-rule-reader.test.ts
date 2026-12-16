@@ -8,9 +8,7 @@ import { readWorkflowRules } from "../verification/workflow-rule-reader.ts";
 
 const A = "docs/a.md";
 const B = "docs/b.md";
-const begin = (id: string, deps = "") => `<!-- slate-rule: ${id}:begin deps:${deps ? ` ${deps}` : ""} -->\n`;
-const end = (id: string) => `<!-- slate-rule: ${id}:end -->\n`;
-const rule = (id: string, deps = "", body = "") => begin(id, deps) + body + end(id);
+const rule = (id: string) => `::${id} Text.\n\n`;
 
 function fixture(t: TestContext, input: Record<string, string | Buffer> = {}) {
   const root = mkdtempSync(join(tmpdir(), "slate-workflow-rule-reader-"));
@@ -46,8 +44,8 @@ test("selects only indexed workflow documents and reads their working copies", t
     ".pi/sub-issue-split.md": rule("r-split"),
     ".pi/review-perspectives/workflow-structure.md": rule("r-review"),
   };
-  const malformed = "<!-- slate-rule: malformed -->\n";
-  const { root, write } = fixture(t, {
+  const malformed = "::missing-text\n";
+  const { root, write, git } = fixture(t, {
     ...included,
     "docs/configuration.md": malformed,
     "docs/context-budget.md": malformed,
@@ -60,7 +58,10 @@ test("selects only indexed workflow documents and reads their working copies", t
     ".pi/review-perspectives/another.md": malformed,
   });
   write("docs/untracked.md", malformed);
-  write(A, rule("r-working", "r-split"));
+  write(A, rule("r-working"));
+  const list = "verification/rule-hashes/rule-r-working.deps";
+  write(list, "r-split\n");
+  git(["add", "--", list]);
   const { documents, rules } = readWorkflowRules(root);
   assert.deepEqual([...documents].sort(), Object.keys(included).sort());
   assert.deepEqual([...rules.keys()].sort(), ["r-focus", "r-issue", "r-nested", "r-review", "r-split", "r-working"]);
@@ -72,7 +73,7 @@ test("selects only indexed workflow documents and reads their working copies", t
 test("accepts both an empty selection and selected documents without rules", t => {
   const { root, write, git } = fixture(t);
   assert.deepEqual(readWorkflowRules(root), { documents: [], rules: new Map() });
-  write(A, `Mention ${end("r-inline").trimEnd()} in this sentence.\n`);
+  write(A, "Unmarked text.\n");
   git(["add", "--", A]);
   assert.deepEqual(readWorkflowRules(root), { documents: [A], rules: new Map() });
 });
@@ -84,71 +85,40 @@ test("rejects two index entries for one workflow document path", t => {
   expectFault(root, A, 1, /Duplicate or unmerged workflow document/);
 });
 
-test("reads fenced markers and preserves body bytes and line breaks", t => {
-  const body = Buffer.concat([Buffer.from("Use a blue label.\rKeep it. \n"), Buffer.from([0xff, 0xc3, 0x0a])]);
-  const lf = Buffer.concat([Buffer.from("```text\n" + begin("r-fenced")), body, Buffer.from(end("r-fenced") + "```\n")]);
-  const { root, write } = fixture(t, { [A]: lf, [B]: rule("r-empty") + rule("r-blank", "", "\n") });
+test("reads fenced marks and preserves body bytes and line breaks", t => {
+  const body = Buffer.from("Use a blue label.\rKeep it. \n\xff\xc3\n", "latin1");
+  const lf = Buffer.concat([Buffer.from("```text\n::r-fenced "), body, Buffer.from("\n```\n")]);
+  const { root, write } = fixture(t, { [A]: lf });
   const expected = { id: "r-fenced", body, path: A, line: 2, dependencies: [] };
-  const first = readWorkflowRules(root);
-  assert.deepEqual(first.rules.get("r-fenced"), expected);
-  assert.deepEqual(first.rules.get("r-empty")?.body, Buffer.alloc(0));
-  assert.deepEqual(first.rules.get("r-blank")?.body, Buffer.from("\n"));
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-fenced"), expected);
   write(A, Buffer.from(lf.toString("latin1").replace(/\n/g, "\r\n"), "latin1"));
-  assert.deepEqual(readWorkflowRules(root), first);
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-fenced"), expected);
 });
 
-test("removes only the list wrapper spaces for different marker columns", t => {
-  const source = `- ${begin("r-bullet")}  First line.\n    Extra indent.  \n \n\n  ${end("r-bullet")}` +
-    `- Parent item\n\n  12. ${begin("r-nested")}      Use a green label.\n      ${end("r-nested")}` +
-    `123456789) ${begin("r-ordered")}           Text.\n           ${end("r-ordered").trimEnd()}`;
-  const { root } = fixture(t, { [A]: source });
-  const { rules } = readWorkflowRules(root);
-  assert.deepEqual([...rules.values()].map(r => [r.id, r.line, r.body.toString()]), [
-    ["r-bullet", 1, "First line.\n  Extra indent.  \n \n\n"],
-    ["r-nested", 9, "Use a green label.\n"],
-    ["r-ordered", 12, "Text.\n"],
-  ]);
-});
-
-test("keeps leading blank lines when the first list text line is aligned", t => {
-  const { root } = fixture(t, { [A]: "- " + begin("r-a") + "\n  \t \n  Text.\n  " + end("r-a") });
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("\n\t \nText.\n"));
-});
-
-test("accepts a list body without a text line", t => {
-  const { root } = fixture(t, { [A]: "- " + begin("r-a") + "\n\t\n  " + end("r-a") });
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("\n\t\n"));
-});
-
-const boundaries: readonly [string, string, number, RegExp][] = [
-  ["wrong spacing", "<!--slate-rule: r-a:begin deps: -->", 2, /Malformed/],
-  ["wrong separator", "<!-- slate-rule = r-a:begin deps: -->", 2, /Malformed/],
-  ["bad identifier", begin("r--a"), 2, /Malformed/],
-  ["bad dependency identifier", begin("r-a", "r-B"), 2, /Malformed/],
-  ["space after comma", begin("r-a", "r-b, r-c"), 2, /Malformed/],
-  ["trailing space", begin("r-a").trimEnd() + " ", 2, /Malformed/],
-  ["lone carriage return on marker", end("r-a").trimEnd() + "\r", 2, /Malformed/],
-  ["indent without list marker", "  " + begin("r-bad"), 2, /Malformed/],
-  ["tab in list indentation", "\t- " + begin("r-a"), 2, /Malformed/],
-  ["extra space after list marker", "*  " + begin("r-a"), 2, /Malformed/],
-  ["oversize number marker", "1234567890. " + begin("r-a"), 2, /Malformed/],
-  ["closing list marker", "- " + begin("r-a") + "- " + end("r-a"), 3, /Malformed/],
-  ["closing column", "  12. " + begin("r-nested") + "      Text.\n       " + end("r-nested"), 4, /opening marker column/],
-  ["first text column", "+ " + begin("r-a") + "   Text.\n  " + end("r-a"), 3, /First text line/],
-  ["first text column after a blank line", "- " + begin("r-a") + "  \n   Text.\n  " + end("r-a"), 4, /First text line/],
-  ["missing opener", end("r-a"), 2, /no opening marker/],
-  ["missing closer", begin("r-a") + "Body\n", 2, /no closing marker/],
-  ["mismatched closer", begin("r-a") + end("r-b"), 3, /r-b does not match r-a/],
-  ["nested rules", begin("r-a") + rule("r-b") + end("r-a"), 3, /Nested or overlapping.*r-a/],
-  ["overlapping rules", begin("r-a") + begin("r-b") + end("r-a") + end("r-b"), 3, /Nested or overlapping.*r-a/],
-];
-
-for (const [label, source, line, detail] of boundaries) {
-  test(`rejects ${label} at its source line`, t => {
-    const { root } = fixture(t, { [A]: "Outside\n" + source });
-    expectFault(root, A, line, detail);
+const oldComments = [
+  ["opening", "<!-- slate-rule: r-old:begin deps: -->", 1],
+  ["closing", "<!-- slate-rule: r-old:end -->", 1],
+  ["malformed", "\t<!--slate-rule = invalid -->", 1],
+  ["malformed with list wrapper", "1234567890.<!-- slate-rule: malformed -->", 1],
+  ["before a compact rule", "<!-- slate-rule: r-old:end -->\n::r-a Text.", 1],
+  ["after a compact list rule", "- ::r-a Text.\n- <!-- slate-rule: r-old:begin deps: -->", 2],
+  ["inside a compact rule", "::r-a Text.\n<!-- slate-rule: r-old:end -->\nMore.", 2],
+  ["inside a compact list rule", "- ::r-a Text.\n  + <!-- slate-rule: r-old:begin deps: -->", 2],
+] as const;
+for (const [label, source, line] of oldComments) {
+  test(`rejects old rule comment: ${label}`, t => {
+    const { root } = fixture(t, { [A]: source });
+    expectFault(root, A, line, /The old rule comment form is no longer accepted/);
   });
 }
+
+test("keeps inline mentions and unrelated comments as ordinary text", t => {
+  const { root } = fixture(t, {
+    [A]: "::r-a Text.\nMention <!-- slate-rule: r-old:end --> here.\n<!-- other comment -->\n<!-- slate-rule-note -->\n",
+  });
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body,
+    Buffer.from("Text.\nMention <!-- slate-rule: r-old:end --> here.\n<!-- other comment -->\n<!-- slate-rule-note -->\n"));
+});
 
 const signedRule = "\ufeff" + rule("r-a");
 const signedRule32 = Buffer.alloc(signedRule.length * 4);
@@ -172,38 +142,41 @@ test("reports both locations for a repeated rule identifier", t => {
   expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:2/);
 });
 
-test("retains dependency order and rejects repeated entries before graph checks", t => {
-  const { root, write } = fixture(t, { [A]: rule("r-a", "r-c,r-b"), [B]: rule("r-b") + rule("r-c", "r-b") });
+test("retains dependency order and locates invalid graph entries", t => {
+  const a = "verification/rule-hashes/rule-r-a.deps";
+  const b = "verification/rule-hashes/rule-r-b.deps";
+  const { root, write } = fixture(t, {
+    [A]: "::r-a A.", [B]: "Outside\n::r-b B.\n\n::r-c C.",
+    [a]: "r-c\nr-b\n", [b]: "r-c\n",
+  });
   assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.dependencies, ["r-c", "r-b"]);
-  write(A, "Outside\n" + rule("r-a", "r-missing,r-b,r-missing"));
-  expectFault(root, A, 2, /Repeated dependency entry for r-a/);
-  write(A, "Outside\n" + rule("r-a", "r-missing"));
-  expectFault(root, A, 2, /Missing dependency target r-missing for r-a/);
-});
-
-test("reports the closing edge of a cycle across documents and of a self-dependency", t => {
-  const { root, write } = fixture(t, { [A]: rule("r-a", "r-b"), [B]: "Outside\n" + rule("r-b", "r-a") });
+  write(a, "r-missing\nr-b\nr-missing\n");
+  expectFault(root, a, 3, /Repeated dependency entry r-missing for r-a/);
+  write(a, "r-missing\n");
+  expectFault(root, A, 1, /Missing dependency target r-missing for r-a/);
+  write(a, "r-b\n");
+  write(b, "r-a\n");
   expectFault(root, B, 2, /Dependency cycle: r-a -> r-b -> r-a/);
-  write(B, "Outside\n" + rule("r-b", "r-b"));
+  write(b, "r-b\n");
   expectFault(root, B, 2, /Dependency cycle: r-b -> r-b/);
 });
 
 test("compact rules keep source bytes and stop at empty lines, siblings and end of file", t => {
   const { root } = fixture(t, { [A]: Buffer.from([
     "Outside ::not-marked", "`::inline`", "::para Text:  ", " ", "\t", "More\rtext", "",
-    "Outside", "- ::bullet First", "  + Nested", "  Extra  ", " ", "* ::next Next",
+    "Outside", "- ::bullet First", "  + Nested", "    Extra  ", "  \t ", " ", "* ::next Next",
     "+ Unmarked", "  12) ::inner One", "      9. Nested", "  1. ::same Two",
     "1) ::outer Three", "1. Unmarked", "Outside", "123456789. ::last \xff",
   ].join("\r\n"), "latin1") });
   const { rules } = readWorkflowRules(root);
   assert.deepEqual([...rules.values()].map(r => [r.id, r.line, r.body, r.dependencies]), [
     ["para", 3, Buffer.from("Text:  \n \n\t\nMore\rtext\n"), []],
-    ["bullet", 9, Buffer.from("First\n+ Nested\nExtra  \n \n"), []],
-    ["next", 13, Buffer.from("Next\n"), []],
-    ["inner", 15, Buffer.from("One\n9. Nested\n"), []],
-    ["same", 17, Buffer.from("Two\n"), []],
-    ["outer", 18, Buffer.from("Three\n"), []],
-    ["last", 21, Buffer.from([255, 10]), []],
+    ["bullet", 9, Buffer.from("First\n+ Nested\n  Extra  \n\t \n \n"), []],
+    ["next", 14, Buffer.from("Next\n"), []],
+    ["inner", 16, Buffer.from("One\n9. Nested\n"), []],
+    ["same", 18, Buffer.from("Two\n"), []],
+    ["outer", 19, Buffer.from("Three\n"), []],
+    ["last", 22, Buffer.from([255, 10]), []],
   ]);
 });
 
@@ -225,17 +198,6 @@ test("accepted compact rules retain their document paths and line numbers", t =>
   ]);
 });
 
-test("a compact list rule and a paired list rule supply the same body", t => {
-  const continuation = "      Keep this.  \n \n";
-  const { root, write } = fixture(t, {
-    [A]: "  1. " + begin("r-a") + "     Use this.\n" + continuation + "     " + end("r-a"),
-  });
-  const expected = Buffer.from("Use this.\n Keep this.  \n \n");
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, expected);
-  write(A, "  1. ::r-a Use this.\n" + continuation);
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, expected);
-});
-
 const compactFaults = [
   ["::r-a", 1], ["::r-a ", 1], ["::r-a  Text", 1], ["::r-a \tText", 1], ["::r-a \rText", 1],
   ["::r-A Text", 1], ["::r--a Text", 1], ["::r-a! Text", 1],
@@ -251,26 +213,11 @@ for (const [source, line] of compactFaults) {
   });
 }
 
-test("detects compact marks in fences and rejects duplicate identifiers across forms", t => {
-  const { root, write } = fixture(t, { [A]: "```text\n::r-a Fenced\n\n```", [B]: rule("r-b") });
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("Fenced\n"));
-  write(B, rule("r-a"));
-  expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:2/);
-  write(A, rule("r-a"));
-  write(B, "::r-a Duplicate");
-  expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:1/);
-});
-
-test("rejects a second mark inside an open rule in either form", t => {
+test("rejects a second mark inside an open rule", t => {
   const { root, write } = fixture(t, { [A]: "::r-a One\n::r-b Two" });
-  for (const source of [
-    "::r-a One\n::r-b Two", "- ::r-a One\n  - ::r-b Two",
-    "::r-a One\n" + rule("r-b"), begin("r-a") + "::r-b Two\n" + end("r-a"),
-    "::r-a One\n" + end("r-a"),
-  ]) {
-    write(A, source);
-    expectFault(root, A, 2, /Nested or overlapping.*r-a/);
-  }
+  expectFault(root, A, 2, /Nested or overlapping.*r-a/);
+  write(A, "- ::r-a One\n  - ::r-b Two");
+  expectFault(root, A, 2, /Nested or overlapping.*r-a/);
 });
 
 test("the checkout has the expected compact rules and no paired candidates", () => {

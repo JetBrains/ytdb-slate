@@ -27,8 +27,6 @@ const ID_TOKEN = new RegExp(`^${ID}(?![\\s\\S])`);
 export const validRuleId = (id: string): boolean => ID_TOKEN.test(id);
 const ITEM = String.raw`(?:[-+*]|[0-9]{1,9}[.)])`;
 const CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/;
-const BEGIN = new RegExp(String.raw`^((?: *${ITEM} )?)<!-- slate-rule: (${ID}):begin deps:(?: (${ID}(?:,${ID})*))? -->(?![\s\S])`);
-const END = new RegExp(String.raw`^( *)<!-- slate-rule: (${ID}):end -->(?![\s\S])`);
 
 const COMPACT_CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?::/;
 const COMPACT = new RegExp(String.raw`^((?: *${ITEM} )?)::(${ID}) ([^ \t\r][\s\S]*)`);
@@ -87,7 +85,7 @@ function bodyLine(line: string, prefix: string): string {
   return (line.startsWith(prefix) ? line.slice(prefix.length) : line) + "\n";
 }
 
-function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowRule>, compactIds: Set<string>): void {
+function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowRule>): void {
   // Little-endian UTF-16 and UTF-32 byte order marks both start with FF FE.
   const signature = bytes.subarray(0, 4).toString("hex");
   if (/^(?:efbbbf|fffe|feff|0000feff)/.test(signature)) {
@@ -95,7 +93,6 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
   }
   // Latin-1 keeps the byte values intact while the reader examines source lines.
   const lines = bytes.toString("latin1").replace(/\r\n/g, "\n").split("\n");
-  let open: (Omit<WorkflowRule, "body"> & { prefix: string }) | undefined;
   let compact: { at: RuleLocation; id: string; prefix: string; first: string } | undefined;
   const closeCompact = (end: number) => {
     const { at, id, prefix, first } = compact!;
@@ -107,57 +104,24 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
     const prior = rules.get(id);
     if (prior) fault(at, `Duplicate rule identifier ${id} (first declared at ${location(prior)})`);
   };
-  const overlap = (at: RuleLocation, active: RuleLocation, id: string): never =>
-    fault(at, `Nested or overlapping rule marker inside ${id} (opened at ${location(active)})`);
   for (const [index, line] of lines.entries()) {
     const at = { path, line: index + 1 };
+    if (CANDIDATE.test(line)) fault(at, "The old rule comment form is no longer accepted");
     const mark = COMPACT_CANDIDATE.test(line) ? COMPACT.exec(line) : undefined;
     if (mark === null) fault(at, "Malformed compact rule mark");
-    const paired = CANDIDATE.test(line);
     if (compact) {
       const indent = ITEM_START.exec(line)?.[1];
       if (line === "" || (indent !== undefined && indentColumn(indent) < compact.prefix.length)) closeCompact(index);
-      else if (mark || paired) overlap(at, compact.at, compact.id);
+      else if (mark) {
+        fault(at, `Nested or overlapping rule marker inside ${compact.id} (opened at ${location(compact.at)})`);
+      }
     }
     if (mark) {
-      if (open) overlap(at, open, open.id);
       const [, wrapper, id, first] = mark;
       requireUnique(at, id!);
       compact = { at, id: id!, prefix: " ".repeat(wrapper!.length), first: first! };
-      compactIds.add(id!);
-      continue;
     }
-    if (!paired) continue;
-    const begin = BEGIN.exec(line);
-    if (begin) {
-      if (open) overlap(at, open, open.id);
-      const [, wrapper, id, deps] = begin;
-      requireUnique(at, id!);
-      const dependencies = deps ? deps.split(",") : [];
-      if (new Set(dependencies).size !== dependencies.length) fault(at, `Repeated dependency entry for ${id}`);
-      open = { ...at, id: id!, dependencies, prefix: " ".repeat(wrapper!.length) };
-      continue;
-    }
-    const end = END.exec(line);
-    if (!end) fault(at, "Malformed workflow rule marker");
-    if (!open) fault(at, `Closing marker for ${end[2]} has no opening marker`);
-    const { prefix, ...rule } = open;
-    if (end[2] !== rule.id) fault(at, `Closing marker for ${end[2]} does not match ${rule.id}`);
-    if (end[1] !== prefix) fault(at, `Closing marker for ${rule.id} must start in the opening marker column`);
-    const body = lines.slice(rule.line, index);
-    if (prefix) {
-      const firstText = body.findIndex(line => /[^ \t]/.test(line));
-      const first = body[firstText];
-      if (first !== undefined &&
-          (!first.startsWith(prefix) || /^[ \t]/.test(first.slice(prefix.length)))) {
-        fault({ path, line: rule.line + firstText + 1 }, `First text line for ${rule.id} must start in the opening marker column`);
-      }
-    }
-    const bodyText = body.map(line => bodyLine(line, prefix)).join("");
-    rules.set(rule.id, { ...rule, body: Buffer.from(bodyText, "latin1") });
-    open = undefined;
   }
-  if (open) fault(open, `Rule ${open.id} has no closing marker`);
   if (compact) closeCompact(lines.length);
 }
 
@@ -228,8 +192,7 @@ export function readWorkflowRuleSources(root: string) {
   const paths = documentPaths(indexed);
   const indexedNames = new Set(indexed);
   const parsed = new Map<string, WorkflowRule>();
-  const compactIds = new Set<string>();
-  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), parsed, compactIds);
+  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), parsed);
   const resolveDependencies = (names: ReadonlySet<string>) => {
     const rules = new Map(parsed);
     const remaining = new Set(names);
@@ -248,7 +211,6 @@ export function readWorkflowRuleSources(root: string) {
       const rule = validRuleId(id) ? rules.get(id) : undefined;
       if (!rule) unusedLists.push(path);
       else {
-        if (!compactIds.has(id)) fault({ path, line: 1 }, `Dependency list for paired rule ${id}`);
         rules.set(id, { ...rule, dependencies: readDependencyList(root, path, id) });
         remaining.delete(name);
       }
@@ -256,12 +218,7 @@ export function readWorkflowRuleSources(root: string) {
     validateDependencies(rules);
     return { rules, remaining, unusedLists };
   };
-  const pairedRulesForReport = () => {
-    if (compactIds.size) return undefined;
-    validateDependencies(parsed);
-    return parsed;
-  };
-  return { documents: [...paths.values()], resolveDependencies, pairedRulesForReport };
+  return { documents: [...paths.values()], resolveDependencies };
 }
 
 export function readWorkflowRules(root: string): {

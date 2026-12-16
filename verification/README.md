@@ -1312,20 +1312,68 @@ nested files. It excludes `configuration.md`, `context-budget.md`,
 `model-routing.md`, `roadmap.md` and `safety-and-trust.md` at the top of that
 directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
 and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
-paths. The reader uses the working copy of each selected file.
+paths. The reader uses the working copy of each selected file. The `.md`
+filename extension is case-insensitive.
+
+### Rule marks and body bytes
+
+Start the first source line of a paragraph rule in column one with `::ID`,
+one space and the text. Start the text directly after that space. The
+identifier `ID` uses groups of lowercase English letters and digits separated
+by single hyphens. Its first character must be a lowercase English letter.
+Use each identifier once across the document set.
+
+For a list item rule, start with optional spaces, a list marker, one space,
+then `::ID`, one space and the text. A list marker is `-`, `+` or `*`, or one
+to nine digits followed by `.` or `)`. Use no closing mark. A rule ends before
+the next empty source line or at the end of the file. A list item rule also
+ends before the next line whose list marker starts to the left of the rule
+mark. For that test, a tab in the next marker's indentation advances to the
+next multiple of four columns. A line that contains only spaces is not empty.
+
+Reserve `::` at the start of a line or list item for a rule mark, including
+after indentation or inside a code block. The reader rejects malformed marks
+and marks inside an open rule. It also rejects a line of the old rule comment
+form and reports its source location.
+
+The body starts with the text after the mark and its separating space. The
+reader excludes the list wrapper and the line that ends the rule. From each
+continuation line it strips the list wrapper width only if the line starts
+with that many spaces. It keeps shorter indentation, extra indentation and
+trailing spaces. It replaces carriage return plus line feed with line feed,
+keeps all other bytes and ends every body with one line feed, even when the
+source file has no final line break.
+
+### Dependency lists and stored hashes
+
+Use `verification/rule-hashes/rule-<identifier>.deps` for direct dependencies.
+A list must have exactly one live owner. Its path must be in the Git index,
+and its working file must be a regular file. Put one live rule identifier on each
+line with no spaces or duplicates. End each line with a line feed or carriage
+return plus line feed. No dependency path may lead back to its owner. Keep no
+list for a rule with no dependencies or for a deleted rule.
+
+Without a list the reader uses no direct dependencies. If that changes a
+stored chain, the check reports a hash mismatch for the owner and for each
+affected dependent chain. An invalid list produces a structure error. A store
+entry whose name ends in `.deps` in any letter case but is not in the index
+produces a located structure error. An indexed list with no live owner or
+with a name outside the exact list format is a leftover store entry.
 
 A chain contains the rule and every rule it depends on, directly or through
 other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
 the hash. The hash covers the format label, the root identifier and each chain
 member once. Each member contributes its identifier, its declared
-direct dependencies and its body bytes. The reader normalizes line endings
-from carriage return plus line feed to line feed and removes list wrapper
-indentation. File paths, line numbers and the order of dependency declarations
-do not enter the hash. The store has one lowercase hexadecimal digest per file
-at `verification/rule-hashes/rule-<identifier>.sha256`.
+direct dependencies and its body bytes. File paths, line numbers and the order
+of dependency declarations do not enter the hash. The store has one lowercase
+hexadecimal digest per file at `verification/rule-hashes/rule-<identifier>.sha256`.
 
-The check fails on unreadable inputs, invalid rule boundaries, repeated
-identifiers, repeated or unknown dependencies, and cycles. A cycle is a
+### Check and update commands
+
+`npm test` checks all live chains against their stored hashes. It reports
+leftover store entries and writes no rule hash or dependency list. The check
+fails on unreadable inputs, invalid rule boundaries, repeated identifiers,
+repeated or unknown dependencies, and cycles. A cycle is a
 dependency path that leads back to its own rule. A valid rule set can fail
 comparison because an entry is missing, malformed, unreadable, unsafe,
 different from the computed hash or left over from an absent rule. The report
@@ -1335,8 +1383,9 @@ live entry. It prints the governing duty from
 identified by `../docs/design-principles.md::dp-rule-hash-review`.
 If the comparison cannot confirm the duty hash, the report labels the body as
 current text. A valid rule set without the duty rule reports the missing
-identifier instead. A structure fault calls for repair instead of printing
-the duty.
+identifier instead. A structure fault, including a store that cannot be listed,
+reports the fault, the repair instruction and `Actor: orchestrator`. It does
+not print the duty text.
 
 A worker without the orchestrator's approval for an affected identifier changes
 no stored hash. The worker returns the failure report, the current chains named
@@ -1359,11 +1408,19 @@ From the checkout root, pass only approved live identifiers named in the task:
 node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
 ```
 
-The command has no update-all option. Remove a leftover entry explicitly only
+The command resolves the same rule set as the check. It writes only the named
+live hashes and never writes a dependency list. It refuses before any write
+if any unused store entry ends in `.deps` in any letter case. The command has
+no update-all option. Remove a leftover entry explicitly only
 when the orchestrator names it for removal in the task. For a removed rule,
 remove its entry after approval instead of passing its identifier to the command.
 Report a store entry that names no rule in the current or earlier source in the
 same way before its removal.
+
+A dependency list change alone triggers workflow structure review under
+`../.pi/review-perspectives/workflow-structure.md::ws-review-trigger`. The
+orchestrator records either the review outcome or the user's explicit skip
+decision with its reason.
 
 When both hash checks fail, the worker completes the history and merge
 investigation for each affected document under
@@ -1384,9 +1441,12 @@ Principle 17 and the reader set no identifier length limit. All current
 identifiers fit. If a store file name exceeds the file system limit, the update
 reports an error and the check continues to fail for the missing hash.
 
-A pass proves agreement with stored values under the implemented format. It
-does not prove that the rules agree, that dependency declarations are complete
-or that the orchestrator reviewed the chains.
+A pass proves agreement with stored values for the rules the reader identifies
+and the dependencies their lists declare. It cannot detect a duty written
+without a mark or a new rule with a needed but undeclared dependency. For
+example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
+prefix. It does not prove that each duty is complete, that the rules agree in
+meaning or that the orchestrator approved any chain.
 
 ## Workflow-phase context maintenance
 
