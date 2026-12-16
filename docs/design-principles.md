@@ -265,6 +265,16 @@ Mutation tests of inputs other than workflow rules remain allowed.
 For Slate workflow documents, keep exact-match tests, which compare actual rules with expected text without changing the input.
 <!-- slate-rule: dp-exact-tests:end -->
 
+For each identified rule, the per-rule hash check in `npm test` compares a stored hash with a hash computed from the rule and every rule it depends on, without changing workflow rules.
+
+<!-- slate-rule: dp-rule-hash-review:begin deps: dp-rule-dependencies -->
+The chain of a rule is the rule and every rule it depends on, directly or through other rules.
+A worker may add, replace or remove the stored hash of a rule only after the orchestrator approves the current chain of that rule.
+The orchestrator approves a chain only when no rule in it contradicts another and each rule can be applied with its dependencies.
+For a removed rule, the orchestrator approves only when no remaining rule needs it.
+Without approval, the worker reports the failed per-rule hash check and changes no stored hash.
+<!-- slate-rule: dp-rule-hash-review:end -->
+
 ### Built-in focus-area authoring
 
 - **P13 — Research and define built-in focus areas by risk.** *(Repo-local note, not from the report.)* When proposing a new built-in focus area and its reviewer, apply these rules:

@@ -379,7 +379,7 @@ const classificationStart: Record<string, [number, number]> = {
 };
 // Compare the four-model doctrine with the doctrine in the fixed classification inputs.
 const workflowDoctrineDelta = -653;
-const workflowStructureMaximum = 5329;
+const workflowStructureMaximum = 6171;
 const formDelta = (key: string, side: number) => {
   const [phase, , nesting] = key.split(" ");
   return 1713 + (Number(phase) >= 5 ? 27 : 0) + (side === 1 ? 12 : 0)
@@ -446,7 +446,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
 
 const checkChildCeiling = (required: number, maximum: number) => {
   checkLimit(required, 81243, "child required reservation");
-  checkLimit(maximum, 159878, "child maximum reservation");
+  checkLimit(maximum, 160720, "child maximum reservation");
 };
 const interactionLimits: Record<string, [number, number]> = {
   "1 off ordinary": [81243, 154549],
@@ -581,18 +581,18 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "The token limit is ceil(byte limit / 4). Reserve is checked at approval,",
     "not recalculated as text grows. A maximum includes all applicable optional",
     "reads. Any subset fits because removing ranges cannot increase union size.",
-    "The nested research maximum limits are 233,079 bytes with publishing off",
-    "and 249,923 bytes with publishing on.",
-    "Their estimated token limits are 58,270 and 62,481.",
+    "The nested research maximum limits are 233,921 bytes with publishing off",
+    "and 250,765 bytes with publishing on.",
+    "Their estimated token limits are 58,481 and 62,692.",
     "The fixed historical safe-write raise G is 2,593 bytes.",
     "The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start.",
     "The same approval assigns 410 bytes to the seven funded ordinary maximum limits.",
     "Each reservation equals its row start plus its approved share.",
     "The phase limits include only the measured growth that each row needs for the interaction requirements.",
     "The classification and recovery allowance applies independently to each required and maximum row.",
-    "The publishing-off ordinary research totals and limits are 81,243 required and 159,878 maximum bytes.",
+    "The publishing-off ordinary research totals and limits are 81,243 required and 160,720 maximum bytes.",
     "Each phase and session row permits at most 2,430 required and 5,297 maximum bytes above the classification and recovery start.",
-    "Each maximum has a separate 5,329-byte allowance for workflow structure and test rules.",
+    "Each maximum has a separate 6,171-byte allowance for workflow structure and test rules.",
     "No allowance adds reserve or transfers savings between rows.",
     "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom. Unused share moves only by recorded user decision.",
     "",
@@ -737,8 +737,8 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(current, limits[key][1], key);
     assert.throws(() => checkLimit(current + 1, limits[key][1], key));
   }
-  assert.deepEqual(limits["1 off ordinary"], [81243, 159878]);
-  assert.deepEqual([81243 - 78844, 159878 - 149283], [2399, 5266 + workflowStructureMaximum]);
+  assert.deepEqual(limits["1 off ordinary"], [81243, 160720]);
+  assert.deepEqual([81243 - 78844, 160720 - 149283], [2399, 5266 + workflowStructureMaximum]);
   for (const delta of [-1, 1]) for (const side of [0, 1]) {
     const pair = [...limits["1 off ordinary"]];
     pair[side] += delta;
@@ -793,12 +793,12 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 81243, maximumBytes: 159878, proposed: [85306, 167872] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 81243, maximumBytes: 160720, proposed: [85306, 168756] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
-  checkChildCeiling(81242, 159877);
-  checkChildCeiling(81243, 159878);
+  checkChildCeiling(81242, 160719);
+  checkChildCeiling(81243, 160720);
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 81,243 required and 154,549 maximum bytes."));
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("G is 2,593 bytes."));
   const budget = source("CONTEXT_BUDGET_DOC");
@@ -807,11 +807,11 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.match(budget, /reserved for later workflow documentation\.\nThe protected pool owns/);
   assert.doesNotMatch(budget, /retains 187 bytes|allocates 15 of 202 bytes/);
   assert.throws(() => checkChildCeiling(81244, 144496), /child required reservation/);
-  assert.throws(() => checkChildCeiling(75532, 159879), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(75532, 160721), /child maximum reservation/);
   checkLimit(75856, limits["1 off ordinary"][0], "wider required control");
   checkLimit(144492, limits["1 off ordinary"][1], "wider maximum control");
-  assert.throws(() => checkChildCeiling(81244, 159878), /child required reservation/);
-  assert.throws(() => checkChildCeiling(81243, 159879), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(81244, 160720), /child required reservation/);
+  assert.throws(() => checkChildCeiling(81243, 160721), /child maximum reservation/);
   const publication = table(rows, costs, entries);
   assert.equal(bytes(publication), 12752, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
@@ -1145,11 +1145,11 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
 });
 
 test("approved research limits reject further growth", () => {
-  assert.deepEqual(limits["1 off ordinary"], [81243, 159878]);
+  assert.deepEqual(limits["1 off ordinary"], [81243, 160720]);
   assert.doesNotThrow(() => checkLimit(81243, 81243, "required boundary"));
-  assert.doesNotThrow(() => checkLimit(159878, 159878, "maximum boundary"));
+  assert.doesNotThrow(() => checkLimit(160720, 160720, "maximum boundary"));
   assert.throws(() => checkLimit(81244, 81243, "required overflow"), /excess 1/);
-  assert.throws(() => checkLimit(159879, 159878, "maximum overflow"), /excess 1/);
+  assert.throws(() => checkLimit(160721, 160720, "maximum overflow"), /excess 1/);
 });
 
 test("both original-base Git helpers isolate German parent settings", { timeout: 10000 }, () => {

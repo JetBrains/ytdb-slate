@@ -42,10 +42,13 @@ function directoryExists(path: string): boolean {
   return entry !== undefined;
 }
 
-function compare(root: string, rules: Rules): string[] {
+const dutyId = "dp-rule-hash-review";
+
+function compare(root: string, rules: Rules): { failures: string[]; dutyFault: boolean } {
   const store = storePath(root);
   const names = new Set(directoryExists(store) ? readdirSync(store).sort() : []);
   const failures: string[] = [];
+  let dutyFault = false;
   for (const id of [...rules.keys()].sort()) {
     const name = fileName(id);
     const members = chain(rules, id);
@@ -64,6 +67,7 @@ function compare(root: string, rules: Rules): string[] {
       }
     }
     if (fault) {
+      if (id === dutyId) dutyFault = true;
       failures.push(`${location(rules.get(id)!)}: ${fault} (${name})`,
         "  Current chain:", ...members.map(member => `    ${location(member)}`));
     }
@@ -73,7 +77,7 @@ function compare(root: string, rules: Rules): string[] {
     failures.push(`${join("verification", "rule-hashes", name)}: leftover store entry` +
       (validId(id) ? ` for ${id}` : ""));
   }
-  return failures;
+  return { failures, dutyFault };
 }
 
 export function checkRuleHashes(root: string): void {
@@ -84,12 +88,18 @@ export function checkRuleHashes(root: string): void {
     throw new Error(`${(error as Error).message}\nRepair the rule structure before updating hashes.\nActor: orchestrator`);
   }
   let failures: string[];
+  let dutyFault = false;
   try {
-    failures = compare(root, rules);
+    ({ failures, dutyFault } = compare(root, rules));
   } catch (error) {
     failures = [String(error)];
   }
-  if (failures.length) throw new Error([...failures, "", "Actor: orchestrator"].join("\n"));
+  if (!failures.length) return;
+  const duty = rules.get(dutyId);
+  const report = [...failures, "", "Actor: orchestrator", ""].join("\n") + "\n";
+  if (!duty) throw new Error(report + `Missing duty rule: ${dutyId}`);
+  const label = dutyFault ? `Current text of ${dutyId}:\n` : "";
+  throw new Error(report + label + duty.body.toString("utf8"));
 }
 
 export function updateRuleHashes(root: string, ids: readonly string[]): void {
