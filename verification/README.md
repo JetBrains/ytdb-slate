@@ -1246,7 +1246,7 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 3,168-byte project read.
+The charter body is a separate 2,581-byte project read.
 The measurement does not bound tools from personal server settings.
 
 The canonical 11,920-character baseline uses all four default logical models,
@@ -1453,34 +1453,34 @@ meaning or that the orchestrator approved any chain.
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
 coverage, literal-limit enforcement, controlled inputs, and publication equality.
 `verification/workflow-context-map.mjs` holds the reviewed read assignments and
-literal limits approved by the user on 2026-10-16. The two nested research
-conditional limits were approved on 2026-10-25.
+literal limits. The user approved the base limits on 2026-10-16 and the two
+base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maximum limits are 160,720 bytes with publishing off and 172,232 with publishing on.
+Ordinary research maximum limits are 159,597 bytes with publishing off and 171,109 with publishing on.
 The measured maxima are 159,597 and 171,109 bytes.
-Publishing-off ordinary maximum limits are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
+Publishing-off ordinary maximum limits are 195,634 bytes in phases 2–4 and 247,690 in phases 5–6.
 The measured maxima are 195,634 and 247,690 bytes.
 The nested research resume maxima are 204,603 bytes with publishing off and 216,115 with publishing on.
-Their limits are 233,921 and 250,765 bytes.
-Publishing-off ordinary required limits are 81,243 bytes in phase 1, 117,280 in phases 2–4 and 141,460 in phases 5–6.
+Their limits are 232,798 and 249,642 bytes.
+Publishing-off ordinary required limits are 80,736 bytes in phase 1, 116,773 in phases 2–4 and 140,953 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 208,269 bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 207,146 bytes.
 The measured maximum is 207,146 bytes.
 Publishing-off ordinary research measures 80,736 required and 159,597 maximum bytes.
-The separate research reservation limits are 81,243 required and 160,720 maximum bytes.
+The separate research reservation limits are 80,736 required and 159,597 maximum bytes.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
 Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
-Earlier savings cannot fund these increases.
+Each saving applies only to its own read.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow is limited to 17,287 bytes, or 22,075 with maps.
-Common plus full is limited to 26,587 bytes, or 31,375 with maps.
+Common plus narrow is limited to 17,287 bytes, or 21,489 with maps.
+Common plus full is limited to 26,587 bytes, or 30,789 with maps.
 The map reference measures 3,640 bytes. The design reference measures 3,258 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,162 bytes with the shared rules.
-Design authors count 3,780 bytes with the shared rules against a 4,291-byte limit.
-The required and maximum phase measurements are below their limits.
+Design authors count 3,780 bytes with the shared rules against a 3,780-byte limit.
+The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
