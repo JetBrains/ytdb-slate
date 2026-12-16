@@ -93,6 +93,7 @@ export function checkRuleHashes(root: string): void {
     ({ failures, dutyFault } = compare(root, rules));
   } catch (error) {
     failures = [String(error)];
+    dutyFault = true;
   }
   if (!failures.length) return;
   const duty = rules.get(dutyId);

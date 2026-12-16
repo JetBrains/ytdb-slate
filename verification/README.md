@@ -1333,24 +1333,47 @@ names the orchestrator and gives the current chain locations for each failing
 live entry. It prints the governing duty from
 [Principle 18](../docs/design-principles.md#p18--keep-exact-match-workflow-tests),
 identified by `../docs/design-principles.md::dp-rule-hash-review`.
-A valid rule set without the duty rule reports the missing identifier instead.
-A structure fault calls for repair instead of printing the duty.
+If the comparison cannot confirm the duty hash, the report labels the body as
+current text. A valid rule set without the duty rule reports the missing
+identifier instead. A structure fault calls for repair instead of printing
+the duty.
 
-Run this command from the checkout root:
+A worker without the orchestrator's approval for an affected identifier changes
+no stored hash. The worker returns the failure report, the current chains named
+in the report and the Git difference for the affected rules and dependency
+lists. For a removed rule or dependency relation, the worker also returns the
+earlier source. The worker then ends its action. Follow the same reporting
+steps and change no stored hash if the report says
+`Missing duty rule: dp-rule-hash-review`.
+
+The orchestrator uses `../docs/design-principles.md::dp-rule-hash-review` to decide
+what to approve. It names the approved identifiers in the task to update hashes.
+If an approved design fixes the exact rule text, the orchestrator may approve
+the chains before assignment and name the approved identifiers in the first task.
+An edit to any chain member after approval requires new approval before a hash
+changes.
+
+From the checkout root, pass only approved live identifiers named in the task:
 
 ```sh
 node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
 ```
 
-The command writes only explicitly named
-live entries. It has no update-all option. Remove a leftover entry explicitly
-after the review required by the governing rule. The per-rule hash duty is
-separate from [Markdown document hashes](../AGENTS.md#markdown-document-hashes),
-which requires checking document history and merges. When both checks fail,
-both duties apply before their respective updates.
+The command has no update-all option. Remove a leftover entry explicitly only
+when the orchestrator names it for removal in the task. For a removed rule,
+remove its entry after approval instead of passing its identifier to the command.
+Report a store entry that names no rule in the current or earlier source in the
+same way before its removal.
 
-An edit to `dp-workflow-scope` fails the hashes of nearly all rules. Before the
-orchestrator approves those chains, it asks for evidence that the code includes
+When both hash checks fail, the history and merge investigation in
+[Markdown document hashes](../AGENTS.md#markdown-document-hashes) applies to the
+document hash entry. Chain approval applies to the rule hash entry. Neither
+update has to precede the other. A source repair after approval invalidates
+approval for each chain the repair changes.
+
+An edit to the body of `dp-workflow-scope` fails its hash and the hash of every
+other rule whose chain contains it. Before the orchestrator approves those
+chains, it asks for evidence that the code includes
 and excludes the documents named by the edited scope rule and selects the
 project files that the rule names. No check compares the selection code with
 the scope rule automatically.

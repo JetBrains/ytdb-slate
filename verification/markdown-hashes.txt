@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-89daa9196706356e8cae17207917932c6f8f8ae05205eac5969f1dd929cd4c4c  verification/README.md
+373d03dac9958b33d39e22f17293adcc8c95e6da44a747cc106d5cee867159ae  verification/README.md

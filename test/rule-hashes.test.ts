@@ -60,11 +60,16 @@ const c = rule("r-c", "C\n", "r-a,r-b");
 const d = rule("r-d", "D\n", "r-c");
 const save = (root: string, id: keyof typeof hashes, newline = "\n") =>
   put(entry(root, id), hashes[id] + newline);
-function rejects(root: string, ids: string[], detail?: RegExp): string {
+const actorSeparator = "\n\nActor: orchestrator\n\n";
+const dutyId = "dp-rule-hash-review";
+const currentDuty = (body: string) => `Current text of ${dutyId}:\n${body}`;
+function rejects(root: string, ids: string[], detail?: RegExp,
+  footer: string | null = `Missing duty rule: ${dutyId}`): string {
   let message = "";
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
     message = error.message;
-    assert.match(message, /^Actor: orchestrator$/m);
+    if (footer === null) assert.ok(message.endsWith("\nActor: orchestrator"), message);
+    else assert.deepEqual(message.split(actorSeparator).slice(1), [footer]);
     assert.deepEqual([...message.matchAll(/^docs\/[^\n]+:\d+: (r-[a-z]+): /gm)].map(m => m[1]), ids);
     if (detail) assert.match(message, detail);
     return true;
@@ -83,40 +88,93 @@ function diamond(t: TestContext): string {
 test("rule hashes: real checkout agrees with the store", opts, () => checkRuleHashes(repo));
 
 test("real rules supply the duty in a comparison failure", opts, t => {
-  const { documents, rules } = readWorkflowRules(repo);
-  if (!rules.size) return;
-  const source = readFileSync(join(repo, "docs", "design-principles.md"), "utf8").replaceAll("\r\n", "\n");
-  const body = /^<!-- slate-rule: dp-rule-hash-review:begin deps:(?: [^\n]+)? -->\n([\s\S]+?)^<!-- slate-rule: dp-rule-hash-review:end -->$/m.exec(source)?.[1];
-  assert.ok(body, "The real workflow rules must include the hash review duty");
+  const { documents } = readWorkflowRules(repo);
+  const sources = documents.map(path => [path, readFileSync(join(repo, path))] as const);
+  const opening = /<!-- slate-rule: ([a-z][a-z0-9-]*):begin deps:/;
+  let hasRule = false;
+  let duty: { path: string; line: number; body: string } | undefined;
+  for (const [path, bytes] of sources) {
+    const lines = bytes.toString("utf8").replaceAll("\r\n", "\n").split("\n");
+    for (const [index, line] of lines.entries()) {
+      const marker = opening.exec(line);
+      if (!marker || !/^(?: *(?:[-+*]|\d+[.)]) )?$/.test(line.slice(0, marker.index))) continue;
+      hasRule = true;
+      if (marker[1] !== dutyId) continue;
+      const indent = " ".repeat(marker.index);
+      const closing = lines.indexOf(indent + end(dutyId).trimEnd(), index + 1);
+      assert.notEqual(closing, -1, `Missing closing marker at ${path}:${index + 1}`);
+      const body = lines.slice(index + 1, closing)
+        .map(text => (text.startsWith(indent) ? text.slice(indent.length) : text) + "\n").join("");
+      duty = { path, line: index + 1, body };
+    }
+  }
+  if (!hasRule) return;
+  assert.ok(duty, "The real workflow rules must include the hash review duty");
+  const { path, line, body } = duty;
 
   const root = fixture(t);
-  for (const path of documents) put(join(root, path), readFileSync(join(repo, path)));
+  for (const [sourcePath, bytes] of sources) put(join(root, sourcePath), bytes);
   git(root, "add", "--", ...documents);
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
-    assert.match(error.message, /^docs\/design-principles\.md:\d+: dp-rule-hash-review: missing stored hash /m);
-    assert.deepEqual(error.message.split("\n\nActor: orchestrator\n\n").slice(1),
-      ["Current text of dp-rule-hash-review:\n" + body]);
+    assert.ok(error.message.split("\n").includes(
+      `${path}:${line}: ${dutyId}: missing stored hash (rule-${dutyId}.sha256)`), error.message);
+    assert.deepEqual(error.message.split(actorSeparator).slice(1), [currentDuty(body)]);
     return true;
   });
 });
 
+const dutyBody = "Check both labels.\nKeep the blue label.\n";
+const dutyDigest = "3ab842c3baea7cc50c1b87c77f75ec61b5973c931c5161e4124ec77fe30806d1\n";
 test("comparison failures print the validated duty and label its own mismatch", opts, t => {
   const root = fixture(t);
-  const id = "dp-rule-hash-review";
-  const body = "Check both labels.\nKeep the blue label.\n";
-  const digest = "3ab842c3baea7cc50c1b87c77f75ec61b5973c931c5161e4124ec77fe30806d1";
-  doc(root, "a", red + rule(id, body));
-  put(entry(root, id), digest + "\n");
+  doc(root, "a", red + rule(dutyId, dutyBody));
+  put(entry(root, dutyId), dutyDigest);
   put(entry(root, "r-a"), "0".repeat(64) + "\n");
-  const mismatch = rejects(root, ["r-a"], /^docs\/a\.md:1: r-a: stored SHA-256 does not match /m);
-  assert.deepEqual(mismatch.split("\n\nActor: orchestrator\n\n").slice(1), [body]);
+  rejects(root, ["r-a"], /^docs\/a\.md:1: r-a: stored SHA-256 does not match /m, dutyBody);
 
   save(root, "r-a");
-  put(entry(root, id), "0".repeat(64) + "\n");
-  const dutyMismatch = rejects(root, [], /^docs\/a\.md:4: dp-rule-hash-review: stored SHA-256 does not match /m);
-  assert.deepEqual(dutyMismatch.split("\n\nActor: orchestrator\n\n").slice(1),
-    ["Current text of dp-rule-hash-review:\n" + body]);
+  put(entry(root, dutyId), "0".repeat(64) + "\n");
+  rejects(root, [], /^docs\/a\.md:4: dp-rule-hash-review: stored SHA-256 does not match /m,
+    currentDuty(dutyBody));
 });
+
+test("a leftover-only failure prints the confirmed duty without a label", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", rule(dutyId, dutyBody));
+  put(entry(root, dutyId), dutyDigest);
+  checkRuleHashes(root);
+  save(root, "r-e");
+  const message = rejects(root, [], undefined, dutyBody);
+  assert.equal(message, join("verification", "rule-hashes", "rule-r-e.sha256") +
+    ": leftover store entry for r-e" + actorSeparator + dutyBody);
+});
+
+for (const unreadable of [false, true]) {
+  test(`a store ${unreadable ? "without read permission" : "that is a file"} labels the edited duty`, opts, t => {
+    if (unreadable && process.getuid?.() === 0) {
+      t.skip("User identifier 0 can list a directory without read permission");
+      return;
+    }
+    const root = fixture(t);
+    doc(root, "a", rule(dutyId, dutyBody));
+    put(entry(root, dutyId), dutyDigest);
+    checkRuleHashes(root);
+    const edited = "Check the edited labels.\n";
+    doc(root, "a", rule(dutyId, edited));
+    if (unreadable) {
+      chmodSync(store(root), 0o300);
+      try {
+        rejects(root, [], /^Error: EACCES[^\n]*scandir/m, currentDuty(edited));
+      } finally {
+        chmodSync(store(root), 0o700);
+      }
+    } else {
+      rmSync(store(root), { recursive: true });
+      put(store(root), "not a directory");
+      rejects(root, [], /^Error: [^\n]+: expected a directory, not a link or other entry$/m, currentDuty(edited));
+    }
+  });
+}
 
 test("a missing entry with no duty rule reports one missing duty line", opts, t => {
   const root = fixture(t);
@@ -130,7 +188,7 @@ test("invalid structure reports the fault and repair without the duty", opts, t 
   const root = fixture(t);
   doc(root, "a", rule("dp-rule-hash-review", "Check both labels.\n"));
   doc(root, "bad", begin("r-unclosed"));
-  assert.equal(rejects(root, []), [
+  assert.equal(rejects(root, [], undefined, null), [
     "docs/bad.md:1: Rule r-unclosed has no closing marker",
     "The orchestrator must ensure the workflow rule structure is valid.",
     "Repair the rule structure before updating hashes.",
@@ -321,7 +379,7 @@ test("command validates the whole request and writes only named entries", opts, 
   }
   doc(root, "bad", begin("r-unclosed"));
   rejectsUpdate(root, ["r-a"], /Rule r-unclosed has no closing marker/);
-  rejects(root, [], /docs\/bad.md:1: Rule r-unclosed has no closing marker[\s\S]*Repair the rule structure/);
+  rejects(root, [], /docs\/bad.md:1: Rule r-unclosed has no closing marker[\s\S]*Repair the rule structure/, null);
   assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
   doc(root, "bad", "No rules\n");
   const created = runUpdate(root, "r-a", "r-b");
