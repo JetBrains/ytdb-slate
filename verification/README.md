@@ -1365,11 +1365,13 @@ remove its entry after approval instead of passing its identifier to the command
 Report a store entry that names no rule in the current or earlier source in the
 same way before its removal.
 
-When both hash checks fail, the history and merge investigation in
-[Markdown document hashes](../AGENTS.md#markdown-document-hashes) applies to the
-document hash entry. Chain approval applies to the rule hash entry. Neither
-update has to precede the other. A source repair after approval invalidates
-approval for each chain the repair changes.
+When both hash checks fail, the worker completes the history and merge
+investigation for each affected document under
+[Markdown document hashes](../AGENTS.md#markdown-document-hashes) and obtains
+the orchestrator's approval for each affected chain before updating either
+hash. Neither duty replaces the other. After both duties are complete, the two
+update commands may run in either order. A source repair after approval
+invalidates approval for each chain the repair changes.
 
 An edit to the body of `dp-workflow-scope` fails its hash and the hash of every
 other rule whose chain contains it. Before the orchestrator approves those

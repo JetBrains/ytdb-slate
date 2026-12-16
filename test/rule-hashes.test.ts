@@ -63,13 +63,18 @@ const save = (root: string, id: keyof typeof hashes, newline = "\n") =>
 const actorSeparator = "\n\nActor: orchestrator\n\n";
 const dutyId = "dp-rule-hash-review";
 const currentDuty = (body: string) => `Current text of ${dutyId}:\n${body}`;
+function assertReportEnd(message: string, footer: string): void {
+  const start = message.indexOf(actorSeparator);
+  assert.notEqual(start, -1, message);
+  assert.equal(message.slice(start), actorSeparator + footer);
+}
 function rejects(root: string, ids: string[], detail?: RegExp,
   footer: string | null = `Missing duty rule: ${dutyId}`): string {
   let message = "";
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
     message = error.message;
     if (footer === null) assert.ok(message.endsWith("\nActor: orchestrator"), message);
-    else assert.deepEqual(message.split(actorSeparator).slice(1), [footer]);
+    else assertReportEnd(message, footer);
     assert.deepEqual([...message.matchAll(/^docs\/[^\n]+:\d+: (r-[a-z]+): /gm)].map(m => m[1]), ids);
     if (detail) assert.match(message, detail);
     return true;
@@ -111,6 +116,7 @@ test("real rules supply the duty in a comparison failure", opts, t => {
   if (!hasRule) return;
   assert.ok(duty, "The real workflow rules must include the hash review duty");
   const { path, line, body } = duty;
+  assert.ok(body, "The real hash review duty must have a nonempty body");
 
   const root = fixture(t);
   for (const [sourcePath, bytes] of sources) put(join(root, sourcePath), bytes);
@@ -118,7 +124,7 @@ test("real rules supply the duty in a comparison failure", opts, t => {
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
     assert.ok(error.message.split("\n").includes(
       `${path}:${line}: ${dutyId}: missing stored hash (rule-${dutyId}.sha256)`), error.message);
-    assert.deepEqual(error.message.split(actorSeparator).slice(1), [currentDuty(body)]);
+    assertReportEnd(error.message, currentDuty(body));
     return true;
   });
 });
@@ -136,6 +142,20 @@ test("comparison failures print the validated duty and label its own mismatch", 
   put(entry(root, dutyId), "0".repeat(64) + "\n");
   rejects(root, [], /^docs\/a\.md:4: dp-rule-hash-review: stored SHA-256 does not match /m,
     currentDuty(dutyBody));
+});
+
+test("a comparison failure preserves an actor line inside the confirmed duty", opts, t => {
+  const root = fixture(t);
+  const body = "Check both labels.\n\nActor: orchestrator\n\nKeep the blue label.\n";
+  // Python produced this digest from the same format as the fixture digests above.
+  const digest = "a88f4bf1096a8ba3847f608aabb29a96a0dfcff044aa95f9e1ed7995ff974eec";
+  doc(root, "a", red + rule(dutyId, body));
+  put(entry(root, dutyId), digest + "\n");
+  save(root, "r-a");
+  checkRuleHashes(root);
+
+  put(entry(root, "r-a"), "0".repeat(64) + "\n");
+  rejects(root, ["r-a"], /^docs\/a\.md:1: r-a: stored SHA-256 does not match /m, body);
 });
 
 test("a leftover-only failure prints the confirmed duty without a label", opts, t => {
@@ -180,8 +200,7 @@ test("a missing entry with no duty rule reports one missing duty line", opts, t 
   const root = fixture(t);
   doc(root, "a", red);
   const message = rejects(root, ["r-a"], /^docs\/a\.md:1: r-a: missing stored hash /m);
-  assert.deepEqual(message.split("\n\nActor: orchestrator\n\n").slice(1),
-    ["Missing duty rule: dp-rule-hash-review"]);
+  assertReportEnd(message, "Missing duty rule: dp-rule-hash-review");
 });
 
 test("invalid structure reports the fault and repair without the duty", opts, t => {
