@@ -129,7 +129,7 @@ export const limits = {
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
   {"source":"record-write-recovery.md","target":"status.md","context":"33593bf59e2832a2fa360e85a6a7c0c96b69650b976a8ae4f00abb652cd78618","count":1,"reason":"Variable private record or evidence path, excluded from fixed shipped context."},
-  {"source":"track-workflow.md","target":"diagram-rules.md","context":"a8b6904d2c1a86bc0504619b04aeed2e36cd1e33b88ecafc6fa8c1f09c542964","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
+  {"source":"track-workflow.md","target":"diagram-rules.md","context":"ddae17ace523c71d24aab50d2d3845346839a8e2fa90b98c6dd8b888425b6d9b","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"track-workflow.md","target":"record-write-recovery.md","context":"2c91f5c492593c0c54de7b8b9c168bbbaa1ae9752b2b630ba3fa92e30bd87b87","count":1,"recipient":"orchestrator","phase":1,"condition":"record-write exception"},
   {"source":"change-records.md","target":"record-write-recovery.md","context":"e1b5be8d576b3c1e9b8f8929902b4fff7ef30780dec28a8a244dcbe0d514699d","count":1,"recipient":"orchestrator","phase":1,"condition":"record-write exception"},
   {"source":"change-records.md","target":"safe-record-write.md","context":"ec8ad41bc283c6a211baeba4937fbfda58e088bd08786e150bbf7364999bd021","count":1,"reason":"Worker-only command reference, no orchestrator read duty."},

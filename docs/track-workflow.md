@@ -56,9 +56,7 @@ Pseudocode describes a procedure without executable syntax.
 Explain diagrams and pseudocode in text.
 Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure.
 
-<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
-Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
-<!-- slate-rule: tw-diagram-rules:end -->
+::tw-diagram-rules Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 
 Report every omitted map question and inadequate code-track detail.
 Treat omitted baseline questions as unanswered. Narrow or split scope to resolve them where possible.

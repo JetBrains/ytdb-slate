@@ -385,8 +385,9 @@ const formDelta = (key: string, side: number) => {
   return 1713 + (Number(phase) >= 5 ? 27 : 0) + (side === 1 ? 12 : 0)
     + (nesting === "nested" || side === 1 && Number(phase) >= 7 ? 4 : 0);
 };
+const compactReadSavings = [507, 1259] as const;
 const phaseTotals = Object.fromEntries(Object.entries(classificationStart)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + [1000, 1135][side]! + workflowDoctrineDelta + formDelta(key, side) + (side === 1 ? workflowStructureMaximum : 0))]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + [339, 3059][side]! + [1000, 1135][side]! + workflowDoctrineDelta + formDelta(key, side) + (side === 1 ? workflowStructureMaximum : 0) - compactReadSavings[side]!)]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -429,9 +430,9 @@ test("placement keeps exception membership, phase shares and literal worker ceil
   const shared = bytes(source("DIAGRAM_RULES_DOC"));
   const map = bytes(source("MAPS_DOC")) + shared, design = bytes(source("DESIGN_FORMAT_DOC")) + shared;
   const combined = [common + narrow + map, common + bytes(worker) + map];
-  assert.equal(design, 4291);
-  assert.equal(map, 4748);
-  assert.deepEqual(combined, [22030, 31310]);
+  assert.equal(design, 3780);
+  assert.equal(map, 4162);
+  assert.deepEqual(combined, [21444, 30724]);
   const cases = [[common, 12088], [narrow, 5200], [bytes(worker), 14500], [common + narrow, 17287],
     [combined[0], 22075], [common + bytes(worker), 26587], [combined[1], 31375], [design, 4291],
     [combined[0]! + 1925, 24001], [combined[1]! + 1925, 33301],
@@ -559,7 +560,7 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "ranges count once. Section ranges include headings, subsections, separators,",
     "and final line feeds up to the next heading of the same or higher level.",
     "The phase rows preserve accumulation for single-track work without a handoff.",
-    "The orchestrator reads all 886 bytes of the shared diagram rules in phase 1.",
+    "The orchestrator reads all 522 bytes of the shared diagram rules in phase 1.",
     "",
     "Each fixture uses trusted shipped policy, no worker extensions, and one open",
     "change with a 56-character name. It has no source change. Deferred issues and",
@@ -590,7 +591,8 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     "Each reservation equals its row start plus its approved share.",
     "The phase limits include only the measured growth that each row needs for the interaction requirements.",
     "The classification and recovery allowance applies independently to each required and maximum row.",
-    "The publishing-off ordinary research totals and limits are 81,243 required and 160,720 maximum bytes.",
+    "Ordinary research with publishing off measures 80,736 required and 159,461 maximum bytes.",
+    "Its limits are 81,243 required and 160,720 maximum bytes.",
     "Each phase and session row permits at most 2,430 required and 5,297 maximum bytes above the classification and recovery start.",
     "Each maximum has a separate 6,171-byte allowance for workflow structure and test rules.",
     "No allowance adds reserve or transfers savings between rows.",
@@ -655,11 +657,11 @@ function table(rows: string[], costs: string[], entries: string[]): string {
     ...costs,
     "",
     "Maps and designs have soft guidelines of about 1,500 and 2,500 words.",
-    "Diagrams do not count. The map reference is 3,862 bytes per full read.",
+    "Diagrams do not count. The map reference is 3,640 bytes per full read.",
     "See [maps.md](maps.md) for its worker readers.",
-    "The design reference is 3,405 bytes per full read.",
-    "Diagram authors also read the 886-byte shared rules.",
-    "Count 4,748 bytes for map authors and 4,291 bytes for design authors. Name",
+    "The design reference is 3,258 bytes per full read.",
+    "Diagram authors also read the 522-byte shared rules.",
+    "Count 4,162 bytes for map authors and 3,780 bytes for design authors. Name",
     "[design-format.md](design-format.md) in design-writing tasks without reading it.",
     "The orchestrator never reads it, including on worker failure. Count worker",
     "reads again on each repeat. Worker reads, record text and composed drafts",
@@ -793,7 +795,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 81243, maximumBytes: 160720, proposed: [85306, 168756] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 80736, maximumBytes: 159461, proposed: [84773, 167435] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -813,7 +815,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkChildCeiling(81244, 160720), /child required reservation/);
   assert.throws(() => checkChildCeiling(81243, 160721), /child maximum reservation/);
   const publication = table(rows, costs, entries);
-  assert.equal(bytes(publication), 12752, "measured publication bytes");
+  assert.equal(bytes(publication), 12798, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);
@@ -833,7 +835,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 12082);
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals."));
   const protectedHashes: Record<string, string> = {
-    "MAPS_DOC": "f3a29b95f6b32a6cea5d1f82bf965366a870a3ce27bdddbad5f0ff0d542e7764",
+    "MAPS_DOC": "2814b5c87b466652a384de7ff157b21d23736cb4feb395c6bd6d77a2c8c8bc3d",
     "REVIEW_RULES_DOC": "e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce"
   };
   for (const [id, expected] of Object.entries(protectedHashes)) {
@@ -985,7 +987,7 @@ function noDesignRead(...sets: Read[][]): void {
 
 test("design-reference permissions do not follow occurrence registration", () => {
   const assignment = "Give design authors the summary, action type, decision inputs and task read limits.\nName [design-format.md](design-format.md) for design writing, [maps.md](maps.md)\nfor map writing or composition. Never read either, even on worker failure.";
-  const publication = "Maps and designs have soft guidelines of about 1,500 and 2,500 words.\nDiagrams do not count. The map reference is 3,862 bytes per full read.\nSee [maps.md](maps.md) for its worker readers.\nThe design reference is 3,405 bytes per full read.\nDiagram authors also read the 886-byte shared rules.\nCount 4,748 bytes for map authors and 4,291 bytes for design authors. Name\n[design-format.md](design-format.md) in design-writing tasks without reading it.\nThe orchestrator never reads it, including on worker failure. Count worker\nreads again on each repeat. Worker reads, record text and composed drafts\nare separate costs outside the fixed orchestrator rows.";
+  const publication = "Maps and designs have soft guidelines of about 1,500 and 2,500 words.\nDiagrams do not count. The map reference is 3,640 bytes per full read.\nSee [maps.md](maps.md) for its worker readers.\nThe design reference is 3,258 bytes per full read.\nDiagram authors also read the 522-byte shared rules.\nCount 4,162 bytes for map authors and 3,780 bytes for design authors. Name\n[design-format.md](design-format.md) in design-writing tasks without reading it.\nThe orchestrator never reads it, including on worker failure. Count worker\nreads again on each repeat. Worker reads, record text and composed drafts\nare separate costs outside the fixed orchestrator rows.";
   const onlyDesign = (inputs: Record<string, string>, roster = occurrences,
     instructions = { "track-workflow.md": assignment, "context-budget.md": publication }) => {
     const authorized = scan(instructions).filter((entry) => entry.target === "design-format.md");

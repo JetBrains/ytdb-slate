@@ -95,32 +95,27 @@ test("rule hashes: real checkout agrees with the store", opts, () => checkRuleHa
 test("real rules supply the duty in a comparison failure", opts, t => {
   const { documents } = readWorkflowRules(repo);
   const sources = documents.map(path => [path, readFileSync(join(repo, path))] as const);
-  const opening = /<!-- slate-rule: ([a-z][a-z0-9-]*):begin deps:/;
-  let hasRule = false;
-  let duty: { path: string; line: number; body: string } | undefined;
-  for (const [path, bytes] of sources) {
-    const lines = bytes.toString("utf8").replaceAll("\r\n", "\n").split("\n");
-    for (const [index, line] of lines.entries()) {
-      const marker = opening.exec(line);
-      if (!marker || !/^(?: *(?:[-+*]|\d+[.)]) )?$/.test(line.slice(0, marker.index))) continue;
-      hasRule = true;
-      if (marker[1] !== dutyId) continue;
-      const indent = " ".repeat(marker.index);
-      const closing = lines.indexOf(indent + end(dutyId).trimEnd(), index + 1);
-      assert.notEqual(closing, -1, `Missing closing marker at ${path}:${index + 1}`);
-      const body = lines.slice(index + 1, closing)
-        .map(text => (text.startsWith(indent) ? text.slice(indent.length) : text) + "\n").join("");
-      duty = { path, line: index + 1, body };
-    }
-  }
-  if (!hasRule) return;
-  assert.ok(duty, "The real workflow rules must include the hash review duty");
-  const { path, line, body } = duty;
-  assert.ok(body, "The real hash review duty must have a nonempty body");
+  const path = "docs/design-principles.md";
+  const source = sources.find(([name]) => name === path);
+  assert.ok(source, path);
+  const text = source[1].toString("utf8").replaceAll("\r\n", "\n");
+  const mark = `::${dutyId} `;
+  const paragraphs = text.split("\n\n");
+  const matches = paragraphs.filter(paragraph => paragraph.startsWith(mark));
+  assert.equal(matches.length, 1, `one hash review duty in ${path}`);
+  const paragraph = matches[0]!;
+  const start = text.indexOf(paragraph);
+  const line = text.slice(0, start).split("\n").length;
+  const body = paragraph.slice(mark.length).replace(/\n?$/, "\n");
+  assert.ok(body.trim(), "The real hash review duty must have a nonempty body");
 
   const root = fixture(t);
+  const lists = git(repo, "ls-files", "-z", "--", "verification/rule-hashes/rule-*.deps")
+    .toString("utf8").split("\0").filter(Boolean);
+  assert.ok(lists.length > 0, "The live fixture includes tracked dependency lists");
   for (const [sourcePath, bytes] of sources) put(join(root, sourcePath), bytes);
-  git(root, "add", "--", ...documents);
+  for (const list of lists) put(join(root, list), readFileSync(join(repo, list)));
+  git(root, "add", "--", ...documents, ...lists);
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
     assert.ok(error.message.split("\n").includes(
       `${path}:${line}: ${dutyId}: missing stored hash (rule-${dutyId}.sha256)`), error.message);

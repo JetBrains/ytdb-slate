@@ -1396,15 +1396,18 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 160,720 bytes with publishing off and 172,232 with publishing on.
-Publishing-off ordinary maxima are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
-The nested research resume maxima are 205,726 bytes with publishing off and 217,238 with publishing on.
+Ordinary research maximum limits are 160,720 bytes with publishing off and 172,232 with publishing on.
+The measured maxima are 159,461 and 170,973 bytes.
+Publishing-off ordinary maximum limits are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
+The measured maxima are 195,498 and 247,554 bytes.
+The nested research resume maxima are 204,467 bytes with publishing off and 215,979 with publishing on.
 Their limits are 233,921 and 250,765 bytes.
 Publishing-off ordinary required limits are 81,243 bytes in phase 1, 117,280 in phases 2–4 and 141,460 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 208,269 bytes.
-Publishing-off ordinary research measures 81,243 required and 160,720 maximum bytes.
-The separate research reservation has the same limits.
+The publishing-on ordinary maximum limit in phases 2–4 is 208,269 bytes.
+The measured maximum is 207,010 bytes.
+Publishing-off ordinary research measures 80,736 required and 159,461 maximum bytes.
+The separate research reservation limits are 81,243 required and 160,720 maximum bytes.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
 Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
@@ -1413,11 +1416,11 @@ Earlier savings cannot fund these increases.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
 Common plus narrow is limited to 17,287 bytes, or 22,075 with maps.
 Common plus full is limited to 26,587 bytes, or 31,375 with maps.
-The map reference measures 3,862 bytes. The design reference measures 3,405 bytes.
-The orchestrator reads the 886-byte shared diagram rules in phase 1.
-Map authors count 4,748 bytes with the shared rules.
-Design authors count 4,291 bytes with the shared rules against a 4,291-byte limit.
-The tightest stored limit and historical share each equal their measured use.
+The map reference measures 3,640 bytes. The design reference measures 3,258 bytes.
+The orchestrator reads the 522-byte shared diagram rules in phase 1.
+Map authors count 4,162 bytes with the shared rules.
+Design authors count 3,780 bytes with the shared rules against a 4,291-byte limit.
+The required and maximum phase measurements are below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.

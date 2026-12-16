@@ -4886,7 +4886,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "194041489a4244ba842bc49921a531c9b4997a885fb88ba1081706dad77e3d4a";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "7ebc4d3c90bdb9fe48e5389c5f9357eb42f5be0156e54b2fcb886ca885717b8c";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6028,9 +6028,7 @@ ${dutyParagraph("shared-model")}
 
 ${assignedDutyGroups["workflow-form"].slice(0, 10).map(([, sentence]) => sentence).join(" ")}
 
-<!-- slate-rule: tw-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
-${dutySentence("tw-diagram-rules")}
-<!-- slate-rule: tw-diagram-rules:end -->
+::tw-diagram-rules ${dutySentence("tw-diagram-rules")}
 
 ${dutyParagraph("workflow-omissions")}
 
@@ -6051,25 +6049,15 @@ Publishing depends on \`workflow.draftPRs\` in \`slate.json\`. When enabled, use
 
 This document covers diagrams in user interactions, designs and maps.
 
-<!-- slate-rule: diagram-title:begin deps: -->
-${dutySentence("diagram-title")}
-<!-- slate-rule: diagram-title:end -->
+::diagram-title ${dutySentence("diagram-title")}
 
-<!-- slate-rule: diagram-arrows:begin deps: -->
-${dutySentence("diagram-arrows")}
-<!-- slate-rule: diagram-arrows:end -->
+::diagram-arrows ${dutySentence("diagram-arrows")}
 
-<!-- slate-rule: diagram-types:begin deps: -->
-${dutySentence("diagram-types")}
-<!-- slate-rule: diagram-types:end -->
+::diagram-types ${dutySentence("diagram-types")}
 
-<!-- slate-rule: diagram-size:begin deps: -->
-${dutySentence("diagram-size")}
-<!-- slate-rule: diagram-size:end -->
+::diagram-size ${dutySentence("diagram-size")}
 
-<!-- slate-rule: diagram-style:begin deps: diagram-types -->
-${dutySentence("diagram-style")}
-<!-- slate-rule: diagram-style:end -->`,
+::diagram-style ${dutySentence("diagram-style")}`,
 			};
 			const formCredit = dutySentence("model-credit");
 			const hasOnce = (source, rule) => source.split(rule).length === 2;

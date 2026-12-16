@@ -273,7 +273,7 @@ test("rejects a second mark inside an open rule in either form", t => {
   }
 });
 
-test("the checkout returns one valid rule per opening marker", () => {
+test("the checkout has the expected compact rules and no paired candidates", () => {
   const root = process.cwd();
   // Document scope: docs/design-principles.md::dp-workflow-scope.
   const excluded = [
@@ -289,10 +289,31 @@ test("the checkout returns one valid rule per opening marker", () => {
     (path.startsWith("docs/") && path.toLowerCase().endsWith(".md") && !excluded.includes(path)));
   const { documents, rules } = readWorkflowRules(root);
   assert.deepEqual([...documents].sort(), expected.sort());
-  let openings = 0;
-  for (const path of expected) {
+  const roster = [
+    ["docs/design-principles.md", [
+      "dp-workflow-scope", "dp-rule-owner", "dp-rule-unit", "dp-rule-boundary", "dp-rule-rationale",
+      "dp-rule-markers", "dp-rule-dependencies", "dp-rule-references", "dp-rule-concern",
+      "dp-sentence-lines", "dp-workflow-tests", "dp-exact-tests", "dp-rule-hash-review",
+    ]],
+    [".pi/review-perspectives/workflow-structure.md", [
+      "ws-review-trigger", "ws-review-evidence", "ws-review-compose", "ws-review-scope",
+      "ws-review-reporting", "ws-review-criteria",
+    ]],
+    ["docs/diagram-rules.md", ["diagram-title", "diagram-arrows", "diagram-types", "diagram-size", "diagram-style"]],
+    ["docs/maps.md", ["map-diagram-placement", "map-diagram-rules"]],
+    ["docs/design-format.md", ["design-diagram-rules"]],
+    ["docs/track-workflow.md", ["tw-diagram-rules"]],
+  ] as const;
+  const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
+  assert.equal(owners.length, 28);
+  const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
-    openings += lines.filter(line => /^(?: *(?:[-+*]|\d{1,9}[.)]) )?<!-- slate-rule: [a-z0-9-]+:begin deps:/.test(line)).length;
-  }
-  assert.equal(rules.size, openings);
+    assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
+    return lines.flatMap(line => {
+      const mark = /^::([a-z][a-z0-9-]*) \S/.exec(line);
+      return mark ? [`${path}::${mark[1]}`] : [];
+    });
+  });
+  assert.deepEqual(compactOwners.sort(), owners);
+  assert.deepEqual([...rules].map(([id, { path }]) => `${path}::${id}`).sort(), owners);
 });
