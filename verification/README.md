@@ -1304,6 +1304,90 @@ The comparison allows up to 579 added portable characters in the full doctrine.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
+## Per-rule hash check
+
+The native tests in `npm test` compare each identified rule with its stored
+hash. The reader selects tracked Markdown files under `docs/`, including
+nested files. It excludes `configuration.md`, `context-budget.md`,
+`model-routing.md`, `roadmap.md` and `safety-and-trust.md` at the top of that
+directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
+and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
+paths. The reader uses the working copy of each selected file.
+
+A chain contains the rule and every rule it depends on, directly or through
+other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
+the hash. The hash covers the format label, the root identifier and each chain
+member once. Each member contributes its identifier, its declared
+direct dependencies and its body bytes. The reader normalizes line endings
+from carriage return plus line feed to line feed and removes list wrapper
+indentation. File paths, line numbers and the order of dependency declarations
+do not enter the hash. The store has one lowercase hexadecimal digest per file
+at `verification/rule-hashes/rule-<identifier>.sha256`.
+
+The check fails on unreadable inputs, invalid rule boundaries, repeated
+identifiers, repeated or unknown dependencies, and cycles. A cycle is a
+dependency path that leads back to its own rule. A valid rule set can fail
+comparison because an entry is missing, malformed, unreadable, unsafe,
+different from the computed hash or left over from an absent rule. The report
+names the orchestrator and gives the current chain locations for each failing
+live entry. It prints the governing duty from
+[Principle 18](../docs/design-principles.md#p18--keep-exact-match-workflow-tests),
+identified by `../docs/design-principles.md::dp-rule-hash-review`.
+If the comparison cannot confirm the duty hash, the report labels the body as
+current text. A valid rule set without the duty rule reports the missing
+identifier instead. A structure fault calls for repair instead of printing
+the duty.
+
+A worker without the orchestrator's approval for an affected identifier changes
+no stored hash. The worker returns the failure report, the current chains named
+in the report and the Git difference for the affected rules and dependency
+lists. For a removed rule or dependency relation, the worker also returns the
+earlier source. The worker then ends its action. Follow the same reporting
+steps and change no stored hash if the report says
+`Missing duty rule: dp-rule-hash-review`.
+
+The orchestrator uses `../docs/design-principles.md::dp-rule-hash-review` to decide
+what to approve. It names the approved identifiers in the task to update hashes.
+If an approved design fixes the exact rule text, the orchestrator may approve
+the chains before assignment and name the approved identifiers in the first task.
+An edit to any chain member after approval requires new approval before a hash
+changes.
+
+From the checkout root, pass only approved live identifiers named in the task:
+
+```sh
+node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
+```
+
+The command has no update-all option. Remove a leftover entry explicitly only
+when the orchestrator names it for removal in the task. For a removed rule,
+remove its entry after approval instead of passing its identifier to the command.
+Report a store entry that names no rule in the current or earlier source in the
+same way before its removal.
+
+When both hash checks fail, the worker completes the history and merge
+investigation for each affected document under
+[Markdown document hashes](../AGENTS.md#markdown-document-hashes) and obtains
+the orchestrator's approval for each affected chain before updating either
+hash. Neither duty replaces the other. After both duties are complete, the two
+update commands may run in either order. A source repair after approval
+invalidates approval for each chain the repair changes.
+
+An edit to the body of `dp-workflow-scope` fails its hash and the hash of every
+other rule whose chain contains it. Before the orchestrator approves those
+chains, it asks for evidence that the code includes
+and excludes the documents named by the edited scope rule and selects the
+project files that the rule names. No check compares the selection code with
+the scope rule automatically.
+
+Principle 17 and the reader set no identifier length limit. All current
+identifiers fit. If a store file name exceeds the file system limit, the update
+reports an error and the check continues to fail for the missing hash.
+
+A pass proves agreement with stored values under the implemented format. It
+does not prove that the rules agree, that dependency declarations are complete
+or that the orchestrator reviewed the chains.
+
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
@@ -1312,17 +1396,17 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits approved by the user on 2026-10-16. The two nested research
 conditional limits were approved on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 159,878 bytes with publishing off and 171,390 with publishing on.
-Publishing-off ordinary maxima are 195,915 bytes in phases 2–4 and 247,971 in phases 5–6.
-The nested research resume maxima are 204,884 bytes with publishing off and 216,396 with publishing on.
-Their limits are 233,079 and 249,923 bytes.
+Ordinary research maxima are 160,720 bytes with publishing off and 172,232 with publishing on.
+Publishing-off ordinary maxima are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
+The nested research resume maxima are 205,726 bytes with publishing off and 217,238 with publishing on.
+Their limits are 233,921 and 250,765 bytes.
 Publishing-off ordinary required limits are 81,243 bytes in phase 1, 117,280 in phases 2–4 and 141,460 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 207,427 bytes.
-Publishing-off ordinary research measures 81,243 required and 159,878 maximum bytes.
+Publishing-on ordinary maxima in phases 2–4 are 208,269 bytes.
+Publishing-off ordinary research measures 81,243 required and 160,720 maximum bytes.
 The separate research reservation has the same limits.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
-Each phase and session maximum has a separate 5,329-byte allowance for workflow structure and test rules.
+Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Earlier savings cannot fund these increases.
