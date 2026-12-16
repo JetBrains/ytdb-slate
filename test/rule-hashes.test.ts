@@ -414,6 +414,114 @@ test("command validates the whole request and writes only named entries", opts, 
   assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.sha256", "rule-r-e.sha256"]);
 });
 
+const depsEntry = (root: string, id: string) => join(store(root), `rule-${id}.deps`);
+function compactDiamond(t: TestContext): string {
+  const root = fixture(t);
+  doc(root, "a", "::r-a Use a red label.\n\n::r-e E");
+  doc(root, "b", "- ::r-b B\n- ::r-c C\n- ::r-d D");
+  put(depsEntry(root, "r-b"), "r-a\n");
+  put(depsEntry(root, "r-c"), "r-b\r\nr-a\r\n");
+  put(depsEntry(root, "r-d"), "r-c\n");
+  for (const id of Object.keys(hashes) as (keyof typeof hashes)[]) save(root, id);
+  return root;
+}
+
+test("compact lists supply the same chains and only named hashes change on update", opts, t => {
+  const root = compactDiamond(t);
+  checkRuleHashes(root);
+  const { rules } = readWorkflowRules(root);
+  assert.deepEqual(rules.get("r-a")?.dependencies, []);
+  assert.deepEqual(rules.get("r-c")?.dependencies, ["r-b", "r-a"]);
+
+  put(depsEntry(root, "r-c"), "r-b\n");
+  rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
+  const untouched = readdirSync(store(root)).filter(name => name !== "rule-r-c.sha256")
+    .map(name => [name, readFileSync(join(store(root), name))] as const);
+  const result = runUpdate(root, "r-c");
+  assert.equal(result.status, 0, result.stderr);
+  assert.notDeepEqual(readFileSync(entry(root, "r-c")), Buffer.from(hashes["r-c"] + "\n"));
+  rejects(root, ["r-d"]);
+  assert.deepEqual(readdirSync(store(root)).sort(), [...untouched.map(([name]) => name), "rule-r-c.sha256"].sort());
+  for (const [name, bytes] of untouched) assert.deepEqual(readFileSync(join(store(root), name)), bytes);
+});
+
+test("paired and compact rules can depend on each other through their own sources", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", red + "::r-b B\n\n" + c);
+  put(depsEntry(root, "r-b"), "r-a\n");
+  for (const id of ["r-a", "r-b", "r-c"] as const) save(root, id);
+  checkRuleHashes(root);
+});
+
+test("deleting a dependency list changes its owner and dependent chains", opts, t => {
+  const root = compactDiamond(t);
+  checkRuleHashes(root);
+  rmSync(depsEntry(root, "r-c"));
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-c")?.dependencies, []);
+  rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
+});
+
+test("classifies orphan lists and unknown store names as leftovers", opts, t => {
+  const root = compactDiamond(t);
+  put(depsEntry(root, "r-orphan"), "r-a\n");
+  put(depsEntry(root, "R-b"), "r-a\n");
+  put(join(store(root), "notes"), "Keep this.\n");
+  const report = rejects(root, []);
+  for (const name of ["rule-r-orphan.deps", "rule-R-b.deps", "notes"]) {
+    assert.ok(report.includes(name + ": leftover store entry"), report);
+  }
+  rejectsUpdate(root, ["r-a"], /rule-r-orphan\.deps: leftover store entry/);
+});
+
+test("a list for a paired rule cannot replace or repeat its inline dependencies", opts, t => {
+  const root = diamond(t);
+  for (const text of ["r-a\n", "r-e\n"]) {
+    put(depsEntry(root, "r-b"), text);
+    rejects(root, [], /rule-r-b\.deps:1: Dependency list for paired rule r-b/, null);
+    rejectsUpdate(root, ["r-b"], /Dependency list for paired rule r-b/);
+    assert.deepEqual(readFileSync(entry(root, "r-b")), Buffer.from(hashes["r-b"] + "\n"));
+  }
+});
+
+test("invalid dependency input prevents creation and replacement of named hashes", opts, t => {
+  const root = compactDiamond(t);
+  const existing = entry(root, "r-a");
+  const absent = entry(root, "r-e");
+  put(existing, "unchanged\n");
+  rmSync(absent);
+  for (const [text, detail] of [
+    ["", /rule-r-b\.deps:1: Empty dependency list for r-b/],
+    ["r-a", /rule-r-b\.deps:1: Missing final line break/],
+    ["r-a\n\n", /rule-r-b\.deps:2: Invalid dependency identifier/],
+    [" r-a\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a \n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["R-a\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a\r\r\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a\nr-a\n", /rule-r-b\.deps:2: Repeated dependency entry r-a for r-b/],
+    ["r-missing\n", /Missing dependency target r-missing for r-b/],
+    ["r-c\n", /Dependency cycle: r-b -> r-c -> r-b/],
+  ] as const) {
+    put(depsEntry(root, "r-b"), text);
+    rejects(root, [], detail, null);
+    rejectsUpdate(root, ["r-e", "r-a"], detail);
+    assert.equal(readFileSync(existing, "utf8"), "unchanged\n");
+    assert.equal(existsSync(absent), false);
+  }
+});
+
+test("a dependency list cannot be a link or a directory", opts, t => {
+  const root = compactDiamond(t);
+  const list = depsEntry(root, "r-b");
+  rmSync(list);
+  symlinkSync(depsEntry(root, "r-d"), list, "file");
+  rejects(root, [], /rule-r-b\.deps:1: Expected a regular dependency file/, null);
+  rejectsUpdate(root, ["r-b"], /Expected a regular dependency file/);
+  rmSync(list);
+  mkdirSync(list);
+  rejects(root, [], /rule-r-b\.deps:1: Expected a regular dependency file/, null);
+  rejectsUpdate(root, ["r-b"], /Expected a regular dependency file/);
+});
+
 test("a single command argument leaves absent and stale dependent entries alone", opts, t => {
   const root = fixture(t);
   doc(root, "a", red + b + c);

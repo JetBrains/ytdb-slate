@@ -188,6 +188,73 @@ test("reports the closing edge of a cycle across documents and of a self-depende
   expectFault(root, B, 2, /Dependency cycle: r-b -> r-b/);
 });
 
+test("compact rules keep source bytes and stop at empty lines, siblings and end of file", t => {
+  const { root } = fixture(t, { [A]: Buffer.from([
+    "Outside ::not-marked", "`::inline`", "::para Text:  ", " ", "\t", "More\rtext", "",
+    "Outside", "- ::bullet First", "  + Nested", "  Extra  ", " ", "* ::next Next",
+    "+ Unmarked", "  12) ::inner One", "      9. Nested", "  1. ::same Two",
+    "1) ::outer Three", "1. Unmarked", "Outside", "123456789. ::last \xff",
+  ].join("\r\n"), "latin1") });
+  const { rules } = readWorkflowRules(root);
+  assert.deepEqual([...rules.values()].map(r => [r.id, r.line, r.body, r.dependencies]), [
+    ["para", 3, Buffer.from("Text:  \n \n\t\nMore\rtext\n"), []],
+    ["bullet", 9, Buffer.from("First\n+ Nested\nExtra  \n \n"), []],
+    ["next", 13, Buffer.from("Next\n"), []],
+    ["inner", 15, Buffer.from("One\n9. Nested\n"), []],
+    ["same", 17, Buffer.from("Two\n"), []],
+    ["outer", 18, Buffer.from("Three\n"), []],
+    ["last", 21, Buffer.from([255, 10]), []],
+  ]);
+});
+
+test("a compact list rule and a paired list rule supply the same body", t => {
+  const continuation = "      Keep this.  \n \n";
+  const { root, write } = fixture(t, {
+    [A]: "  1. " + begin("r-a") + "     Use this.\n" + continuation + "     " + end("r-a"),
+  });
+  const expected = Buffer.from("Use this.\n Keep this.  \n \n");
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, expected);
+  write(A, "  1. ::r-a Use this.\n" + continuation);
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, expected);
+});
+
+const compactFaults = [
+  ["::r-a", 1], ["::r-a ", 1], ["::r-a  Text", 1], ["::r-a \tText", 1], ["::r-a \rText", 1],
+  ["::r-A Text", 1], ["::r--a Text", 1], ["::r-a! Text", 1],
+  [" ::r-a Text", 1], ["\t::r-a Text", 1], ["\t- ::r-a Text", 1],
+  ["-::r-a Text", 1], ["+  ::r-a Text", 1], ["*\t::r-a Text", 1],
+  ["1234567890. ::r-a Text", 1], ["- ::r-a One\n-::r-b Two", 2],
+  ["```text\n  ::r-a Text\n```", 2],
+] as const;
+for (const [source, line] of compactFaults) {
+  test(`rejects malformed compact source ${JSON.stringify(source)}`, t => {
+    const { root } = fixture(t, { [A]: source });
+    expectFault(root, A, line, /Malformed compact rule mark/);
+  });
+}
+
+test("detects compact marks in fences and rejects duplicate identifiers across forms", t => {
+  const { root, write } = fixture(t, { [A]: "```text\n::r-a Fenced\n\n```", [B]: rule("r-b") });
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.body, Buffer.from("Fenced\n"));
+  write(B, rule("r-a"));
+  expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:2/);
+  write(A, rule("r-a"));
+  write(B, "::r-a Duplicate");
+  expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:1/);
+});
+
+test("rejects a second mark inside an open rule in either form", t => {
+  const { root, write } = fixture(t, { [A]: "::r-a One\n::r-b Two" });
+  for (const source of [
+    "::r-a One\n::r-b Two", "- ::r-a One\n  - ::r-b Two",
+    "::r-a One\n" + rule("r-b"), begin("r-a") + "::r-b Two\n" + end("r-a"),
+    "::r-a One\n" + end("r-a"),
+  ]) {
+    write(A, source);
+    expectFault(root, A, 2, /Nested or overlapping.*r-a/);
+  }
+});
+
 test("the checkout returns one valid rule per opening marker", () => {
   const root = process.cwd();
   // Document scope: docs/design-principles.md::dp-workflow-scope.

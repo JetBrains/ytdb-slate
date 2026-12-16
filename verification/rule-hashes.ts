@@ -1,18 +1,15 @@
 import { createHash } from "node:crypto";
 import {
   closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync,
-  readdirSync, readFileSync, writeFileSync,
+  readFileSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { readWorkflowRules } from "./workflow-rule-reader.ts";
+import { readRuleStore, readWorkflowRuleSources, validRuleId } from "./workflow-rule-reader.ts";
 import type { WorkflowRule } from "./workflow-rule-reader.ts";
 
 type Rules = ReadonlyMap<string, WorkflowRule>;
-const ID = /[a-z][a-z0-9]*(?:-[a-z0-9]+)*/;
-const validId = (id: string) => ID.exec(id)?.[0] === id;
-const storePath = (root: string) => join(root, "verification", "rule-hashes");
 const fileName = (id: string) => {
-  if (!validId(id)) throw new Error(`Invalid rule identifier: ${JSON.stringify(id)}`);
+  if (!validRuleId(id)) throw new Error(`Invalid rule identifier: ${JSON.stringify(id)}`);
   return `rule-${id}.sha256`;
 };
 const location = (rule: WorkflowRule) => `${rule.path}:${rule.line}: ${rule.id}`;
@@ -36,17 +33,9 @@ function hash(rootId: string, members: readonly WorkflowRule[]): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
 
-function directoryExists(path: string): boolean {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (entry && !entry.isDirectory()) throw new Error(`${path}: expected a directory, not a link or other entry`);
-  return entry !== undefined;
-}
-
 const dutyId = "dp-rule-hash-review";
 
-function compare(root: string, rules: Rules): { failures: string[]; dutyFault: boolean } {
-  const store = storePath(root);
-  const names = new Set(directoryExists(store) ? readdirSync(store).sort() : []);
+function compare(store: string, names: Set<string>, rules: Rules): { failures: string[]; dutyFault: boolean } {
   const failures: string[] = [];
   let dutyFault = false;
   for (const id of [...rules.keys()].sort()) {
@@ -75,27 +64,12 @@ function compare(root: string, rules: Rules): { failures: string[]; dutyFault: b
   for (const name of names) {
     const id = name.startsWith("rule-") && name.endsWith(".sha256") ? name.slice(5, -7) : "";
     failures.push(`${join("verification", "rule-hashes", name)}: leftover store entry` +
-      (validId(id) ? ` for ${id}` : ""));
+      (validRuleId(id) ? ` for ${id}` : ""));
   }
   return { failures, dutyFault };
 }
 
-export function checkRuleHashes(root: string): void {
-  let rules: Rules;
-  try {
-    ({ rules } = readWorkflowRules(root));
-  } catch (error) {
-    throw new Error(`${(error as Error).message}\nRepair the rule structure before updating hashes.\nActor: orchestrator`);
-  }
-  let failures: string[];
-  let dutyFault = false;
-  try {
-    ({ failures, dutyFault } = compare(root, rules));
-  } catch (error) {
-    failures = [String(error)];
-    dutyFault = true;
-  }
-  if (!failures.length) return;
+function reportFailures(rules: Rules, failures: string[], dutyFault: boolean): never {
   const duty = rules.get(dutyId);
   const report = [...failures, "", "Actor: orchestrator", ""].join("\n") + "\n";
   if (!duty) throw new Error(report + `Missing duty rule: ${dutyId}`);
@@ -103,16 +77,38 @@ export function checkRuleHashes(root: string): void {
   throw new Error(report + label + duty.body.toString("utf8"));
 }
 
+function compareCheckout(root: string) {
+  const { resolveDependencies, pairedRulesForReport } = readWorkflowRuleSources(root);
+  let store: ReturnType<typeof readRuleStore>;
+  try {
+    store = readRuleStore(root);
+  } catch (error) {
+    const rules = pairedRulesForReport();
+    if (!rules) throw error;
+    return { rules, failures: [String(error)], dutyFault: true };
+  }
+  const { rules } = resolveDependencies(store.names);
+  return { rules, ...compare(store.store, store.names, rules) };
+}
+
+export function checkRuleHashes(root: string): void {
+  let result: ReturnType<typeof compareCheckout>;
+  try {
+    result = compareCheckout(root);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\nRepair the rule structure before updating hashes.\nActor: orchestrator`);
+  }
+  if (result.failures.length) reportFailures(result.rules, result.failures, result.dutyFault);
+}
+
 export function updateRuleHashes(root: string, ids: readonly string[]): void {
   if (!ids.length) throw new Error("Name at least one rule identifier");
   const names = ids.map(fileName);
   if (new Set(ids).size !== ids.length) throw new Error("Duplicate rule identifier in update request");
-  const { rules } = readWorkflowRules(root);
-  const parent = join(root, "verification");
-  const store = storePath(root);
-  const hasParent = directoryExists(parent);
-  const hasStore = hasParent && directoryExists(store);
-  const listed = new Set(hasStore ? readdirSync(store) : []);
+  const { resolveDependencies } = readWorkflowRuleSources(root);
+  const { parent, store, hasParent, hasStore, names: listed } = readRuleStore(root);
+  const { rules, orphanLists } = resolveDependencies(listed);
+  if (orphanLists.length) throw new Error(orphanLists.map(path => `${path}: leftover store entry`).join("\n"));
   const writes = ids.map((id, index) => {
     if (!rules.has(id)) throw new Error(`Unknown live rule: ${id}`);
     const name = names[index]!;
