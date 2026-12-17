@@ -6,7 +6,7 @@ two callers, `extension/failover.ts` (orchestrator failover) and
 half of the same hazard: the guarantee in `extension/worker.ts` that a
 **worker-side per-dispatch** model/effort switch never reaches the user's global
 defaults at all. Same failure class (a slate-initiated switch leaving the user's
-pi configuration changed), different mechanism. Pi 1.6.0 makes ordinary
+pi configuration changed), different mechanism. Pi 1.10.0 makes ordinary
 extension setters session-scoped, so the production switch sites write zero
 global-settings bytes. The probe also drives the real `AgentSession` setters
 with `persist:true`. That explicit fixture keeps the compatibility restore under
@@ -519,7 +519,7 @@ Four drive modes, chosen per rung:
    performs the per-dispatch model **and** effort switch exactly as
    `threads.ts`'s `applyRoute` does (`session.setModel` then
    `session.setThinkingLevel`). Used only by `WK1`, in two phases across two pi
-   processes. In pi 1.6.0, `createAgentSession` creates its default runtime
+   processes. In pi 1.10.0, `createAgentSession` creates its default runtime
    without enabling network catalog refresh. The harness sets `PI_OFFLINE=1`
    as an additional safeguard against model-network access.
 
@@ -1463,6 +1463,49 @@ example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
 prefix. It does not prove that each duty is complete, that the rules agree in
 meaning or that the orchestrator approved any chain.
 
+## Rule reference check
+
+`npm test` runs `test/workflow-rule-references.test.ts`. The test checks the
+live checkout and invented documents. It uses the same set of Slate workflow
+documents as the per-rule hash check.
+
+The check splits each source line into runs at whitespace and backticks.
+It uses the same scan inside and outside code. Each occurrence of `.md`
+with either case for each letter, followed by `::` and at least one
+identifier character, marks one candidate. The identifier includes all consecutive characters
+from `A-Z`, `a-z`, `0-9`, underscore and hyphen after `::`.
+The `PATH::ID` placeholder is not a candidate.
+
+The path starts at the beginning of the run or just after the previous
+identifier in that run. It ends at the end of the extension. The check
+removes consecutive leading characters in the Unicode Punctuation category,
+plus `<`, `>` and `|`. It stops at the first other character or at a period,
+slash, backslash or underscore. It keeps that character and the rest of the
+path. For example, the check keeps a Windows drive prefix such as `C:`.
+
+The check resolves each written path from the directory of the referring
+document. It rejects absolute paths, paths that step above the repository
+root and paths outside the document set. The check uses the documents and
+rules from the rule reader and compares path text without opening a
+candidate target or following a symbolic link during resolution. The named
+document must define the exact rule identifier. Path and identifier
+comparisons preserve case. The test reports every failed candidate with the
+referring file, one-based line number, reference and reason. The reference
+contains the path after leading punctuation removal, then `::`, then the
+identifier. The reason distinguishes a path outside the set from a missing
+rule.
+
+A pass proves that the candidates name existing rules in their named
+documents. It does not prove that the author chose the intended rule or that
+the texts agree in meaning. The check does not scan outside the document set.
+A typo that breaks the candidate form, a reference split across lines or a
+path with a space can escape detection. A suffix after a space can still
+form a candidate. Text joined to the front of a path without whitespace or
+a backtick stays in the path unless the leading punctuation rule removes it.
+For example, `key=target.md::r-one` fails if the set has `target.md` but not
+`key=target.md`. The check can stop with a read error if a selected filename
+is not valid UTF-8, the text encoding used to read the source.
+
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
@@ -2113,7 +2156,7 @@ signal (`AGENTS.md` § How extension-load failures surface). pi drops an entry i
 in `session_start` appears as an `extension_error` event on stdout only. A tool
 registration that disappears produces **no diagnostic at all**.
 
-The last failure mode needs a positive control, because pinned Pi 1.6.0 offers
+The last failure mode needs a positive control, because pinned Pi 1.10.0 offers
 no rpc command and no CLI flag that lists the registered tools.
 `verification/ci-canary.ts`
 loads beside the checkout, and it prints one
@@ -2173,13 +2216,13 @@ The timing figures above remain historical measurements from 2026-09-04.
 
 ```
 repo  = /home/you/src/main-as-source (1a2b3c4)
-pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.6.0, pinned 1.6.0)
+pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.10.0, pinned 1.10.0)
 lab   = /tmp/slate-loadcheck.example
 
 CHECK L4                               PASS — the canary observed all three dispatch tools registered: thread, threads, episode
 CHECK L6                               PASS — /slate is registered and attributed to /home/you/src/main-as-source/extension/index.ts — inside the checkout under test, so this run exercised the working tree and not an installed release
 CHECK T2                               PASS — the trusted config emitted no sanitizer warning
-CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 5 top-level key(s): orchestratorModeDefault, workflow, workerExtensions, doctrineExtraPath, workerPromptDocs
+CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 6 top-level key(s): orchestratorModeDefault, workflow, workerExtensions, doctrineExtraPath, reviewPerspectivesPath, workerPromptDocs
 CHECK T5                               PASS — /home/you/src/main-as-source/.pi/settings.json carries exactly one local package entry, spelled "../../main", and no registry entry for ytdb-slate (4 package entry/entries in total)
 
 CHECK roster                           PASS — all 13 selected check(s) reported exactly once (13 result line(s) before this audit)
@@ -2350,7 +2393,7 @@ processes: 1 version-pin probe plus 2 rpc sessions.
 
 | id | what it proves |
 | --- | --- |
-| `L1` | pi **exited 0** and loaded the checkout (rpc, offline, empty agent dir, no `models.json` and no `auth.json`, environment scrubbed by name pattern). The verdict names the pattern scrub, and it claims no more than that. The run does **not** deliver an environment with no credentials of any kind: the scrub is a variable-name pattern list, and a credential under an unmatched name reaches the child, as the measured `AWS_ACCESS_KEY_ID` case above shows. What holds is that the run has nothing to spend a credential on. This check is a real signal on pinned Pi 1.6.0, where the covered load failures exit 1 |
+| `L1` | pi **exited 0** and loaded the checkout (rpc, offline, empty agent dir, no `models.json` and no `auth.json`, environment scrubbed by name pattern). The verdict names the pattern scrub, and it claims no more than that. The run does **not** deliver an environment with no credentials of any kind: the scrub is a variable-name pattern list, and a credential under an unmatched name reaches the child, as the measured `AWS_ACCESS_KEY_ID` case above shows. What holds is that the run has nothing to spend a credential on. This check is a real signal on pinned Pi 1.10.0, where the covered load failures exit 1 |
 | `L2` | stderr holds **neither** `Failed to load extension` **nor** `Extension error (`. The check reads both markers, because the first is the channel for a reported load failure and the second is the channel for a hook, which the first misses. Its own verdict line names the two markers and reproduces neither, so a grep of a CI log for either literal finds no line from a run that passed |
 | `L3` | **stdout** holds no `extension_error` event, which is the only signal from a hook that throws in rpc mode |
 | `L4` | the canary saw all three dispatch tools: `thread`, `threads` and `episode`. Nothing else detects their removal |

@@ -151,10 +151,8 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
 		} finally { await session.dispose(); }
 	}
-	// The digests come from the first request at source commit 5a7210c9.
-	const digest = scenario === "codemode"
-		? "3d6f47bffc439493421f9465ad6b5cb5e47797d0823800b4faa3d76acc434679"
-		: "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
+	// Pi 1.10.0 sends the same thread declaration in all three modes.
+	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
 });
 

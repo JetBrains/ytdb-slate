@@ -48,7 +48,6 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	const providerEntered = deferred<void>(), failureEntered = deferred<void>();
 	const authEntered = deferred<void>(), authRelease = deferred<void>();
 	const endEntered = deferred<void>(), endRelease = deferred<void>();
-	const beforeLoopEntered = deferred<void>(), beforeLoopRelease = deferred<void>();
 	let startupPrompt: Promise<void> | undefined;
 	const startupSettled = deferred<void>();
 	const trace: Array<{ event: string; at: number }> = [];
@@ -155,12 +154,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 		// The first dispatcher clock read during settlement supplies the timer arm time.
 		pi.on("agent_settled", () => { recordSettlementArm = true; });
 		events.registerSettlement();
-		pi.on("before_agent_start", async (event) => {
-			record(`prepare:${event.messageType}`)();
-			if ((fixture.startupRun ?? fixture.reloadRun) === "overlap" && event.messageType === "user" && calls === 1) {
-				beforeLoopEntered.resolve(); await within(beforeLoopRelease.promise);
-			}
-		});
+		pi.on("before_agent_start", (event) => record(`prepare:${event.messageType}`)());
 		pi.on("agent_start", record("agent_start"));
 		pi.on("turn_start", record("turn_start"));
 		pi.on("turn_end", record("turn_end"));
@@ -246,7 +240,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	});
 	t.after(async () => {
 		held?.resolve(); heldFailure?.resolve(); settling?.wait.resolve();
-		authRelease.resolve(); endRelease.resolve(); beforeLoopRelease.resolve();
+		authRelease.resolve(); endRelease.resolve();
 		await within(startupPrompt ?? Promise.resolve());
 		for (const gate of dialogs) gate.resolve(false);
 		await within(runtime.dispose()); unsubscribe(); unsubscribeErrors();
@@ -291,7 +285,7 @@ async function live(t: TestContext, realTimers = false, fixture: {
 	};
 	return { runtime, deliveries, delivered, trace, timers, dialogs, advance, run, open, key,
 		get calls() { return calls; }, get time() { return now(); },
-		authEntered, authRelease, endEntered, endRelease, beforeLoopEntered, beforeLoopRelease, startupSettled,
+		authEntered, authRelease, endEntered, endRelease, startupSettled,
 		get startupPrompt() { return startupPrompt; },
 		reload: async () => {
 			await within(runtime.session.reload());
@@ -483,39 +477,36 @@ test("real retry uses all loops and an omitted turn invalidates the whole run", 
 	}
 });
 
-test("a real rejected overlap does not split the run or change either ordinary wait", { timeout: 10_000 }, async (t) => {
+test("a real rejected overlap starts no wait and preserves the active run notification", { timeout: 10_000 }, async (t) => {
 	const f = await live(t, false, { overlap: true, threadTurns: [2, 3] });
-	const b = assert.rejects(f.runtime.session.prompt("wait in preflight"), /Agent is already processing a prompt/);
+	const b = assert.rejects(f.runtime.session.prompt("wait in preflight"), /Agent is already processing\. Specify streamingBehavior/);
 	await within(f.authEntered.promise);
 	const a = f.runtime.session.sendCustomMessage({ customType: "first-probe", content: "start A", display: false }, { triggerTurn: true });
 	try {
 		await within(f.endEntered.promise); f.authRelease.resolve(); await within(b);
-		assert.equal(f.timers.size, 1, "the rejected request keeps the baseline wait");
-		// The continuation of A replaces this wait. Deliver the wait first to read its kind.
+		assert.equal(f.timers.size, 0, "the rejected request does not start a wait before settlement");
 		await f.advance(minimumDelayMs);
-		assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed"], "the rejected request keeps the baseline outcome");
+		assert.deepEqual(f.deliveries, [], "the rejected request does not send a notification");
 	} finally { f.authRelease.resolve(); f.endRelease.resolve(); await within(a); }
 	assert.deepEqual(f.trace.map((item) => item.event).filter((name) => name !== "input" && name !== "message_update"), [
 		"prepare:custom", "agent_start", "turn_start", "turn_end", "agent_end",
-		"prepare:user", "settled_timer_arm", "settled_live_signal", "agent_settled",
 		"agent_start", "turn_start", "turn_end", "agent_end", "agent_before_settle", "settled_timer_arm", "agent_settled",
 	]);
 	assert.equal(f.timers.size, 1, "the true settlement keeps the baseline wait");
 	await f.advance(minimumDelayMs);
-	assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed", "Input needed"], "overlap does not change the outcome");
+	assert.deepEqual(f.deliveries.map(({ title }) => title), ["Input needed"], "overlap preserves the notification after settlement");
 	await f.run(); assert.equal(f.timers.size, 0, "an isolated request qualifies after both settlements");
 });
 
-test("real startup continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+test("the startup run starts a notification wait and the held request qualifies after that run settles", { timeout: 10_000 }, async (t) => {
 	const f = await live(t, false, { startupRun: "overlap", threadTurns: [2, 3, 4] });
-	f.authRelease.resolve(); await within(f.beforeLoopEntered.promise);
 	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
 	assert.deepEqual(f.trace.filter(({ event }) => /^(prepare|agent_start|agent_settled)/.test(event)).map(({ event }) => event), [
-		"prepare:custom", "agent_start", "prepare:user", "agent_start", "agent_settled",
+		"prepare:custom", "agent_start", "agent_start", "agent_settled",
 	]);
 	assert.equal(f.timers.size, 1, "A takes the ordinary path while B is still held");
-	f.beforeLoopRelease.resolve(); await within(f.startupPrompt!);
-	assert.equal(f.timers.size, 1, "B also takes the ordinary path");
+	f.authRelease.resolve(); await within(f.startupPrompt!);
+	assert.equal(f.timers.size, 0, "B qualifies after A settles");
 	await f.run(); assert.equal(f.timers.size, 0, "the overlap drains after both settlements");
 });
 
@@ -538,18 +529,17 @@ test("real startup settlement before installation leaves no outstanding request"
 const requests = (f: { trace: Array<{ event: string }> }) => f.trace.map(({ event }) => event)
 	.filter((name) => /^(session_start|prepare|agent_start|agent_settled)/.test(name));
 
-test("real reload continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+test("the run active during reload starts a notification wait and the held request qualifies after that run settles", { timeout: 10_000 }, async (t) => {
 	const f = await live(t, false, { reloadRun: "overlap", threadTurns: [2, 3, 4] });
 	await f.reload();
-	f.authRelease.resolve(); await within(f.beforeLoopEntered.promise);
 	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
 	assert.deepEqual(requests(f), [
 		"session_start:idle:no-loop", "prepare:custom", "agent_start",
-		"session_start:active:no-loop", "prepare:user", "agent_start", "agent_settled",
+		"session_start:active:no-loop", "agent_start", "agent_settled",
 	]);
 	assert.equal(f.timers.size, 1, "A showed text before the incoming adapter observed it");
-	f.beforeLoopRelease.resolve(); await within(f.startupPrompt!);
-	assert.equal(f.timers.size, 1, "B also takes the ordinary path");
+	f.authRelease.resolve(); await within(f.startupPrompt!);
+	assert.equal(f.timers.size, 0, "B qualifies after A settles");
 	await f.run(); assert.equal(f.timers.size, 0, "the overlap drains after both settlements");
 });
 
