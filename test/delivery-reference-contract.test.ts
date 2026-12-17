@@ -64,7 +64,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
           assert.match(output, /^CHECK +roster +PASS\b/m);
           if (name === "clean source") {
             assert.deepEqual([...output.matchAll(/^CHECK +(\S+) +EXCLUDED\b/gm)].map((match) => match[1]), excluded);
-            assert.match(output, /^== summary: 242 pass, 0 fail, 0 not run, 2 excluded \(244 result lines = 243 expected checks \+ this roster audit\) ==$/m);
+            assert.match(output, /^== summary: 244 pass, 0 fail, 0 not run, 2 excluded \(246 result lines = 245 expected checks \+ this roster audit\) ==$/m);
           } else if (contract !== "contract-escalation-routing") selectedOutput(output, contract, accepted);
         } finally {
           for (const [path, original] of originals) {

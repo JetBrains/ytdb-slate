@@ -78,7 +78,7 @@ test("the owner caches do not reuse tokens or prose for another heading or list 
 });
 
 test("active owner checks cover current duties, structure and document digests", async () => {
-  assert.equal(safeWriteDuties.length, 40);
+  assert.equal(safeWriteDuties.length, 42);
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(source, clauses)));
   const controls = await activeOwnerControls(source);
   const expected = [

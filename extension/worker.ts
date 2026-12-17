@@ -163,6 +163,10 @@ export function changeGuidance(change: string | undefined, review: boolean): str
 	return header + (review
 		? "Write only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff."
 		: "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\n" +
+			"You may write a lasting file outside slate-changes/ when the task quotes an instruction from the user and the user named the destination path.\n" +
+			"Write only what the task assigns.\n" +
+			"You may include change-folder text that the quoted instruction requests.\n" +
+			"This permission grants no publication.\n" +
 			"Put scratch files in the supplied action folder, except for required outside-checkout folders.\n" +
 			"A project rule or verification tool requiring an outside-checkout folder takes precedence.\n" +
 			"The tool keeps its own private folder under its own deletion and retention rules.\n" +

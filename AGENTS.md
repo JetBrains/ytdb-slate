@@ -257,8 +257,8 @@ results for every check it reaches, including `NOT RUN` results. A startup
 import failure stops the run before the check bodies. The run then reports
 the driver failure and the roster result. Exit 2 means the wrapper refused
 to start. Full runs report each expected name once. A clean full run reports
-243 expected checks plus the `roster` audit for 244 result lines. Excluding both
-original-base checks reports 242 passes and two exclusions in the same 244 lines.
+245 expected checks plus the `roster` audit for 246 result lines. Excluding both
+original-base checks reports 244 passes and two exclusions in the same 246 lines.
 With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
@@ -323,7 +323,7 @@ doctrine, and its published size figures. Fabricated text exercises boundary
 rejection in the retained readers. Neutral outside text checks acceptance
 unit isolation.
 Record checks compare current document digests, bounded sections, and clause counts
-against independent expectations. Safe-write checks cover 40 duties and 226 clauses
+against independent expectations. Safe-write checks cover 42 duties and 236 clauses
 and compare the duty registry with an independent digest. Fabricated examples exercise
 the same duty, owner structure, parser and writer field functions used for current
 input. Copied executable controls require the live check to reject the example and

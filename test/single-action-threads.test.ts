@@ -370,6 +370,51 @@ test("action folders join shutdown and completion across terminal outcomes", { t
   }
 });
 
+test("only open-change non-review instructions allow a user-requested lasting write", () => {
+  const change = "change-20261008T000000Z-00000000000000000000000000000000";
+  const header = "Change folder: slate-changes/change-20261008T000000Z-00000000000000000000000000000000";
+  const expected = [
+    header,
+    "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.",
+    "You may write a lasting file outside slate-changes/ when the task quotes an instruction from the user and the user named the destination path.",
+    "Write only what the task assigns.",
+    "You may include change-folder text that the quoted instruction requests.",
+    "This permission grants no publication.",
+    "Put scratch files in the supplied action folder, except for required outside-checkout folders.",
+    "A project rule or verification tool requiring an outside-checkout folder takes precedence.",
+    "The tool keeps its own private folder under its own deletion and retention rules.",
+    "This exception gives no alternate destination for start copies or payloads.",
+    "For your record-write files:",
+    "Delete your files after your record check passes.",
+    "For scratch files without a record:",
+    "Delete your scratch files before you finish.",
+    "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
+  ].join("\n");
+  const unchanged = [
+    [change, true, [
+      header,
+      "Write only your own writing-checker diff in the supplied action folder. Write nothing else.",
+      "Delete the diff before finishing.",
+      "If no action folder is supplied, create no scratch file in the checkout and pause the checker diff.",
+    ]],
+    [undefined, false, [
+      "No change is open. Do not write workflow records.",
+      "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
+    ]],
+    [undefined, true, [
+      "No change is open. Do not write workflow records.",
+      "A no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.",
+      "Delete the diff and its private folder after use. Write nothing else.",
+    ]],
+  ] as const;
+  for (const [open, review, lines] of unchanged) {
+    const actual = changeGuidance(open, review);
+    assert.equal(actual, lines.join("\n"));
+    assert.doesNotMatch(actual, /write a lasting file outside slate-changes\//);
+  }
+  assert.equal(changeGuidance(change, false), expected);
+});
+
 test("captured guidance is shared while hidden action messages stay private in both prompt branches", { timeout: 5_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "slate-folder-guidance-"));
   try {
@@ -419,7 +464,7 @@ test("captured guidance is shared while hidden action messages stay private in b
       assert.equal(systems[0], systems[1]); assert.equal(new Set(paths).size, 2, `${type}: ${JSON.stringify(paths)}`);
     }
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
-    for (const [review, limit, noChangeLimit] of [[false, 800, 180], [true, 350, 300]] as const) {
+    for (const [review, limit, noChangeLimit] of [[false, 1089, 180], [true, 350, 300]] as const) {
       assert.ok(Buffer.byteLength(changeGuidance(change, review)) + 2 <= limit);
       assert.ok(Buffer.byteLength(changeGuidance(undefined, review)) + 2 <= noChangeLimit);
     }
