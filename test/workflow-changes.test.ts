@@ -455,33 +455,33 @@ test("all worker task identities retain literal totals and accepted growth", { t
     ["status creation",14046,17282,3236,17287],
     ["status rewrite",14046,17282,3236,17287],
     ["preservation retry",14046,17282,3236,17287],
-    ["map preservation retry",17812,22030,4218,22075],
+    ["map preservation retry",17812,21444,3632,21489],
     ["draft creation",11775,12082,307,12341],
     ["activated plan edit",11775,17282,5507,17287],
     ["design edit",14046,17282,3236,17287],
     ["restoration and edit retry",14046,17282,3236,17287],
-    ["map edit",17812,22030,4218,22075],
-    ["map restoration and retry",17812,22030,4218,22075],
-    ["map command creation/hash/successor",26693,31310,4617,31375],
+    ["map edit",17812,21444,3632,21489],
+    ["map restoration and retry",17812,21444,3632,21489],
+    ["map command creation/hash/successor",26693,30724,4031,30789],
     ["command creation",22927,26562,3635,26587],
     ["hash logging",22927,26562,3635,26587],
     ["successor checks",22927,26562,3635,26587],
     ["Implementer report",1782,1925,143,1926],
-    ["Implementer report/map edit",19594,23955,4361,24001],
-    ["Implementer report/map retry",19594,23955,4361,24001],
-    ["Implementer report/map creation",28475,33235,4760,33301],
+    ["Implementer report/map edit",19594,23369,3775,23415],
+    ["Implementer report/map retry",19594,23369,3775,23415],
+    ["Implementer report/map creation",28475,32649,4174,32715],
     ["Fixer report",1782,1925,143,1926],
-    ["Fixer report/map edit",19594,23955,4361,24001],
-    ["Fixer report/map retry",19594,23955,4361,24001],
-    ["Fixer report/map creation",28475,33235,4760,33301],
+    ["Fixer report/map edit",19594,23369,3775,23415],
+    ["Fixer report/map retry",19594,23369,3775,23415],
+    ["Fixer report/map creation",28475,32649,4174,32715],
     ["Implementer report source",2336,2479,143,2480],
-    ["Implementer report/map edit source",20148,24509,4361,24555],
-    ["Implementer report/map retry source",20148,24509,4361,24555],
-    ["Implementer report/map creation source",29029,33789,4760,33855],
+    ["Implementer report/map edit source",20148,23923,3775,23969],
+    ["Implementer report/map retry source",20148,23923,3775,23969],
+    ["Implementer report/map creation source",29029,33203,4174,33269],
     ["Fixer report source",2336,2479,143,2480],
-    ["Fixer report/map edit source",20148,24509,4361,24555],
-    ["Fixer report/map retry source",20148,24509,4361,24555],
-    ["Fixer report/map creation source",29029,33789,4760,33855],
+    ["Fixer report/map edit source",20148,23923,3775,23969],
+    ["Fixer report/map retry source",20148,23923,3775,23969],
+    ["Fixer report/map creation source",29029,33203,4174,33269],
   ];
   const text = (path: string | URL) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const size = (value: string) => Buffer.byteLength(value);
@@ -530,6 +530,27 @@ test("all worker task identities retain literal totals and accepted growth", { t
     }
   };
   check(actual);
+  const publication = text(new URL("../verification/README.md", import.meta.url))
+    .split("\n## Workflow-phase context maintenance\n")[1]?.split("\n## ")[0];
+  assert.ok(publication, "workflow-phase maintenance section");
+  const mapReads: Record<string, string> = {
+    "map preservation retry": "Common plus narrow with maps",
+    "map edit": "Common plus narrow with maps",
+    "map restoration and retry": "Common plus narrow with maps",
+    "map command creation/hash/successor": "Common plus full with maps",
+  };
+  let compared = 0;
+  for (const [id, , , , limit] of expected) {
+    const report = /^(?:Implementer|Fixer) report\/map (edit|retry|creation)( source)?$/.exec(id);
+    const label = report
+      ? `Report and map ${report[1] === "creation" ? "creation" : "edit or retry"} ${report[2] ? "with" : "without"} a source folder`
+      : mapReads[id];
+    if (!label) continue;
+    const rows: string[] = publication.split("\n").filter(line => line.startsWith(`| ${label} |`));
+    assert.deepEqual(rows, [`| ${label} | ${limit.toLocaleString("en-US")} |`], `published worker limit: ${id}`);
+    compared++;
+  }
+  assert.equal(compared, 16, "worker task rows compared with their published limits");
   assert.equal(actual.length, 31);
   assert.throws(() => check(actual.slice(1)));
   assert.throws(() => check([...actual, actual[0]!]));

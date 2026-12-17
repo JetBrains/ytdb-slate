@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { checkRuleHashes, updateRuleHashes } from "../verification/rule-hashes.ts";
-import { readWorkflowRules } from "../verification/workflow-rule-reader.ts";
+import { readRuleStore, readWorkflowRules, readWorkflowRuleSources } from "../verification/workflow-rule-reader.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const command = join(repo, "verification/update-rule-hashes.ts");
@@ -41,9 +41,7 @@ function doc(root: string, name: string, content: string | Buffer): void {
   put(join(root, path), content);
   git(root, "add", "--", path);
 }
-const begin = (id: string, deps = "") => `<!-- slate-rule: ${id}:begin deps:${deps && " " + deps} -->\n`;
-const end = (id: string) => `<!-- slate-rule: ${id}:end -->\n`;
-const rule = (id: string, body: string, deps = "") => begin(id, deps) + body + end(id);
+const rule = (id: string, body: string) => "::" + id + " " + body + "\n";
 
 // Python's JSON, Base64 and hash libraries produced these expected digests.
 const hashes = {
@@ -55,9 +53,10 @@ const hashes = {
 };
 const red = rule("r-a", "Use a red label.\n");
 const e = rule("r-e", "E\n");
-const b = rule("r-b", "B\n", "r-a");
-const c = rule("r-c", "C\n", "r-a,r-b");
-const d = rule("r-d", "D\n", "r-c");
+const b = rule("r-b", "B\n");
+const c = rule("r-c", "C\n");
+const d = rule("r-d", "D\n");
+const invalidMark = "::r-no-text\n";
 const save = (root: string, id: keyof typeof hashes, newline = "\n") =>
   put(entry(root, id), hashes[id] + newline);
 const actorSeparator = "\n\nActor: orchestrator\n\n";
@@ -85,6 +84,9 @@ function diamond(t: TestContext): string {
   const root = fixture(t);
   doc(root, "a", red + e);
   doc(root, "b", b + c + d);
+  stageList(root, "rule-r-b.deps", "r-a\n");
+  stageList(root, "rule-r-c.deps", "r-a\nr-b\n");
+  stageList(root, "rule-r-d.deps", "r-c\n");
   for (const id of ["r-a", "r-b", "r-c", "r-d", "r-e"] as const) save(root, id);
   checkRuleHashes(root);
   return root;
@@ -95,32 +97,27 @@ test("rule hashes: real checkout agrees with the store", opts, () => checkRuleHa
 test("real rules supply the duty in a comparison failure", opts, t => {
   const { documents } = readWorkflowRules(repo);
   const sources = documents.map(path => [path, readFileSync(join(repo, path))] as const);
-  const opening = /<!-- slate-rule: ([a-z][a-z0-9-]*):begin deps:/;
-  let hasRule = false;
-  let duty: { path: string; line: number; body: string } | undefined;
-  for (const [path, bytes] of sources) {
-    const lines = bytes.toString("utf8").replaceAll("\r\n", "\n").split("\n");
-    for (const [index, line] of lines.entries()) {
-      const marker = opening.exec(line);
-      if (!marker || !/^(?: *(?:[-+*]|\d+[.)]) )?$/.test(line.slice(0, marker.index))) continue;
-      hasRule = true;
-      if (marker[1] !== dutyId) continue;
-      const indent = " ".repeat(marker.index);
-      const closing = lines.indexOf(indent + end(dutyId).trimEnd(), index + 1);
-      assert.notEqual(closing, -1, `Missing closing marker at ${path}:${index + 1}`);
-      const body = lines.slice(index + 1, closing)
-        .map(text => (text.startsWith(indent) ? text.slice(indent.length) : text) + "\n").join("");
-      duty = { path, line: index + 1, body };
-    }
-  }
-  if (!hasRule) return;
-  assert.ok(duty, "The real workflow rules must include the hash review duty");
-  const { path, line, body } = duty;
-  assert.ok(body, "The real hash review duty must have a nonempty body");
+  const path = "docs/design-principles.md";
+  const source = sources.find(([name]) => name === path);
+  assert.ok(source, path);
+  const text = source[1].toString("utf8").replaceAll("\r\n", "\n");
+  const mark = `::${dutyId} `;
+  const lines = text.split("\n");
+  const matches = lines.flatMap((sourceLine, index) => sourceLine.startsWith(mark) ? [index] : []);
+  assert.equal(matches.length, 1, `one hash review duty in ${path}`);
+  const start = matches[0]!;
+  const line = start + 1;
+  const end = lines.indexOf("", start + 1);
+  const body = lines.slice(start, end < 0 ? lines.length : end).join("\n").slice(mark.length) + "\n";
+  assert.ok(body.trim(), "The real hash review duty must have a nonempty body");
 
   const root = fixture(t);
+  const lists = git(repo, "ls-files", "-z", "--", "verification/rule-hashes/rule-*.deps")
+    .toString("utf8").split("\0").filter(Boolean);
+  assert.ok(lists.length > 0, "The live fixture includes tracked dependency lists");
   for (const [sourcePath, bytes] of sources) put(join(root, sourcePath), bytes);
-  git(root, "add", "--", ...documents);
+  for (const list of lists) put(join(root, list), readFileSync(join(repo, list)));
+  git(root, "add", "--", ...documents, ...lists);
   assert.throws(() => checkRuleHashes(root), (error: Error) => {
     assert.ok(error.message.split("\n").includes(
       `${path}:${line}: ${dutyId}: missing stored hash (rule-${dutyId}.sha256)`), error.message);
@@ -140,15 +137,15 @@ test("comparison failures print the validated duty and label its own mismatch", 
 
   save(root, "r-a");
   put(entry(root, dutyId), "0".repeat(64) + "\n");
-  rejects(root, [], /^docs\/a\.md:4: dp-rule-hash-review: stored SHA-256 does not match /m,
+  rejects(root, [], /^docs\/a\.md:3: dp-rule-hash-review: stored SHA-256 does not match /m,
     currentDuty(dutyBody));
 });
 
 test("a comparison failure preserves an actor line inside the confirmed duty", opts, t => {
   const root = fixture(t);
-  const body = "Check both labels.\n\nActor: orchestrator\n\nKeep the blue label.\n";
+  const body = "Check both labels.\n \nActor: orchestrator\n \nKeep the blue label.\n";
   // Python produced this digest from the same format as the fixture digests above.
-  const digest = "a88f4bf1096a8ba3847f608aabb29a96a0dfcff044aa95f9e1ed7995ff974eec";
+  const digest = "a2d510fa002b192ce76d3ee57f1d6b26f98c5cf800f024ea8441e0204895ae17";
   doc(root, "a", red + rule(dutyId, body));
   put(entry(root, dutyId), digest + "\n");
   save(root, "r-a");
@@ -170,7 +167,7 @@ test("a leftover-only failure prints the confirmed duty without a label", opts, 
 });
 
 for (const unreadable of [false, true]) {
-  test(`a store ${unreadable ? "without read permission" : "that is a file"} labels the edited duty`, opts, t => {
+  test(`a store ${unreadable ? "without read permission" : "that is a file"} reports a structure error without the duty`, opts, t => {
     if (unreadable && process.getuid?.() === 0) {
       t.skip("User identifier 0 can list a directory without read permission");
       return;
@@ -181,17 +178,21 @@ for (const unreadable of [false, true]) {
     checkRuleHashes(root);
     const edited = "Check the edited labels.\n";
     doc(root, "a", rule(dutyId, edited));
+    let message: string;
     if (unreadable) {
       chmodSync(store(root), 0o300);
       try {
-        rejects(root, [], /^Error: EACCES[^\n]*scandir/m, currentDuty(edited));
+        message = rejects(root, [], /^EACCES[^\n]*scandir[\s\S]*Repair the rule structure/m, null);
       } finally {
         chmodSync(store(root), 0o700);
       }
     } else {
       rmSync(store(root), { recursive: true });
       put(store(root), "not a directory");
-      rejects(root, [], /^Error: [^\n]+: expected a directory, not a link or other entry$/m, currentDuty(edited));
+      message = rejects(root, [], /: expected a directory, not a link or other entry\nRepair the rule structure/, null);
+    }
+    for (const forbidden of [`Current text of ${dutyId}:`, dutyBody.trim(), edited.trim()]) {
+      assert.ok(!message.includes(forbidden), message);
     }
   });
 }
@@ -206,9 +207,9 @@ test("a missing entry with no duty rule reports one missing duty line", opts, t 
 test("invalid structure reports the fault and repair without the duty", opts, t => {
   const root = fixture(t);
   doc(root, "a", rule("dp-rule-hash-review", "Check both labels.\n"));
-  doc(root, "bad", begin("r-unclosed"));
+  doc(root, "bad", invalidMark);
   assert.equal(rejects(root, [], undefined, null), [
-    "docs/bad.md:1: Rule r-unclosed has no closing marker",
+    "docs/bad.md:1: Malformed compact rule mark",
     "The orchestrator must ensure the workflow rule structure is valid.",
     "Repair the rule structure before updating hashes.",
     "Actor: orchestrator",
@@ -217,9 +218,9 @@ test("invalid structure reports the fault and repair without the duty", opts, t 
 
 test("a change reaches direct and indirect dependents and lists matching members", opts, t => {
   const root = diamond(t);
-  doc(root, "b", b + rule("r-c", "Changed C\n", "r-a,r-b") + d);
+  doc(root, "b", b + rule("r-c", "Changed C\n") + d);
   const message = rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
-  assert.match(message, /docs\/b.md:4: r-c: [^\n]+\n  Current chain:\n    docs\/a.md:1: r-a\n    docs\/b.md:1: r-b\n    docs\/b.md:4: r-c\n/);
+  assert.match(message, /docs\/b.md:3: r-c: [^\n]+\n  Current chain:\n    docs\/a.md:1: r-a\n    docs\/b.md:1: r-b\n    docs\/b.md:3: r-c\n/);
   doc(root, "b", b + c + d);
   doc(root, "a", rule("r-a", "Changed\n") + e);
   rejects(root, ["r-a", "r-b", "r-c", "r-d"]);
@@ -237,7 +238,7 @@ test("shared members count once and a redundant edge still affects the hash", op
     ["r-a", "4d2cc2370d75a686cd2237ed0e2689ec77b045a59ed738ac96107718f4046a6f"],
   ]) {
     save(root, "r-c");
-    doc(root, "b", b + rule("r-c", "C\n", deps) + d);
+    stageList(root, "rule-r-c.deps", deps + "\n");
     rejects(root, ["r-c", "r-d"]);
     updateRuleHashes(root, ["r-c"]);
     assert.equal(readFileSync(entry(root, "r-c"), "utf8"), digest + "\n");
@@ -248,8 +249,9 @@ test("shared members count once and a redundant edge still affects the hash", op
 test("locations, wrappers, dependency order, outside text and line endings do not affect hashes", opts, t => {
   const root = diamond(t);
   doc(root, "a", e);
-  const list = "- " + begin("r-a") + "  Use a red label.\n  " + end("r-a");
-  const moved = "\n" + b + rule("r-c", "C\n", "r-b,r-a") + d + list + "\nOutside.\n";
+  stageList(root, "rule-r-c.deps", "r-b\nr-a\n");
+  const list = "- ::r-a Use a red label.\n";
+  const moved = "\n" + b + c + d + list + "\nOutside.\n";
   doc(root, "b", moved);
   checkRuleHashes(root);
   doc(root, "b", moved.replaceAll("\n", "\r\n"));
@@ -261,12 +263,10 @@ test("locations, wrappers, dependency order, outside text and line endings do no
 test("body bytes keep whitespace, lone carriage returns and undecodable bytes", opts, t => {
   const root = fixture(t);
   for (const [bytes, digest] of [
-    [[], "2aa2ad3fadb8cee6bb18b618fb58f33bdac83362e3f5c57d0553922a19dd824e"],
-    [[10], "20b8bb4b0175e8ee0c5a86ac78cb9cfe98ab2576c87f80b07b1a4e229eed8944"],
     [[120, 13, 255, 128, 32, 32, 10], "abe0291ddd3894b8edf03d88e3c88ae7e8028559a96570af1e5e40b43b3cc7c9"],
     [[120, 13, 255, 128, 32, 10], "d3d44084f959693f9a6f49e03386960f9b844af5be78a9b357559d81a878f066"],
   ] as const) {
-    doc(root, "a", Buffer.concat([Buffer.from(begin("r-a")), Buffer.from(bytes), Buffer.from(end("r-a"))]));
+    doc(root, "a", Buffer.concat([Buffer.from("::r-a "), Buffer.from(bytes)]));
     if (existsSync(entry(root, "r-a"))) rejects(root, ["r-a"], /does not match/);
     put(entry(root, "r-a"), digest + "\n");
     checkRuleHashes(root);
@@ -304,12 +304,12 @@ test("store rejects missing, malformed, extra and nonregular entries and links",
 test("store directory errors do not act like an empty store", opts, t => {
   const root = fixture(t);
   put(store(root), "not a directory");
-  rejects(root, [], /expected a directory/);
+  rejects(root, [], /expected a directory/, null);
   rmSync(store(root));
   mkdirSync(join(root, "elsewhere"));
   symlinkSync(join(root, "elsewhere"), store(root), "junction");
   doc(root, "a", red);
-  rejects(root, [], /expected a directory/);
+  rejects(root, [], /expected a directory/, null);
   assert.throws(() => updateRuleHashes(root, ["r-a"]), /expected a directory/);
   assert.deepEqual(readdirSync(join(root, "elsewhere")), []);
 });
@@ -327,7 +327,7 @@ for (const hasRule of [true, false]) {
     if (hasRule) put(entry(root, "r-a"), stale);
     chmodSync(store(root), 0o300);
     try {
-      rejects(root, [], /EACCES[^\n]*scandir/);
+      rejects(root, [], /EACCES[^\n]*scandir/, null);
       rejectsUpdate(root, ["r-a"], /EACCES[^\n]*scandir/);
     } finally {
       chmodSync(store(root), 0o700);
@@ -340,6 +340,8 @@ for (const hasRule of [true, false]) {
 test("interrupted update reports the empty and stale entries before recovery", opts, t => {
   const root = fixture(t);
   doc(root, "a", red + b + c);
+  stageList(root, "rule-r-b.deps", "r-a\n");
+  stageList(root, "rule-r-c.deps", "r-a\nr-b\n");
   for (const id of ["r-a", "r-b", "r-c"] as const) save(root, id);
   checkRuleHashes(root);
   doc(root, "a", rule("r-a", "Changed\n") + b + c);
@@ -347,8 +349,8 @@ test("interrupted update reports the empty and stale entries before recovery", o
   updateRuleHashes(root, ["r-a"]);
   truncateSync(entry(root, "r-b"), 0);
   const message = rejects(root, ["r-b", "r-c"]);
-  assert.match(message, /^docs\/a\.md:4: r-b: malformed stored hash \(rule-r-b\.sha256\)$/m);
-  assert.match(message, /^docs\/a\.md:7: r-c: stored SHA-256 does not match \(rule-r-c\.sha256\)$/m);
+  assert.match(message, /^docs\/a\.md:3: r-b: malformed stored hash \(rule-r-b\.sha256\)$/m);
+  assert.match(message, /^docs\/a\.md:5: r-c: stored SHA-256 does not match \(rule-r-c\.sha256\)$/m);
   updateRuleHashes(root, ["r-b", "r-c"]);
   checkRuleHashes(root);
 });
@@ -382,24 +384,26 @@ test("merged documents use the union of parent entries and still require new ent
   }
   checkRuleHashes(merged);
   doc(merged, "b", b);
+  stageList(merged, "rule-r-b.deps", "r-a\n");
   rejects(merged, ["r-b"], /missing stored hash/);
 });
 
 test("command validates the whole request and writes only named entries", opts, t => {
   const root = fixture(t);
   doc(root, "a", red + b + e);
+  stageList(root, "rule-r-b.deps", "r-a\n");
   put(entry(root, "r-e"), "keep this entry\n");
   for (const [ids, detail] of [
     [[], /at least one/], [["r-a", "--all"], /Invalid/], [["r-a", "../bad"], /Invalid/],
     [["r-a", "r-a\n"], /Invalid/], [["r-a", "r-a"], /Duplicate/], [["r-a", "r-no"], /Unknown/],
   ] as const) {
     rejectsUpdate(root, ids, detail);
-    assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
+    assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-b.deps", "rule-r-e.sha256"]);
   }
-  doc(root, "bad", begin("r-unclosed"));
-  rejectsUpdate(root, ["r-a"], /Rule r-unclosed has no closing marker/);
-  rejects(root, [], /docs\/bad.md:1: Rule r-unclosed has no closing marker[\s\S]*Repair the rule structure/, null);
-  assert.deepEqual(readdirSync(store(root)), ["rule-r-e.sha256"]);
+  doc(root, "bad", invalidMark);
+  rejectsUpdate(root, ["r-a"], /Malformed compact rule mark/);
+  rejects(root, [], /docs\/bad.md:1: Malformed compact rule mark[\s\S]*Repair the rule structure/, null);
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-b.deps", "rule-r-e.sha256"]);
   doc(root, "bad", "No rules\n");
   const created = runUpdate(root, "r-a", "r-b");
   assert.equal(created.status, 0, created.stderr);
@@ -411,18 +415,163 @@ test("command validates the whole request and writes only named entries", opts, 
   assert.equal(replaced.status, 0, replaced.stderr);
   assert.equal(readFileSync(entry(root, "r-a"), "utf8"), hashes["r-a"] + "\n");
   assert.equal(readFileSync(entry(root, "r-e"), "utf8"), "keep this entry\n");
-  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.sha256", "rule-r-e.sha256"]);
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.deps", "rule-r-b.sha256", "rule-r-e.sha256"]);
+});
+
+const depsEntry = (root: string, id: string) => join(store(root), `rule-${id}.deps`);
+function stageList(root: string, name: string, text: string): void {
+  const path = "verification/rule-hashes/" + name;
+  put(join(root, path), text);
+  git(root, "add", "--", path);
+}
+
+function rejectsWithoutNamedWrites(root: string, staleId: string, detail: RegExp): void {
+  const stale = Buffer.from(hashes["r-e"] + "\n");
+  put(entry(root, staleId), stale);
+  rmSync(entry(root, "r-e"), { force: true });
+  rejectsUpdate(root, ["r-e", staleId], detail);
+  assert.equal(existsSync(entry(root, "r-e")), false);
+  assert.deepEqual(readFileSync(entry(root, staleId)), stale);
+}
+
+function compactDiamond(t: TestContext): string {
+  const root = fixture(t);
+  doc(root, "a", "::r-a Use a red label.\n\n::r-e E");
+  doc(root, "b", "- ::r-b B\n- ::r-c C\n- ::r-d D");
+  stageList(root, "rule-r-b.deps", "r-a\n");
+  stageList(root, "rule-r-c.deps", "r-b\r\nr-a\r\n");
+  stageList(root, "rule-r-d.deps", "r-c\n");
+  for (const id of Object.keys(hashes) as (keyof typeof hashes)[]) save(root, id);
+  return root;
+}
+
+test("dependency lists supply chains and only named hashes change on update", opts, t => {
+  const root = compactDiamond(t);
+  checkRuleHashes(root);
+  const { rules } = readWorkflowRules(root);
+  assert.deepEqual(rules.get("r-a")?.dependencies, []);
+  assert.deepEqual(rules.get("r-c")?.dependencies, ["r-b", "r-a"]);
+
+  put(depsEntry(root, "r-c"), "r-b\n");
+  const indexed = git(root, "show", ":verification/rule-hashes/rule-r-c.deps");
+  assert.equal(indexed.toString().replaceAll("\r\n", "\n"), "r-b\nr-a\n");
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-c")?.dependencies, ["r-b"]);
+  rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
+  const untouched = readdirSync(store(root)).filter(name => name !== "rule-r-c.sha256")
+    .map(name => [name, readFileSync(join(store(root), name))] as const);
+  const result = runUpdate(root, "r-c");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(entry(root, "r-c"), "utf8"),
+    "84ae301f6c364dfdfa31a8be51a69b4e0369522fce37581ef29af46cfb2ea71a\n");
+  rejects(root, ["r-d"]);
+  assert.deepEqual(readdirSync(store(root)).sort(), [...untouched.map(([name]) => name), "rule-r-c.sha256"].sort());
+  for (const [name, bytes] of untouched) assert.deepEqual(readFileSync(join(store(root), name)), bytes);
+});
+
+test("deleting a dependency list changes its owner and dependent chains", opts, t => {
+  const root = compactDiamond(t);
+  checkRuleHashes(root);
+  rmSync(depsEntry(root, "r-c"));
+  assert.deepEqual(readWorkflowRules(root).rules.get("r-c")?.dependencies, []);
+  rejects(root, ["r-c", "r-d"], /stored SHA-256 does not match/);
+});
+
+test("rejects an untracked dependency list before any named hash write", opts, t => {
+  const root = fixture(t);
+  doc(root, "a", "::r-a Use a red label.\n\n::r-b B\n\n::r-e E");
+  put(depsEntry(root, "r-b"), "r-a\n");
+  save(root, "r-a");
+  save(root, "r-b");
+  save(root, "r-e");
+  const detail = /verification\/rule-hashes\/rule-r-b\.deps:1: Dependency list is not in the Git index/;
+  rejects(root, [], detail, null);
+  rejectsWithoutNamedWrites(root, "r-b", detail);
+});
+
+for (const name of ["rule-R-b.deps", "rule-r-b.DEPS", "notes.deps"]) {
+  test("rejects unused list name " + name + " before any named hash write", opts, t => {
+    const root = compactDiamond(t);
+    git(root, "rm", "-f", "--", "verification/rule-hashes/rule-r-b.deps");
+    stageList(root, name, "r-a\n");
+    const report = rejects(root, ["r-b", "r-c", "r-d"]);
+    assert.ok(report.includes(name + ": leftover store entry"), report);
+    rejectsWithoutNamedWrites(root, "r-b", /leftover store entry/);
+  });
+}
+
+test("resolves dependencies twice without changing the entry set", opts, t => {
+  const root = compactDiamond(t);
+  const { names } = readRuleStore(root);
+  const original = new Set(names);
+  const { resolveDependencies } = readWorkflowRuleSources(root);
+  const first = resolveDependencies(names);
+  assert.deepEqual(resolveDependencies(names), first);
+  assert.deepEqual(names, original);
+  assert.deepEqual(first.rules.get("r-b")?.dependencies, ["r-a"]);
+});
+
+test("classifies orphan lists and unknown store names as leftovers", opts, t => {
+  const root = compactDiamond(t);
+  stageList(root, "rule-r-orphan.deps", "r-a\n");
+  stageList(root, "rule-R-x.deps", "r-a\n");
+  put(join(store(root), "notes"), "Keep this.\n");
+  const report = rejects(root, []);
+  for (const name of ["rule-r-orphan.deps", "rule-R-x.deps", "notes"]) {
+    assert.ok(report.includes(name + ": leftover store entry"), report);
+  }
+  rejectsWithoutNamedWrites(root, "r-a", /rule-r-orphan\.deps: leftover store entry/);
+});
+
+test("invalid dependency input prevents creation and replacement of named hashes", opts, t => {
+  const root = compactDiamond(t);
+  const existing = entry(root, "r-a");
+  const absent = entry(root, "r-e");
+  put(existing, "unchanged\n");
+  rmSync(absent);
+  for (const [text, detail] of [
+    ["", /rule-r-b\.deps:1: Empty dependency list for r-b/],
+    ["r-a", /rule-r-b\.deps:1: Missing final line break/],
+    ["r-a\n\n", /rule-r-b\.deps:2: Invalid dependency identifier/],
+    [" r-a\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a \n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["R-a\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a\r\r\n", /rule-r-b\.deps:1: Invalid dependency identifier/],
+    ["r-a\nr-a\n", /rule-r-b\.deps:2: Repeated dependency entry r-a for r-b/],
+    ["r-missing\n", /Missing dependency target r-missing for r-b/],
+    ["r-c\n", /Dependency cycle: r-b -> r-c -> r-b/],
+  ] as const) {
+    put(depsEntry(root, "r-b"), text);
+    rejects(root, [], detail, null);
+    rejectsUpdate(root, ["r-e", "r-a"], detail);
+    assert.equal(readFileSync(existing, "utf8"), "unchanged\n");
+    assert.equal(existsSync(absent), false);
+  }
+});
+
+test("a dependency list cannot be a link or a directory", opts, t => {
+  const root = compactDiamond(t);
+  const list = depsEntry(root, "r-b");
+  rmSync(list);
+  symlinkSync(depsEntry(root, "r-d"), list, "file");
+  rejects(root, [], /rule-r-b\.deps:1: Expected a regular dependency file/, null);
+  rejectsWithoutNamedWrites(root, "r-b", /Expected a regular dependency file/);
+  rmSync(list);
+  mkdirSync(list);
+  rejects(root, [], /rule-r-b\.deps:1: Expected a regular dependency file/, null);
+  rejectsWithoutNamedWrites(root, "r-b", /Expected a regular dependency file/);
 });
 
 test("a single command argument leaves absent and stale dependent entries alone", opts, t => {
   const root = fixture(t);
   doc(root, "a", red + b + c);
+  stageList(root, "rule-r-b.deps", "r-a\n");
+  stageList(root, "rule-r-c.deps", "r-a\nr-b\n");
   const stale = Buffer.from(hashes["r-e"] + "\n");
   put(entry(root, "r-c"), stale);
 
   const result = runUpdate(root, "r-a");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readFileSync(entry(root, "r-a")), Buffer.from(hashes["r-a"] + "\n"));
-  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-c.sha256"]);
+  assert.deepEqual(readdirSync(store(root)).sort(), ["rule-r-a.sha256", "rule-r-b.deps", "rule-r-c.deps", "rule-r-c.sha256"]);
   assert.deepEqual(readFileSync(entry(root, "r-c")), stale);
 });

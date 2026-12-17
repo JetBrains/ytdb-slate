@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 export interface RuleLocation {
@@ -23,10 +23,20 @@ const PROJECT_FILES = new Set([
 ]);
 
 const ID = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*";
+const ID_TOKEN = new RegExp(`^${ID}(?![\\s\\S])`);
+export const validRuleId = (id: string): boolean => ID_TOKEN.test(id);
 const ITEM = String.raw`(?:[-+*]|[0-9]{1,9}[.)])`;
 const CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/;
-const BEGIN = new RegExp(String.raw`^((?: *${ITEM} )?)<!-- slate-rule: (${ID}):begin deps:(?: (${ID}(?:,${ID})*))? -->(?![\s\S])`);
-const END = new RegExp(String.raw`^( *)<!-- slate-rule: (${ID}):end -->(?![\s\S])`);
+
+const COMPACT_CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?::/;
+const COMPACT = new RegExp(String.raw`^((?: *${ITEM} )?)::(${ID}) ([^ \t\r][\s\S]*)`);
+const ITEM_START = new RegExp(String.raw`^([ \t]*)${ITEM}(?:[ \t]|(?![\s\S]))`);
+
+function indentColumn(indent: string): number {
+  let column = 0;
+  for (const char of indent) column += char === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
 
 const location = ({ path, line }: RuleLocation): string => `${path}:${line}`;
 
@@ -34,7 +44,7 @@ function fault(at: RuleLocation, detail: string): never {
   throw new Error(`${location(at)}: ${detail}\nThe orchestrator must ensure the workflow rule structure is valid.`);
 }
 
-function documentPaths(root: string): Map<string, string> {
+function indexedPaths(root: string): string[] {
   let indexed: Buffer;
   try {
     const cwd = { cwd: root };
@@ -46,8 +56,12 @@ function documentPaths(root: string): Map<string, string> {
   } catch (error) {
     fault({ path: ".", line: 1 }, String(error));
   }
+  return indexed.toString("latin1").split("\0");
+}
+
+function documentPaths(indexed: readonly string[]): Map<string, string> {
   const selected = new Map<string, string>();
-  for (const raw of indexed.toString("latin1").split("\0")) {
+  for (const raw of indexed) {
     const path = Buffer.from(raw, "latin1").toString("utf8");
     if (!PROJECT_FILES.has(path) &&
         !(path.startsWith("docs/") && /\.md$/i.test(path) && !EXCLUDED.has(path))) continue;
@@ -67,6 +81,10 @@ function readDocument(root: string, raw: string, path: string): Buffer {
   }
 }
 
+function bodyLine(line: string, prefix: string): string {
+  return (line.startsWith(prefix) ? line.slice(prefix.length) : line) + "\n";
+}
+
 function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowRule>): void {
   // Little-endian UTF-16 and UTF-32 byte order marks both start with FF FE.
   const signature = bytes.subarray(0, 4).toString("hex");
@@ -75,41 +93,36 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
   }
   // Latin-1 keeps the byte values intact while the reader examines source lines.
   const lines = bytes.toString("latin1").replace(/\r\n/g, "\n").split("\n");
-  let open: (Omit<WorkflowRule, "body"> & { prefix: string }) | undefined;
+  let compact: { at: RuleLocation; id: string; prefix: string; first: string } | undefined;
+  const closeCompact = (end: number) => {
+    const { at, id, prefix, first } = compact!;
+    const rest = lines.slice(at.line, end).map(line => bodyLine(line, prefix)).join("");
+    rules.set(id, { ...at, id, body: Buffer.from(first + "\n" + rest, "latin1"), dependencies: [] });
+    compact = undefined;
+  };
+  const requireUnique = (at: RuleLocation, id: string) => {
+    const prior = rules.get(id);
+    if (prior) fault(at, `Duplicate rule identifier ${id} (first declared at ${location(prior)})`);
+  };
   for (const [index, line] of lines.entries()) {
-    if (!CANDIDATE.test(line)) continue;
     const at = { path, line: index + 1 };
-    const begin = BEGIN.exec(line);
-    if (begin) {
-      if (open) fault(at, `Nested or overlapping rule marker inside ${open.id} (opened at ${location(open)})`);
-      const [, wrapper, id, deps] = begin;
-      const prior = rules.get(id!);
-      if (prior) fault(at, `Duplicate rule identifier ${id} (first declared at ${location(prior)})`);
-      const dependencies = deps ? deps.split(",") : [];
-      if (new Set(dependencies).size !== dependencies.length) fault(at, `Repeated dependency entry for ${id}`);
-      open = { ...at, id: id!, dependencies, prefix: " ".repeat(wrapper!.length) };
-      continue;
-    }
-    const end = END.exec(line);
-    if (!end) fault(at, "Malformed workflow rule marker");
-    if (!open) fault(at, `Closing marker for ${end[2]} has no opening marker`);
-    const { prefix, ...rule } = open;
-    if (end[2] !== rule.id) fault(at, `Closing marker for ${end[2]} does not match ${rule.id}`);
-    if (end[1] !== prefix) fault(at, `Closing marker for ${rule.id} must start in the opening marker column`);
-    const body = lines.slice(rule.line, index);
-    if (prefix) {
-      const firstText = body.findIndex(line => /[^ \t]/.test(line));
-      const first = body[firstText];
-      if (first !== undefined &&
-          (!first.startsWith(prefix) || /^[ \t]/.test(first.slice(prefix.length)))) {
-        fault({ path, line: rule.line + firstText + 1 }, `First text line for ${rule.id} must start in the opening marker column`);
+    if (CANDIDATE.test(line)) fault(at, "The old rule comment form is no longer accepted");
+    const mark = COMPACT_CANDIDATE.test(line) ? COMPACT.exec(line) : undefined;
+    if (mark === null) fault(at, "Malformed compact rule mark");
+    if (compact) {
+      const indent = ITEM_START.exec(line)?.[1];
+      if (line === "" || (indent !== undefined && indentColumn(indent) < compact.prefix.length)) closeCompact(index);
+      else if (mark) {
+        fault(at, `Nested or overlapping rule marker inside ${compact.id} (opened at ${location(compact.at)})`);
       }
     }
-    const bodyText = body.map(line => (line.startsWith(prefix) ? line.slice(prefix.length) : line) + "\n").join("");
-    rules.set(rule.id, { ...rule, body: Buffer.from(bodyText, "latin1") });
-    open = undefined;
+    if (mark) {
+      const [, wrapper, id, first] = mark;
+      requireUnique(at, id!);
+      compact = { at, id: id!, prefix: " ".repeat(wrapper!.length), first: first! };
+    }
   }
-  if (open) fault(open, `Rule ${open.id} has no closing marker`);
+  if (compact) closeCompact(lines.length);
 }
 
 function validateDependencies(rules: ReadonlyMap<string, WorkflowRule>): void {
@@ -142,13 +155,77 @@ function validateDependencies(rules: ReadonlyMap<string, WorkflowRule>): void {
   }
 }
 
+function directoryExists(path: string): boolean {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) throw new Error(`${path}: expected a directory, not a link or other entry`);
+  return entry !== undefined;
+}
+
+export function readRuleStore(root: string) {
+  const parent = join(root, "verification");
+  const store = join(parent, "rule-hashes");
+  const hasParent = directoryExists(parent);
+  const hasStore = hasParent && directoryExists(store);
+  const names = new Set(hasStore ? readdirSync(store).sort() : []);
+  return { parent, store, hasParent, hasStore, names };
+}
+
+function readDependencyList(root: string, path: string, owner: string): string[] {
+  const full = join(root, path);
+  if (!lstatSync(full).isFile()) fault({ path, line: 1 }, "Expected a regular dependency file, not a link or other entry");
+  const lines = readFileSync(full, "latin1").replaceAll("\r\n", "\n").split("\n");
+  const final = lines.pop();
+  if (final !== "") fault({ path, line: lines.length + 1 }, `Missing final line break in dependency list for ${owner}`);
+  if (!lines.length) fault({ path, line: 1 }, `Empty dependency list for ${owner}`);
+  const seen = new Set<string>();
+  for (const [index, id] of lines.entries()) {
+    const at = { path, line: index + 1 };
+    if (!validRuleId(id)) fault(at, `Invalid dependency identifier for ${owner}: ${JSON.stringify(id)}`);
+    if (seen.has(id)) fault(at, `Repeated dependency entry ${id} for ${owner}`);
+    seen.add(id);
+  }
+  return lines;
+}
+
+export function readWorkflowRuleSources(root: string) {
+  const indexed = indexedPaths(root);
+  const paths = documentPaths(indexed);
+  const indexedNames = new Set(indexed);
+  const parsed = new Map<string, WorkflowRule>();
+  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), parsed);
+  const resolveDependencies = (names: ReadonlySet<string>) => {
+    const rules = new Map(parsed);
+    const remaining = new Set(names);
+    const unusedLists: string[] = [];
+    const lists = [...names].filter(name => name.toLowerCase().endsWith(".deps"));
+    const listPath = (name: string) => `verification/rule-hashes/${name}`;
+    for (const name of lists) {
+      const path = listPath(name);
+      if (!indexedNames.has(Buffer.from(path).toString("latin1"))) {
+        fault({ path, line: 1 }, "Dependency list is not in the Git index");
+      }
+    }
+    for (const name of lists) {
+      const path = listPath(name);
+      const id = name.startsWith("rule-") && name.endsWith(".deps") ? name.slice(5, -5) : "";
+      const rule = validRuleId(id) ? rules.get(id) : undefined;
+      if (!rule) unusedLists.push(path);
+      else {
+        rules.set(id, { ...rule, dependencies: readDependencyList(root, path, id) });
+        remaining.delete(name);
+      }
+    }
+    validateDependencies(rules);
+    return { rules, remaining, unusedLists };
+  };
+  return { documents: [...paths.values()], resolveDependencies };
+}
+
 export function readWorkflowRules(root: string): {
   readonly documents: readonly string[];
   readonly rules: ReadonlyMap<string, WorkflowRule>;
 } {
-  const paths = documentPaths(root);
-  const rules = new Map<string, WorkflowRule>();
-  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), rules);
-  validateDependencies(rules);
-  return { documents: [...paths.values()], rules };
+  const { documents, resolveDependencies } = readWorkflowRuleSources(root);
+  const { rules } = resolveDependencies(readRuleStore(root).names);
+  return { documents, rules };
 }

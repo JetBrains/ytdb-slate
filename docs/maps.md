@@ -64,13 +64,9 @@ Use one idea per sentence. Link ideas by cause, order or condition.
 Choose among text, tables, diagrams and pseudocode on equal terms.
 Explain diagrams and pseudocode.
 
-<!-- slate-rule: map-diagram-placement:begin deps: -->
-Use top-level Mermaid blocks for components, data flow, sequences, states, pipelines or arguments.
-<!-- slate-rule: map-diagram-placement:end -->
+::map-diagram-placement Use top-level Mermaid blocks for components, data flow, sequences, states, pipelines or arguments.
 
-<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
-Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
-<!-- slate-rule: map-diagram-rules:end -->
+::map-diagram-rules Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 
 See [track-workflow.md](track-workflow.md#lifecycle-and-phases) for shared forms.
 

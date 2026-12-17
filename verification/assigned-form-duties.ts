@@ -222,7 +222,8 @@ export function dutyParagraph(group: DutyGroup) {
 }
 
 export function splitDutySentences(text: string) {
-  return text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  const prose = text.replace(/^::[a-z][a-z0-9]*(?:-[a-z0-9]+)* /gm, "");
+  return prose.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
 }
 
 type DutySentences = readonly (readonly [string, string])[];
@@ -256,9 +257,7 @@ ${dutyRange("design-reminder", 6, 10)}
 
 ${dutyRange("design-reminder", 10, 15)}
 
-<!-- slate-rule: design-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
-${dutySentence("design-diagram-rules")}
-<!-- slate-rule: design-diagram-rules:end -->
+::design-diagram-rules ${dutySentence("design-diagram-rules")}
 
 ## Coherent design models
 
@@ -325,13 +324,9 @@ A map is neither a test report nor a low-level design.
 
 ${dutyRange("map-form", 0, 13)}
 
-<!-- slate-rule: map-diagram-placement:begin deps: -->
-${dutySentence("map-diagram-placement")}
-<!-- slate-rule: map-diagram-placement:end -->
+::map-diagram-placement ${dutySentence("map-diagram-placement")}
 
-<!-- slate-rule: map-diagram-rules:begin deps: diagram-title,diagram-arrows,diagram-types,diagram-size,diagram-style -->
-${dutySentence("map-diagram-rules")}
-<!-- slate-rule: map-diagram-rules:end -->
+::map-diagram-rules ${dutySentence("map-diagram-rules")}
 
 ${dutySentence("map-pointer")}
 

@@ -1246,7 +1246,7 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 3,168-byte project read.
+The charter body is a separate 2,581-byte project read.
 The measurement does not bound tools from personal server settings.
 
 The canonical 11,920-character baseline uses all four default logical models,
@@ -1312,20 +1312,81 @@ nested files. It excludes `configuration.md`, `context-budget.md`,
 `model-routing.md`, `roadmap.md` and `safety-and-trust.md` at the top of that
 directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
 and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
-paths. The reader uses the working copy of each selected file.
+paths. The reader uses the working copy of each selected file. The `.md`
+filename extension is case-insensitive.
+
+### Rule marks and body bytes
+
+Start the first source line of a paragraph rule in column one with `::ID`,
+one space and the text. Start the text directly after that space. The
+identifier `ID` uses groups of lowercase English letters and digits separated
+by single hyphens. Its first character must be a lowercase English letter.
+Use each identifier once across the document set.
+
+For a list item rule, start with optional spaces, a list marker, one space,
+then `::ID`, one space and the text. A list marker is `-`, `+` or `*`, or one
+to nine digits followed by `.` or `)`. Use no closing mark. A rule ends before
+the next empty source line or at the end of the file. A list item rule also
+ends before the next line whose list marker starts to the left of the rule
+mark. For that test, a tab in the next marker's indentation advances to the
+next multiple of four columns. A line that contains only spaces is not empty.
+
+Reserve `::` at the start of a line or list item for a rule mark, including
+after indentation or inside a code block. The reader rejects malformed marks
+and marks inside an open rule. It rejects a byte order mark at the start of a
+selected document.
+
+The reader reports a located error for the reserved comment prefix. It matches
+`<!--` followed by optional spaces or tabs and `slate-rule`. The prefix can
+start after spaces or tabs and an optional list marker (`-`, `+`, `*`, or one
+or more digits followed by `.` or `)`) with optional spaces or tabs. An ASCII
+letter, digit, underscore or hyphen immediately after `slate-rule` prevents
+the match. For example, `<!-- slate-rule: a:end -->` is an error, but
+`<!-- slate-rule-extra -->` is not a reserved comment.
+
+The body starts with the text after the mark and its separating space. The
+reader excludes the list wrapper and the line that ends the rule. From each
+continuation line it strips the list wrapper width only if the line starts
+with that many spaces. It keeps shorter indentation, extra indentation and
+trailing spaces. It replaces carriage return plus line feed with line feed,
+keeps all other bytes and ends every body with one line feed, even when the
+source file has no final line break.
+
+### Dependency lists and stored hashes
+
+Use `verification/rule-hashes/rule-<identifier>.deps` for direct dependencies.
+A list must have exactly one live owner. Its path must be in the Git index,
+and its working file must be a regular file. Put one live rule identifier on each
+line with no spaces or duplicates. End each line with a line feed or carriage
+return plus line feed. No dependency path may lead back to its owner. Keep no
+list for a rule with no dependencies or for a deleted rule.
+
+When the working directory has no list for a rule, the reader uses no direct
+dependencies, even if the Git index still lists the path. If that changes a
+stored chain, the check reports a hash mismatch for the owner and for each
+affected dependent chain. A present but invalid list for a live rule produces
+a structure error. Compare the Git index with the working directory before
+updating hashes.
+
+A store entry whose name ends in `.deps` in any letter case but is not in the index
+produces a located structure error. An indexed list with no live owner or
+with a name outside the exact list format is a leftover store entry.
 
 A chain contains the rule and every rule it depends on, directly or through
 other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
 the hash. The hash covers the format label, the root identifier and each chain
 member once. Each member contributes its identifier, its declared
-direct dependencies and its body bytes. The reader normalizes line endings
-from carriage return plus line feed to line feed and removes list wrapper
-indentation. File paths, line numbers and the order of dependency declarations
-do not enter the hash. The store has one lowercase hexadecimal digest per file
-at `verification/rule-hashes/rule-<identifier>.sha256`.
+direct dependencies and its body bytes. File paths, line numbers and the order
+of dependency declarations do not enter the hash. Each file at
+`verification/rule-hashes/rule-<identifier>.sha256` contains exactly 64 lowercase
+hexadecimal digits followed by a line feed or carriage return plus line feed.
 
-The check fails on unreadable inputs, invalid rule boundaries, repeated
-identifiers, repeated or unknown dependencies, and cycles. A cycle is a
+### Check and update commands
+
+`npm test` checks all live chains against their stored hashes. It reports
+leftover store entries and writes no rule hash or dependency list. The check
+fails on unreadable inputs, invalid rule boundaries, repeated identifiers,
+repeated or unknown dependencies, and cycles. A cycle is a
 dependency path that leads back to its own rule. A valid rule set can fail
 comparison because an entry is missing, malformed, unreadable, unsafe,
 different from the computed hash or left over from an absent rule. The report
@@ -1335,8 +1396,11 @@ live entry. It prints the governing duty from
 identified by `../docs/design-principles.md::dp-rule-hash-review`.
 If the comparison cannot confirm the duty hash, the report labels the body as
 current text. A valid rule set without the duty rule reports the missing
-identifier instead. A structure fault calls for repair instead of printing
-the duty.
+identifier instead. For a structure fault, including a store that cannot be
+listed, the check reports the fault, `Repair the rule structure before updating hashes.`
+and `Actor: orchestrator`. The update command reports the fault and
+`Actor: orchestrator`, without the repair instruction. Neither command prints
+the duty text for a structure fault.
 
 A worker without the orchestrator's approval for an affected identifier changes
 no stored hash. The worker returns the failure report, the current chains named
@@ -1359,11 +1423,19 @@ From the checkout root, pass only approved live identifiers named in the task:
 node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
 ```
 
-The command has no update-all option. Remove a leftover entry explicitly only
+The command resolves the same rule set as the check. It writes only the named
+live hashes and never writes a dependency list. It refuses before any write
+if any unused store entry ends in `.deps` in any letter case. The command has
+no update-all option. Remove a leftover entry explicitly only
 when the orchestrator names it for removal in the task. For a removed rule,
 remove its entry after approval instead of passing its identifier to the command.
 Report a store entry that names no rule in the current or earlier source in the
 same way before its removal.
+
+A dependency list change alone triggers workflow structure review under
+`../.pi/review-perspectives/workflow-structure.md::ws-review-trigger`. The
+orchestrator records either the review outcome or the user's explicit skip
+decision with its reason.
 
 When both hash checks fail, the worker completes the history and merge
 investigation for each affected document under
@@ -1384,40 +1456,58 @@ Principle 17 and the reader set no identifier length limit. All current
 identifiers fit. If a store file name exceeds the file system limit, the update
 reports an error and the check continues to fail for the missing hash.
 
-A pass proves agreement with stored values under the implemented format. It
-does not prove that the rules agree, that dependency declarations are complete
-or that the orchestrator reviewed the chains.
+A pass proves agreement with stored values for the rules the reader identifies
+and the dependencies their lists declare. It cannot detect a duty written
+without a mark or a new rule with a needed but undeclared dependency. For
+example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
+prefix. It does not prove that each duty is complete, that the rules agree in
+meaning or that the orchestrator approved any chain.
 
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
 coverage, literal-limit enforcement, controlled inputs, and publication equality.
 `verification/workflow-context-map.mjs` holds the reviewed read assignments and
-literal limits approved by the user on 2026-10-16. The two nested research
-conditional limits were approved on 2026-10-25.
+literal limits. The user approved the base limits on 2026-10-16 and the two
+base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-Ordinary research maxima are 160,720 bytes with publishing off and 172,232 with publishing on.
-Publishing-off ordinary maxima are 196,757 bytes in phases 2–4 and 248,813 in phases 5–6.
-The nested research resume maxima are 205,726 bytes with publishing off and 217,238 with publishing on.
-Their limits are 233,921 and 250,765 bytes.
-Publishing-off ordinary required limits are 81,243 bytes in phase 1, 117,280 in phases 2–4 and 141,460 in phases 5–6.
+Ordinary research maximum limits are 159,597 bytes with publishing off and 171,109 with publishing on.
+The measured maxima are 159,597 and 171,109 bytes.
+Publishing-off ordinary maximum limits are 195,634 bytes in phases 2–4 and 247,690 in phases 5–6.
+The measured maxima are 195,634 and 247,690 bytes.
+The nested research resume maxima are 204,603 bytes with publishing off and 216,115 with publishing on.
+Their limits are 232,798 and 249,642 bytes.
+Publishing-off ordinary required limits are 80,736 bytes in phase 1, 116,773 in phases 2–4 and 140,953 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-Publishing-on ordinary maxima in phases 2–4 are 208,269 bytes.
-Publishing-off ordinary research measures 81,243 required and 160,720 maximum bytes.
-The separate research reservation has the same limits.
+The publishing-on ordinary maximum limit in phases 2–4 is 207,146 bytes.
+The measured maximum is 207,146 bytes.
+Publishing-off ordinary research measures 80,736 required and 159,597 maximum bytes.
+The separate child research reservation limits are 80,736 required and 159,597 maximum bytes.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
 Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
-Earlier savings cannot fund these increases.
+Each saving applies only to its own read.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow is limited to 17,287 bytes, or 22,075 with maps.
-Common plus full is limited to 26,587 bytes, or 31,375 with maps.
-The map reference measures 3,862 bytes. The design reference measures 3,405 bytes.
-The orchestrator reads the 886-byte shared diagram rules in phase 1.
-Map authors count 4,748 bytes with the shared rules.
-Design authors count 4,291 bytes with the shared rules against a 4,291-byte limit.
-The tightest stored limit and historical share each equal their measured use.
+Common plus narrow without maps is limited to 17,287 bytes.
+Common plus full without maps is limited to 26,587 bytes.
+The map reference measures 3,640 bytes. The design reference measures 3,258 bytes.
+The orchestrator reads the 522-byte shared diagram rules in phase 1.
+Map authors count 4,162 bytes with the shared rules.
+Design authors count 3,780 bytes with the shared rules.
+
+| Worker read | Limit (bytes) |
+| --- | ---: |
+| Common plus narrow with maps | 21,489 |
+| Common plus full with maps | 30,789 |
+| Design with shared diagram rules | 3,780 |
+| Report and map edit or retry without a source folder | 23,415 |
+| Report and map creation without a source folder | 32,715 |
+| Report and map edit or retry with a source folder | 23,969 |
+| Report and map creation with a source folder | 33,269 |
+
+The report and map limits apply to implementer and fixer tasks.
+The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
@@ -1521,9 +1611,19 @@ wrapping of the current no-rewrite rule in the selected package check.
 
 On failure, inspect the reported scenario, phase, source ranges, total, limit,
 and excess bytes. Check for a wrong read assignment or unintended growth first.
-For intended growth, present old and new byte totals, token estimates, affected
-conditions, and proposed literal limits. Obtain user approval before changing
-limits. Update the map and publication together from a fresh production render.
+For intended growth, present old and new byte totals, token estimates and
+affected conditions. Use a fresh production render for all updates. Update
+changed exact measurements in `test/workflow-context-budget.test.ts` and
+`test/workflow-changes.test.ts` and in the publication. A measurement that
+stays at or below its limit needs no new limit approval.
+
+To raise a limit, present the proposed literal limit and obtain user approval
+before changing it. Update the phase limit data in
+`verification/workflow-context-map.mjs` and the independent expected phase
+limits in `test/workflow-context-budget.test.ts` where affected. Update affected
+worker limits in both test files and the child reservation in
+`test/workflow-context-budget.test.ts`. Update the corresponding boundary
+probes and published values, including the worker and child limits here.
 Run the native phase tests and both package-content commands, including the
 self-test. Retain existing doctrine caps. Review read timing, recipients,
 dependencies, and exclusions against the prose. A scanner cannot infer duties
