@@ -21,7 +21,7 @@ type Result = Awaited<ReturnType<ToolDefinition["execute"]>>;
 function component() {
   let tool!: ToolDefinition;
   createWorkerCodemodeComponent(message => assert.fail(message))({
-    registerTool(value: ToolDefinition) { tool = value; }, on() {}, getAllTools: () => [],
+    registerTool(value: ToolDefinition) { tool = value; }, on() {}, getAllTools: () => [], getPendingNamespaces: () => [],
   } as unknown as ExtensionAPI);
   assert.equal(tool.name, "codemode");
   return tool;
@@ -65,9 +65,9 @@ function setup() {
           result: { content: [{ type: "text", text: id }], details: undefined } };
       },
     } as unknown as ExtensionToolContext;
-    // pi 1.6.0 dist/extensions/codemode/execute.js:445-485 publishes the
-    // first onUpdate before synchronously registering admission. Awaiting this
-    // promise resumes after waiter registration. Never abort inside onUpdate.
+    // Pi 1.10.0 calls onUpdate before it adds the script to the queue.
+    // The queue entry exists by the time the caller resumes after awaiting progress.
+    // Never abort inside onUpdate.
     const source = timeout === undefined ? code : `// @options: {"timeout_ms":${timeout}}\n${code}`;
     const result = tools[index]!.execute(id, { code: source }, controller.signal, () => progress.resolve(), ctx);
     calls.push({ controller, release, result });
