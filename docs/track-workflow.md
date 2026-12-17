@@ -37,7 +37,7 @@ fixes whenever the user requests them. It verifies their range when one exists
 and marks the boundary. The implementer produces the low-level design and
 implements it as one integrated action.
 
-Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits.
+Give design authors the summary, action type, decision inputs and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md)
 for map writing or composition. Never read either, even on worker failure.
 
@@ -73,7 +73,7 @@ Approval state is the last approved design plus recorded changes that need no ap
 Omit the after presentation when implementation did not change the design.
 Do not skip the track review.
 Follow `track-workflow.md::tw-subject-comparison` for design updates.
-Give enough context to act under the self-contained message test.
+Apply the self-contained message test in [Confirmation gate](#confirmation-gate).
 When no approved high-level design exists, neither presentation applies.
 A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.
 
@@ -305,13 +305,12 @@ Present current behavior fully once when a baseline map is supplied.
 Base delivered behavior on the implementation map when one is supplied.
 For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.
 Keep internal revisions distinct from presentations.
-Keep the comparison state in the handoff summary.
 State only changes, including every addition, change or removal to the required design content.
 If unchanged, give one short no-change sentence.
 Neither presentation nor a no-change statement grants approval.
 Give a full recap on request.
 
-::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate.
+::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
 Explain what changed while leaving the stored design unchanged.
 A review request that withholds approval does not authorize replacement.
 At the existing gate, validation or approval of the explained changes authorizes replacement with that exact candidate.
@@ -916,7 +915,7 @@ The publishing setting and its disabled default remain unchanged.
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
 
-::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
+::tw-current-writer-rules For an assigned design or map, the worker follows the current [design](design-format.md) or [map](maps.md) reference.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.
 
 ## Layering richer workflows on top

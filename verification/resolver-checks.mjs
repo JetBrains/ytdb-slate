@@ -926,7 +926,7 @@ try {
 		const interactionLines = [
 			"- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
-			"- Mention those files only to answer what the user asks. Give the exact file only on explicit request for it.",
+			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 		];
 		const exactReminder = [
@@ -1046,7 +1046,7 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1964,2434,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1967,2437,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
 			["the 2562-byte bound keeps five percent reserve", worstReminderBytes <= 2562 && hasReminderReserve(worstReminderBytes, 2562), { bytes: worstReminderBytes, bound: 2562, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2562 - worstReminderBytes }],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
@@ -1507,14 +1507,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10365, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10435, lines: 78, paths: 6 },
-			extensions: { portable: 11712, lines: 87, paths: 5 }, allTails: { portable: 11782, lines: 88, paths: 6 },
-			followUp: { portable: 11786, lines: 88, paths: 5 }, routing: { portable: 11765, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 11856, lines: 89, paths: 6 }, draftRouting: { portable: 11831, lines: 89, paths: 6 },
-			followUpRouting: { portable: 11839, lines: 89, paths: 5 }, maximal: { portable: 11905, lines: 90, paths: 6 },
-			maximalOpen: { portable: 12103, lines: 91, paths: 6 }, maximalLinked: { portable: 12333, lines: 93, paths: 6 },
-			dogfood: { portable: 12521, lines: 99, paths: 6 },
+			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10368, lines: 77, paths: 5 },
+			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10438, lines: 78, paths: 6 },
+			extensions: { portable: 11715, lines: 87, paths: 5 }, allTails: { portable: 11785, lines: 88, paths: 6 },
+			followUp: { portable: 11789, lines: 88, paths: 5 }, routing: { portable: 11768, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 11859, lines: 89, paths: 6 }, draftRouting: { portable: 11834, lines: 89, paths: 6 },
+			followUpRouting: { portable: 11842, lines: 89, paths: 5 }, maximal: { portable: 11908, lines: 90, paths: 6 },
+			maximalOpen: { portable: 12106, lines: 91, paths: 6 }, maximalLinked: { portable: 12336, lines: 93, paths: 6 },
+			dogfood: { portable: 12524, lines: 99, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1581,11 +1581,11 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 21 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 18 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26672 && portable(featureOffTight) === 26746 && portable(routingWithoutDrafts) === 26655 && portable(routingWithFollowUp) === 26729 && portable(routing) === 26721 && portable(deferred) === 26795 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26675 && portable(featureOffTight) === 26749 && portable(routingWithoutDrafts) === 26658 && portable(routingWithFollowUp) === 26732 && portable(routing) === 26724 && portable(deferred) === 26798 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 30007 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 30010 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -3937,7 +3937,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
 
-::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
+::tw-current-writer-rules For an assigned design or map, the worker follows the current [design](design-format.md) or [map](maps.md) reference.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`),
 				},
 			];
@@ -4337,7 +4337,7 @@ The publishing setting and its disabled default remain unchanged.
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
 
-::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
+::tw-current-writer-rules For an assigned design or map, the worker follows the current [design](design-format.md) or [map](maps.md) reference.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`) },
 { id: "accepted-history", source: workflow, extract: markedUnit("accepted-history-policy"), expected: normalizeText(`Never destroy the exact state the user reviewed.
 A later aggregate package cannot authorize rewriting earlier user-reviewed ranges.
@@ -4899,7 +4899,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "59d0745701d0d5280d34ad2a2df09ba587e244176de94a2d91d452a2f8af4490";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "7b8c1eddda7103ca43361ff0787e161a4887969e740f3dfbf07ea5047adb6f1c";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5981,7 +5981,7 @@ The small cups fit in the large cups.
 					["cue-before-guard", "The block covers forms, internal records, file requests and complete explanations. This exact scope guard follows the interaction requirements:"],
 				]],
 				["workflow", "## Lifecycle and phases", [
-					["summary-input", "Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits."],
+					["summary-input", "Give design authors the summary, action type, decision inputs and task read limits."],
 				]],
 				["workflow", "## Lifecycle and phases", [
 					["triage-route", "The orchestrator triages each finding by strengthening a rationale, reversing a decision, recording an accepted risk, or routing low-level material to the implementer report."],
@@ -6034,7 +6034,7 @@ The mandatory phases run in this order:
 
 The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package. It applies and commits required user-review fixes whenever the user requests them. It verifies their range when one exists and marks the boundary. The implementer produces the low-level design and implements it as one integrated action.
 
-Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
+Give design authors the summary, action type, decision inputs and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
 
 ${dutyParagraph("workflow-abstraction")}
 
@@ -6054,7 +6054,7 @@ Approval state is the last approved design plus recorded changes that need no ap
 Omit the after presentation when implementation did not change the design.
 Do not skip the track review.
 Follow \`track-workflow.md::tw-subject-comparison\` for design updates.
-Give enough context to act under the self-contained message test.
+Apply the self-contained message test in [Confirmation gate](#confirmation-gate).
 When no approved high-level design exists, neither presentation applies.
 A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.
 

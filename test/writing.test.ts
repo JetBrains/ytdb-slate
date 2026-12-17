@@ -203,7 +203,7 @@ test("reminder requirement block keeps its structural roster", () => {
   const items = [
     "Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
     "Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
-    "Mention those files only to answer what the user asks. Give the exact file only on explicit request for it.",
+    "Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
   ].map((item) => `- ${item}`);
   assert.deepEqual(content.split("\n").slice(-9), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
@@ -242,8 +242,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1964, 2434]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2063, 2556]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1967, 2437]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2066, 2559]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 

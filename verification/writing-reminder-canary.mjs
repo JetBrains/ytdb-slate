@@ -13,7 +13,7 @@ const INTERACTION_HEADING = "Interaction requirements:";
 const INTERACTION_LINES = [
 	"Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 	"Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
-	"Mention those files only to answer what the user asks. Give the exact file only on explicit request for it.",
+	"Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 ].map((item) => `- ${item}`);
 const REQUIREMENT_FRAGMENTS = [

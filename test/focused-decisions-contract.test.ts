@@ -9,6 +9,17 @@ const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 test("the document owners state the internal record and conversation duties exactly", () => {
   const { rules } = readWorkflowRules(process.cwd());
   const expected = [
+    ["track-workflow", "tw-design-presentation", [
+      "Present an approved high-level design before and after the track.",
+      "Omit the before phase only when approval state covers the track design.",
+      "Approval state is the last approved design plus recorded changes that need no approval.",
+      "Omit the after presentation when implementation did not change the design.",
+      "Do not skip the track review.",
+      "Follow `track-workflow.md::tw-subject-comparison` for design updates.",
+      "Apply the self-contained message test in [Confirmation gate](#confirmation-gate).",
+      "When no approved high-level design exists, neither presentation applies.",
+      "A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.",
+    ]],
     ["track-workflow", "tw-subject-explanation", [
       "The orchestrator alone explains the full meaning of the design, current behavior and delivered behavior to the user.",
       "Read and assess the relevant records first.",
@@ -24,7 +35,6 @@ test("the document owners state the internal record and conversation duties exac
       "Base delivered behavior on the implementation map when one is supplied.",
       "For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.",
       "Keep internal revisions distinct from presentations.",
-      "Keep the comparison state in the handoff summary.",
       "State only changes, including every addition, change or removal to the required design content.",
       "If unchanged, give one short no-change sentence.",
       "Neither presentation nor a no-change statement grants approval.",
@@ -47,7 +57,7 @@ test("the document owners state the internal record and conversation duties exac
       "Access does not replace the explanation, grant approval, authorize publication or add delivery history.",
     ]],
     ["track-workflow", "tw-candidate-replacement", [
-      "If an answer changes required design content, assign a worker to prepare a separate candidate.",
+      "If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.",
       "Explain what changed while leaving the stored design unchanged.",
       "A review request that withholds approval does not authorize replacement.",
       "At the existing gate, validation or approval of the explained changes authorizes replacement with that exact candidate.",
@@ -63,7 +73,7 @@ test("the document owners state the internal record and conversation duties exac
       "Current conversation duties apply in every orchestrator session, including a resumed change.",
     ]],
     ["track-workflow", "tw-current-writer-rules", [
-      "A worker follows the current writer reference for an assigned design or map.",
+      "For an assigned design or map, the worker follows the current [design](design-format.md) or [map](maps.md) reference.",
       "Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.",
     ]],
     ["writing-guidance", "writing-internal-scope", [
@@ -101,7 +111,6 @@ const duties: Record<string, string[]> = {
     "Use your own words and forms.",
     "Omit only other details that the user needs neither for meaning nor for a decision.",
     "For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.",
-    "Keep the comparison state in the handoff summary.",
     "State only changes, including every addition, change or removal to the required design content.",
     "If unchanged, give one short no-change sentence.",
     "Neither presentation nor a no-change statement grants approval.",
@@ -171,7 +180,7 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 30,007 portable characters exceed the whole-doctrine ceiling by 3,185.",
+    "Its 30,010 portable characters exceed the whole-doctrine ceiling by 3,188.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",
