@@ -498,7 +498,7 @@ test("a real rejected overlap starts no wait and preserves the active run notifi
 	await f.run(); assert.equal(f.timers.size, 0, "an isolated request qualifies after both settlements");
 });
 
-test("real startup continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+test("the startup run starts a notification wait and the held request qualifies after that run settles", { timeout: 10_000 }, async (t) => {
 	const f = await live(t, false, { startupRun: "overlap", threadTurns: [2, 3, 4] });
 	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
 	assert.deepEqual(f.trace.filter(({ event }) => /^(prepare|agent_start|agent_settled)/.test(event)).map(({ event }) => event), [
@@ -529,7 +529,7 @@ test("real startup settlement before installation leaves no outstanding request"
 const requests = (f: { trace: Array<{ event: string }> }) => f.trace.map(({ event }) => event)
 	.filter((name) => /^(session_start|prepare|agent_start|agent_settled)/.test(name));
 
-test("real reload continuation cannot use the preparation of a held request", { timeout: 10_000 }, async (t) => {
+test("the run active during reload starts a notification wait and the held request qualifies after that run settles", { timeout: 10_000 }, async (t) => {
 	const f = await live(t, false, { reloadRun: "overlap", threadTurns: [2, 3, 4] });
 	await f.reload();
 	f.endRelease.resolve(); await within(f.startupSettled.promise); await flush();
