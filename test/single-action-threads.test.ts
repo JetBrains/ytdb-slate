@@ -376,10 +376,10 @@ test("only open-change non-review instructions allow a user-requested lasting wr
   const expected = [
     header,
     "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.",
-    "You may write a lasting file outside slate-changes/ when the task quotes an instruction from the user and the user named the destination path.",
+    "You may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.",
     "Write only what the task assigns.",
     "You may include change-folder text that the quoted instruction requests.",
-    "This permission grants no publication.",
+    "This permission allows no publication or ignore-file entry for slate-changes/.",
     "Put scratch files in the supplied action folder, except for required outside-checkout folders.",
     "A project rule or verification tool requiring an outside-checkout folder takes precedence.",
     "The tool keeps its own private folder under its own deletion and retention rules.",
@@ -464,7 +464,7 @@ test("captured guidance is shared while hidden action messages stay private in b
       assert.equal(systems[0], systems[1]); assert.equal(new Set(paths).size, 2, `${type}: ${JSON.stringify(paths)}`);
     }
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
-    for (const [review, limit, noChangeLimit] of [[false, 1089, 180], [true, 350, 300]] as const) {
+    for (const [review, limit, noChangeLimit] of [[false, 1126, 180], [true, 350, 300]] as const) {
       assert.ok(Buffer.byteLength(changeGuidance(change, review)) + 2 <= limit);
       assert.ok(Buffer.byteLength(changeGuidance(undefined, review)) + 2 <= noChangeLimit);
     }

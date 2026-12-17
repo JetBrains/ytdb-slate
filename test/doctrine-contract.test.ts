@@ -1100,7 +1100,7 @@ for (const [id, sentences] of safeWriteDuties as [string, string[]][]) {
 test("the current duty registry retains its digest and clause counts", () => {
   assert.ok(acceptsDutyRoster());
   assert.equal(safeWriteDuties.length, 42);
-  assert.equal(safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0), 236);
+  assert.equal(safeWriteDuties.reduce((count: number, [, clauses]: any) => count + clauses.length, 0), 237);
   const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
   assert.equal(clauses.length, 10);
   assert.ok(acceptsSafeWriteDuty(dutySources, clauses));

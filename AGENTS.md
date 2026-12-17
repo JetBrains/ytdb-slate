@@ -323,7 +323,7 @@ doctrine, and its published size figures. Fabricated text exercises boundary
 rejection in the retained readers. Neutral outside text checks acceptance
 unit isolation.
 Record checks compare current document digests, bounded sections, and clause counts
-against independent expectations. Safe-write checks cover 42 duties and 236 clauses
+against independent expectations. Safe-write checks cover 42 duties and 237 clauses
 and compare the duty registry with an independent digest. Fabricated examples exercise
 the same duty, owner structure, parser and writer field functions used for current
 input. Copied executable controls require the live check to reject the example and

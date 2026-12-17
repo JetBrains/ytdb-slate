@@ -3511,7 +3511,7 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "24bca94834c87a5ff701e5da62aa83d3c5b8792182dab402998c3ea58457d4c2" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "0f05dc04bec191bbccd67cf52f893bfcd48c4653bd625fdbef575d2ae6adde62" },
 				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "953d25a6c6cf11abdf8fc12aeea4db0223480331fb6c199e507c9e87ac0e5fc7" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
@@ -3527,7 +3527,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "24bca94834c87a5ff701e5da62aa83d3c5b8792182dab402998c3ea58457d4c2" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "0f05dc04bec191bbccd67cf52f893bfcd48c4653bd625fdbef575d2ae6adde62" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3575,7 +3575,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "48a51338e5c1c34b403453eb6edfdd1c5df3ec7af03bdf51979dd9f0f02630a2";
+			const completeCommonDigest = "04a935be170c11f8024d166e3cb8f553d57c7964eb600362de54e88b3f0c72af";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -4425,10 +4425,10 @@ A multi-track change repeats step 1 for each track, then runs steps 2 through 4.
 Umask limits private creation permissions.
 Same-user processes can still access folders.
 **Private bytes** come from that set.
-The worker may include text from the change folder when the quoted user instruction requests it.
+For permission to include text from the change folder in a local write, see [Manual records and safe writes](#manual-records-and-safe-writes).
 The local write grants no publication permission.
 The privacy rules for pull requests, commits, issues, ignore files and pushed history still apply.
-A tracked destination on the change branch still requires the privacy inspection before a push.
+A tracked destination on the change branch remains subject to the privacy inspection in [Delivery history and accounting](track-workflow.md#delivery-history-and-accounting).
 A write approves no design and grants no completion or gate authority.
 Design/map/plan identity: § Manual records and safe writes.
 Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.
@@ -7296,11 +7296,11 @@ The accounting covers:`),
 			]);
 
 			const canonicalChange = "change-20261008T000000Z-" + "0".repeat(32);
-			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ when the task quotes an instruction from the user and the user named the destination path.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission grants no publication.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
+			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
 			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nWrite only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
 			const noReviewBlock = "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else.";
-			const guidanceStates = [[canonicalChange, false, recordBlock, 1088, 1089], [canonicalChange, true, reviewBlock, 313, 350], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 295, 300]];
+			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 313, 350], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 295, 300]];
 			const preambleRules = [
 				[recordBlock, recordBlock.split("\n")[0]],
 				[recordBlock, "in the change folder under safe-write rules"],
