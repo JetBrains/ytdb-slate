@@ -1538,7 +1538,8 @@ try {
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));
  })(), "all fifteen baseline rows"],
-			["Shipped model policy exceeds its limit. See docs/context-budget.md. Shorten or remove cautions.", withinShippedLimit(shipped), rendered.prompt],
+			["Shipped model policy exceeds its limit. See docs/context-budget.md. Shorten or remove cautions.", rendered.prompt.portable <= shippedLimit, rendered.prompt],
+			["Shipped model policy exceeds nine lines. See docs/context-budget.md. A fifth default model needs a new user approval.", rendered.prompt.lines <= 9, rendered.prompt.lines],
 			["10,000 characters accepted", atShippedLimit.length === 10000 && withinShippedLimit(atShippedLimit), atShippedLimit.length],
 			["10,001 characters rejected", !withinShippedLimit(atShippedLimit + "x")],
 			["tenth line rejected", (shipped + "\nextra row").split("\n").length === 10 && !withinShippedLimit(shipped + "\nextra row")],
