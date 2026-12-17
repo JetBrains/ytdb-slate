@@ -395,8 +395,8 @@ for the user choice.
 
 Slate switches the main-session model during failover, handoff adoption, and
 [private project model application](configuration.md#private-project-model)
-at session start. Pi 1.6.0 model and effort switches are session-only unless
-the caller requests persistence.
+at session start. Pi 1.10.0 applies model and effort switches to the current
+session unless the caller asks to save them as defaults.
 
 Failover and handoff adoption share an optional guard for global Pi model
 defaults. The guard attempts to restore only changes that match the switch.

@@ -327,7 +327,7 @@ if (mode) {
       const { createWorkerCodemodeComponent } = await import("../extension/worker-codemode.ts");
       let tool!: import("@earendil-works/pi-coding-agent").ToolDefinition;
       createWorkerCodemodeComponent(message => assert.fail(message))({
-        registerTool(value: typeof tool) { tool = value; }, on() {}, getAllTools: () => [],
+        registerTool(value: typeof tool) { tool = value; }, on() {}, getAllTools: () => [], getPendingNamespaces: () => [],
       } as unknown as ExtensionAPI);
       const releases: (() => void)[] = [];
       const controllers: AbortController[] = [];
@@ -360,9 +360,9 @@ if (mode) {
         const updated = new Promise<void>(resolve => { update = resolve; });
         let finished = false, nested = 0;
         session.subscribe(event => {
-          // pi 1.6.0 dist/extensions/codemode/execute.js:445-485 publishes
-          // the first update before synchronous waiter registration. Resolve
-          // only here, then await before settlement. Never abort in the handler.
+          // Pi 1.10.0 reports script progress before it adds the script to the queue.
+          // Resolve this promise here and await it before settlement.
+          // Never abort in the handler.
           if (event.type === 'tool_execution_update' && event.toolCallId === 'activation-call') update();
           if (event.type === 'tool_execution_start' && typeof event.parentToolCallId === 'string') nested++;
           if (event.type === 'tool_execution_end' && event.toolCallId === 'activation-call') finished = true;
