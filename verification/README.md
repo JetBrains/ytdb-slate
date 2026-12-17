@@ -1463,6 +1463,49 @@ example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
 prefix. It does not prove that each duty is complete, that the rules agree in
 meaning or that the orchestrator approved any chain.
 
+## Rule reference check
+
+`npm test` runs `test/workflow-rule-references.test.ts`. The test checks the
+live checkout and invented documents. It uses the same set of Slate workflow
+documents as the per-rule hash check.
+
+The check splits each source line into runs at whitespace and backticks.
+It uses the same scan inside and outside code. Each occurrence of `.md`
+with either case for each letter, followed by `::` and at least one
+identifier character, marks one candidate. The identifier includes all consecutive characters
+from `A-Z`, `a-z`, `0-9`, underscore and hyphen after `::`.
+The `PATH::ID` placeholder is not a candidate.
+
+The path starts at the beginning of the run or just after the previous
+identifier in that run. It ends at the end of the extension. The check
+removes consecutive leading characters in the Unicode Punctuation category,
+plus `<`, `>` and `|`. It stops at the first other character or at a period,
+slash, backslash or underscore. It keeps that character and the rest of the
+path. For example, the check keeps a Windows drive prefix such as `C:`.
+
+The check resolves each written path from the directory of the referring
+document. It rejects absolute paths, paths that step above the repository
+root and paths outside the document set. The check uses the documents and
+rules from the rule reader and compares path text without opening a
+candidate target or following a symbolic link during resolution. The named
+document must define the exact rule identifier. Path and identifier
+comparisons preserve case. The test reports every failed candidate with the
+referring file, one-based line number, reference and reason. The reference
+contains the path after leading punctuation removal, then `::`, then the
+identifier. The reason distinguishes a path outside the set from a missing
+rule.
+
+A pass proves that the candidates name existing rules in their named
+documents. It does not prove that the author chose the intended rule or that
+the texts agree in meaning. The check does not scan outside the document set.
+A typo that breaks the candidate form, a reference split across lines or a
+path with a space can escape detection. A suffix after a space can still
+form a candidate. Text joined to the front of a path without whitespace or
+a backtick stays in the path unless the leading punctuation rule removes it.
+For example, `key=target.md::r-one` fails if the set has `target.md` but not
+`key=target.md`. The check can stop with a read error if a selected filename
+is not valid UTF-8, the text encoding used to read the source.
+
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
