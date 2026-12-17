@@ -698,7 +698,8 @@ function table(rows: string[], costs: string[], entries: string[], measures: [nu
     "The phase limits include only the measured growth that each row needs for the interaction requirements.",
     "The user approved the phase limits and growth ceilings on 2026-12-17.",
     "A separate user approval on 2026-12-17 sets the required limit at 166,493 bytes for ordinary work with publishing off in phases 7 to 9.",
-    "The separate approval limits each affected growth ceiling increase to ten bytes.",
+    "The same approval raises each of the 24 growth ceilings in phases 7 to 9 by ten bytes.",
+    "The separate approval permits no other increase.",
     `Ordinary research with publishing off measures ${publishedPair(...measures)}`,
     `Its limits are ${publishedPair(...limit)}`,
     "Each phase row and session read has separate required and maximum growth ceilings.",
@@ -943,7 +944,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkChildCeiling(82976, 161913), /child required reservation/);
   assert.throws(() => checkChildCeiling(82975, 161914), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
-  assert.equal(bytes(publication), 12932, "measured publication bytes");
+  assert.equal(bytes(publication), 12987, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);

@@ -1515,8 +1515,10 @@ literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
 The user approved the phase limits and growth ceilings on 2026-12-17.
-A separate user approval on 2026-12-17 sets the required limit at 166,493 bytes for ordinary work with publishing off in phases 7 to 9.
-The separate approval limits each affected growth ceiling increase to ten bytes.
+A separate user approval on 2026-12-17 sets the three required limits for ordinary work with publishing off in phases 7 to 9.
+The same approval covers the 24 growth ceilings in phases 7 to 9.
+The separate approval permits no other increase.
+See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 161,913 bytes with publishing off and 173,425 with publishing on.
 Publishing-off ordinary maximum limits are 197,950 bytes in phases 2–4 and 250,006 in phases 5–6.
 The nested research resume maxima are 206,994 bytes with publishing off and 218,506 with publishing on.
