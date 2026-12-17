@@ -1514,7 +1514,7 @@ try {
 			draftFollowUp: { portable: 11859, lines: 89, paths: 6 }, draftRouting: { portable: 11834, lines: 89, paths: 6 },
 			followUpRouting: { portable: 11842, lines: 89, paths: 5 }, maximal: { portable: 11908, lines: 90, paths: 6 },
 			maximalOpen: { portable: 12106, lines: 91, paths: 6 }, maximalLinked: { portable: 12336, lines: 93, paths: 6 },
-			dogfood: { portable: 12524, lines: 99, paths: 6 },
+			dogfood: { portable: 12524, lines: 115, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -3571,7 +3571,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "25123f8f25034ffb708b6b120c090102a32b5e33685630adc352d6d39b7e75ec";
+			const completeCommonDigest = "d63a25f99ec49d24d7f8a88220563268aaf90dd7fbda82a2b14765303e444c96";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3604,7 +3604,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
-			const completeNestedDigest = "93b14eb86d8a039c47316181b32e1a37d4b15bb455004b8b31cb92df7f690305";
+			const completeNestedDigest = "befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba";
 			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
 			const sampleNested = "# Boxes\n\n## Shape\nSquare.\n\n## Shelf\nBlue.\n\n### Lid\nRound.\n\n## Paint\nGreen.\n<!-- paint:end -->\n";
 			const sampleNestedUnits = [
@@ -6882,7 +6882,7 @@ The accounting covers:`),
 			["independent presentation examples distinguish gate text, package heading, and prohibition", presentationExamples.every(({ passed }) => passed), presentationExamples],
 				["the structural heading and template-label rosters keep the approved order", acceptsPackageShape(packageShape, "Package preparation,Track package,Track <number> <name> (<position> of <count>),Change package,Change: <name>,Single-track combined package,Durable accounting", [["Intention", "Result", "Needs attention", "Next step"], ["Intention", "Outcome", "Goal status", "Remaining concerns", "Model-routing recommendations", "Decision"]]), packageShape],
 				["independent heading and label rosters reject differences", shapeExamples.every(({ passed }) => passed), shapeExamples.filter(({ passed }) => !passed)],
-				["the package document delegates acceptance policy to the canonical workflow unit", !Object.values(ACCEPTANCE_FACTS).some((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document)) && packageContract.text.includes("Follow\n[track-workflow.md](track-workflow.md) § Delivery and termination"), Object.values(ACCEPTANCE_FACTS).filter((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document))],
+				["the package document delegates acceptance policy to the canonical workflow unit", !Object.values(ACCEPTANCE_FACTS).some((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document)) && packageContract.text.includes("Follow [track-workflow.md](track-workflow.md) § Delivery and termination"), Object.values(ACCEPTANCE_FACTS).filter((entry) => typeof entry.document === "string" && deliveryPackages.includes(entry.document))],
 				["the default template resolves exactly once and accepts an outside comment", acceptsDefaultTemplate(publishing) && acceptsDefaultTemplate(`${publishing}\n<!-- Outside default control. -->`), resolveDefaultTemplate(publishing)],
 				["the publishing-disabled accounting unit gives single-track and multi-track packages reachable sources, then verifies delivery and owning-log accounting before cleanup", acceptsDisabledAccounting(deliveryPackages), resolveDisabledAccounting(deliveryPackages)],
 				["publishing, workflow, and note rules match the reachable accounting lifecycle", publishingFlat.includes("Slate adds no required sections, accounting fields, or progress table.") && publishingFlat.includes("Keep progress, decisions, and plan differences in the research log during implementation.") && workflowFlat.includes("Accepted history is delivery. Acceptance adds no commit or rewrite.") && workflowFlat.includes("Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch.") && workflowFlat.includes("Verify the completed history and owning-log accounting separately before root closure.") && userNotesFlat.includes("On both delivery paths, reconcile required conclusions into the owning research log before each package.") && userNotesFlat.includes("Root closure waits for verification of the owning logs against all accounting sources."), { workflow: workflow.match(/With draft publishing,[\s\S]*?(?=\n\nNo release occurs)/)?.[0], publishing: headingUnit("## Keeping the PR in sync")(publishing), userNotes: userNotes.match(/Before final acceptance[\s\S]*?(?=\n\n- every finding)/)?.[0] }],

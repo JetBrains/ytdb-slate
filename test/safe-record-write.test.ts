@@ -312,9 +312,9 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	}
 	const historyRules = [
 		"Each allows first attempt + one next-name retry with first recorded identity as expected.",
-		"Missing results consume attempts. Requests/sessions reset none. Only occupied proof against the copy's logged identity consumes no fresh-check attempt.",
-		"Ordinary preservation uses the eligible hash. First recovery retention omits --expected and logs sourceHash as recovery-only before retry.",
-		"Termination requests, tool/command returns, worker claims or missing thread results do not qualify. Only overlapping exclusive creations are exempt until occupied.",
+		"Missing results consume attempts.\nRequests/sessions reset none.\nOnly occupied proof against the copy's logged identity consumes no fresh-check attempt.",
+		"Ordinary preservation uses the eligible hash.\nFirst recovery retention omits --expected and logs sourceHash as recovery-only before retry.",
+		"Termination requests, tool/command returns, worker claims or missing thread results do not qualify.\nOnly overlapping exclusive creations are exempt until occupied.",
 	];
 	requireRules(reference, historyRules);
 	type Attempt = { kind: "ordinary" | "recovery"; first?: string; expected?: string; result: boolean; request: string; session: string };
@@ -451,14 +451,14 @@ describe("safe record command", { timeout: 60000 }, () => {
 		assert.ok(results.every(r => r.status === 0 || r.status === 3 || r.status === 7));
 		assert.deepEqual(results.map(r => r.report.writeState).sort(), ["not-created", "verified"]);
 		assert.deepEqual(readFileSync(race), bytes);
-		const reference = readFileSync(SAFE_RECORD_WRITE_DOC, "utf8");
+		const reference = readFileSync(SAFE_RECORD_WRITE_DOC, "utf8").replace(/\r\n/g, "\n");
 		const recovery = readFileSync(RECORD_WRITE_RECOVERY_DOC, "utf8");
 		const rules = [
 			"Absent destination: pause and report for command-creation restoration.",
-			"Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.",
+			"Compare regular non-link leaves only with the intended eligible logged restore copy.\nNever guess.",
 			"Complete bound payload arrival: check/log without overwrite.",
 			"Missing map report pauses whole edit recovery, including in-place edits, for the orchestrator decision.",
-			"Vanished copy, including fresh-check exit 0: pause. Leave created bytes unchanged.",
+			"Vanished copy, including fresh-check exit 0: pause.\nLeave created bytes unchanged.",
 		];
 		requireRules(reference, rules);
 		requirePresence(recovery, "Missing report pauses whole edit recovery for the orchestrator decision, including in-place edits.");
