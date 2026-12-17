@@ -2,11 +2,19 @@ import { readFileSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 import { readWorkflowRules } from "./workflow-rule-reader.ts";
 
-// Keep periods and path separators inside a path token.
-const PATH_CHAR = "[^\\s`<>()\\[\\]{}\"'“”‘’,;:!?*|]";
-const CANDIDATE = new RegExp(
-  `(?<!${PATH_CHAR})((?:[A-Za-z]:)?${PATH_CHAR}*\\.[mM][dD])::([A-Za-z0-9_-]+)`, "g",
-);
+const CANDIDATE_END = /\.[mM][dD]::([A-Za-z0-9_-]+)/g;
+const LEADING_PUNCTUATION = /^(?:(?![./\\_])[\p{P}<>|])+/u;
+
+function* candidates(line: string) {
+  for (const [run] of line.matchAll(/[^\s`]+/g)) {
+    let start = 0;
+    for (const match of run.matchAll(CANDIDATE_END)) {
+      const path = run.slice(start, match.index + 3).replace(LEADING_PUNCTUATION, "");
+      start = match.index + match[0].length;
+      yield { path, id: match[1]! };
+    }
+  }
+}
 
 function resolveTarget(directory: string, path: string): string | undefined {
   if (posix.isAbsolute(path) || win32.isAbsolute(path)) return undefined;
@@ -33,15 +41,15 @@ export function checkWorkflowRuleReferences(root: string): {
     const directory = posix.dirname(source);
     const lines = readFileSync(join(root, source), "utf8").split(/\r?\n/);
     for (const [index, line] of lines.entries()) {
-      for (const [reference, path, id] of line.matchAll(CANDIDATE)) {
+      for (const { path, id } of candidates(line)) {
         examined++;
-        const target = resolveTarget(directory, path!);
+        const target = resolveTarget(directory, path);
         const reason = target === undefined || !documentSet.has(target)
           ? "Target path is outside the workflow document set"
-          : rules.get(id!)?.path !== target
+          : rules.get(id)?.path !== target
             ? "Target document does not define the rule"
             : undefined;
-        if (reason) failures.push(`${source}:${index + 1}: ${reference}: ${reason}`);
+        if (reason) failures.push(`${source}:${index + 1}: ${path}::${id}: ${reason}`);
       }
     }
   }

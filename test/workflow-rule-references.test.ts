@@ -63,6 +63,94 @@ test("scans code, prose, comments and fences and skips non-candidates", t => {
   assert.deepEqual(checkWorkflowRuleReferences(root), { examined: 4, failures: [] });
 });
 
+test("keeps an internal semicolon and rejects a rule in the suffix document", t => {
+  const root = repository(t, {
+    [source]: "part;target.md::r-decoy\npart;target.md::r-real\n",
+    "docs/from/part;target.md": rule("r-real"),
+    "docs/from/target.md": rule("r-decoy"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), {
+    examined: 2,
+    failures: [`${source}:1: part;target.md::r-decoy: ${missing}`],
+  });
+});
+
+test("keeps internal parentheses and ignores the suffix document", t => {
+  const root = repository(t, {
+    [source]: "`phase(2).md::r-present`\n`phase(2).md::r-decoy`\n",
+    "docs/from/phase(2).md": rule("r-present"),
+    "docs/from/.md": rule("r-decoy"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), {
+    examined: 2,
+    failures: [`${source}:2: phase(2).md::r-decoy: ${missing}`],
+  });
+});
+
+test("keeps an internal apostrophe and ignores the suffix document", t => {
+  const root = repository(t, {
+    [source]: "owner's-guide.md::r-owner\nowner's-guide.md::r-suffix\n",
+    "docs/from/owner's-guide.md": rule("r-owner"),
+    "docs/from/s-guide.md": rule("r-suffix"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), {
+    examined: 2,
+    failures: [`${source}:2: owner's-guide.md::r-suffix: ${missing}`],
+  });
+});
+
+test("finds the second reference after an em dash without spaces", t => {
+  const root = repository(t, {
+    [source]: "target.md::r-one—ghost.md::r-missing\n",
+    "docs/from/target.md": rule("r-one"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), {
+    examined: 2,
+    failures: [`${source}:1: ghost.md::r-missing: ${outside}`],
+  });
+});
+
+test("removes leading surrounding punctuation without requiring backticks", t => {
+  const root = repository(t, {
+    [source]: "—target.md::r-decoy— [“*,./target.md::r-decoy”]\n",
+    "docs/from/target.md": rule("r-decoy"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), { examined: 2, failures: [] });
+});
+
+test("matches the independent separator count for mixed forms", t => {
+  const text = [
+    "target.md::r-one,ghost.md::r-missing",
+    "`phase(2).Md::r-two` target.md::r-one—ghost.md::r-missing",
+    "key=target.md::r-one target.md::r-one.md::r-three",
+    "empty.md:: and PATH::ID",
+  ].join("\n");
+  const root = repository(t, {
+    [source]: text,
+    "docs/from/target.md": rule("r-one"),
+    "docs/from/phase(2).Md": rule("r-two"),
+    "docs/from/.md": rule("r-three"),
+  });
+  const result = checkWorkflowRuleReferences(root);
+  assert.equal(result.examined, [...text.matchAll(/\.md::(?=[A-Za-z0-9_-])/gi)].length);
+  assert.deepEqual(result.failures, [
+    `${source}:1: ghost.md::r-missing: ${outside}`,
+    `${source}:2: ghost.md::r-missing: ${outside}`,
+    `${source}:3: key=target.md::r-one: ${outside}`,
+  ]);
+});
+
+test("scans the issue workflow directly under .pi", t => {
+  const root = repository(t, {
+    ".pi/issue-workflow.md": "../docs/target.md::r-absent\n",
+    "docs/target.md": rule("r-one"),
+  });
+  assert.deepEqual(checkWorkflowRuleReferences(root), {
+    examined: 1,
+    failures: [`.pi/issue-workflow.md:1: ../docs/target.md::r-absent: ${missing}`],
+  });
+});
+
 test("requires the exact identifier in the exact document", t => {
   const root = repository(t, {
     [source]: [
