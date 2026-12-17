@@ -903,7 +903,7 @@ The resolver wrapper checks these prerequisites before running checks and refuse
 The in-suite parser contract remains a second check.
 The unknown-token control adds an unsupported token to otherwise valid parser output and checks its diagnostic.
 
-The safe-write checks cover 42 duties with 237 independently owned clauses across the common, worker and exception documents.
+The safe-write checks cover 40 duties with 226 independently owned clauses across the common, worker and exception documents.
 An independent digest checks the duty registry.
 Fabricated examples exercise the same duty, owner structure, parser and writer field functions used for current input.
 The resolver requires exactly 40 passing active-owner controls with the declared names in order.
@@ -946,9 +946,9 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
-A clean full run reports 245 expected checks plus the `roster` audit for 246
-result lines. Excluding both original-base checks reports 244 passes and two
-exclusions in the same 246 lines.
+A clean full run reports 243 expected checks plus the `roster` audit for 244
+result lines. Excluding both original-base checks reports 242 passes and two
+exclusions in the same 244 lines.
 
 `test/safe-record-write.test.ts` checks current proof, precedence, delegation,
 occupant protection, creation hash, interrupted edit, retention history, and
@@ -1512,15 +1512,15 @@ literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
 The user approved the current read limit increases and growth ceilings on 2026-12-17.
-Ordinary research maximum limits are 165,350 bytes with publishing off and 176,862 with publishing on.
-Publishing-off ordinary maximum limits are 201,387 bytes in phases 2–4 and 253,443 in phases 5–6.
-The nested research resume maxima are 210,433 bytes with publishing off and 221,945 with publishing on.
-Their limits are 233,912 and 250,756 bytes.
-Publishing-off ordinary required limits are 86,412 bytes in phase 1, 122,449 in phases 2–4 and 146,629 in phases 5–6.
+Ordinary research maximum limits are 165,422 bytes with publishing off and 176,934 with publishing on.
+Publishing-off ordinary maximum limits are 201,459 bytes in phases 2–4 and 253,515 in phases 5–6.
+The nested research resume maxima are 210,505 bytes with publishing off and 222,017 with publishing on.
+Their limits are 233,984 and 250,828 bytes.
+Publishing-off ordinary required limits are 86,484 bytes in phase 1, 122,521 in phases 2–4 and 146,701 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 212,899 bytes.
-Publishing-off ordinary research measures 86,412 required and 165,350 maximum bytes.
-The separate child research reservation limits are 86,412 required and 165,350 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 212,971 bytes.
+Publishing-off ordinary research measures 86,484 required and 165,422 maximum bytes.
+The separate child research reservation limits are 86,484 required and 165,422 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1528,9 +1528,9 @@ All 36 stored maximum limits include a 6,171-byte allowance for workflow structu
 Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs.
 Each saving applies only to its own read.
-Worker ceilings are 13,202 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow without maps is limited to 18,401 bytes.
-Common plus full without maps is limited to 27,701 bytes.
+Worker ceilings are 13,274 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
+Common plus narrow without maps is limited to 18,473 bytes.
+Common plus full without maps is limited to 27,773 bytes.
 The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
@@ -1538,13 +1538,13 @@ Design authors count 4,455 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
-| Common plus narrow with maps | 22,603 |
-| Common plus full with maps | 31,903 |
+| Common plus narrow with maps | 22,675 |
+| Common plus full with maps | 31,975 |
 | Design with shared diagram rules | 4,455 |
-| Report and map edit or retry without a source folder | 24,529 |
-| Report and map creation without a source folder | 33,829 |
-| Report and map edit or retry with a source folder | 25,083 |
-| Report and map creation with a source folder | 34,383 |
+| Report and map edit or retry without a source folder | 24,601 |
+| Report and map creation without a source folder | 33,901 |
+| Report and map edit or retry with a source folder | 25,155 |
+| Report and map creation with a source folder | 34,455 |
 
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
