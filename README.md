@@ -43,9 +43,9 @@ Add input validation to the account settings endpoint. First research the releva
 
 Slate researches, assesses risks, and asks for required decisions before editing code. You judge designs and review results. You accept the whole change before merging.
 
-A map helps you understand the code without reading it. Slate can write a **baseline map** that explains the code before the change. The design uses that map.
+Slate uses internal records to support its explanations. A **high-level design** states what must hold and why. A **baseline map** describes behavior at a source commit before the change. An **implementation map** describes behavior at a source commit after the change.
 
-Slate can also write an **implementation map** that explains the code after the change. Reviewers who receive a map check its facts against the code. A map does not replace the design. A map cannot prove that the code is correct.
+The orchestrator, the session that works with you, explains the proposed design, current behavior and delivered behavior in its own words. Reviewers who receive a map check its facts against the code. A map does not replace the design or prove that the code is correct.
 
 See [workflow](docs/track-workflow.md), [nested planning](docs/recursive-workflow.md), and [publishing guidance](docs/pr-publishing.md) for rules.
 

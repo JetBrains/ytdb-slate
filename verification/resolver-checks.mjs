@@ -889,12 +889,12 @@ try {
 			"Do not invent a term when the project already has one.",
 		];
 		const designLines = [
-			"Choose the simplest solution with the fewest changes that keeps every approved goal, the product and implementation quality, and every required gate.",
-			"Keep a design statement only if a different reasonable implementation keeps it true.",
-			"Present to the user any item the approved goals do not list.",
+			"Choose the simplest solution with the fewest changes that keep all approved goals, product and implementation quality, and required gates.",
+			"Keep only design statements that another reasonable implementation preserves.",
+			"Show the user each item outside the approved goals.",
 			"Never add or remove an approved goal yourself.",
-			"Propose a repeated regression as a non-goal candidate.",
-			"Present what changed when you update a design.",
+			"Propose repeated regressions as non-goal candidates.",
+			"Explain design changes.",
 			"Assume the user knows software but not this project.",
 		];
 		checkAll("writing-reminder-roster", "the frozen writing, style, and design requirement sources have their exact ordered lines", [
@@ -924,10 +924,10 @@ try {
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
-			"- In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-			"- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
-			"- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
-			"- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+			"- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+			"- Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
+			"- Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 		];
 		const exactReminder = [
 			`${writingTitle}:`,
@@ -1046,7 +1046,7 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1970,2440,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1964,2434,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
 			["the 2562-byte bound keeps five percent reserve", worstReminderBytes <= 2562 && hasReminderReserve(worstReminderBytes, 2562), { bytes: worstReminderBytes, bound: 2562, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2562 - worstReminderBytes }],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
@@ -1507,14 +1507,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10380, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10450, lines: 78, paths: 6 },
-			extensions: { portable: 11727, lines: 87, paths: 5 }, allTails: { portable: 11797, lines: 88, paths: 6 },
-			followUp: { portable: 11801, lines: 88, paths: 5 }, routing: { portable: 11780, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 11871, lines: 89, paths: 6 }, draftRouting: { portable: 11846, lines: 89, paths: 6 },
-			followUpRouting: { portable: 11854, lines: 89, paths: 5 }, maximal: { portable: 11920, lines: 90, paths: 6 },
-			maximalOpen: { portable: 12118, lines: 91, paths: 6 }, maximalLinked: { portable: 12348, lines: 93, paths: 6 },
-			dogfood: { portable: 12536, lines: 99, paths: 6 },
+			prompt: { portable: 4938, lines: 9, paths: 0 }, trusted: { portable: 10365, lines: 77, paths: 5 },
+			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 10435, lines: 78, paths: 6 },
+			extensions: { portable: 11712, lines: 87, paths: 5 }, allTails: { portable: 11782, lines: 88, paths: 6 },
+			followUp: { portable: 11786, lines: 88, paths: 5 }, routing: { portable: 11765, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 11856, lines: 89, paths: 6 }, draftRouting: { portable: 11831, lines: 89, paths: 6 },
+			followUpRouting: { portable: 11839, lines: 89, paths: 5 }, maximal: { portable: 11905, lines: 90, paths: 6 },
+			maximalOpen: { portable: 12103, lines: 91, paths: 6 }, maximalLinked: { portable: 12333, lines: 93, paths: 6 },
+			dogfood: { portable: 12521, lines: 99, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
@@ -1581,11 +1581,11 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 6 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 21 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26687 && portable(featureOffTight) === 26761 && portable(routingWithoutDrafts) === 26670 && portable(routingWithFollowUp) === 26744 && portable(routing) === 26736 && portable(deferred) === 26810 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26672 && portable(featureOffTight) === 26746 && portable(routingWithoutDrafts) === 26655 && portable(routingWithFollowUp) === 26729 && portable(routing) === 26721 && portable(deferred) === 26795 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 30022 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 30007 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -3604,7 +3604,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
-			const completeNestedDigest = "1382a35c14e22fcb4c180d6c56686aaf57f004a8148193edfa8e127ec403eb17";
+			const completeNestedDigest = "93b14eb86d8a039c47316181b32e1a37d4b15bb455004b8b31cb92df7f690305";
 			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
 			const sampleNested = "# Boxes\n\n## Shape\nSquare.\n\n## Shelf\nBlue.\n\n### Lid\nRound.\n\n## Paint\nGreen.\n<!-- paint:end -->\n";
 			const sampleNestedUnits = [
@@ -3933,7 +3933,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 					id: "workflow-migration",
 					source: workflow,
 					extract: regionUnit(/^## Migration\n\n([\s\S]*?)(?=^## Layering richer workflows on top)/gm),
-					expected: normalizeText(`An existing change finishes under its recorded workflow unless the user explicitly authorizes migration. Keep its recorded marker spelling and publishing arrangement. Keep existing level pull requests and retained references as evidence. Never move or delete those references automatically. A needed stacked rewrite pauses for a user decision. At closure, report leftover references for the user to delete. Do not rename markers or rewrite history to resemble a tree. Every new change uses the current workflow. For log-content migration, record the exact source line range and full hash. The standalone design must equal that span, including entry prefixes, without summary or correction. Log its full hash under [change-records.md](change-records.md) § Manual records and safe writes. Later corrections need a new user-approved design version. A new change without design tracks or review-fix children has one level. It needs no manual status file or design-track research log. Missing manual tree records do not make an existing session unreadable. The publishing setting and its disabled default remain unchanged.`),
+					expected: normalizeText(`An existing change finishes under its recorded workflow unless the user explicitly authorizes migration. Keep its recorded marker spelling and publishing arrangement. Keep existing level pull requests and retained references as evidence. Never move or delete those references automatically. A needed stacked rewrite pauses for a user decision. At closure, report leftover references for the user to delete. Do not rename markers or rewrite history to resemble a tree. Every new change uses the current workflow. For log-content migration, record the exact source line range and full hash. The standalone design must equal that span, including entry prefixes, without summary or correction. Log its full hash under [change-records.md](change-records.md) § Manual records and safe writes. Later corrections need a new user-approved design version. A new change without design tracks or review-fix children has one level. It needs no manual status file or design-track research log. Missing manual tree records do not make an existing session unreadable. The publishing setting and its disabled default remain unchanged.
+
+::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
+A worker follows the current writer reference for an assigned design or map.
+Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`),
 				},
 			];
 			const publishingMigrationResults = publishingMigrationUnits.map((unit) => ({ id: unit.id, expected: unit.expected, ...unit.extract(unit.source) }));
@@ -4016,10 +4020,10 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 			const roadmapExpected = normalizeText(`The current workflow supports nested planning through design tracks. A **design track** plans a nested change with child tracks. A **code track** implements bounded approved work. A **level** contains sibling tracks created by one split. Levels group planning only. The whole change uses one branch and one optional draft pull request. A **subtree** contains a track and its descendants. Tracks finish in dependency order. Design tracks finish first only when tracks do not depend on each other. Complete an entered subtree before continuing its siblings, except for a permitted dependency pause. A subtree may pause for an unfinished sibling dependency only between code-track ranges. No code track may leave an open owned range while another track commits. A late dependency inside an open range stops work for a user-approved replan. Each design track needs explicit acceptance of its whole subtree. Root final acceptance covers the whole change. Only the user merges the change pull request after root final acceptance. A **review-fix child track** repairs outstanding work under a user-approved split. It stays in the affected code track's delivery. Each new child starts at round zero with two ordinary rounds and one stuck-fix consultation. Use [recursive-workflow.md](recursive-workflow.md) for the nested rules. Use [track-workflow.md](track-workflow.md) for the common lifecycle.`);
 			const recursiveDeliveryUnits = [
 				{ id: "repairs", source: recursive, start: "## Review-fix subtrees and repair limits", expected: protectedRepairSummary },
-				{ id: "aggregate", source: recursive, start: "## Whole-subtree acceptance", expected: "5086c2cea0fe27c090ff39b42cf1f26ed690f22b412d38ba362efa381e6f14f1" },
+				{ id: "aggregate", source: recursive, start: "## Whole-subtree acceptance", expected: "79f115f4850312b8ddad2e6c29c402e77c421caf50cb4b38258e953f775caa50" },
 				{ id: "issues", source: recursive, start: "## Packages, attribution, and issues", end: null, expected: "90f54deda3a1be019069dfe198b33c39772fce2467c64321b124bbbe7202ec2b" },
 				{ id: "sources", source: deliveryPackages, start: "## Durable accounting", expected: "432ea03fd73abdf2f77e0841be7f9837c50912aaf3dadb4fe18b7d977cbb786e" },
-				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "ea8080fec01554edc1a3050d23aaf351520d5ca51e5e2d4bd1d4f1e9dae7dd1b" },
+				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "c3416d9d7600021d7ebef55d4f64fcd7f111d9cf90f21c495dd89d75b5f743d4" },
 				{ id: "notes-accounting", source: userNotes, start: "### Final accounting preparation", expected: "34a1af81ea8c9cb69a4e6dcb948ad1492bc057c0caa05213fd15364d053b253f" },
 				{ id: "publishing-sync", source: publishing, start: "## Keeping the PR in sync", expected: "4d0b485020a5fef57f7a07b5e5e42adccb26c6482f0cff2bf7c04a513e72acf8" },
 				{ id: "public-roadmap", source: readFileSync(join(REPO, "docs", "roadmap.md"), "utf8"), start: "## Larger changes", expected: recordDigest(roadmapExpected) },
@@ -4034,7 +4038,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				}
 				: headingUnit(unit.start) }));
 			const repairEscalationDigest = "9f61738c4c77d9e59406480fdaa58485ce66fb2a921e634ed26c45c4cc1ee99b";
-			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "133f3bb1550bda8ad7245d228e53707ee844658d39100a2f8220b56f3750e982";
+			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e";
 			if (!ONLY) {
 			const acceptsRecursiveDelivery = (unit, source) => {
 				const resolved = unit.extract(source);
@@ -4328,7 +4332,11 @@ Later corrections need a new user-approved design version.
 A new change without design tracks or review-fix children has one level.
 It needs no manual status file or design-track research log.
 Missing manual tree records do not make an existing session unreadable.
-The publishing setting and its disabled default remain unchanged.`) },
+The publishing setting and its disabled default remain unchanged.
+
+::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
+A worker follows the current writer reference for an assigned design or map.
+Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`) },
 { id: "accepted-history", source: workflow, extract: markedUnit("accepted-history-policy"), expected: normalizeText(`Never destroy the exact state the user reviewed.
 A later aggregate package cannot authorize rewriting earlier user-reviewed ranges.
 Keep the local change branch and accepted-marker branches until root closure.
@@ -4503,7 +4511,10 @@ Follow [user-notes.md](user-notes.md) for feedback and note accounting.
 Close with \`slate_change close\` after delivery and verified owning-log accounting.
 Abandonment at any stage requires \`slate_change close\`, even without delivery.
 Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.
-On abandonment, first offer their content for archival. Only the user deletes an old change folder.
+::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
+On explicit request, provide the working records under \`track-workflow.md::tw-record-request\`.
+
+Only the user deletes an old change folder.
 
 No release occurs in this workflow. Packaging, publication, version changes,
 tags, and registry release require a separate explicit user request and the
@@ -4886,11 +4897,11 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "7ebc4d3c90bdb9fe48e5389c5f9357eb42f5be0156e54b2fcb886ca885717b8c";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "0cf0e1fdd7e8943c1d95ba1ed3da33b97de9b73b7fe4b7e8bcf4057ba2101075";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
-{ id: "delivery-packages", source: deliveryPackages, expected: "133f3bb1550bda8ad7245d228e53707ee844658d39100a2f8220b56f3750e982" },
+{ id: "delivery-packages", source: deliveryPackages, expected: "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e" },
  ];
 const acceptsPeerDocuments = (units) => units.every(({ source, expected }) => recordDigest(source) === expected);
 const sampleDocuments = [
@@ -5565,6 +5576,7 @@ Assign maps per code track: facts, not requirements.
 For a stored baseline, obtain its path and source commit from the log and name both.
 Single-track work uses the root baseline.
 Recorded changes keep their workflow until user-approved migration.
+For current conversation and writer duties, follow \`track-workflow.md::tw-current-duties\`.
 Implementers map final source per [maps.md](maps.md).
 Fixers maintain maps per source commit.
 Keep reviewer input restrictions.`),
@@ -5892,7 +5904,7 @@ omitted and why.`);
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 7], [8, 10], [10, 11]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 5], [6, 8], [8, 9]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -5964,7 +5976,7 @@ The small cups fit in the large cups.
 				]],
 				["writing", "## Writing requirements and reminders", [
 					["form-cue", "The `Interaction requirements:` block follows the design requirements."],
-					["cue-before-guard", "The block gives four rules for each user interaction. This exact scope guard follows the interaction requirements:"],
+					["cue-before-guard", "The block covers forms, internal records, file requests and complete explanations. This exact scope guard follows the interaction requirements:"],
 				]],
 				["workflow", "## Lifecycle and phases", [
 					["summary-input", "Give design authors the summary, action type, decision inputs and task read limits."],
@@ -6026,7 +6038,7 @@ ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${assignedDutyGroups["workflow-form"].slice(0, 10).map(([, sentence]) => sentence).join(" ")}
+${assignedDutyGroups["workflow-form"].slice(0, 8).map(([, sentence]) => sentence).join(" ")}
 
 ::tw-diagram-rules ${dutySentence("tw-diagram-rules")}
 
@@ -6034,7 +6046,15 @@ ${dutyParagraph("workflow-omissions")}
 
 ${dutyParagraph("workflow-notes")}
 
-When an approved high-level design exists, present it before the track and after it. Omit the before phase only when approval state covers the track design. Approval state is the last approved version plus recorded changes that need no approval. Presentation alone grants no approval. Omit the after phase when implementation did not change the design. This omission skips only the design-difference presentation. It does not skip the track review. By default, a high-level design update presents what changed. It omits unchanged text that the reader does not need in order to act. The self-contained message test below governs every update. Restate the minimum context the reader needs to act. When no approved high-level design exists, neither presentation applies. A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.
+::tw-design-presentation Present an approved high-level design before and after the track.
+Omit the before phase only when approval state covers the track design.
+Approval state is the last approved design plus recorded changes that need no approval.
+Omit the after presentation only when implementation did not change the design.
+Do not skip the track review.
+Follow \`track-workflow.md::tw-subject-comparison\` for design updates.
+Give enough context to act under the self-contained message test.
+When no approved high-level design exists, neither presentation applies.
+A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.
 
 ${designReviewPolicyBegin}
 ${designReviewPolicyFixture}
@@ -6746,7 +6766,8 @@ Where a marker applies, it waits for required track acceptance and every request
 Complete machine gates, the package, and resolved blocking user notes before the marker.
 A single-track change asks only final change acceptance.
 Final change acceptance is always blocking.`),
-				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log. On abandonment, first offer their content for archival. Only the user deletes an old change folder.`),
+				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log. ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
+On explicit request, provide the working records under \`track-workflow.md::tw-record-request\`.`),
 			];
 			const reviewedReference = (file, headings, text) => ({ file, headings, text: normalizeText(text), uniqueOwner: true });
 			const expectedPackageReferenceContexts = [
@@ -6761,11 +6782,7 @@ Ready status supplies no acceptance or permission for an agent merge.
 Apply this sequence even when the pull request is already ready.`),
 				reviewedReference("docs/recursive-workflow.md", ["# Recursive workflow", "## Dependency order and pauses"], `Use [pr-publishing.md](pr-publishing.md) for the single change branch and optional pull request.
 Use [delivery-packages.md](delivery-packages.md) § Durable accounting for accounting sources and verification.`),
-				reviewedReference("docs/recursive-workflow.md", ["# Recursive workflow", "## Whole-subtree acceptance"], `Every design track requires one explicit blocking acceptance of its whole subtree.
-This requirement applies with any proved-area set and with publishing enabled or disabled.
-Present one design-track package for that aggregate decision.
-Show design, child-evidence, and delivery references only when the decision needs them.
-State remaining decisions, evidence limits, deviations, and effects on later sibling tracks.
+				reviewedReference("docs/recursive-workflow.md", ["# Recursive workflow", "## Whole-subtree acceptance"], `State remaining decisions, evidence limits, deviations, and effects on later sibling tracks.
 Use [delivery-packages.md](delivery-packages.md) § Track package for the package fields.`),
 				reviewedReference("docs/recursive-workflow.md", ["# Recursive workflow", "## Whole-subtree acceptance"], `Acceptance of child tracks does not accept the whole design subtree.
 A merge is not an acceptance statement.
@@ -6794,7 +6811,8 @@ accounting rules in this document.`),
 				reviewedReference("docs/user-notes.md", ["# User notes and user-facing registers", "## Package acceptance and note timing"], `Use [delivery-packages.md](delivery-packages.md) for completion messages.
 A single-track change sends one change package without a track name and asks only final acceptance.
 The owning research log keeps full evidence and accounting.
-Show record and diff references only when a decision needs them.`),
+::notes-package-references Show record and diff references only when a decision needs them.
+Follow \`track-workflow.md::tw-record-disclosure\`.`),
 				reviewedReference("docs/user-notes.md", ["# User notes and user-facing registers", "## Durable final accounting"], `Use [delivery-packages.md](delivery-packages.md) § Change package for final completion.
 A single-track change sends no separate track package.
 Package preparation does not delay or replace the feedback triggers above.`),

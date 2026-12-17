@@ -31,20 +31,20 @@ export const WRITING_REQUIREMENTS: readonly WritingRequirement[] = Object.freeze
 
 /** The ordered source of truth for design reminders. */
 export const DESIGN_REQUIREMENTS: readonly WritingRequirement[] = Object.freeze([
-	Object.freeze({ text: "Choose the simplest solution with the fewest changes that keeps every approved goal, the product and implementation quality, and every required gate." }),
-	Object.freeze({ text: "Keep a design statement only if a different reasonable implementation keeps it true." }),
-	Object.freeze({ text: "Present to the user any item the approved goals do not list." }),
+	Object.freeze({ text: "Choose the simplest solution with the fewest changes that keep all approved goals, product and implementation quality, and required gates." }),
+	Object.freeze({ text: "Keep only design statements that another reasonable implementation preserves." }),
+	Object.freeze({ text: "Show the user each item outside the approved goals." }),
 	Object.freeze({ text: "Never add or remove an approved goal yourself." }),
-	Object.freeze({ text: "Propose a repeated regression as a non-goal candidate." }),
-	Object.freeze({ text: "Present what changed when you update a design." }),
+	Object.freeze({ text: "Propose repeated regressions as non-goal candidates." }),
+	Object.freeze({ text: "Explain design changes." }),
 	Object.freeze({ text: "Assume the user knows software but not this project." }),
 ]);
 
 const INTERACTION_REQUIREMENTS: readonly string[] = Object.freeze([
-	"In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-	"Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
-	"Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
-	"You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+	"Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+	"Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
+	"Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 ]);
 
 /** The shared exclusion guard for doctrine and hidden reminders. */

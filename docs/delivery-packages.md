@@ -18,6 +18,8 @@ that it defines, including the first user note and a non-empty note-queue drain.
 <!-- delivery-package-contract:begin -->
 ## Package preparation
 
+::pkg-reference-privacy Apply `track-workflow.md::tw-record-disclosure` to every package reference.
+
 Complete the required checks, reviews, finding dispositions, note accounting,
 overrides, escalations, coverage accounting, and acceptance prerequisites
 before preparing a package. Keep full working evidence in its owning records.

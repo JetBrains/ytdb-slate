@@ -136,12 +136,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 4938, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10380, lines: 77, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 10365, lines: 77, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11920, lines: 90, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 11905, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 12348, lines: 93, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 12333, lines: 93, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 26822);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -745,14 +745,14 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "Do not explain an idea with a metaphor.",
     "Do not invent a term when the project already has one.",
     "Follow these design requirements:",
-    "Choose the simplest solution with the fewest changes that keeps every approved goal, the product and implementation quality, and every required gate.",
-    "Keep a design statement only if a different reasonable implementation keeps it true.",
-    "Present to the user any item the approved goals do not list.",
+    "Choose the simplest solution with the fewest changes that keep all approved goals, product and implementation quality, and required gates.",
+    "Keep only design statements that another reasonable implementation preserves.",
+    "Show the user each item outside the approved goals.",
     "Never add or remove an approved goal yourself.",
-    "Propose a repeated regression as a non-goal candidate.",
-    "Present what changed when you update a design.",
+    "Propose repeated regressions as non-goal candidates.",
+    "Explain design changes.",
     "Assume the user knows software but not this project.",
-    "Apply these requirements to user-facing prose: README, docs, code comments, pull requests, commit bodies, issues, review comments, release notes, user messages, maps, designs and package drafts.",
+    "Apply these rules to the README, docs, code comments, pull requests, commit bodies, issues, review comments, release notes, user messages, package drafts, and internal designs and maps.",
     "Exclude research logs, worker task text, and the project's own agent instruction file.",
     "Read it only for an unusual prose decision.",
     "Skip it if already in context.",
@@ -766,10 +766,10 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.doesNotMatch(normalized, /Give diagrams, tables and prose equal value/);
   assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
   const items = [
-    "- In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-    "- Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
-    "- Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
-    "- You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+    "- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+    "- Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
+    "- Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+    "- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
   ];
   const interaction = (source: string, heading: string, indent: string) => {
     const sections = source.split(heading + "\n");
@@ -781,7 +781,70 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   };
   const promptItems = interaction(doctrine.trimEnd(), "Follow these interaction requirements:", "   ");
   assert.deepEqual(promptItems, items);
-  assert.deepEqual(promptItems, interaction(renderWritingReminder(), "Interaction requirements:", ""));
+  const reminder = renderWritingReminder();
+  assert.deepEqual(promptItems, interaction(reminder, "Interaction requirements:", ""));
+  assert.doesNotMatch(untrusted, /Follow these interaction requirements:/);
+  const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
+  const reduced = "\n" +
+    "\n" +
+    "# Slate orchestrator mode\n" +
+    "\n" +
+    "Plan. Workers execute.\n" +
+    "\n" +
+    "1. Do tactical work only through bounded `thread` actions. You cannot edit files or run commands.\n" +
+    "2. Dispatch independent actions in parallel in one turn.\n" +
+    "3. Each `thread` starts one action. Follow-ups need new threads. No worker conversation crosses threads.\n" +
+    "4. Pass prior episode ids in `context`, not repeated content. Slate loads them in worker prompts.\n" +
+    "5. Orient with read-only tools. Delegate substantial work.\n" +
+    "6. Update strategy after episodes. Partial responses fail. No-response failures use fixed episodes. Adapt to STATUS: FAILED. Never retry blindly.\n" +
+    "7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.\n" +
+    "8. Keep separate change/track records. NAMED: defect, place,\n" +
+    "   consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work,\n" +
+    "   even documentation-only. Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only.\n" +
+    "   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later.\n" +
+    "   Late areas add only specialists if Reviewer I ran. Definitions: blast-radius.md.\n" +
+    "   Lifecycle: track-workflow.md. User judges the solution.\n" +
+    "   Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.\n" +
+    "   Apply evidence and prior answers first.\n" +
+    "   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area requires design, user\n" +
+    "   validation, focus reconfirmation, adversarial design review, and final approval.\n" +
+    "   Lifecycle governs blocking code-track acceptance regardless of proved areas.\n" +
+    "   Final acceptance always blocks.\n" +
+    "   Lifecycle governs short plans, internal splits, packages and behavior summaries.\n" +
+    "   Keep workflow records in the change folder.\n" +
+    "9. Before review dispatch, follow review-rules.md. Read unless in context.\n" +
+    "   Implementation review: pass built-in perspectives and data.\n" +
+    "   No-area model choice follows Lifecycle.\n" +
+    "10. Design rationale: design-principles.md. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.\n" +
+    "\n" +
+    "No change open. Use slate_change start.";
+  assert.equal(untrusted.replaceAll(docsDirectory, ""), reduced);
+  const missing = [
+    "Designs and both maps are internal. ",
+    "Do not raise records. ",
+    "Give the exact file only on explicit request to locate, open or receive it.",
+    "design goal, ",
+    "non-goal, ",
+    "guarantee, ",
+    "decision, ",
+    "risk and ",
+    " open question",
+    "Omit only other details unneeded for meaning or decisions.",
+  ];
+  for (const [source, heading, indent] of [
+    [doctrine.trimEnd(), "Follow these interaction requirements:", "   "],
+    [reminder, "Interaction requirements:", ""],
+  ] as const) {
+    const compare = (candidate: string) => assert.deepEqual(interaction(candidate, heading, indent), items);
+    compare(source);
+    for (const phrase of missing) {
+      const start = source.indexOf(heading);
+      const at = source.indexOf(phrase, start);
+      assert.ok(at >= start, phrase);
+      const changed = source.slice(0, at) + source.slice(at + phrase.length);
+      assert.throws(() => compare(changed), { code: "ERR_ASSERTION" }, phrase);
+    }
+  }
   assert.doesNotMatch(normalized, /design-format\.md/);
   assert.doesNotMatch(normalized, /\b\d+\s+words\b/i);
   assert.doesNotMatch(normalized, /\bSENT\d+\b/);
@@ -799,7 +862,7 @@ test("writing guide rosters match the frozen production rosters", () => {
     assert.ok(lines.every((line) => /^- .+$/.test(line)), "invalid roster line; update docs/writing-guidance.md in the same commit");
     return lines.map((line) => line.slice(2));
   };
-  const cue = "The `Interaction requirements:` block follows the design requirements.\nThe block gives four rules for each user interaction.";
+  const cue = "The `Interaction requirements:` block follows the design requirements.\nThe block covers forms, internal records, file requests and complete explanations.";
   const scope = "This exact scope guard follows the interaction requirements:";
   assert.equal(guide.split(cue).length, 2);
   assert.ok(guide.includes(cue + "\n" + scope));

@@ -2,23 +2,103 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { readWorkflowRules } from "../verification/workflow-rule-reader.ts";
+
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
+
+test("the document owners state the internal record and conversation duties exactly", () => {
+  const { rules } = readWorkflowRules(process.cwd());
+  const expected = [
+    ["track-workflow", "tw-subject-explanation", [
+      "The orchestrator alone explains the full meaning of the design, current behavior and delivered behavior to the user.",
+      "Read and assess the relevant records first.",
+      "Use your own words and forms.",
+      "Never present a record word for word.",
+      'Use "design" for the proposed solution, "current behavior" for the baseline and "delivered behavior" for the result.',
+      "State the required design content: every goal, non-goal, guarantee, decision, risk and open question.",
+      "Omit only other details that the user needs neither for meaning nor for a decision.",
+    ]],
+    ["track-workflow", "tw-subject-comparison", [
+      "Present the design, plan and delivered behavior fully once.",
+      "Present current behavior fully once when a baseline map is supplied.",
+      "Base delivered behavior on the implementation map when one is supplied.",
+      "For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.",
+      "Keep internal revisions distinct from presentations.",
+      "Keep the comparison state in the handoff summary.",
+      "State only changes, including every addition, change or removal to the required design content.",
+      "If unchanged, give one short no-change sentence.",
+      "Neither presentation nor a no-change statement grants approval.",
+      "Give a full recap on request.",
+    ]],
+    ["track-workflow", "tw-record-disclosure", [
+      "The high-level design, baseline map, implementation map, research log, observation files and episode records are orchestrator tools.",
+      "Only the orchestrator informs the user.",
+      "Unless the user asks, do not mention the design or map records, who writes them or how they are drafted, stored, versioned or hashed.",
+      "For review and decision requests, explain the subject and its consequences without naming or locating these three records.",
+      "For other artifacts, name and locate the artifact under review and explain a needed artifact at first use in each session.",
+      "Keep no explanation-history register across handoffs.",
+    ]],
+    ["track-workflow", "tw-record-request", [
+      "Answer a direct question about a design or map record truthfully and answer only what the user asks.",
+      "Give the exact file or the local path that opens it only on an explicit request to locate, open or receive the file.",
+      "Ask which file the user wants when several fit.",
+      "Say when none exists or is available.",
+      "Never substitute a different file.",
+      "Access does not replace the explanation, grant approval, authorize publication or add delivery history.",
+    ]],
+    ["track-workflow", "tw-candidate-replacement", [
+      "If an answer changes required design content, assign a worker to prepare a separate candidate.",
+      "Explain what changed while leaving the stored design unchanged.",
+      "A review request that withholds approval does not authorize replacement.",
+      "Validation or approval at the existing gate authorizes replacement with the exact candidate.",
+      "Use the safe write rules in [change-records.md](change-records.md).",
+      "Record approval only after the stored design matches the approved content.",
+      "Keep validation separate from final approval when both apply.",
+    ]],
+    ["track-workflow", "tw-archive-offer", [
+      "On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.",
+      "On explicit request, provide the working records under `track-workflow.md::tw-record-request`.",
+    ]],
+    ["track-workflow", "tw-current-duties", [
+      "Current conversation duties apply in every orchestrator session, including a resumed change.",
+      "A worker follows the current writer reference for an assigned design or map.",
+      "Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.",
+    ]],
+    ["delivery-packages", "pkg-reference-privacy", [
+      "Apply `track-workflow.md::tw-record-disclosure` to every package reference.",
+    ]],
+    ["recursive-workflow", "recursive-acceptance-references", [
+      "Show child-evidence and delivery references only when the decision needs them.",
+      "Follow `track-workflow.md::tw-record-disclosure`.",
+    ]],
+    ["user-notes", "notes-package-references", [
+      "Show record and diff references only when a decision needs them.",
+      "Follow `track-workflow.md::tw-record-disclosure`.",
+    ]],
+  ] as const;
+  for (const [file, id, lines] of expected) {
+    const rule = rules.get(id);
+    assert.equal(rule?.path, `docs/${file}.md`, id);
+    assert.equal(rule?.body.toString(), lines.join("\n") + "\n", id);
+  }
+});
 const duties: Record<string, string[]> = {
   "track-workflow.md": [
     "Omit the before phase only when approval state covers the track design.",
-    "Approval state is the last approved version plus recorded changes that need no approval.",
-    "Presentation alone grants no approval.",
-    "Present each design, plan, and implementation explanation fully once.",
-    "Apply this rule to a baseline map when one is supplied.",
-    "For a design or baseline map, explain its full meaning in your own words.",
-    "Omit a detail only if the user can understand the meaning and make the decision without it.",
-    "For later presentations, compare with the last shown version, else the last approved or accepted version.",
-    "Retain the comparison versions in the state summary across handoffs.",
-    "Show only changes. If unchanged, give one short no-change sentence.",
+    "Approval state is the last approved design plus recorded changes that need no approval.",
+    "Present the design, plan and delivered behavior fully once.",
+    "Present current behavior fully once when a baseline map is supplied.",
+    "The orchestrator alone explains the full meaning of the design, current behavior and delivered behavior to the user.",
+    "Use your own words and forms.",
+    "Omit only other details that the user needs neither for meaning nor for a decision.",
+    "For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.",
+    "Keep the comparison state in the handoff summary.",
+    "State only changes, including every addition, change or removal to the required design content.",
+    "If unchanged, give one short no-change sentence.",
     "Neither presentation nor a no-change statement grants approval.",
     "Give a full recap on request.",
     "Each question names the earlier content and gives the context needed for that decision.",
-    "Explain a needed workflow artifact at its first use in each session.",
+    "For other artifacts, name and locate the artifact under review and explain a needed artifact at first use in each session.",
     "Keep no explanation-history register across handoffs.",
     "Put all open decisions in one section with separate choices for each decision.",
     "present a short plan for approval of behavior, scope, and necessary user choices.",
@@ -82,14 +162,14 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 30,022 portable characters exceed the whole-doctrine ceiling by 3,200.",
+    "Its 30,007 portable characters exceed the whole-doctrine ceiling by 3,185.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",
     "Show child-range and delivery references only when a decision needs them.",
   ],
   "recursive-workflow.md": [
-    "Show design, child-evidence, and delivery references only when the decision needs them.",
+    "Show child-evidence and delivery references only when the decision needs them.",
     "Keep the change delivery state in the owning research log.",
   ],
   "design-principles.md": [

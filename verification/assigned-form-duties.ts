@@ -11,18 +11,20 @@ export const assignedDutyGroups = {
     ["design-opening", "Start with Intention and summary."],
     ["no-opening-cap", "It has no separate limit."],
     ["form-fields", "State goals, non-goals, approach, key decisions, risks, scope and open questions."],
-    ["alternatives", "Include an alternative only if the user needs it to decide."],
+    ["alternatives", "Include an alternative only for an open choice with different consequences for a goal, constraint, guarantee or risk."],
+    ["alternative-choice", "State the choice and consequences in the design."],
+    ["alternative-report", "Report other relevant alternatives separately."],
     ["design-terms-history", "Explain terms at first use."],
     ["design-no-terms-section", "No terms section or version history."],
     ["baseline-authority", "Use the baseline map as source evidence, not design authority."],
   ],
   "design-reminder": [
     ["author-fewest author-approved-goals author-product-and-implementation-quality author-required-gates", "Choose the fewest changes that keep all approved goals, product and implementation quality, and required gates."],
-    ["author-off-goal-disclosure", "Show the user each item outside the goals."],
-    ["author-no-goal-edit", "Never add or remove goals yourself."],
-    ["author-regressions", "Propose repeated regressions as non-goal candidates."],
-    ["author-show-changes", "Show design changes."],
-    ["author-reader", "Assume the user knows software, not this project."],
+    ["author-off-goal-disclosure", "Identify each item outside the approved goals and explain why it arose."],
+    ["author-no-goal-edit", "Never add or remove a goal yourself."],
+    ["author-regressions", "Flag repeated regressions as possible non-goals."],
+    ["author-show-changes", "Report what changed and why against the supplied comparison design."],
+    ["author-reader", "Write for an agent who knows software but not the discussion or the affected part of the project."],
     ["author-abstraction", "State what must hold and why."],
     ["author-abstraction-counterfactual", "Ask whether a different reasonable implementation would preserve the statement."],
     ["behavior limits compatibility", "Keep observable behavior, binding limits, compatibility and all decision-relevant guarantees and constraints."],
@@ -86,9 +88,7 @@ export const assignedDutyGroups = {
     ["interaction-single", "Use one form when it is clearest."],
     ["interaction-combine", "Combine forms when a combination is clearer."],
     ["interaction-aim", "Aim for the clearest explanation for the user."],
-    ["interaction-no-copy", "Do not present a design or baseline map word for word."],
-    ["interaction-own-words", "Read it, assess it, and present its full meaning in your own wording and forms."],
-    ["interaction-omit", "You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision."],
+    ["interaction-explanation-pointer", "Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior."],
     ["pseudocode-definition", "Pseudocode describes a procedure without executable syntax."],
     ["presentation-explanation", "Explain diagrams and pseudocode in text."],
     ["presentation-placement", "Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure."],
@@ -247,11 +247,29 @@ ${dutyParagraph("design-readers")}
 
 ## Purpose and form
 
-${dutyParagraph("design-purpose")}
+${dutyRange("design-purpose", 0, 3)}
+
+::design-alternatives ${dutySentence("alternatives")}
+Use the supplied decisions to distinguish open choices from settled choices.
+${dutySentence("alternative-choice")}
+${dutySentence("alternative-report")}
+
+${dutyRange("design-purpose", 6)}
 
 ## Design reminder
 
-${dutyRange("design-reminder", 0, 6)}
+${dutyRange("design-reminder", 0, 1)}
+
+::design-goal-boundary ${dutySentence("author-off-goal-disclosure")}
+Distinguish approved non-goals from items that need a decision.
+${dutySentence("author-regressions")}
+${dutySentence("author-no-goal-edit")}
+
+::design-report-changes ${dutySentence("author-show-changes")}
+Include every change to a goal, non-goal, guarantee, decision, risk or open question.
+
+::design-reader ${dutySentence("author-reader")}
+Report any missing evidence or decision that prevents a complete design.
 
 ${dutyRange("design-reminder", 6, 10)}
 
@@ -272,7 +290,8 @@ ${dutyRange("design-handoff", 0, 12)}
 ${dutyRange("design-handoff", 12)}`,
   map: `# Baseline and implementation maps
 
-A map explains source facts without requiring the user to read source.
+::map-reader Explain source facts to an agent who knows software but not the discussion or the affected source.
+
 An approved design states required behavior.
 A map does not replace that authority.
 A baseline map describes current behavior at a named source commit.

@@ -226,7 +226,10 @@ The affected track completes only after every child repair and required gate is 
 Every design track requires one explicit blocking acceptance of its whole subtree.
 This requirement applies with any proved-area set and with publishing enabled or disabled.
 Present one design-track package for that aggregate decision.
-Show design, child-evidence, and delivery references only when the decision needs them.
+
+::recursive-acceptance-references Show child-evidence and delivery references only when the decision needs them.
+Follow `track-workflow.md::tw-record-disclosure`.
+
 State remaining decisions, evidence limits, deviations, and effects on later sibling tracks.
 Use [delivery-packages.md](delivery-packages.md) § Track package for the package fields.
 

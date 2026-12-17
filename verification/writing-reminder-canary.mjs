@@ -11,10 +11,10 @@ const REQUIREMENTS_HEADING = "Writing and conversation requirements:";
 const DESIGN_HEADING = "Design requirements:";
 const INTERACTION_HEADING = "Interaction requirements:";
 const INTERACTION_LINES = [
-	"In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-	"Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
-	"Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
-	"You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+	"Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+	"Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
+	"Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 ].map((item) => `- ${item}`);
 const REQUIREMENT_FRAGMENTS = [
 	"Use short, active language. Keep exact technical terms. Do not use semicolons or contractions.",
@@ -28,12 +28,12 @@ const REQUIREMENT_FRAGMENTS = [
 	"Use one term for each concept.",
 	"Do not explain an idea with a metaphor.",
 	"Do not invent a term when the project already has one.",
-	"Choose the simplest solution with the fewest changes that keeps every approved goal, the product and implementation quality, and every required gate.",
-	"Keep a design statement only if a different reasonable implementation keeps it true.",
-	"Present to the user any item the approved goals do not list.",
+	"Choose the simplest solution with the fewest changes that keep all approved goals, product and implementation quality, and required gates.",
+	"Keep only design statements that another reasonable implementation preserves.",
+	"Show the user each item outside the approved goals.",
 	"Never add or remove an approved goal yourself.",
-	"Propose a repeated regression as a non-goal candidate.",
-	"Present what changed when you update a design.",
+	"Propose repeated regressions as non-goal candidates.",
+	"Explain design changes.",
 	"Assume the user knows software but not this project.",
 	"Exclude research logs, worker task text, and the project's own agent instruction file.",
 ];
