@@ -1463,6 +1463,31 @@ example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
 prefix. It does not prove that each duty is complete, that the rules agree in
 meaning or that the orchestrator approved any chain.
 
+## Rule reference check
+
+`npm test` runs `test/workflow-rule-references.test.ts`. The test checks the
+live checkout and invented documents. It uses the same set of Slate workflow
+documents as the per-rule hash check.
+
+A candidate is a path ending in `.md` followed by `::` and a run of letters,
+digits, underscores or hyphens. The check scans each source line inside and
+outside code. Whitespace, backticks and surrounding punctuation separate
+candidates. The `PATH::ID` placeholder is not a candidate.
+
+The check resolves each path from the directory of the referring document.
+It rejects absolute paths, paths that leave the repository and paths outside
+the document set. The named document must define the exact rule identifier.
+Path and identifier comparisons preserve case. The test reports every failed
+candidate with the referring file, line number, reference and reason. The
+reason distinguishes a path outside the set from a missing rule.
+
+A pass proves that the candidates name existing rules in their named
+documents. It does not prove that the author chose the intended rule or that
+the texts agree in meaning. The check does not scan outside the document set.
+A typo that breaks the candidate form, a reference split across lines or a
+path with a space can escape detection. A suffix after a space can still
+form a candidate.
+
 ## Workflow-phase context maintenance
 
 `test/workflow-context-budget.test.ts` owns phase measurements, read-reference
