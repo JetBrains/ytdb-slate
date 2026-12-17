@@ -287,7 +287,8 @@ added per caution row or only when several rows appear.
 
 The review-rules cap is 24,403 UTF-8 bytes, enforced by the resolver checks.
 A separate checked ceiling limits the delivered review rules to 24,203 bytes.
-For publishing-off ordinary research, the classification and recovery ceilings are 81,243 required and 154,549 maximum bytes.
+For ordinary research with publishing off, the limit formula uses the classification and recovery base values of 81,243 required and 154,549 maximum bytes.
+See [Workflow context by phase](#workflow-context-by-phase) for the current limits.
 The **protected pool** is context reserved for later workflow documentation.
 The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.
 The safe-write allocation does not draw from that pool.

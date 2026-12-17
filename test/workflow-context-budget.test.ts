@@ -445,12 +445,40 @@ test("placement keeps exception membership, phase shares and literal worker ceil
     ceiling(limit!, limit!);
     assert.throws(() => ceiling(limit! + 1, limit!));
   }
+  const rows = [
+    [4, "Common plus narrow with maps"],
+    [6, "Common plus full with maps"],
+    [7, "Design with shared diagram rules"],
+    [8, "Report and map edit or retry without a source folder"],
+    [9, "Report and map creation without a source folder"],
+    [10, "Report and map edit or retry with a source folder"],
+    [11, "Report and map creation with a source folder"],
+  ] as const;
+  const published = maintenanceText().split("\n").filter(line => line.startsWith("| Worker read |")
+    || rows.some(([, label]) => line.startsWith(`| ${label} |`)));
+  assert.deepEqual(published, ["| Worker read | Limit (bytes) |", ...rows.map(([index, label]) =>
+    `| ${label} | ${cases[index]![1]!.toLocaleString("en-US")} |`)], "published worker limits");
 });
+
+function maintenanceText(): string {
+  const text = readText(new URL("../verification/README.md", import.meta.url));
+  const [span] = sections(text, ["Workflow-phase context maintenance"]);
+  return text.slice(...span!);
+}
 
 const checkChildCeiling = (required: number, maximum: number) => {
   checkLimit(required, 80736, "child required reservation");
   checkLimit(maximum, 159597, "child maximum reservation");
 };
+
+test("the child guard enforces the published research reservation", () => {
+  const rows = [...maintenanceText().matchAll(/^The separate child research reservation limits are ([\d,]+) required and ([\d,]+) maximum bytes\.$/gm)];
+  assert.equal(rows.length, 1, "published child limits");
+  const [required, maximum] = rows[0]!.slice(1).map(value => Number(value.replaceAll(",", ""))) as [number, number];
+  checkChildCeiling(required, maximum);
+  assert.throws(() => checkChildCeiling(required + 1, maximum), /child required reservation: .*excess 1/);
+  assert.throws(() => checkChildCeiling(required, maximum + 1), /child maximum reservation: .*excess 1/);
+});
 const interactionLimits: Record<string, [number, number]> = {
   "1 off ordinary": [81243, 154549],
   "1 on ordinary": [92915, 166061],
@@ -811,7 +839,9 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
   checkChildCeiling(80735, 159596);
   checkChildCeiling(80736, 159597);
-  assert.ok(source("CONTEXT_BUDGET_DOC").includes("ceilings are 81,243 required and 154,549 maximum bytes."));
+  assert.ok(source("CONTEXT_BUDGET_DOC").includes(
+    "For ordinary research with publishing off, the limit formula uses the classification and recovery base values of 81,243 required and 154,549 maximum bytes.\n" +
+    "See [Workflow context by phase](#workflow-context-by-phase) for the current limits."), "published classification and recovery base values");
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("G is 2,593 bytes."));
   const budget = source("CONTEXT_BUDGET_DOC");
   const ownership = "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom.";

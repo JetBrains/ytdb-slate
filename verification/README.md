@@ -1333,8 +1333,16 @@ next multiple of four columns. A line that contains only spaces is not empty.
 
 Reserve `::` at the start of a line or list item for a rule mark, including
 after indentation or inside a code block. The reader rejects malformed marks
-and marks inside an open rule. It also rejects a line of the old rule comment
-form and reports its source location.
+and marks inside an open rule. It rejects a byte order mark at the start of a
+selected document.
+
+The reader reports a located error for the reserved comment prefix. It matches
+`<!--` followed by optional spaces or tabs and `slate-rule`. The prefix can
+start after spaces or tabs and an optional list marker (`-`, `+`, `*`, or one
+or more digits followed by `.` or `)`) with optional spaces or tabs. An ASCII
+letter, digit, underscore or hyphen immediately after `slate-rule` prevents
+the match. For example, `<!-- slate-rule: a:end -->` is an error, but
+`<!-- slate-rule-extra -->` is not a reserved comment.
 
 The body starts with the text after the mark and its separating space. The
 reader excludes the list wrapper and the line that ends the rule. From each
@@ -1353,10 +1361,14 @@ line with no spaces or duplicates. End each line with a line feed or carriage
 return plus line feed. No dependency path may lead back to its owner. Keep no
 list for a rule with no dependencies or for a deleted rule.
 
-Without a list the reader uses no direct dependencies. If that changes a
+When the working directory has no list for a rule, the reader uses no direct
+dependencies, even if the Git index still lists the path. If that changes a
 stored chain, the check reports a hash mismatch for the owner and for each
-affected dependent chain. An invalid list produces a structure error. A store
-entry whose name ends in `.deps` in any letter case but is not in the index
+affected dependent chain. A present but invalid list for a live rule produces
+a structure error. Compare the Git index with the working directory before
+updating hashes.
+
+A store entry whose name ends in `.deps` in any letter case but is not in the index
 produces a located structure error. An indexed list with no live owner or
 with a name outside the exact list format is a leftover store entry.
 
@@ -1365,8 +1377,9 @@ other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
 the hash. The hash covers the format label, the root identifier and each chain
 member once. Each member contributes its identifier, its declared
 direct dependencies and its body bytes. File paths, line numbers and the order
-of dependency declarations do not enter the hash. The store has one lowercase
-hexadecimal digest per file at `verification/rule-hashes/rule-<identifier>.sha256`.
+of dependency declarations do not enter the hash. Each file at
+`verification/rule-hashes/rule-<identifier>.sha256` contains exactly 64 lowercase
+hexadecimal digits followed by a line feed or carriage return plus line feed.
 
 ### Check and update commands
 
@@ -1383,9 +1396,11 @@ live entry. It prints the governing duty from
 identified by `../docs/design-principles.md::dp-rule-hash-review`.
 If the comparison cannot confirm the duty hash, the report labels the body as
 current text. A valid rule set without the duty rule reports the missing
-identifier instead. A structure fault, including a store that cannot be listed,
-reports the fault, the repair instruction and `Actor: orchestrator`. It does
-not print the duty text.
+identifier instead. For a structure fault, including a store that cannot be
+listed, the check reports the fault, `Repair the rule structure before updating hashes.`
+and `Actor: orchestrator`. The update command reports the fault and
+`Actor: orchestrator`, without the repair instruction. Neither command prints
+the duty text for a structure fault.
 
 A worker without the orchestrator's approval for an affected identifier changes
 no stored hash. The worker returns the failure report, the current chains named
@@ -1467,19 +1482,31 @@ The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to eac
 The publishing-on ordinary maximum limit in phases 2–4 is 207,146 bytes.
 The measured maximum is 207,146 bytes.
 Publishing-off ordinary research measures 80,736 required and 159,597 maximum bytes.
-The separate research reservation limits are 80,736 required and 159,597 maximum bytes.
+The separate child research reservation limits are 80,736 required and 159,597 maximum bytes.
 Independent classification-start literals retain the 2,430-byte required and 5,297-byte maximum allowances.
 Each phase and session maximum has a separate 6,171-byte allowance for workflow structure and test rules.
 All 36 maximum limits include this allowance. Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs and session-specific extras.
 Each saving applies only to its own read.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow is limited to 17,287 bytes, or 21,489 with maps.
-Common plus full is limited to 26,587 bytes, or 30,789 with maps.
+Common plus narrow without maps is limited to 17,287 bytes.
+Common plus full without maps is limited to 26,587 bytes.
 The map reference measures 3,640 bytes. The design reference measures 3,258 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,162 bytes with the shared rules.
-Design authors count 3,780 bytes with the shared rules against a 3,780-byte limit.
+Design authors count 3,780 bytes with the shared rules.
+
+| Worker read | Limit (bytes) |
+| --- | ---: |
+| Common plus narrow with maps | 21,489 |
+| Common plus full with maps | 30,789 |
+| Design with shared diagram rules | 3,780 |
+| Report and map edit or retry without a source folder | 23,415 |
+| Report and map creation without a source folder | 32,715 |
+| Report and map edit or retry with a source folder | 23,969 |
+| Report and map creation with a source folder | 33,269 |
+
+The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
 Each literal limit has independent equality and one-byte-overflow controls.
@@ -1584,9 +1611,19 @@ wrapping of the current no-rewrite rule in the selected package check.
 
 On failure, inspect the reported scenario, phase, source ranges, total, limit,
 and excess bytes. Check for a wrong read assignment or unintended growth first.
-For intended growth, present old and new byte totals, token estimates, affected
-conditions, and proposed literal limits. Obtain user approval before changing
-limits. Update the map and publication together from a fresh production render.
+For intended growth, present old and new byte totals, token estimates and
+affected conditions. Use a fresh production render for all updates. Update
+changed exact measurements in `test/workflow-context-budget.test.ts` and
+`test/workflow-changes.test.ts` and in the publication. A measurement that
+stays at or below its limit needs no new limit approval.
+
+To raise a limit, present the proposed literal limit and obtain user approval
+before changing it. Update the phase limit data in
+`verification/workflow-context-map.mjs` and the independent expected phase
+limits in `test/workflow-context-budget.test.ts` where affected. Update affected
+worker limits in both test files and the child reservation in
+`test/workflow-context-budget.test.ts`. Update the corresponding boundary
+probes and published values, including the worker and child limits here.
 Run the native phase tests and both package-content commands, including the
 self-test. Retain existing doctrine caps. Review read timing, recipients,
 dependencies, and exclusions against the prose. A scanner cannot infer duties

@@ -178,17 +178,21 @@ for (const unreadable of [false, true]) {
     checkRuleHashes(root);
     const edited = "Check the edited labels.\n";
     doc(root, "a", rule(dutyId, edited));
+    let message: string;
     if (unreadable) {
       chmodSync(store(root), 0o300);
       try {
-        rejects(root, [], /^EACCES[^\n]*scandir[\s\S]*Repair the rule structure/m, null);
+        message = rejects(root, [], /^EACCES[^\n]*scandir[\s\S]*Repair the rule structure/m, null);
       } finally {
         chmodSync(store(root), 0o700);
       }
     } else {
       rmSync(store(root), { recursive: true });
       put(store(root), "not a directory");
-      rejects(root, [], /: expected a directory, not a link or other entry\nRepair the rule structure/, null);
+      message = rejects(root, [], /: expected a directory, not a link or other entry\nRepair the rule structure/, null);
+    }
+    for (const forbidden of [`Current text of ${dutyId}:`, dutyBody.trim(), edited.trim()]) {
+      assert.ok(!message.includes(forbidden), message);
     }
   });
 }

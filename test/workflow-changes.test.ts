@@ -530,6 +530,27 @@ test("all worker task identities retain literal totals and accepted growth", { t
     }
   };
   check(actual);
+  const publication = text(new URL("../verification/README.md", import.meta.url))
+    .split("\n## Workflow-phase context maintenance\n")[1]?.split("\n## ")[0];
+  assert.ok(publication, "workflow-phase maintenance section");
+  const mapReads: Record<string, string> = {
+    "map preservation retry": "Common plus narrow with maps",
+    "map edit": "Common plus narrow with maps",
+    "map restoration and retry": "Common plus narrow with maps",
+    "map command creation/hash/successor": "Common plus full with maps",
+  };
+  let compared = 0;
+  for (const [id, , , , limit] of expected) {
+    const report = /^(?:Implementer|Fixer) report\/map (edit|retry|creation)( source)?$/.exec(id);
+    const label = report
+      ? `Report and map ${report[1] === "creation" ? "creation" : "edit or retry"} ${report[2] ? "with" : "without"} a source folder`
+      : mapReads[id];
+    if (!label) continue;
+    const rows: string[] = publication.split("\n").filter(line => line.startsWith(`| ${label} |`));
+    assert.deepEqual(rows, [`| ${label} | ${limit.toLocaleString("en-US")} |`], `published worker limit: ${id}`);
+    compared++;
+  }
+  assert.equal(compared, 16, "worker task rows compared with their published limits");
   assert.equal(actual.length, 31);
   assert.throws(() => check(actual.slice(1)));
   assert.throws(() => check([...actual, actual[0]!]));
