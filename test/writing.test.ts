@@ -201,10 +201,10 @@ test("reminder requirement block keeps its structural roster", () => {
   for (const entry of WRITING_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   for (const entry of DESIGN_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   const items = [
-    "In every interaction with the user, use text, tables, diagrams and pseudocode actively. Mermaid types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-    "Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.",
-    "Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.",
-    "You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.",
+    "Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+    "Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
+    "Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
+    "Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
   ].map((item) => `- ${item}`);
   assert.deepEqual(content.split("\n").slice(-9), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
     "Interaction requirements:", ...items, "", WRITING_SCOPE_EXCLUSION]);
@@ -242,8 +242,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1970, 2440]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2069, 2562]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1967, 2437]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2066, 2559]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 

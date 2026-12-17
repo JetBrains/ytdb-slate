@@ -247,17 +247,26 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "ws-review-reporting", "ws-review-criteria",
     ]],
     ["docs/diagram-rules.md", ["diagram-title", "diagram-arrows", "diagram-types", "diagram-size", "diagram-style"]],
-    ["docs/maps.md", ["map-diagram-placement", "map-diagram-rules"]],
-    ["docs/design-format.md", ["design-diagram-rules"]],
-    ["docs/track-workflow.md", ["tw-diagram-rules"]],
+    ["docs/maps.md", ["map-diagram-placement", "map-diagram-rules", "map-reader"]],
+    ["docs/design-format.md", [
+      "design-diagram-rules", "design-alternatives", "design-goal-boundary", "design-reader", "design-report-changes",
+    ]],
+    ["docs/track-workflow.md", [
+      "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
+      "tw-candidate-replacement", "tw-record-disclosure", "tw-record-request", "tw-archive-offer", "tw-current-duties", "tw-current-writer-rules",
+    ]],
+    ["docs/delivery-packages.md", ["pkg-reference-privacy"]],
+    ["docs/recursive-workflow.md", ["recursive-acceptance-references"]],
+    ["docs/user-notes.md", ["notes-package-references"]],
+    ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 28);
+  assert.equal(owners.length, 46);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
     return lines.flatMap(line => {
-      const mark = /^::([a-z][a-z0-9-]*) \S/.exec(line);
+      const mark = /^(?: *(?:[-+*]|\d{1,9}[.)]) )?::([a-z][a-z0-9-]*) \S/.exec(line);
       return mark ? [`${path}::${mark[1]}`] : [];
     });
   });

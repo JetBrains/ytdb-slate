@@ -9,16 +9,29 @@ A map-only assignment does not require it. The orchestrator never reads it.
 
 Start with Intention and summary. It has no separate limit.
 State goals, non-goals, approach, key decisions, risks, scope and open questions.
-Include an alternative only if the user needs it to decide.
+
+::design-alternatives Include an alternative only for an open choice with different consequences for a goal, constraint, guarantee or risk.
+Use the supplied decisions to distinguish open choices from settled choices.
+State the choice and consequences in the design.
+Report other relevant alternatives separately.
+
 Explain terms at first use. No terms section or version history.
 Use the baseline map as source evidence, not design authority.
 
 ## Design reminder
 
 Choose the fewest changes that keep all approved goals, product and implementation quality, and required gates.
-Show the user each item outside the goals. Never add or remove goals yourself.
-Propose repeated regressions as non-goal candidates. Show design changes.
-Assume the user knows software, not this project.
+
+::design-goal-boundary Identify each item outside the approved goals and explain why it arose.
+Distinguish approved non-goals from items that need a decision.
+Flag repeated regressions as possible non-goals.
+Never add or remove a goal yourself.
+
+::design-report-changes When a comparison design is supplied, report what changed and why against it.
+Include every change to a goal, non-goal, guarantee, decision, risk or open question.
+
+::design-reader Write for an agent who knows software but not the discussion or the affected part of the project.
+Report any missing evidence or decision that prevents a complete design.
 
 State what must hold and why. Ask whether a different reasonable implementation
 would preserve the statement. Keep observable behavior, binding limits,

@@ -1,6 +1,7 @@
 # Baseline and implementation maps
 
-A map explains source facts without requiring the user to read source.
+::map-reader Explain source facts to an agent who knows software but not the discussion or the affected source.
+
 An approved design states required behavior.
 A map does not replace that authority.
 A baseline map describes current behavior at a named source commit.

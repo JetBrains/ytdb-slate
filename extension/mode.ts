@@ -239,9 +239,9 @@ ${n}. Check user-facing prose before delivery. Write sentences a reader understa
    test vocabulary. Follow these ${WRITING_REQUIREMENTS_TITLE.toLowerCase()}:
 ${renderWritingDoctrineRequirements("   ")}
 
-   Apply these requirements to user-facing prose: README, docs, code comments,
-   pull requests, commit bodies, issues, review comments, release notes, user
-   messages, maps, designs and package drafts.
+   Apply these rules to the README, docs, code comments, pull requests, commit
+   bodies, issues, review comments, release notes, user messages, package drafts,
+   and internal designs and maps.
 ${renderWritingScopeExclusion("   ")}
    Rules, limits, and checker: ${WRITING_GUIDANCE_DOC}. Read it only for an unusual
    prose decision. Skip it if already in context.`;

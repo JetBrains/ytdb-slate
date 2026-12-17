@@ -155,16 +155,16 @@ model-visible class. `Writing and conversation requirements` opens with:
 `Use short, active language.` `Keep exact technical terms.` `Do not use semicolons or
 contractions.` All ten writing requirements follow. The seven design requirements are:
 
-- Choose the simplest solution with the fewest changes that keeps every approved goal, the product and implementation quality, and every required gate.
-- Keep a design statement only if a different reasonable implementation keeps it true.
-- Present to the user any item the approved goals do not list.
+- Choose the simplest solution with the fewest changes that keep all approved goals, product and implementation quality, and required gates.
+- Keep only design statements that another reasonable implementation preserves.
+- Show the user each item outside the approved goals.
 - Never add or remove an approved goal yourself.
-- Propose a repeated regression as a non-goal candidate.
-- Present what changed when you update a design.
+- Propose repeated regressions as non-goal candidates.
+- Explain design changes.
 - Assume the user knows software but not this project.
 
 The `Interaction requirements:` block follows the design requirements.
-The block gives four rules for each user interaction.
+The block covers forms, internal records, file requests and complete explanations.
 This exact scope guard follows the interaction requirements:
 
 `Exclude research logs, worker task text, and the project's own agent instruction file.`
@@ -501,11 +501,10 @@ These are settled decisions. Read them as scope, not as a backlog.
   severity, and a reviewer owns the judgement.
 - **Not a gate.** The checker hook is diagnostic. It cannot fail a turn. The
   reminder carries selected findings as guidance, not as a checker verdict.
-- **Not universal.** The ten writing requirements cover prose written for
-  people: documents, maps, designs, package drafts, README text, pull request and commit text, issues,
-  review comments, release notes and messages to the user. Research
-  logs, worker task text and this repository's own agent instruction
-  file are excluded from those requirements, because a dense exact register
-  serves them better. A high-level design is governed prose even while it lives
-  inside an otherwise excluded research log. The separate current-state
-  documentation rule covers the agent instruction file as stated above.
+- ::writing-internal-scope Apply all ten writing requirements to internal designs and maps.
+  They also cover documents, code comments, package drafts, README text, pull request and commit text, issues, review comments, release notes and user messages.
+  Research logs, worker task text and this repository's own agent instruction file are excluded from those requirements.
+  A high-level design is governed prose even while it lives inside an otherwise excluded research log.
+  The separate current-state documentation rule covers the agent instruction file as stated above.
+
+  A dense exact register serves the excluded texts better.

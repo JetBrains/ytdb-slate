@@ -50,8 +50,7 @@ A model is a concept, abstraction, representation or rule set that describes the
 
 In every interaction with the user, use text, tables, diagrams and pseudocode actively.
 Use one form when it is clearest. Combine forms when a combination is clearer. Aim for the clearest explanation for the user.
-Do not present a design or baseline map word for word. Read it, assess it, and present its full meaning in your own wording and forms.
-You may omit a detail only when the user needs it neither to understand the meaning nor to make the decision.
+Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior.
 Pseudocode describes a procedure without executable syntax.
 Explain diagrams and pseudocode in text.
 Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure.
@@ -68,18 +67,15 @@ Authors supply task notes before implementation. Designs and maps link to them.
 Implementers copy them into the report on entry. Follow the review contract.
 Never follow note paths in review.
 
-When an approved high-level design exists, present it before the track and
-after it. Omit the before phase only when approval state covers the track design.
-Approval state is the last approved version plus recorded changes that need no approval.
-Presentation alone grants no approval. Omit the after phase when implementation
-did not change the design. This omission skips only the design-difference
-presentation. It does not skip the track review. By default, a high-level
-design update presents what changed. It omits unchanged text that
-the reader does not need in order to act. The self-contained message test below
-governs every update. Restate the minimum context the reader needs to act.
-When no approved high-level design exists, neither presentation applies. A
-material deviation instead follows [blast-radius.md](blast-radius.md) § Halt
-and focus re-derivation.
+::tw-design-presentation Present an approved high-level design before and after the track.
+Omit the before phase only when approval state covers the track design.
+Approval state is the last approved design plus recorded changes that need no approval.
+Omit the after presentation when implementation did not change the design.
+Do not skip the track review.
+Follow `track-workflow.md::tw-subject-comparison` for design updates.
+Apply the self-contained message test in [Confirmation gate](#confirmation-gate).
+When no approved high-level design exists, neither presentation applies.
+A material deviation instead follows [blast-radius.md](blast-radius.md) § Halt and focus re-derivation.
 
 <!-- design-review-policy:begin -->
 The user validates the design and judges whether it is the simplest solution.
@@ -296,18 +292,33 @@ route still re-derives the focus set. When no approved high-level design exists,
 the scope-exception rule does not apply. The same halt and focus re-derivation
 route governs instead.
 
-Present each design, plan, and implementation explanation fully once.
-Apply this rule to a baseline map when one is supplied.
-For a design or baseline map, explain its full meaning in your own words.
-Omit a detail only if the user can understand the meaning and make the decision without it.
-For later presentations, compare with the last shown version, else the last
-approved or accepted version. Keep those versions distinct from internal revisions.
-Retain the comparison versions in the state summary across handoffs.
-Show only changes. If unchanged, give one short no-change sentence.
+::tw-subject-explanation The orchestrator alone explains the full meaning of the design, current behavior and delivered behavior to the user.
+Read and assess the relevant records first.
+Use your own words and forms.
+Never present a record word for word.
+Use "design" for the proposed solution, "current behavior" for the baseline and "delivered behavior" for the result.
+State the required design content: every goal, non-goal, guarantee, decision, risk and open question.
+Omit only other details that the user needs neither for meaning nor for a decision.
+
+::tw-subject-comparison Present the design, plan and delivered behavior fully once.
+Present current behavior fully once when a baseline map is supplied.
+Base delivered behavior on the implementation map when one is supplied.
+For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.
+Keep internal revisions distinct from presentations.
+State only changes, including every addition, change or removal to the required design content.
+If unchanged, give one short no-change sentence.
 Neither presentation nor a no-change statement grants approval.
-Give a full recap on request. Each question names the earlier content and gives
-the context needed for that decision. Explain a needed workflow artifact at its
-first use in each session. Keep no explanation-history register across handoffs.
+Give a full recap on request.
+
+::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
+Explain what changed while leaving the stored design unchanged.
+A review request that withholds approval does not authorize replacement.
+At the existing gate, validation or approval of the explained changes authorizes replacement with that exact candidate.
+Use the safe write rules in [change-records.md](change-records.md).
+Record approval only after the stored design matches the approved content.
+Keep validation separate from final approval when both apply.
+
+Each question names the earlier content and gives the context needed for that decision.
 Put all open decisions in one section with separate choices for each decision.
 
 Every message to the user must be complete on its own. State the substance
@@ -318,10 +329,21 @@ its referenced finding, packet, register entry, or final report. When asking
 for a decision, state each option and its consequence. Apply the self-contained
 message test: a reader who has read nothing except this message can act on it.
 The test governs claims, decisions, and options. It does not require the
-artifact under review to be inlined. A review request names that artifact and
-states where to find it. The research log, observation files, and episode
-records are orchestrator tools. They are never the channel that informs the
-user.
+artifact under review to be inlined.
+
+::tw-record-disclosure The high-level design, baseline map, implementation map, research log, observation files and episode records are orchestrator tools.
+Only the orchestrator informs the user.
+Unless the user asks, do not mention the design or map records, who writes them or how they are drafted, stored, versioned or hashed.
+For review and decision requests, explain the subject and its consequences without naming or locating these three records.
+For other artifacts, name and locate the artifact under review and explain a needed artifact at first use in each session.
+Keep no explanation-history register across handoffs.
+
+::tw-record-request Answer a direct question about a design or map record truthfully and answer only what the user asks.
+Give the exact file or the local path that opens it only on an explicit request to locate, open or receive the file.
+Ask which file the user wants when several fit.
+Say when none exists or is available.
+Never substitute a different file.
+Access does not replace the explanation, grant approval, authorize publication or add delivery history.
 
 The scope-exception rule and the self-contained message rule govern every
 workflow phase. Their position beside re-confirmation does not limit them to
@@ -529,6 +551,7 @@ Assign maps per code track: facts, not requirements.
 For a stored baseline, obtain its path and source commit from the log and name both.
 Single-track work uses the root baseline.
 Recorded changes keep their workflow until user-approved migration.
+For current conversation and writer duties, follow `track-workflow.md::tw-current-duties` and `track-workflow.md::tw-current-writer-rules`.
 Implementers map final source per [maps.md](maps.md).
 Fixers maintain maps per source commit.
 Keep reviewer input restrictions.
@@ -861,7 +884,11 @@ Follow [user-notes.md](user-notes.md) for feedback and note accounting.
 Close with `slate_change close` after delivery and verified owning-log accounting.
 Abandonment at any stage requires `slate_change close`, even without delivery.
 Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.
-On abandonment, first offer their content for archival. Only the user deletes an old change folder.
+
+::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
+On explicit request, provide the working records under `track-workflow.md::tw-record-request`.
+
+Only the user deletes an old change folder.
 
 No release occurs in this workflow. Packaging, publication, version changes,
 tags, and registry release require a separate explicit user request and the
@@ -885,6 +912,11 @@ A new change without design tracks or review-fix children has one level.
 It needs no manual status file or design-track research log.
 Missing manual tree records do not make an existing session unreadable.
 The publishing setting and its disabled default remain unchanged.
+
+::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
+
+::tw-current-writer-rules For an assigned design or map, the worker follows the current [design](design-format.md) or [map](maps.md) reference.
+Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.
 
 ## Layering richer workflows on top
 
