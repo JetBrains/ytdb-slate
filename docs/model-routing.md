@@ -68,15 +68,15 @@ forecasts. Membership changes do not rescale them.
 
 | logical model | ordinary effort | capability | cost | preferred provider | exact initial permission | guidance | cautions |
 | --- | --- | ---: | ---: | --- | --- | --- | --- |
-| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | Auxiliary tasks only, such as file location, check-result collection, or routine text management such as modifying research logs. Never primary research, implementation, design, or review. Consumer-contract work only when auxiliary. | Luna cautions below |
+| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
 | `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
-| `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | Default thread choice. | Sol cautions below |
-| `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Astra 6.2 as the default implementer. | none |
-| `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol cautions below |
+| `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
+| `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
+| `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol 6.1 cautions below |
 | `gemini-3.8-flash` | `medium` | 43 | 14 | `google-vertex` | `google-vertex/gemini-3.8-flash` | Default thread choice. Generally prefer over Luna when available. A more specific active guideline overrides this general Flash preference. | reviewer and evidence caution below |
 | `claude-opus-5.5` | `high` | 70 | 30 | `anthropic` | `anthropic/claude-opus-5-5` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Opus 5.5 as the default implementer. | scope caution below |
 | `gpt-6-astra` | `medium` | 67 | 28 | `openai` | `openai/gpt-6-astra` | Do not select Astra as the default implementer. Prefer Sol 6.1 over Astra. | none |
-| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. If a lower-capability model repeatedly fails at implementation, first ask Fable 5.2 to investigate and provide detailed repair instructions. Let the implementer try those instructions. Use Fable 5.2 as the implementer only if that guided attempt also fails. Treat that use as an exception. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
+| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.2. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
 
 The nine definitions above include four default models. Their order is
 `luna-6`, `sol-6.2`, `astra-6.2`, and `fable-5-2`.
@@ -98,15 +98,15 @@ Luna uses these cautions in order:
 
 1. `May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.`
 2. `Do not use Luna to handle complex texts.`
-3. `May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again.`
-4. `May undo its own checked writes before it ends. Check the final file state after every record task.`
+3. `May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call.`
+4. `May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task.`
 5. `For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail.`
-6. `May report state outside the task scope incorrectly. Verify such a claim before acting on it.`
-7. `May change apostrophe or backslash characters, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool, a stated line count and a read-back against the task text. May change staged text to reach a stated line count. State that equality with the task text decides, and forbid a change that only reaches a count.`
+6. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
+7. `May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count.`
 8. `For an append with cat, name exactly one source file in the command.`
-9. `In a check command, may redirect output to the record itself. Give the check as explicit commands with a temporary target, and state that only the append may write to the record.`
+9. `In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record.`
 
-Sol uses these cautions in order:
+Sol 6.1 uses these cautions in order:
 
 1. `When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.`
 2. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
@@ -114,6 +114,26 @@ Sol uses these cautions in order:
 4. `When shortening text to fit a size budget, may drop or weaken duties. Require a duty-by-duty comparison of the text before and after the cut.`
 5. `As reviewer or fix gate, may judge runtime behavior from source reading alone. When a run is available, name it in the task and require a reproduced run for each blocker or major runtime claim.`
 6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit.`
+
+Sol 6.2 uses these cautions in order:
+
+1. `When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.`
+2. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
+3. `For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.`
+4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit.`
+5. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
+6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code.`
+7. `As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task.`
+8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt.`
+9. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
+10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
+
+Astra 6.2 uses these cautions in order:
+
+1. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
+2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
+3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
+4. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
 
 Flash uses this caution: `Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.`
 
