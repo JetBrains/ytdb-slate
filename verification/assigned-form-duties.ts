@@ -23,7 +23,7 @@ export const assignedDutyGroups = {
     ["author-off-goal-disclosure", "Identify each item outside the approved goals and explain why it arose."],
     ["author-no-goal-edit", "Never add or remove a goal yourself."],
     ["author-regressions", "Flag repeated regressions as possible non-goals."],
-    ["author-show-changes", "Report what changed and why against the supplied comparison design."],
+    ["author-show-changes", "When a comparison design is supplied, report what changed and why against it."],
     ["author-reader", "Write for an agent who knows software but not the discussion or the affected part of the project."],
     ["author-abstraction", "State what must hold and why."],
     ["author-abstraction-counterfactual", "Ask whether a different reasonable implementation would preserve the statement."],

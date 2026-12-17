@@ -37,7 +37,7 @@ fixes whenever the user requests them. It verifies their range when one exists
 and marks the boundary. The implementer produces the low-level design and
 implements it as one integrated action.
 
-Give design authors the summary, action type, decision inputs and task read limits.
+Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md)
 for map writing or composition. Never read either, even on worker failure.
 
@@ -70,7 +70,7 @@ Never follow note paths in review.
 ::tw-design-presentation Present an approved high-level design before and after the track.
 Omit the before phase only when approval state covers the track design.
 Approval state is the last approved design plus recorded changes that need no approval.
-Omit the after presentation only when implementation did not change the design.
+Omit the after presentation when implementation did not change the design.
 Do not skip the track review.
 Follow `track-workflow.md::tw-subject-comparison` for design updates.
 Give enough context to act under the self-contained message test.
@@ -314,7 +314,7 @@ Give a full recap on request.
 ::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate.
 Explain what changed while leaving the stored design unchanged.
 A review request that withholds approval does not authorize replacement.
-Validation or approval at the existing gate authorizes replacement with the exact candidate.
+At the existing gate, validation or approval of the explained changes authorizes replacement with that exact candidate.
 Use the safe write rules in [change-records.md](change-records.md).
 Record approval only after the stored design matches the approved content.
 Keep validation separate from final approval when both apply.
@@ -552,7 +552,7 @@ Assign maps per code track: facts, not requirements.
 For a stored baseline, obtain its path and source commit from the log and name both.
 Single-track work uses the root baseline.
 Recorded changes keep their workflow until user-approved migration.
-For current conversation and writer duties, follow `track-workflow.md::tw-current-duties`.
+For current conversation and writer duties, follow `track-workflow.md::tw-current-duties` and `track-workflow.md::tw-current-writer-rules`.
 Implementers map final source per [maps.md](maps.md).
 Fixers maintain maps per source commit.
 Keep reviewer input restrictions.
@@ -885,6 +885,7 @@ Follow [user-notes.md](user-notes.md) for feedback and note accounting.
 Close with `slate_change close` after delivery and verified owning-log accounting.
 Abandonment at any stage requires `slate_change close`, even without delivery.
 Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.
+
 ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
 On explicit request, provide the working records under `track-workflow.md::tw-record-request`.
 
@@ -914,7 +915,8 @@ Missing manual tree records do not make an existing session unreadable.
 The publishing setting and its disabled default remain unchanged.
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
-A worker follows the current writer reference for an assigned design or map.
+
+::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.
 
 ## Layering richer workflows on top

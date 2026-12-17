@@ -27,7 +27,7 @@ Distinguish approved non-goals from items that need a decision.
 Flag repeated regressions as possible non-goals.
 Never add or remove a goal yourself.
 
-::design-report-changes Report what changed and why against the supplied comparison design.
+::design-report-changes When a comparison design is supplied, report what changed and why against it.
 Include every change to a goal, non-goal, guarantee, decision, risk or open question.
 
 ::design-reader Write for an agent who knows software but not the discussion or the affected part of the project.

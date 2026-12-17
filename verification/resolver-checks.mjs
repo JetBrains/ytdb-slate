@@ -925,8 +925,8 @@ try {
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
 			"- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-			"- Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
-			"- Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
+			"- Mention those files only to answer what the user asks. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 		];
 		const exactReminder = [
@@ -3936,7 +3936,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 					expected: normalizeText(`An existing change finishes under its recorded workflow unless the user explicitly authorizes migration. Keep its recorded marker spelling and publishing arrangement. Keep existing level pull requests and retained references as evidence. Never move or delete those references automatically. A needed stacked rewrite pauses for a user decision. At closure, report leftover references for the user to delete. Do not rename markers or rewrite history to resemble a tree. Every new change uses the current workflow. For log-content migration, record the exact source line range and full hash. The standalone design must equal that span, including entry prefixes, without summary or correction. Log its full hash under [change-records.md](change-records.md) § Manual records and safe writes. Later corrections need a new user-approved design version. A new change without design tracks or review-fix children has one level. It needs no manual status file or design-track research log. Missing manual tree records do not make an existing session unreadable. The publishing setting and its disabled default remain unchanged.
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
-A worker follows the current writer reference for an assigned design or map.
+
+::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`),
 				},
 			];
@@ -4335,7 +4336,8 @@ Missing manual tree records do not make an existing session unreadable.
 The publishing setting and its disabled default remain unchanged.
 
 ::tw-current-duties Current conversation duties apply in every orchestrator session, including a resumed change.
-A worker follows the current writer reference for an assigned design or map.
+
+::tw-current-writer-rules A worker follows the current writer reference for an assigned design or map.
 Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.`) },
 { id: "accepted-history", source: workflow, extract: markedUnit("accepted-history-policy"), expected: normalizeText(`Never destroy the exact state the user reviewed.
 A later aggregate package cannot authorize rewriting earlier user-reviewed ranges.
@@ -4897,7 +4899,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "0cf0e1fdd7e8943c1d95ba1ed3da33b97de9b73b7fe4b7e8bcf4057ba2101075";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "59d0745701d0d5280d34ad2a2df09ba587e244176de94a2d91d452a2f8af4490";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5576,7 +5578,7 @@ Assign maps per code track: facts, not requirements.
 For a stored baseline, obtain its path and source commit from the log and name both.
 Single-track work uses the root baseline.
 Recorded changes keep their workflow until user-approved migration.
-For current conversation and writer duties, follow \`track-workflow.md::tw-current-duties\`.
+For current conversation and writer duties, follow \`track-workflow.md::tw-current-duties\` and \`track-workflow.md::tw-current-writer-rules\`.
 Implementers map final source per [maps.md](maps.md).
 Fixers maintain maps per source commit.
 Keep reviewer input restrictions.`),
@@ -5979,7 +5981,7 @@ The small cups fit in the large cups.
 					["cue-before-guard", "The block covers forms, internal records, file requests and complete explanations. This exact scope guard follows the interaction requirements:"],
 				]],
 				["workflow", "## Lifecycle and phases", [
-					["summary-input", "Give design authors the summary, action type, decision inputs and task read limits."],
+					["summary-input", "Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits."],
 				]],
 				["workflow", "## Lifecycle and phases", [
 					["triage-route", "The orchestrator triages each finding by strengthening a rationale, reversing a decision, recording an accepted risk, or routing low-level material to the implementer report."],
@@ -6032,7 +6034,7 @@ The mandatory phases run in this order:
 
 The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package. It applies and commits required user-review fixes whenever the user requests them. It verifies their range when one exists and marks the boundary. The implementer produces the low-level design and implements it as one integrated action.
 
-Give design authors the summary, action type, decision inputs and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
+Give design authors the summary, action type, decision inputs, the comparison design for a revision and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
 
 ${dutyParagraph("workflow-abstraction")}
 
@@ -6049,7 +6051,7 @@ ${dutyParagraph("workflow-notes")}
 ::tw-design-presentation Present an approved high-level design before and after the track.
 Omit the before phase only when approval state covers the track design.
 Approval state is the last approved design plus recorded changes that need no approval.
-Omit the after presentation only when implementation did not change the design.
+Omit the after presentation when implementation did not change the design.
 Do not skip the track review.
 Follow \`track-workflow.md::tw-subject-comparison\` for design updates.
 Give enough context to act under the self-contained message test.
@@ -6766,8 +6768,7 @@ Where a marker applies, it waits for required track acceptance and every request
 Complete machine gates, the package, and resolved blocking user notes before the marker.
 A single-track change asks only final change acceptance.
 Final change acceptance is always blocking.`),
-				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log. ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
-On explicit request, provide the working records under \`track-workflow.md::tw-record-request\`.`),
+				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.`),
 			];
 			const reviewedReference = (file, headings, text) => ({ file, headings, text: normalizeText(text), uniqueOwner: true });
 			const expectedPackageReferenceContexts = [
@@ -6810,9 +6811,7 @@ a change package a **final report**. Those terms do not change the feedback or
 accounting rules in this document.`),
 				reviewedReference("docs/user-notes.md", ["# User notes and user-facing registers", "## Package acceptance and note timing"], `Use [delivery-packages.md](delivery-packages.md) for completion messages.
 A single-track change sends one change package without a track name and asks only final acceptance.
-The owning research log keeps full evidence and accounting.
-::notes-package-references Show record and diff references only when a decision needs them.
-Follow \`track-workflow.md::tw-record-disclosure\`.`),
+The owning research log keeps full evidence and accounting.`),
 				reviewedReference("docs/user-notes.md", ["# User notes and user-facing registers", "## Durable final accounting"], `Use [delivery-packages.md](delivery-packages.md) § Change package for final completion.
 A single-track change sends no separate track package.
 Package preparation does not delay or replace the feedback triggers above.`),

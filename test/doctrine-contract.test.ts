@@ -767,8 +767,8 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
   const items = [
     "- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
-    "- Designs and both maps are internal. Read and assess them. Only you explain their full meaning in your own words and forms.",
-    "- Do not raise records. Answer only what the user asks about a record. Give the exact file only on explicit request to locate, open or receive it.",
+    "- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
+    "- Mention those files only to answer what the user asks. Give the exact file only on explicit request for it.",
     "- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
   ];
   const interaction = (source: string, heading: string, indent: string) => {
@@ -820,9 +820,9 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "No change open. Use slate_change start.";
   assert.equal(untrusted.replaceAll(docsDirectory, ""), reduced);
   const missing = [
-    "Designs and both maps are internal. ",
-    "Do not raise records. ",
-    "Give the exact file only on explicit request to locate, open or receive it.",
+    "internal ",
+    "Mention those files only to answer what the user asks. ",
+    "Give the exact file only on explicit request for it.",
     "design goal, ",
     "non-goal, ",
     "guarantee, ",

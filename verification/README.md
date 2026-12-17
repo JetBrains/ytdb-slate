@@ -1472,15 +1472,15 @@ literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
 The user approved the current read limit increases and growth ceilings on 2026-12-17.
-Ordinary research maximum limits are 161,761 bytes with publishing off and 173,273 with publishing on.
-Publishing-off ordinary maximum limits are 197,798 bytes in phases 2–4 and 249,854 in phases 5–6.
-The nested research resume maxima are 206,844 bytes with publishing off and 218,356 with publishing on.
+Ordinary research maximum limits are 161,908 bytes with publishing off and 173,420 with publishing on.
+Publishing-off ordinary maximum limits are 197,945 bytes in phases 2–4 and 250,001 in phases 5–6.
+The nested research resume maxima are 206,991 bytes with publishing off and 218,503 with publishing on.
 Their limits are 232,798 and 249,642 bytes.
-Publishing-off ordinary required limits are 82,833 bytes in phase 1, 118,870 in phases 2–4 and 143,050 in phases 5–6.
+Publishing-off ordinary required limits are 82,970 bytes in phase 1, 119,007 in phases 2–4 and 143,187 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 209,310 bytes.
-Publishing-off ordinary research measures 82,833 required and 161,761 maximum bytes.
-The separate child research reservation limits are 82,833 required and 161,761 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 209,457 bytes.
+Publishing-off ordinary research measures 82,970 required and 161,908 maximum bytes.
+The separate child research reservation limits are 82,970 required and 161,908 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1491,16 +1491,16 @@ Each saving applies only to its own read.
 Worker ceilings are 12,088 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
 Common plus narrow without maps is limited to 17,287 bytes.
 Common plus full without maps is limited to 26,587 bytes.
-The map reference measures 3,682 bytes. The design reference measures 3,923 bytes.
+The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
-Design authors count 4,445 bytes with the shared rules.
+Design authors count 4,455 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
 | Common plus narrow with maps | 21,489 |
 | Common plus full with maps | 30,789 |
-| Design with shared diagram rules | 4,445 |
+| Design with shared diagram rules | 4,455 |
 | Report and map edit or retry without a source folder | 23,415 |
 | Report and map creation without a source folder | 32,715 |
 | Report and map edit or retry with a source folder | 23,969 |

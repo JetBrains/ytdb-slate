@@ -20,6 +20,7 @@ not satisfy these triggers.
 Use [delivery-packages.md](delivery-packages.md) for completion messages.
 A single-track change sends one change package without a track name and asks only final acceptance.
 The owning research log keeps full evidence and accounting.
+
 ::notes-package-references Show record and diff references only when a decision needs them.
 Follow `track-workflow.md::tw-record-disclosure`.
 

@@ -503,6 +503,8 @@ These are settled decisions. Read them as scope, not as a backlog.
   reminder carries selected findings as guidance, not as a checker verdict.
 - ::writing-internal-scope Apply all ten writing requirements to internal designs and maps.
   They also cover documents, code comments, package drafts, README text, pull request and commit text, issues, review comments, release notes and user messages.
-  Research logs, worker task text and this repository's own agent instruction file are excluded from those requirements, because a dense exact register serves them better.
+  Research logs, worker task text and this repository's own agent instruction file are excluded from those requirements.
   A high-level design is governed prose even while it lives inside an otherwise excluded research log.
   The separate current-state documentation rule covers the agent instruction file as stated above.
+
+  A dense exact register serves the excluded texts better.

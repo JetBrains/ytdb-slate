@@ -22,11 +22,11 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 6112aebcd9369fd6e3608721145c0e898ee1949a697c5913e6b747311496e7bc  docs/configuration.md
 
-4ddee05fd7b187d4e82bc17159231c00da43dd2cd15260fe2cc907fe394a3656  docs/context-budget.md
+bcdf41180d6c18ebe589f1c10a23bb57273497f7b7aefa61f4e201d4018c6f17  docs/context-budget.md
 
 bec7926cace53fa273a4be36c5db7bfd5ff63b202399a7d0e8f3516379f8253c  docs/delivery-packages.md
 
-942598d8cb41017548d7afea9f87bb6ae0179571ce363ed72eee11cd0be7c55a  docs/design-format.md
+178beb339a965954ba7be36806c650cbe868a24f62fe3621177fcdf6edf07517  docs/design-format.md
 
 11df5c4f3387084eae89039ea5e827ed2d82fa29906bab0d1a0fc78f5bd2946b  docs/design-principles.md
 
@@ -78,11 +78,11 @@ e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-ru
 
 9f2cfabf9a0d1e3366c10834b71cbbd94ca742a1a5e82fa68037f5cf9686411c  docs/safety-and-trust.md
 
-5dbfc71d3c7b2de759320ee9b2e0e9125a6ca2d82a0d5d61a8b1f91ea2ee8160  docs/track-workflow.md
+1a2e2c3a1aeedc75c58cfea236cda52c46efc714dca2a6f873b55f8a50560002  docs/track-workflow.md
 
-fdb267c0a7184ef8dc27a0a726d4ac83506026646c34a51fc8d6c6e2d87388ff  docs/user-notes.md
+6a9eea8d0cdde309b6c726ef651fc3f62d80404411055e0198781d0c031eced5  docs/user-notes.md
 
-debbd5946eea253100c3278140122922eeb1084188ed99f476c35f150138c745  docs/writing-guidance.md
+2a7b7cdba737aa5da11501a41b39d27f740ffc6b75d179d9c38ec3311b8291f8  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-1df45e987ff2ee93a7693fee785a4d31607e55010aff89f592c4f187fea7c479  verification/README.md
+c9a421253102c7ed17f27af08409ad919952c7c223889d9708d0d67ab087c8aa  verification/README.md

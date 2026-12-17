@@ -50,7 +50,7 @@ test("the document owners state the internal record and conversation duties exac
       "If an answer changes required design content, assign a worker to prepare a separate candidate.",
       "Explain what changed while leaving the stored design unchanged.",
       "A review request that withholds approval does not authorize replacement.",
-      "Validation or approval at the existing gate authorizes replacement with the exact candidate.",
+      "At the existing gate, validation or approval of the explained changes authorizes replacement with that exact candidate.",
       "Use the safe write rules in [change-records.md](change-records.md).",
       "Record approval only after the stored design matches the approved content.",
       "Keep validation separate from final approval when both apply.",
@@ -61,8 +61,17 @@ test("the document owners state the internal record and conversation duties exac
     ]],
     ["track-workflow", "tw-current-duties", [
       "Current conversation duties apply in every orchestrator session, including a resumed change.",
+    ]],
+    ["track-workflow", "tw-current-writer-rules", [
       "A worker follows the current writer reference for an assigned design or map.",
       "Current writer rules do not create a new assignment, change edit permissions or alter existing records or approvals.",
+    ]],
+    ["writing-guidance", "writing-internal-scope", [
+      "Apply all ten writing requirements to internal designs and maps.",
+      "They also cover documents, code comments, package drafts, README text, pull request and commit text, issues, review comments, release notes and user messages.",
+      "Research logs, worker task text and this repository's own agent instruction file are excluded from those requirements.",
+      "A high-level design is governed prose even while it lives inside an otherwise excluded research log.",
+      "The separate current-state documentation rule covers the agent instruction file as stated above.",
     ]],
     ["delivery-packages", "pkg-reference-privacy", [
       "Apply `track-workflow.md::tw-record-disclosure` to every package reference.",
