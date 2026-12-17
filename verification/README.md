@@ -2179,7 +2179,7 @@ lab   = /tmp/slate-loadcheck.example
 CHECK L4                               PASS — the canary observed all three dispatch tools registered: thread, threads, episode
 CHECK L6                               PASS — /slate is registered and attributed to /home/you/src/main-as-source/extension/index.ts — inside the checkout under test, so this run exercised the working tree and not an installed release
 CHECK T2                               PASS — the trusted config emitted no sanitizer warning
-CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 5 top-level key(s): orchestratorModeDefault, workflow, workerExtensions, doctrineExtraPath, workerPromptDocs
+CHECK T4                               PASS — /home/you/src/main-as-source/.pi/slate.json parses as a JSON object, 6 top-level key(s): orchestratorModeDefault, workflow, workerExtensions, doctrineExtraPath, reviewPerspectivesPath, workerPromptDocs
 CHECK T5                               PASS — /home/you/src/main-as-source/.pi/settings.json carries exactly one local package entry, spelled "../../main", and no registry entry for ytdb-slate (4 package entry/entries in total)
 
 CHECK roster                           PASS — all 13 selected check(s) reported exactly once (13 result line(s) before this audit)
