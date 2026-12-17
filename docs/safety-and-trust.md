@@ -37,7 +37,8 @@ Main recovery sends hidden `slate-failover` instructions with a unique `details.
 Only the matching message start produces the continuation status, at most once.
 Aborted, cancelled, replaced, or paused attempts produce no such status.
 The acknowledgement does not itself prove recovery success or release recovery ownership.
-Pi 1.6.0's ordinary extension send returns no delivery promise.
+When an extension sends a message through the standard pi 1.10.0 interface,
+the call returns no promise that tracks delivery.
 A deferred preparation failure can escape extension observation.
 Remote procedure call (RPC) mode can suppress that late caller error.
 Slate does not claim all-mode detection of a continuation that never starts.
