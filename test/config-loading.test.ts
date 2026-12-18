@@ -218,7 +218,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
     return config;
   });
   const baseline = ["read", "bash", "thread", "threads", "episode"];
-  const restricted = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
+  const restricted = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status"];
   const registrations: ToolDefinition[] = [];
   let active = [...baseline];
   const api = new Api();
@@ -266,7 +266,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
       assert.deepEqual(active, restricted, `active tools after /slate on at ${value}`);
       await api.commands.get("slate").handler("off", commandCtx);
     }
-    assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change"]);
+    assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status"]);
     assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));
   } finally { await api.emit("session_shutdown", {}, ctx); }
 });

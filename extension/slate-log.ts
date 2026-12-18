@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { Type, type Static } from "typebox";
 import { RecordWriteError } from "./record-admission.ts";
 import { appendRecord, changeRecordFolder, createRecord, distinctRecords, readRecord, recordExists,
 	recoverTrackLog, RECORD_LINE_LIMIT as maxLineBytes, verifySource, type RecordCheckpoint } from "./record-files.ts";
@@ -16,10 +17,25 @@ const maxEntryBytes = 64 * 1024;
 // The separator of a later append belongs to that append, not to this mark.
 const endMark = "\nEnd of entry.";
 
-type LogRequest =
-	| { action: "append"; track?: string | number; type: typeof types[number]; title: string; body: string }
-	| { action: "create"; track: string | number }
-	| { action: "hash"; track?: string | number; file: string; expected: string; context: string };
+const track = Type.Union([Type.String(), Type.Number()]);
+const optionalTrack = Type.Optional(track);
+const strict = { additionalProperties: false };
+const appendFields = { type: Type.Enum(types), title: Type.String(), body: Type.String() };
+const hashFields = { file: Type.String(), expected: Type.String(), context: Type.String() };
+export const slateLogRequest = Type.Union([
+	Type.Object({ action: Type.Literal("append"), track: optionalTrack, ...appendFields }, strict),
+	Type.Object({ action: Type.Literal("create"), track }, strict),
+	Type.Object({ action: Type.Literal("hash"), track: optionalTrack, ...hashFields }, strict),
+], { type: "object" });
+// Some providers expose only root object properties and required fields.
+export const slateLogParameters = {
+	...slateLogRequest,
+	...Type.Object({ action: Type.Enum(["append", "create", "hash"]), track: optionalTrack,
+		type: Type.Optional(appendFields.type), title: Type.Optional(appendFields.title), body: Type.Optional(appendFields.body),
+		file: Type.Optional(hashFields.file), expected: Type.Optional(hashFields.expected),
+		context: Type.Optional(hashFields.context) }, strict),
+};
+type LogRequest = Static<typeof slateLogRequest>;
 
 type LogContext = { cwd: string; sessionManager: { getSessionId(): string } };
 
@@ -109,7 +125,7 @@ function encode(type: typeof types[number], title: string, text: string, now: ()
 	return { bytes, addedLineBreaks, splitWord };
 }
 
-/** Execute a log call without registering it with Pi. */
+/** Execute a research log operation for the current change. */
 export function createSlateLog(store: SlateStore, options: { now?: () => Date; before?: () => void | Promise<void>; checkpoint?: RecordCheckpoint } = {}) {
 	const now = options.now ?? (() => new Date());
 	return async (_id: string, request: LogRequest, signal: AbortSignal | undefined, _update: unknown, ctx: LogContext) => {

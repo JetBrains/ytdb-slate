@@ -3556,7 +3556,7 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "829709088b805387e8d4cf015bba822a2b2fa355f88fc440e534ecda30edacf2" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "0837f980f289e7cf9b02f2baa126584e70122aebb9998bbaa1b3a1e5e2f8375d" },
 				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "953d25a6c6cf11abdf8fc12aeea4db0223480331fb6c199e507c9e87ac0e5fc7" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
@@ -3572,7 +3572,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "829709088b805387e8d4cf015bba822a2b2fa355f88fc440e534ecda30edacf2" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "0837f980f289e7cf9b02f2baa126584e70122aebb9998bbaa1b3a1e5e2f8375d" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3620,7 +3620,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "8f3cd944c2fcef2b0ab01ed22db335d85beb8ecbca1ac80c22c5bc90bb4f386e";
+			const completeCommonDigest = "dcaf42199340e667aa2f7d4d4fb4572ac35630f527de9aa31d1152039dcb0916";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3709,7 +3709,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["missing, duplicate, and wrong-destination exports fail", !acceptsCommonExport({ ...paths, CHANGE_RECORDS_DOC: undefined }) && !acceptsCommonExport({ ...paths, EXTRA_DOC: expectedCommonPath }) && !acceptsCommonExport({ ...paths, CHANGE_RECORDS_DOC: join(WORK, "change-records.md") }), "export counterfactuals"],
 			]);
 			commonWarnings = [
-				{ id: "session", text: "Records can appear in saved worker sessions and command text." },
+				{ id: "session", text: "Records can appear in saved worker sessions and command text. Pi saves private record tool arguments in the orchestrator session." },
 				{ id: "perms", text: "Pi's default session permissions can expose record text to other local users." },
 				{ id: "issue", text: "[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions." },
 			];
@@ -3751,22 +3751,22 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["new-text-temporary-file-after-write", { owner: "W", rule: "separate files there." }],
 				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
 				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
-				["append-temporary-file-removed", { owner: "W", rule: "Append with `>>`." }],
-				["append-temporary-file-operator-removed", { owner: "W", rule: "Append with `>>`." }],
-				["status-rewrite-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
-				["new-design-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["append-temporary-file-removed", { owner: "W", rule: "Append reports with `>>`." }],
+				["append-temporary-file-operator-removed", { owner: "W", rule: "Append reports with `>>`." }],
+				["status-tool-writer-removed", { owner: "C", rule: "The orchestrator writes `status.md` only with `slate_status`." }],
+				["new-design-temporary-copy-removed", { owner: "W", rule: "Use the assigned command for new designs, maps and plans." }],
 				["final-check-before-last-write", { owner: "C", rule: "After the last write," }],
 				["final-check-whole-record-removed", { owner: "C", rule: "check the whole record once." }],
 				["final-check-once-per-record-removed", { owner: "C", rule: "check the whole record once." }],
 				["append-equality-start-copy-removed", { owner: "C", rule: "must equal the start copy followed by every appended temporary file in order." }],
 				["append-equality-every-temporary-file-removed", { owner: "C", rule: "every appended temporary file in order." }],
 				["append-equality-temporary-order-removed", { owner: "C", rule: "every appended temporary file in order." }],
-				["append-equality-cat-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
-				["append-equality-cmp-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
-				["status-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["status-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["new-design-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["append-equality-cat-removed", { owner: "W", rule: "With `cat` and `cmp`, check the report equals start copy plus appended payloads in order." }],
+				["append-equality-cmp-removed", { owner: "W", rule: "With `cat` and `cmp`, check the report equals start copy plus appended payloads in order." }],
+				["status-success-verification-removed", { owner: "C", rule: "Success verifies bytes, not approval or durability." }],
+				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
+				["status-occupant-protection-removed", { owner: "E", rule: "A failed creation never permits overwriting an occupant." }],
+				["new-design-final-cmp-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
 				["changed-design-diff-removed", { owner: "C", rule: "`diff` against" }],
 				["changed-design-verified-copy-removed", { owner: "C", rule: "`diff` against the verified copy" }],
 				["changed-design-intended-differences-removed", { owner: "C", rule: "and confirm every difference is intended." }],
@@ -3781,10 +3781,10 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["unreported-read-depends-on-tool-warning", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
 				["unreported-read-after-another-write", { owner: "C", rule: "Before writing again," }],
 				["failed-check-retry-route-removed", { owner: "C", rule: "Failed check: worker reports and stops. Orchestrator applies exception rules." }],
-				["failed-final-check-end-only-inspection", { owner: "E", rule: "Failed final check: inspect the whole record." }],
+				["failed-final-check-end-only-inspection", { owner: "E", rule: "Inspect the whole record after a failed final check." }],
 				["required-retry-reads-addition-removed", { owner: "C", rule: "and retry instructions." }],
 				["required-retry-reads-replacement-permitted", { owner: "C", rule: "and retry instructions." }],
-				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Failed or unclear `status.md`: retry a whole rewrite." }],
+				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Inspect a failed or unclear `status.md` result. If repair is needed, use a checked whole replacement. A failed creation never permits overwriting an occupant." }],
 				["unequal-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["missing-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["invalid-versioned-copy-existing-file-protection-removed", { owner: "E", rule: "leave current unchanged." }],
@@ -3801,11 +3801,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["partial-design-retry-before-restoration-comparison", { owner: "W", rule: "Check restored bytes before retry." }],
 				["change-start-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
 				["change-close-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
-				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry absent text, never present text." }],
-				["log-report-retry-present-text-resent", { owner: "E", rule: "never present text." }],
-				["log-report-retry-partial-text-resent", { owner: "E", rule: "Partial text: append a correction naming the cut-off entry." }],
-				["log-report-retry-before-inspection", { owner: "E", rule: "Unclear or failed append: orchestrator reads its end before retry." }],
-				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut-off entry." }],
+				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry only an absent entry." }],
+				["log-report-retry-present-text-resent", { owner: "E", rule: "Never duplicate an entry or change prior bytes." }],
+				["log-report-retry-partial-text-resent", { owner: "E", rule: "For partial text, append a correction naming the cut entry." }],
+				["log-report-retry-before-inspection", { owner: "E", rule: "For an unclear append, inspect the log end." }],
+				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut entry." }],
 			]);
 			const namedSources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const namedRegion = (source, owner) => normalizeText(owner === "C" ? headingUnit("## Manual records and safe writes")(source).rawText : owner === "W" ? headingUnit("## Record preparation and recovery execution")(source).rawText : source);
@@ -4135,14 +4135,14 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				["outside edits preserve the sequence", acceptsTransfer(`${deliveryPackages}\n<!-- Outside transfer control. -->`), "outside control"],
 			]);
 			const repairEscalation = headingUnit("## Mandatory escalation set");
-			const repairState = regionUnit(/^(Its plain-text \*\*repair state\*\* column[\s\S]*?)(?=^Create `track-<number>-research-log\.md`)/gm);
+			const repairState = regionUnit(/^(Its plain-text \*\*repair state\*\* column[\s\S]*?)(?=^Use `slate_log` to create `track-<number>-research-log\.md`)/gm);
 			const repairStateExpected = normalizeText(`Its plain-text **repair state** column shows code tracks/review-fix children: rounds used of 2, stuck-fix consultations used/budget, pending gates.
 No fixed machine format.
 Before dispatch, record repair state after each fix round, gate, consultation/grant, investigation trigger or split decision.
-First, a record-only worker writes a typed entry citing the report section in the affected code track’s owning log.
+First, the orchestrator uses \`slate_log\` to append a typed entry citing the report section in the affected code track’s owning log.
 Use \`verification\` for rounds, gates, consultations and investigation triggers.
 Use \`decision\` for consultation grants and split decisions.
-Second, the worker updates the status entry and cell before dispatch.
+After log verification, use \`slate_status\` to update the entry and cell before dispatch.
 Log entries prove counts. Cells grant no rounds.
 If a cell and log disagree, stop and ask the user.
 Automatic correction lowers no count.
@@ -4474,6 +4474,7 @@ A write approves no design and grants no completion or gate authority.
 Design/map/plan identity: § Manual records and safe writes.
 Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.
 Records can appear in saved worker sessions and command text.
+Pi saves private record tool arguments in the orchestrator session.
 Pi's default session permissions can expose record text to other local users.
 [Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions.
 

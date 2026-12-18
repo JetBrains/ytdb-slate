@@ -1304,27 +1304,27 @@ const policies: Record<string, Record<string, string>> = {
     mapFamilies: "`root-baseline-map.md`, `track-<number>-baseline-map.md` and `track-<number>-implementation-map.md` explain source, not requirements.",
     singleTrack: "Single-track root baselines use code-track detail.",
     facts: "Map changes grant no approval and change no design identity.",
-    draftCheck: "Record-only workers write logs/status, store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.",
-    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Neither writes logs.",
+    draftCheck: "Record-only workers store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.",
+    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Workers never write research logs or status.",
     workflowScope: "In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.",
     fullHash: "Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.",
     loggedEvidence: "Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.",
-    afterWrite: "Before edits/evidence use, a record-only worker checks stored bytes against the reported hash. Log only the agreed full hash and check the entry.",
+    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry.",
     baselineIdentity: "Baseline entries also record path and source commit.",
     noApproval: "Storage identity grants no approval.",
-    logDispatch: "Only the orchestrator dispatches hash logging.",
+    logDispatch: "The orchestrator writes logs only with `slate_log`.",
     editBarrier: "Eligible: same-record verified-write/successor/adoption identities within the owning log's read boundary. Edit/successor selectors use the latest eligible record-path entry. Match current bytes or pause. Retained-copy adoption changes no selector.",
-    preserve: "Before edits, match identity and check record-only logging of separate command retention beside it.",
+    preserve: "Before edits, match identity and check the retention entry for the separate command copy.",
     copyStatus: "Only designs/plans need pre-write bindings. Maps need stored agreement with their writer's reported payload hash before checked logging.",
     preservationLog: "Edit tasks name the eligible stored-bytes hash, verified preserved-copy path and checked entries.",
-    adoption: "Adoption: a record-only worker verifies equality with an eligible same-record copy and logs its hash.",
+    adoption: "Adoption: a record-only worker verifies equality with an eligible same-record copy. The orchestrator logs the verified identity and its adoption.",
     adoptionExclusions: "An unlogged draft or filename hash cannot establish adoption.",
     unrelatedCopies: "Retain other copies as non-evidence that never blocks work.",
     compatibility: "Recorded authority and evidence rules apply until user-authorized migration. Track opening is not migration. `versions/` whole bytes must match filename hashes. `.vN.md` whole bytes must match owning-log hashes.",
     retention: "Drafts, designs and records outlive the action. Write records with built-in tools.",
     immutableCopies: "Never change or delete a versioned copy.",
     successorSource: "Keep successor design/map/plan sources read-only. Name the direct source, its source chain and each owning log’s recorded read boundary.",
-    successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity, then logs it.",
+    successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity. The orchestrator logs it before dispatch.",
     successorBoundary: "Later entries supply no identity. A failed check gives no identity and pauses affected reliance.",
     handoff: "A trusted handoff retaining the folder creates no fork.",
     retainedPrivacy: "Retained copies keep record privacy/reviewer-input restrictions.",
@@ -1338,7 +1338,8 @@ const policies: Record<string, Record<string, string>> = {
     restorationExecution: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.",
   },
   "record-write-recovery": {
-    firstWrite: "Failed or unclear `status.md`: retry a whole rewrite. A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.",
+    statusRecovery: "Inspect a failed or unclear `status.md` result. If repair is needed, use a checked whole replacement. A failed creation never permits overwriting an occupant.",
+    firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.",
     missingCopy: "Missing or different preservation copy: leave current unchanged. Retry preservation only within its checked first attempt + one next-name retry allowance.",
     recoveryOrder: "If unchanged, retry only the edit.",
     recoveryPause: "Unclear or failed edit: compare with its intended logged copy. Unverifiable copy pauses replacement. Never guess a copy.",
@@ -1395,7 +1396,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use"],
     ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps."],
     ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries."],
-    ["change-records", "successor logs before checking", "then logs it."],
+    ["change-records", "successor logs before checking", "The orchestrator logs it before dispatch."],
     ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance."],
     ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record"],
     ["change-records", "retention ends with action", "Drafts, designs and records outlive the action."],
@@ -1405,8 +1406,8 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["safe-record-write", "occupied preservation name", "Never change occupants."],
     ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created."],
     ["change-records", "missing pre-edit log identity", "Match current bytes or pause."],
-    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it."],
-    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry."],
+    ["change-records", "failed preservation log check", "check the retention entry for the separate command copy."],
+    ["change-records", "failed resulting log check", "For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry."],
     ["change-records", "short hash", "Versions need all 64 hexadecimal characters"],
     ["safe-record-write", "sequence-only recovery", "Never guess."],
     ["safe-record-write", "unverified recovery", "intended eligible logged restore copy."],
@@ -1445,7 +1446,7 @@ test("the three edit recovery clauses each occur once", () => {
 
 test("the whole-record append comparison clause occurs once", () => {
   const worker = normalize(read("safe-record-write"));
-  const clause = "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.";
+  const clause = "With `cat` and `cmp`, check the report equals start copy plus appended payloads in order.";
   assert.equal(worker.split(clause).length, 2);
 });
 

@@ -18,8 +18,12 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { getCapabilities, hyperlink } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import { getCapabilities, hyperlink, Text } from "@earendil-works/pi-tui";
+import { Type, type TSchema } from "typebox";
+import { Check } from "typebox/value";
+import { RecordWriteError } from "./record-admission.ts";
+import { createSlateLog, slateLogParameters, slateLogRequest } from "./slate-log.ts";
+import { createSlateStatus } from "./slate-status.ts";
 import { createChangeFolder } from "./artifact-names.ts";
 import { renderCompactCall, renderCompactResult } from "./render.ts";
 import { createChangeDirectory } from "./slate-files.ts";
@@ -76,7 +80,24 @@ import {
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
-const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
+const CHANGE_TOOLS = new Set(["slate_change", "slate_log", "slate_status"]);
+const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", ...CHANGE_TOOLS];
+const outsideMode = () => new RecordWriteError("orchestrator mode required");
+
+function prepareRecordArguments<S extends TSchema>(schema: S) {
+	return (args: unknown) => {
+		// Pi supplies an empty object when final argument parsing fails.
+		// Throw before Pi validates or reports the original arguments.
+		if (Check(schema, args)) return args;
+		throw new RecordWriteError("invalid record arguments");
+	};
+}
+
+const recordDisplay = (label: string) => ({
+	renderCall: () => new Text(label, 0, 0),
+	renderResult: (_result: unknown, _options: unknown, _theme: unknown, context: { isError: boolean }) =>
+		new Text(context.isError ? "Record operation failed." : "Slate verified the stored bytes.", 0, 0),
+});
 
 /**
  * Build the orchestrator doctrine. Rules 8–10 reference the package-shipped
@@ -528,6 +549,28 @@ export function registerSlateMode(
 		},
 	});
 
+	const runLog = createSlateLog(store);
+	const prepareLog = prepareRecordArguments(slateLogRequest);
+	pi.registerTool({
+		name: "slate_log",
+		label: "Slate research log",
+		description: "Append an entry, create a track log, or check a local record hash and log the match. Omit track to append or hash in the root log. Orchestrator mode only.",
+		parameters: slateLogParameters,
+		prepareArguments: prepareLog,
+		execute: (id, args, signal, update, ctx) => runLog(id, prepareLog(args), signal, update, ctx),
+		...recordDisplay("Slate research log"),
+	});
+	const statusParameters = Type.Object({ content: Type.String() }, { additionalProperties: false });
+	pi.registerTool({
+		name: "slate_status",
+		label: "Slate status",
+		description: "Create or replace the entire status file in the current change. Orchestrator mode only.",
+		parameters: statusParameters,
+		prepareArguments: prepareRecordArguments(statusParameters),
+		execute: createSlateStatus(store),
+		...recordDisplay("Slate status"),
+	});
+
 	const getOrchestratorTools = () => {
 		// Both settings select the same tools.
 		void getConfig().workflow?.asyncThreadScheduling;
@@ -539,7 +582,7 @@ export function registerSlateMode(
 		if (savedTools) {
 			const seen = new Set(savedTools);
 			for (const name of active) {
-				if (name !== "slate_change" && !allowedTools.includes(name) && !seen.has(name)) {
+				if (!CHANGE_TOOLS.has(name) && !allowedTools.includes(name) && !seen.has(name)) {
 					savedTools.push(name);
 					seen.add(name);
 				}
@@ -552,13 +595,13 @@ export function registerSlateMode(
 
 	const setMode = (on: boolean, persist: boolean) => {
 		if (on && !store.orchestratorMode) {
-			savedTools = pi.getActiveTools().filter((name) => name !== "slate_change");
+			savedTools = pi.getActiveTools().filter((name) => !CHANGE_TOOLS.has(name));
 			enforceToolLimit(getOrchestratorTools());
 		} else if (!on && store.orchestratorMode) {
 			const baseline = savedTools ?? pi.getAllTools().map((tool) => tool.name);
 			const allowedTools = getOrchestratorTools();
 			const extras = pi.getActiveTools().filter((name) => !allowedTools.includes(name));
-			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => name !== "slate_change"));
+			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => !CHANGE_TOOLS.has(name)));
 			savedTools = undefined;
 		}
 		if (!on) { store.paused = false; store.pauseReason = undefined; } // a pause is meaningless outside orchestrator mode
@@ -766,6 +809,9 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
+		if (!store.orchestratorMode && (event.toolName === "slate_log" || event.toolName === "slate_status")) {
+			return { block: true, reason: outsideMode().message };
+		}
 		if (store.orchestratorMode && !getOrchestratorTools().includes(event.toolName)) {
 			return { block: true, reason: "slate: orchestrator mode does not allow this tool." };
 		}
@@ -943,14 +989,14 @@ export function registerSlateMode(
 		}
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
-			if (active.includes("slate_change")) pi.setActiveTools(active.filter((name) => name !== "slate_change"));
+			if (active.some((name) => CHANGE_TOOLS.has(name))) pi.setActiveTools(active.filter((name) => !CHANGE_TOOLS.has(name)));
 		} else {
 			const allowedTools = getOrchestratorTools();
 			if (!savedTools) {
 				const active = pi.getActiveTools();
 				// A restricted restored set can include new tools. It is not a pre-mode baseline.
 				if (seededMode || allowedTools.some((name) => !active.includes(name))) {
-					savedTools = active.filter((name) => name !== "slate_change");
+					savedTools = active.filter((name) => !CHANGE_TOOLS.has(name));
 				}
 			}
 			enforceToolLimit(allowedTools);

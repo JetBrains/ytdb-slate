@@ -19,7 +19,7 @@ function statusBytes(content: unknown): Buffer {
 	return bytes;
 }
 
-/** Execute a status call without registering it with Pi. */
+/** Execute a status file operation for the current change. */
 export function createSlateStatus(store: SlateStore, options: { before?: () => void | Promise<void>; checkpoint?: RecordCheckpoint } = {}) {
 	return async (_id: string, request: { content: string }, signal: AbortSignal | undefined, _update: unknown, ctx: StatusContext) => {
 		try {

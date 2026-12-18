@@ -440,7 +440,7 @@ test("real close, fork and successor adoption refuse during an admitted write", 
 	await handlers[0]!({}, ctx);
 	spy.mock.restore();
 	Object.assign(live, { currentChange: f.folder, changeOwnerSessionId: "owner", orchestratorMode: true });
-	assert.equal(tools.has("slate_status"), false);
+	assert.equal(tools.has("slate_status"), true);
 	writeFileSync(f.path, initial);
 	const start = deferred();
 	const gate = deferred();

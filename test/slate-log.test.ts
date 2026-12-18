@@ -123,11 +123,24 @@ function readEntries(file: Buffer) {
 		if (!count) return { start, end, text: undefined };
 		const offset = count[0].length;
 		const tail = offset + Number(count[1]);
-		const text = data.subarray(tail).equals(Buffer.from(endMark)) && tail <= data.length
+		const mark = Buffer.from(endMark);
+		const after = tail + mark.length;
+		const text = data.subarray(tail, after).equals(mark) && (after === data.length || data[after] === 10)
 			? data.subarray(offset, tail).toString("utf8") : undefined;
-		return { start, end, text };
+		return { start, end: text === undefined ? end : header.index + header[0].length + after, text };
 	});
 }
+
+test("a cut header does not hide a preceding complete entry", () => {
+	const first = Buffer.from(render("First", "é"));
+	const last = Buffer.from(render("Last", "Evidence"));
+	const cut = Buffer.from("\n## [evidence] 2026-12-18T07:");
+	const startLast = first.length + cut.length + 1;
+	assert.deepEqual(readEntries(Buffer.concat([first, cut, Buffer.from("\n"), last])), [
+		{ start: 0, end: first.length, text: "é" },
+		{ start: startLast, end: startLast + last.length, text: "Evidence" },
+	]);
+});
 const hex = "a".repeat(64);
 const stamp = "2026-12-18T07:00:00.000Z";
 const sourceBytes = Buffer.from("Map");
@@ -655,7 +668,7 @@ test("real close, fork and successor adoption refuse during an admitted write", 
 	await handlers[0]!({}, ctx);
 	spy.mock.restore();
 	Object.assign(live, { currentChange: f.folder, changeOwnerSessionId: "owner", orchestratorMode: true });
-	assert.equal(tools.has("slate_log"), false);
+	assert.equal(tools.has("slate_log"), true);
 	const start = deferred();
 	const gate = deferred();
 	const write = createSlateLog(live, { now, before: () => { start.resolve(); return gate.promise; } })("id", request, undefined, undefined, ctx);

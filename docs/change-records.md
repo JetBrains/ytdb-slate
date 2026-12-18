@@ -63,10 +63,10 @@ It grants no completion or gate authority.
 Its plain-text **repair state** column shows code tracks/review-fix children: rounds used of 2, stuck-fix consultations used/budget, pending gates.
 No fixed machine format.
 Before dispatch, record repair state after each fix round, gate, consultation/grant, investigation trigger or split decision.
-First, a record-only worker writes a typed entry citing the report section in the affected code track’s owning log.
+First, the orchestrator uses `slate_log` to append a typed entry citing the report section in the affected code track’s owning log.
 Use `verification` for rounds, gates, consultations and investigation triggers.
 Use `decision` for consultation grants and split decisions.
-Second, the worker updates the status entry and cell before dispatch.
+After log verification, use `slate_status` to update the entry and cell before dispatch.
 Log entries prove counts.
 Cells grant no rounds.
 If a cell and log disagree, stop and ask the user.
@@ -74,7 +74,7 @@ Automatic correction lowers no count.
 A change without a design track or review-fix child has no `status.md`.
 A user-chosen split creates review-fix children and `status.md`.
 Load [recursive-workflow.md](recursive-workflow.md).
-Create `track-<number>-research-log.md` when entering a design track.
+Use `slate_log` to create `track-<number>-research-log.md` when entering a design track.
 `<number>` is the canonical path number.
 Each log owns its subtree's decisions and accepted history bindings.
 Parents keep context and links, not copies of child history.
@@ -82,7 +82,7 @@ Root-wide decisions belong in `research-log.md`.
 Cross-subtree effects belong in their owning parent.
 Review-fix subtrees use the affected code track's existing records.
 Its owning research log is the nearest enclosing design-track log, else the root log.
-Record-only workers write logs/status, store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.
+Record-only workers store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.
 Tasks name destinations, creation/edit, write/check methods, read-only sources and checked operation/attempt entries.
 Prior-state selection excludes approval, decision, attempt and recovery-only identities.
 Pause if creation or edit is absent.
@@ -90,7 +90,7 @@ Classification grants no replacement and lifts no edit barrier.
 Record-only workers have no track number.
 Implementers write only their own reports and assigned implementation maps.
 Fixers append their reports and edit assigned maps.
-Neither writes logs.
+Workers never write research logs or status.
 Under `slate-changes/`, write only assigned records and action scratch.
 Follow preamble placement, no-change and missing-path rules.
 
@@ -111,20 +111,21 @@ Never write in read-only fork sources, `slate-changes/<source>/`.
 Start successor logs: `Read-only earlier log: ...`.
 
 Logs and reports are append-only, including their first write.
+The orchestrator writes logs only with `slate_log`.
 Append each temporary file with `>>`, as in `cat temporary-file >> file`.
-Never use `>`, write or edit tools, or `sed -i` on an existing log or report.
+Never use `>`, write or edit tools, or `sed -i` on an existing report.
 Never change or delete earlier text.
 Append corrections as new entries.
 
-Workers may rewrite `status.md`.
+The orchestrator writes `status.md` only with `slate_status`.
 In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.
 Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.
 Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.
-Before edits/evidence use, a record-only worker checks stored bytes against the reported hash.
-Log only the agreed full hash and check the entry.
+Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder.
+For permitted sources outside it, a record-only worker checks the reported hash.
+The orchestrator logs the checked outcome as an ordinary entry.
 Baseline entries also record path and source commit.
 Storage identity grants no approval.
-Only the orchestrator dispatches hash logging.
 
 Edit tasks name the eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Only designs/plans need pre-write bindings.
@@ -133,9 +134,10 @@ Eligible: same-record verified-write/successor/adoption identities within the ow
 Edit/successor selectors use the latest eligible record-path entry.
 Match current bytes or pause.
 Retained-copy adoption changes no selector.
-Before edits, match identity and check record-only logging of separate command retention beside it.
+Before edits, match identity and check the retention entry for the separate command copy.
 
-Adoption: a record-only worker verifies equality with an eligible same-record copy and logs its hash.
+Adoption: a record-only worker verifies equality with an eligible same-record copy.
+The orchestrator logs the verified identity and its adoption.
 An unlogged draft or filename hash cannot establish adoption.
 Retain other copies as non-evidence that never blocks work.
 Recorded authority and evidence rules apply until user-authorized migration.
@@ -148,7 +150,7 @@ Never change or delete a versioned copy.
 Allow one writer per record.
 Do not start or close a change while a record writer runs.
 
-Slate does not enforce these destination, write-mode or hash duties.
+Slate does not enforce these duties for worker file access.
 
 The orchestrator reads [record-write-recovery.md](record-write-recovery.md) with these rules for:
 - failed or unclear record results
@@ -160,14 +162,14 @@ The orchestrator reads [record-write-recovery.md](record-write-recovery.md) with
 
 Workers report these triggers and stop.
 
-Tasks name [safe-record-write.md](safe-record-write.md): introduction and § Record preparation and recovery execution for appends, status, design/map/plan edits, preservation (first/retry) and present-record restoration/retry.
-Command creation (also absent-record restoration), hash logging and successor checks read all.
+Tasks name [safe-record-write.md](safe-record-write.md): introduction and § Record preparation and recovery execution for report appends, design/map/plan edits, preservation (first/retry) and present-record restoration/retry.
+Command creation (also absent-record restoration), command hash and successor checks read all.
 Split tasks by writer permissions.
 Drafts read common rules only.
 Reports use generated guidance plus common/worker map rules.
 
-Creation: first log/report append, new status/design/map/plan.
-Edit: later append, status rewrite, design/map/plan change.
+Worker creation: first report append or new design, map or plan.
+Worker edit: later report append or design/map/plan change.
 Create drafts from payloads, checked with `cmp`.
 Never edit drafts.
 Each revision is a new file.
@@ -176,8 +178,8 @@ Delete record-write files only on a pass, else keep evidence and report failure.
 Delete scratch files without a record before finishing.
 At shutdown, Slate removes only empty action folders and reports retained paths.
 
-A log or report must equal the start copy followed by every appended temporary file in order.
-Check a status file or new design, map or plan against its last temporary file with `cmp`.
+A report must equal the start copy followed by every appended temporary file in order.
+Check a new design, map or plan against its last temporary file with `cmp`.
 For design/map/plan edits, `diff` against the verified copy and confirm every difference is intended.
 After checked design/map/plan edits, report the full hash.
 
@@ -192,7 +194,8 @@ Keep successor design/map/plan sources read-only.
 Name the direct source, its source chain and each owning log’s recorded read boundary.
 Use the eligible same-record identity within its owning log’s read boundary.
 Exclude recovery-only, preserved-copy-only and approval-only entries.
-Before a successor folder’s first worker record write, a record-only worker checks the source against that identity, then logs it.
+Before a successor folder’s first worker record write, a record-only worker checks the source against that identity.
+The orchestrator logs it before dispatch.
 Use that expected identity for successor creation.
 Check full destination equality and its logged identity before reliance.
 Later entries supply no identity.
@@ -203,7 +206,22 @@ Tasks take the folder only from the orchestrator's "Current research log" line, 
 Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder.
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
-Slate creates the root research log.
+Slate creates the root log at start and fork. Keep existing logs.
+Tool schemas define arguments. Neither tool takes a write path.
+A hash mismatch can remove a temporary name but changes no record bytes.
+Success verifies bytes, not approval or durability.
+Log results give the name, action and wrapping details. Status results give the name.
+Verify prerequisites before dependent calls.
+
+Read raw bytes. Find `## [type] timestamp — title` at a line start.
+Use `Body bytes:` or `Note bytes:` to count stored text after the count line.
+Hash fields are `File:`, `Checked SHA-256:` and `Context:`.
+Require `\nEnd of entry.` at the counted position.
+Only a separator or cut entry may follow before the next complete header.
+A cut header leaves the preceding entry complete. Continue at the next complete header.
+A later separator cannot complete a cut entry.
+Completeness proves no success. Older entries need not use this form.
+Pi read can omit lines over 51,200 bytes. Pi search can miss lines with Unicode U+2028 or U+2029.
 Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.
 Use [track-workflow.md](track-workflow.md) for retention and [review-rules.md](review-rules.md) § Reviewer input contract for reviewer access.
 These duties provide no extension access boundary, hash-checked publication, durable sync, automatic status backups or interprocess single-writer enforcement.
@@ -213,7 +231,7 @@ Orchestrator mode has no shell.
 Report one: accept, retry creation, pause occupied, pause identity, pause unknown, retry preservation.
 Creation retries are uncapped.
 Preservation retries need checked bounded next-name permission.
-Appends and status rewrites keep their rules.
+Use the research log and status tool rules for those writes.
 Missing/multiple classes or unproved creation/restoration mean pause unknown.
 Creation needs operation create, code ok, writeState verified, equal true, equal full hashes and any expected hash agreed, not exit 0 alone.
 Creation uses any available logged/approval source hash as expected.
@@ -224,8 +242,9 @@ Never delete, move, rename, truncate or overwrite a creation occupant as repair.
 Command proof grants no authority.
 Keep explicit edit methods.
 
-Every design/map/plan attempt needs checked operation/attempt entries before dispatch.
-Retry = new dispatch/entry.
+Before design/map/plan dispatch, use `slate_log` for checked operation and attempt entries.
+Retry = new dispatch and attempt entry.
+Log each checked result.
 
 New operations/attempts need checked same-record results, or stop evidence for missing results.
 Pre-activation logged verified writes count as results.
@@ -249,6 +268,7 @@ A write approves no design and grants no completion or gate authority.
 Design/map/plan identity: § Manual records and safe writes.
 Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.
 Records can appear in saved worker sessions and command text.
+Pi saves private record tool arguments in the orchestrator session.
 Pi's default session permissions can expose record text to other local users.
 [Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions.
 

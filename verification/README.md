@@ -1517,15 +1517,15 @@ A separate user approval on 2026-12-17 adds ten bytes to each of the six require
 The same approval covers the 24 growth ceilings in phases 7 to 9.
 The separate approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 165,422 bytes with publishing off and 176,934 with publishing on.
-Publishing-off ordinary maximum limits are 201,459 bytes in phases 2–4 and 253,515 in phases 5–6.
-The nested research resume maxima are 210,491 bytes with publishing off and 222,003 with publishing on.
+Ordinary research maximum limits are 168,197 bytes with publishing off and 179,709 with publishing on.
+Publishing-off ordinary maximum limits are 204,234 bytes in phases 2–4 and 256,290 in phases 5–6.
+The nested research resume maxima are 213,280 bytes with publishing off and 224,792 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
-Publishing-off ordinary required limits are 86,484 bytes in phase 1, 122,521 in phases 2–4 and 146,701 in phases 5–6.
+Publishing-off ordinary required limits are 87,836 bytes in phase 1, 123,873 in phases 2–4 and 148,053 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 212,971 bytes.
-Publishing-off ordinary research measures 86,472 required and 165,408 maximum bytes.
-The separate child research reservation limits are 86,484 required and 165,422 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 215,746 bytes.
+Publishing-off ordinary research measures 87,836 required and 168,197 maximum bytes.
+The separate child research reservation limits are 87,836 required and 168,197 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1533,9 +1533,9 @@ All 36 stored maximum limits include a 6,171-byte allowance for workflow structu
 Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs.
 Each saving applies only to its own read.
-Worker ceilings are 13,274 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow without maps is limited to 18,473 bytes.
-Common plus full without maps is limited to 27,773 bytes.
+Worker ceilings are 14,632 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
+Common plus narrow without maps is limited to 19,786 bytes.
+Common plus full without maps is limited to 29,066 bytes.
 The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
@@ -1543,13 +1543,13 @@ Design authors count 4,455 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
-| Common plus narrow with maps | 22,675 |
-| Common plus full with maps | 31,975 |
+| Common plus narrow with maps | 23,990 |
+| Common plus full with maps | 33,270 |
 | Design with shared diagram rules | 4,455 |
-| Report and map edit or retry without a source folder | 24,601 |
-| Report and map creation without a source folder | 33,901 |
-| Report and map edit or retry with a source folder | 25,155 |
-| Report and map creation with a source folder | 34,455 |
+| Report and map edit or retry without a source folder | 25,915 |
+| Report and map creation without a source folder | 35,195 |
+| Report and map edit or retry with a source folder | 26,469 |
+| Report and map creation with a source folder | 35,749 |
 
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
@@ -1663,7 +1663,10 @@ changed exact measurements in `test/workflow-context-budget.test.ts` and
 stays at or below its limit needs no new limit approval.
 
 To raise a limit, present the proposed literal limit and obtain user approval
-before changing it. Update the phase limit data in
+before changing it, unless an approved measurement rule already fixes the exact limit.
+The common record, recovery and worker command references use such a rule.
+Only limits that the measured read exceeds rise to the measured size.
+Update the phase limit data in
 `verification/workflow-context-map.mjs` and the independent expected phase
 limits in `test/workflow-context-budget.test.ts` where affected. Update affected
 worker limits in both test files and the child reservation in

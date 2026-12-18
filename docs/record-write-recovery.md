@@ -31,7 +31,8 @@ Without it, pause even on later approval/task agreement.
 It grants no other evidence use.
 Bound payloads prove only same-attempt authorized replacement arrival, not prior state or successors.
 Complete bound arrival: check/log, no overwrite/restore.
-Record-only workers check bytes and log agreement.
+Record-only workers check bytes.
+The orchestrator logs and checks the agreement.
 Exit 3 proves no write.
 The interrupted operation selects the writer.
 Baselines and successors stay record-only.
@@ -42,12 +43,35 @@ Only disagreement between successive observations made after stop evidence was r
 A logged/current mismatch prompting recovery does not.
 Create and preserve exits 4/7 pause without retry and void it.
 
-Unclear or failed append: orchestrator reads its end before retry.
-Failed final check: inspect the whole record.
-Retry absent text, never present text.
-Partial text: append a correction naming the cut-off entry.
+A tool error reports `no-write` when no record bytes changed, else `unknown` when Slate cannot prove the result.
+Verified removal of a temporary name does not change a later result class.
+Failure of removal or its check is unknown.
+Before linking or renaming to the final name, other creation or replacement failures are no-write.
+At or after that call they are unknown, except exclusive linking refused for an occupant.
 
-Failed or unclear `status.md`: retry a whole rewrite.
+On unknown, stop affected work.
+Obtain user stop confirmation before inspection or another affected write.
+Log it first in an unaffected log if allowed.
+Otherwise use the user's answer in the conversation and log it as the first entry after recovery.
+For an unclear append, inspect the log end.
+Inspect the whole record after a failed final check.
+A separator alone means the entry is absent.
+Retry only an absent entry.
+For partial text, append a correction naming the cut entry.
+Never duplicate an entry or change prior bytes.
+If classification fails, leave the bytes unchanged and report unknown to the user.
+
+Inspect a failed or unclear `status.md` result.
+If repair is needed, use a checked whole replacement.
+A failed creation never permits overwriting an occupant.
+
+Interrupted creation can leave `.slate-log-<basename>-<UUID>.tmp` beside the final file.
+UUID means universally unique identifier.
+The next call for that record removes the temporary name only if it has this form, is in the current change folder, names the same file and the file has exactly two names.
+Removal preserves every byte.
+A stopped call's file with one name is not evidence.
+Only the user may delete it.
+An active call can clean up its own temporary file.
 A logged interrupted edit stays an edit even when the destination vanishes.
 Absent destination: command-creation restoration from a verified eligible source.
 Failed or unclear creation: only common command-result retries.

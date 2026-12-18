@@ -1,7 +1,7 @@
 # Safe record-write command
 
-Appends, status creation/rewrite, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution.
-Command creation (including absent-record restoration), hash logging and successor checks read all.
+Report appends, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution.
+Command creation (including absent-record restoration), command hash and successor checks read all.
 Drafts read only common rules.
 Reports use generated guidance plus map reads.
 The task supplies record permissions and explicit methods under the common change-record rules.
@@ -149,10 +149,9 @@ Reports contain no paths or operating-system text.
 
 Before first write, copy current bytes to an action-folder start file (empty if new).
 Put payloads in separate files there.
-Append with `>>`.
-Copy the temporary file for status creation or rewrites.
+Append reports with `>>`.
 Use the assigned command for new designs, maps and plans.
-With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.
+With `cat` and `cmp`, check the report equals start copy plus appended payloads in order.
 
 ### Active preservation and attempt execution
 
@@ -177,7 +176,7 @@ First recovery retention omits --expected and logs sourceHash as recovery-only b
 Each allows first attempt + one next-name retry with first recorded identity as expected.
 Unreliable identity or unclear/exhausted history pauses.
 Entry = one attempt: record, operation (path, checked creation/edit entry), kind, number, method, destination, known expected hash.
-Only record-only workers append/check entries.
+The orchestrator appends and checks these entries with `slate_log`.
 No recursive entries.
 Missing results consume attempts.
 Requests/sessions reset none.
