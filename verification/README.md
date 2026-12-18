@@ -1512,7 +1512,7 @@ literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
 The user approved the current read limit increases and growth ceilings on 2026-12-17.
-A separate user approval on 2026-12-17 sets the six required limits for ordinary work in phases 7 to 9.
+A separate user approval on 2026-12-17 adds ten bytes to each of the six required limits for ordinary work in phases 7 to 9.
 The same approval covers the 24 growth ceilings in phases 7 to 9.
 The separate approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
