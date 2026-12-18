@@ -51,7 +51,7 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 	const date = new Date(0);
 	const log = createSlateLog(store, { now: () => date });
 	await log("id", { action: "append", track: 2, type: "evidence", title: "Check", body: "Text" }, undefined, undefined, ctx);
-	assert.deepEqual(readFileSync(second), Buffer.concat([initial, Buffer.from(`## [evidence] ${date.toISOString()} — Check\n\nText\n`)]));
+	assert.deepEqual(readFileSync(second), Buffer.concat([initial, Buffer.from(`## [evidence] ${date.toISOString()} — Check\n\`\`\`\nText\n\`\`\`\n`)]));
 	assert.equal(lstatSync(second).nlink, 1);
 	await invoke(3, "create-visible");
 	const third = join(f.path, "track-3-research-log.md");
@@ -71,7 +71,7 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 	const digest = createHash("sha256").update("Map").digest("hex");
 	await log("id", { action: "hash", track: 4, file: "source.md", expected: digest, context: "Evidence" }, undefined, undefined, ctx);
 	assert.deepEqual(readFileSync(fourth), Buffer.concat([initial, Buffer.from(
-		`## [verification] ${date.toISOString()} — Checked record identity\n\nFile: source.md\nChecked SHA-256: ${digest}\n\nContext:\nEvidence\n`,
+		`## [verification] ${date.toISOString()} — Checked record identity\n\nFile: source.md\nChecked SHA-256: ${digest}\n\nContext:\n\`\`\`\nEvidence\n\`\`\`\n`,
 	)]));
 	assert.equal(lstatSync(fourth).nlink, 1);
 
@@ -85,25 +85,36 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 		const candidate = join(f.path, temporary);
 		writeFileSync(destination, initial);
 		const arbitrary = join(f.path, `arbitrary-${track}`);
-		const alias = track === 5 ? join(f.cwd, temporary) : track === 8 ? candidate : arbitrary;
+		const alias = track === 5 ? join(f.cwd, temporary) : track === 8 ? candidate :
+			track === 6 ? `${candidate}.wrong` : arbitrary;
 		linkSync(destination, alias);
 		const names = [destination, alias];
 		if (track === 7) {
 			writeFileSync(candidate, initial);
-			names.push(candidate);
+			const unrelatedAlias = join(f.path, "unrelated-alias");
+			linkSync(candidate, unrelatedAlias);
+			names.push(candidate, unrelatedAlias);
 		}
 		if (track === 8) {
 			linkSync(destination, arbitrary);
 			names.push(arbitrary);
 		}
 		const before = names.map(name => lstatSync(name, { bigint: true }));
+		assert.deepEqual(before.map(stat => stat.nlink), track === 8 ? [3n, 3n, 3n] : names.map(() => 2n));
+		assert.equal(before[0]!.ino, before[1]!.ino);
+		if (track === 7) {
+			assert.notEqual(before[0]!.ino, before[2]!.ino);
+			assert.equal(before[2]!.ino, before[3]!.ino);
+		}
+		for (const name of names) assert.deepEqual(readFileSync(name), initial);
 		const directory = readdirSync(f.path);
 		await assert.rejects(log("id", { action: "append", track, type: "evidence", title: "Check", body: "Text" },
-			undefined, undefined, ctx), { message: "slate record: record has multiple names, possibly due to interrupted creation. Write state: no-write." });
+			undefined, undefined, ctx), { message: "slate record: record has multiple names, possibly due to interrupted creation. Write state: no-write." }, `track ${track}`);
 		assert.deepEqual(readdirSync(f.path), directory);
 		for (const [index, name] of names.entries()) {
 			assert.deepEqual(readFileSync(name), initial);
 			const after = lstatSync(name, { bigint: true });
+			assert.equal(after.dev, before[index]!.dev);
 			assert.equal(after.ino, before[index]!.ino);
 			assert.equal(after.nlink, before[index]!.nlink);
 		}

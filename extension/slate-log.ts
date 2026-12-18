@@ -8,17 +8,10 @@ import type { SlateStore } from "./state.ts";
 
 const types = ["decision", "evidence", "ruling", "risk", "question", "focus", "verification", "handoff"] as const;
 const hashMarker = "Checked SHA-256:";
-const reference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/gu;
-const escapedPunctuation = /\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/gu;
-const wildcard = "\ufffc";
-const literal = (text: string) => [...text].map(char =>
-	`(?:\\u{${char.codePointAt(0)!.toString(16)}}|${wildcard})`).join("");
-const reserved = new RegExp(`^[#\\s${wildcard}]*(?:${[
-	literal("[") + "(?:" + types.map(literal).join("|") + ")" + literal("]"),
-	literal(hashMarker),
-	literal(READ_ONLY_EARLIER_LOG_PREFIX.trimEnd()),
-].join("|")})`, "iu");
-const lineBreak = /[\r\n\u0085\u2028\u2029]/u;
+const bracketedTypes = types.map(type => `[${type}]`);
+const reserved = [...bracketedTypes.map(type => `## ${type}`), hashMarker, READ_ONLY_EARLIER_LOG_PREFIX.trimEnd()];
+const lineBreak = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/u;
+const singleLineControl = /[\x00-\x1f\x7f\u0085\u2028\u2029]/u;
 const maxEntryBytes = 64 * 1024;
 
 type LogRequest =
@@ -29,12 +22,12 @@ type LogRequest =
 type LogContext = { cwd: string; sessionManager: { getSessionId(): string } };
 
 function requireText(value: unknown, single = false): asserts value is string {
-	if (typeof value !== "string" || !value.trim() || /[\0\p{Surrogate}]/u.test(value) || (single && lineBreak.test(value))) {
+	if (typeof value !== "string" || !value.trim() || /[\0\p{Surrogate}]/u.test(value) || (single && singleLineControl.test(value))) {
 		throw new RecordWriteError("invalid log text");
 	}
 	for (const line of value.split(lineBreak)) {
-		const normalized = line.replace(escapedPunctuation, "$1").replace(reference, wildcard).trimStart();
-		if (reserved.test(normalized)) {
+		const start = line.replace(/^[ \t]+/u, "");
+		if (reserved.some(prefix => start.startsWith(prefix)) || (single && bracketedTypes.some(type => start.startsWith(type)))) {
 			throw new RecordWriteError("reserved log line");
 		}
 	}
@@ -49,8 +42,12 @@ function requireBasename(file: string): void {
 	}
 }
 
-function encode(type: typeof types[number], title: string, body: string, now: () => Date): Buffer {
-	const bytes = Buffer.from(`## [${type}] ${now().toISOString()} — ${title}\n\n${body}\n`);
+function encode(type: typeof types[number], title: string, text: string, now: () => Date, fields = ""): Buffer {
+	let fenceLength = 3;
+	for (const [run] of text.matchAll(/`+/gu)) fenceLength = Math.max(fenceLength, run.length + 1);
+	const fence = "`".repeat(fenceLength);
+	const separator = /[\r\n]$/u.test(text) ? "" : "\n";
+	const bytes = Buffer.from(`## [${type}] ${now().toISOString()} — ${title}\n${fields}${fence}\n${text}${separator}${fence}\n`);
 	if (bytes.length > maxEntryBytes) throw new RecordWriteError("log entry exceeds 64 KiB");
 	return bytes;
 }
@@ -104,8 +101,8 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 						distinctRecords(observed.identity, readRecord(dir, path).identity);
 						const digest = createHash("sha256").update(observed.bytes).digest("hex");
 						if (digest !== request.expected.toLowerCase()) throw new RecordWriteError("SHA-256 mismatch", "no-write", ` Observed SHA-256: ${digest}.`);
-						const entry = encode("verification", "Checked record identity",
-							`File: ${request.file}\n${hashMarker} ${digest}\n\nContext:\n${request.context}`, now);
+						const entry = encode("verification", "Checked record identity", request.context, now,
+							`\nFile: ${request.file}\n${hashMarker} ${digest}\n\nContext:\n`);
 						appendRecord(dir, path, entry, () => { cancel(); verifySource(dir, file, observed); }, checkpoint);
 						break;
 					}
