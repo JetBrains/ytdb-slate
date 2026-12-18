@@ -85,10 +85,10 @@ export function recoverTrackLog(folder: Folder, path: string): void {
 	recoverRecord(folder, path, "track log recovery could not be verified");
 }
 
-function recoverRecord(folder: Folder, path: string, failure: string): boolean {
+function recoverRecord(folder: Folder, path: string, failure: string): void {
 	folder.check();
 	const found = stat(path);
-	if (!found?.isFile() || found.nlink === 1n) return false;
+	if (!found?.isFile() || found.nlink === 1n) return;
 	if (found.nlink !== 2n) refuse(multipleNames);
 	const prefix = stagePrefix(path);
 	const stages = readdirSync(folder.path)
@@ -111,7 +111,6 @@ function recoverRecord(folder: Folder, path: string, failure: string): boolean {
 	} catch {
 		throw new RecordWriteError(failure, "unknown");
 	}
-	return true;
 }
 
 export function verifySource(folder: Folder, path: string, before: ReturnType<typeof readRecord>): void {
@@ -181,7 +180,7 @@ export function writeStatusRecord(folder: Folder, path: string, bytes: Buffer, p
 
 function publishRecord(folder: Folder, path: string, bytes: Buffer, prepare: () => void,
 	checkpoint: RecordCheckpoint, status = false): void {
-	const recovered = status && recoverRecord(folder, path, "status recovery could not be verified");
+	if (status) recoverRecord(folder, path, "status recovery could not be verified");
 	let previous: BigIntStats | undefined;
 	let stage: string | undefined;
 	let identity: BigIntStats | undefined;
@@ -230,8 +229,7 @@ function publishRecord(folder: Folder, path: string, bytes: Buffer, prepare: () 
 		if (!same(identity, after.identity) || !after.bytes.equals(bytes)) refuse("publication comparison failed");
 	} catch (error) {
 		if (publishing) throw new RecordWriteError(previous ? "replacement could not be verified" : "creation could not be verified", "unknown");
-		const primary = recovered ? new RecordWriteError("status update could not be verified", "unknown")
-			: error instanceof RecordWriteError ? error : new RecordWriteError("record check failed");
+		const primary = error instanceof RecordWriteError ? error : new RecordWriteError("record check failed");
 		if (stage !== undefined) {
 			const remains = primary.withFact(" A temporary file remains.");
 			if (!identity) throw remains;

@@ -248,19 +248,123 @@ test("status reports a temporary file left without a verified identity", async t
 	assert.deepEqual(fromStatus(f), initial);
 });
 
-test("a failure after status recovery reports unknown and stops waiters", { timeout: 1000 }, async t => {
+function interruptedStatus(t: test.TestContext) {
 	const f = fixture(t);
 	writeFileSync(f.path, initial);
 	const stage = join(f.dir, ".slate-log-status.md-12345678-1234-4234-8234-123456789abc.tmp");
 	fs.linkSync(f.path, stage);
+	const checkRecovered = () => {
+		assert.equal(fs.lstatSync(f.path).nlink, 1);
+		assert.deepEqual(fromStatus(f), initial);
+		assert.equal(existsSync(stage), false);
+	};
+	return { ...f, stage, checkRecovered };
+}
+
+test("cancellation after verified status recovery reports no-write and admits the waiter", { timeout: 1000 }, async t => {
+	const f = interruptedStatus(t);
 	const abort = new AbortController();
 	const first = assert.rejects(f.call("New", { checkpoint(point) {
 		if (point === "replace-ready") abort.abort();
-	} }, abort.signal), /status update could not be verified.*unknown/);
-	const waiting = assert.rejects(f.call("Waiting"), /earlier write is unknown.*no-write/);
-	await Promise.all([first, waiting]);
-	assert.deepEqual(fromStatus(f), initial);
+	} }, abort.signal), { message: "slate record: cancelled. Write state: no-write." });
+	const waiting = f.call("Waiting", { before() {
+		f.checkRecovered();
+		assert.deepEqual(readdirSync(f.dir), ["status.md"]);
+	} });
+	for (const result of await Promise.allSettled([first, waiting])) {
+		if (result.status === "rejected") throw result.reason;
+	}
+	assert.deepEqual(fromStatus(f), Buffer.from("Waiting"));
 	assert.deepEqual(readdirSync(f.dir), ["status.md"]);
+});
+
+test("a failed staging check after verified status recovery reports no-write and admits the waiter", { timeout: 1000 }, async t => {
+	const f = interruptedStatus(t);
+	const first = assert.rejects(f.call("New", { checkpoint(point) {
+		if (point !== "replace-ready") return;
+		f.checkRecovered();
+		const stage = readdirSync(f.dir).find(name => name.endsWith(".tmp"));
+		assert.ok(stage);
+		writeFileSync(join(f.dir, stage), "Now");
+	} }), { message: "slate record: replacement staging check failed. Write state: no-write." });
+	const waiting = f.call("Waiting", { before() {
+		f.checkRecovered();
+		assert.deepEqual(readdirSync(f.dir), ["status.md"]);
+	} });
+	await Promise.all([first, waiting]);
+	assert.deepEqual(fromStatus(f), Buffer.from("Waiting"));
+});
+
+test("exclusive link refusal after verified status recovery reports no-write", async t => {
+	const f = interruptedStatus(t);
+	const { lstatSync, unlinkSync } = fs;
+	let recoveredLookups = 0;
+	const lookup = t.mock.method(fs, "lstatSync", (name: string, options?: { bigint?: boolean }) => {
+		// The fifth lookup follows the four lookups that verify the recovered file.
+		if (name === f.path && !existsSync(f.stage) && ++recoveredLookups === 5) {
+			assert.deepEqual(fromStatus(f), initial);
+			unlinkSync(f.path);
+		}
+		return lstatSync(name, options);
+	});
+	syncBuiltinESMExports();
+	try {
+		await assert.rejects(f.call("New", { checkpoint(point) {
+			if (point === "create-ready") writeFileSync(f.path, "Occupant", { flag: "wx" });
+		} }), { message: "slate record: record already exists. Write state: no-write." });
+	} finally { lookup.mock.restore(); syncBuiltinESMExports(); }
+	assert.deepEqual(fromStatus(f), Buffer.from("Occupant"));
+	assert.deepEqual(readdirSync(f.dir), ["status.md"]);
+});
+
+test("failed status recovery removal reports unknown and refuses all waiters", { timeout: 1000 }, async t => {
+	const f = interruptedStatus(t);
+	const unlink = t.mock.method(fs, "unlinkSync", () => { throw new Error("private system message"); });
+	syncBuiltinESMExports();
+	try {
+		const first = assert.rejects(f.call("New"),
+			{ message: "slate record: status recovery could not be verified. Write state: unknown." });
+		const waiting = ["Second", "Third"].map(content =>
+			assert.rejects(f.call(content), /earlier write is unknown.*no-write/));
+		await Promise.all([first, ...waiting]);
+		assert.equal(unlink.mock.callCount(), 1);
+		assert.deepEqual(unlink.mock.calls[0]?.arguments, [f.stage]);
+	} finally { unlink.mock.restore(); syncBuiltinESMExports(); }
+	assert.equal(fs.lstatSync(f.path).nlink, 2);
+	assert.deepEqual(fromStatus(f), initial);
+	assert.deepEqual(readFileSync(f.stage), initial);
+});
+
+test("publication failures after verified status recovery report unknown and refuse all waiters", { timeout: 1000 }, async t => {
+	for (const failure of ["rename", "final comparison"]) {
+		const f = interruptedStatus(t);
+		let injected = false;
+		const rename = fs.renameSync;
+		const mock = t.mock.method(fs, "renameSync", (stage: string, target: string) => {
+			assert.equal(target, f.path);
+			f.checkRecovered();
+			assert.deepEqual(readFileSync(stage), Buffer.from("New!"));
+			if (failure === "rename") {
+				injected = true;
+				throw new Error("private system message");
+			}
+			return rename(stage, target);
+		});
+		syncBuiltinESMExports();
+		try {
+			const first = assert.rejects(f.call("New!", { checkpoint(point) {
+				if (point !== "replace-visible") return;
+				writeFileSync(f.path, "New?");
+				injected = true;
+			} }), { message: "slate record: replacement could not be verified. Write state: unknown." });
+			const waiting = ["Second", "Third"].map(content =>
+				assert.rejects(f.call(content), /earlier write is unknown.*no-write/));
+			await Promise.all([first, ...waiting]);
+		} finally { mock.mock.restore(); syncBuiltinESMExports(); }
+		assert.equal(injected, true);
+		assert.equal(existsSync(f.stage), false);
+		assert.deepEqual(fromStatus(f), failure === "rename" ? initial : Buffer.from("New?"));
+	}
 });
 
 test("status detects staging interference before publication", async t => {
