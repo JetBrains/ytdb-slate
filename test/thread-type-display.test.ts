@@ -2,7 +2,9 @@ const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { initTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { resetCapabilitiesCache, setCapabilities } from "@earendil-works/pi-tui";
 import { registerSlateMode } from "../extension/mode.ts";
 import { renderCompactCall, renderThreadResult } from "../extension/render.ts";
 import { effectiveThreadType, SlateStore, type ThreadRecord, type ThreadType } from "../extension/state.ts";
@@ -202,7 +204,7 @@ test("TUI status themes each segment and hides writing without showStatus", asyn
   });
 });
 
-function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg") {
+function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg" | "styled", cwd: string | null = process.cwd()) {
   const statuses: Array<string | undefined> = [];
   const notices: Array<{ text: string; type: string }> = [];
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
@@ -215,20 +217,21 @@ function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg") 
   store.orchestratorMode = true;
   let mode = "rpc";
   let notifyFails = false;
-  let themeMode: "missing" | "null" | "getter" | "fg" | "good" = initialTheme;
+  let themeMode: typeof initialTheme | "good" = initialTheme;
+  const writing = { showStatus: false };
   const ctx = {
-    hasUI: true, get mode() { return mode; }, isProjectTrusted: () => true,
+    hasUI: true, cwd, get mode() { return mode; }, isProjectTrusted: () => true,
     ui: {
       get theme() {
         if (themeMode === "getter") throw new Error("theme failed");
         if (themeMode === "missing") return undefined;
         if (themeMode === "null") return null;
         return {
-          fg: (_color: string, text: string) => {
+          fg: (color: string, text: string) => {
             if (themeMode === "fg") throw new Error("color failed");
-            return text;
+            return themeMode === "styled" ? `<${color}>${text}</${color}>` : text;
           },
-          bold: (text: string) => text,
+          bold: (text: string) => themeMode === "styled" ? `<bold>${text}</bold>` : text,
         };
       },
       setStatus: (_key: string, text: string | undefined) => { statuses.push(text); },
@@ -242,18 +245,18 @@ function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg") 
   } as unknown as ExtensionContext;
   registerSlateMode(pi, store,
     { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
-    () => ({}), () => EMPTY_WORKER_EXTENSION_SET);
+    () => ({ writing }), () => EMPTY_WORKER_EXTENSION_SET);
   const sessionStart = handlers.get("session_start");
   assert.ok(sessionStart);
   return {
-    statuses, notices, store,
+    statuses, notices, store, writing,
     failNotify() { notifyFails = true; },
     setTheme(value: typeof themeMode) { themeMode = value; },
-    async start() {
+    async start(statusMode = "tui") {
       // Start in RPC mode to keep the independent summary widget out of these status tests.
       mode = "rpc";
       await sessionStart({}, ctx);
-      mode = "tui";
+      mode = statusMode;
       store.save();
     },
   };
@@ -331,6 +334,79 @@ test("TUI status warning re-arms after session_start", async () => {
     text: "slate: could not style the status line: Error: theme failed. Slate shows plain text.",
     type: "warning",
   }));
+});
+
+const CHANGE = "change-20260101T000000Z-00000000000000000000000000000000";
+const LABEL = "<bold><accent>◆ slate orchestrator</accent></bold>";
+const COST = " ⋅ <muted>total $0.0000</muted>";
+const changeUrl = pathToFileURL(`${process.cwd()}/slate-changes/${CHANGE}`).href;
+const linkedLabel = (url: string) => `\x1b]8;;${url}\x1b\\${LABEL}\x1b]8;;\x1b\\`;
+
+function hyperlinkStatusTest(name: string, hyperlinks: boolean, run: () => Promise<void>) {
+  test(name, { timeout: 5_000 }, async () => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks });
+    try { await run(); }
+    finally { resetCapabilitiesCache(); }
+  });
+}
+
+hyperlinkStatusTest("TUI status links only the themed label", true, async () => {
+  const f = statusThemeFixture("styled");
+  f.store.currentChange = CHANGE;
+  await f.start();
+  assert.equal(f.statuses.at(-1), linkedLabel(changeUrl) + COST);
+  f.store.paused = f.writing.showStatus = true;
+  f.store.save();
+  const pause = " ⋅ <bold><error>⛔ PAUSED</error></bold> — <warning>run /slate handoff</warning>";
+  assert.equal(f.statuses.at(-1), linkedLabel(changeUrl) + pause + COST + " ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>");
+});
+
+hyperlinkStatusTest("TUI status stays unlinked without hyperlink support", false, async () => {
+  const f = statusThemeFixture("styled");
+  f.store.currentChange = CHANGE;
+  await f.start();
+  assert.equal(f.statuses.at(-1), LABEL + COST);
+});
+
+hyperlinkStatusTest("TUI status adds and removes the link when the change opens and closes", true, async () => {
+  const f = statusThemeFixture("styled");
+  await f.start();
+  assert.equal(f.statuses.at(-1), LABEL + COST);
+  f.store.currentChange = CHANGE;
+  f.store.save();
+  assert.equal(f.statuses.at(-1), linkedLabel(changeUrl) + COST);
+  f.store.currentChange = undefined;
+  f.store.save();
+  assert.equal(f.statuses.at(-1), LABEL + COST);
+});
+
+for (const [mode, theme] of [["rpc", "styled"], ["tui", "missing"]] as const) {
+  hyperlinkStatusTest(`${mode} status stays plain with a change and ${theme} theme`, true, async () => {
+    const f = statusThemeFixture(theme);
+    f.store.currentChange = CHANGE;
+    await f.start(mode);
+    assert.equal(f.statuses.at(-1), PLAIN_STATUS);
+    assert.deepEqual(f.notices, []);
+  });
+}
+
+hyperlinkStatusTest("TUI status encodes spaces and non-ASCII characters in the link", true, async () => {
+  const f = statusThemeFixture("styled", `${process.cwd()}/café space`);
+  f.store.currentChange = CHANGE;
+  await f.start();
+  const url = new URL(`caf%C3%A9%20space/slate-changes/${CHANGE}`, pathToFileURL(`${process.cwd()}/`)).href;
+  assert.equal(f.statuses.at(-1), linkedLabel(url) + COST);
+});
+
+hyperlinkStatusTest("TUI status falls back and warns once when link construction throws", true, async () => {
+  const f = statusThemeFixture("styled", null);
+  f.store.currentChange = CHANGE;
+  await f.start();
+  assert.equal(f.statuses.at(-1), PLAIN_STATUS);
+  f.store.save();
+  assert.equal(f.statuses.at(-1), PLAIN_STATUS);
+  assert.deepEqual(f.notices.map(({ type }) => type), ["warning"]);
+  assert.match(f.notices[0]!.text, /^slate: could not style the status line: TypeError \[ERR_INVALID_ARG_TYPE\]: .*Slate shows plain text\.$/);
 });
 
 test("threads tool rows render every type and both fallback shapes", async () => {
