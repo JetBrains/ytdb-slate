@@ -1,6 +1,9 @@
 # Safe record-write command
 
-Appends, status creation/rewrite, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution. Command creation (including absent-record restoration), hash logging and successor checks read all. Drafts read only common rules. Reports use generated guidance plus map reads.
+Appends, status creation/rewrite, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution.
+Command creation (including absent-record restoration), hash logging and successor checks read all.
+Drafts read only common rules.
+Reports use generated guidance plus map reads.
 The task supplies record permissions and explicit methods under the common change-record rules.
 This reference grants no record permission.
 
@@ -98,17 +101,23 @@ Unsafe leaves, including destination links, pause rather than retry.
 | preserve | accept | pause unknown | accept retention or retry preservation | pause unknown | pause identity | pause unknown | pause unknown | pause unknown |
 | invalid | pause unknown | pause unknown | pause unknown | pause unknown | pause unknown | pause unknown | pause unknown | pause unknown |
 
-Retry creation permits another exclusive creation from the assigned source. Retry preservation permits only a bounded next-name preservation with unchanged source and reliable first identity.
+Retry creation permits another exclusive creation from the assigned source.
+Retry preservation permits only a bounded next-name preservation with unchanged source and reliable first identity.
 A retry keeps any supplied expected hash.
 There is no creation-retry cap.
 Usage, unavailable exclusive creation, I/O and unsafe leaves pause.
 A command that cannot run also pauses.
 For pause occupied and pause unknown, report the result for the common exception triggers.
-Log appends and status rewrites keep their own rules. All design, map and plan callers follow checked history and stopped-writer duties.
-Occupied equality never proves creation. Never log exit 3 as a write identity.
-For preserve exit 3, complete occupied proof means accept retention, never creation. Unequal occupied bytes permit retry only with checked history, reliable unchanged identity and recovery stop evidence when applicable. Missing proof pauses unknown.
+Log appends and status rewrites keep their own rules.
+All design, map and plan callers follow checked history and stopped-writer duties.
+Occupied equality never proves creation.
+Never log exit 3 as a write identity.
+For preserve exit 3, complete occupied proof means accept retention, never creation.
+Unequal occupied bytes permit retry only with checked history, reliable unchanged identity and recovery stop evidence when applicable.
+Missing proof pauses unknown.
 Create/preserve exits 4/7 pause and void stop evidence.
-Fresh occupied-only retention checks accept no other result, including exit 0. No new retained file is an attempt-free check.
+Fresh occupied-only retention checks accept no other result, including exit 0.
+No new retained file is an attempt-free check.
 A logged interrupted edit remains an edit even if the destination vanishes.
 Keep explicit edit prerequisites and methods.
 Without an earlier failure, exit 7 also covers a changed comparison-pass source hash or a vanished created name.
@@ -138,7 +147,8 @@ Reports contain no paths or operating-system text.
 
 ## Record preparation and recovery execution
 
-Before first write, copy current bytes to an action-folder start file (empty if new). Put payloads in separate files there.
+Before first write, copy current bytes to an action-folder start file (empty if new).
+Put payloads in separate files there.
 Append with `>>`.
 Copy the temporary file for status creation or rewrites.
 Use the assigned command for new designs, maps and plans.
@@ -146,38 +156,66 @@ With `cat` and `cmp`, check log/report equals start copy plus appended payloads 
 
 ### Active preservation and attempt execution
 
-COMMAND: ../extension/safe-record-write.mjs relative to this document. Quote/escape paths.
+COMMAND: ../extension/safe-record-write.mjs relative to this document.
+Quote/escape paths.
 Run `node COMMAND preserve [--expected HASH] -- SOURCE DESTINATION` or `node COMMAND hash --expected HASH -- SOURCE`.
-Brackets: optional. HASH: full lowercase SHA-256 (Secure Hash Algorithm, 256-bit), 64 hexadecimal digits.
+Brackets: optional.
+HASH: full lowercase SHA-256 (Secure Hash Algorithm, 256-bit), 64 hexadecimal digits.
 Require one valid JavaScript Object Notation (JSON) report matching operation/code/exit.
-Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true. Fresh: exit 0, code ok, stage complete, writeState verified, exclusiveCreate applied. Occupied: exit 3, code occupied, stage compare, writeState not-created.
+Preserve: equal true, equal full sourceHash/destinationHash, retainedVerified true.
+Fresh: exit 0, code ok, stage complete, writeState verified, exclusiveCreate applied.
+Occupied: exit 3, code occupied, stage compare, writeState not-created.
 Both need stable separate regular non-link files, successful closes, expected agreed with both hashes if supplied, else not-supplied.
 Hash: exit 0, operation hash, code ok, stage complete, writeState not-created, sourceHash HASH, expected agreed, equal/destinationHash null, retainedVerified false.
 protections has exactly exclusiveCreate, noFollowOpen, nonblockingOpen and mode0600, each applied, unavailable or not-applicable.
-Unproved: pause. Retention grants no creation/approval/replacement.
-Use immutable unused versioned names beside the record, not scratch or subfolders. Never change occupants.
-Ordinary preservation uses the eligible hash. First recovery retention omits --expected and logs sourceHash as recovery-only before retry.
-Each allows first attempt + one next-name retry with first recorded identity as expected. Unreliable identity or unclear/exhausted history pauses.
+Unproved: pause.
+Retention grants no creation/approval/replacement.
+Use immutable unused versioned names beside the record, not scratch or subfolders.
+Never change occupants.
+Ordinary preservation uses the eligible hash.
+First recovery retention omits --expected and logs sourceHash as recovery-only before retry.
+Each allows first attempt + one next-name retry with first recorded identity as expected.
+Unreliable identity or unclear/exhausted history pauses.
 Entry = one attempt: record, operation (path, checked creation/edit entry), kind, number, method, destination, known expected hash.
-Only record-only workers append/check entries. No recursive entries.
-Missing results consume attempts. Requests/sessions reset none. Only occupied proof against the copy's logged identity consumes no fresh-check attempt.
-Vanished copy, including fresh-check exit 0: pause. Leave created bytes unchanged.
-Unequal occupied exit 3 permits an available next-name retry only with unchanged source and reliable identity. Create/preserve exits 4/7: pause as change.
-Bad reports pause unknown. Exits 2/5/6/8 precede retries. Creation retries are uncapped, each with a new dispatch/entry.
-Proofs cannot exclude a third path sharing the file through a hard link. Final-leaf, parent-link and Windows limits remain.
+Only record-only workers append/check entries.
+No recursive entries.
+Missing results consume attempts.
+Requests/sessions reset none.
+Only occupied proof against the copy's logged identity consumes no fresh-check attempt.
+Vanished copy, including fresh-check exit 0: pause.
+Leave created bytes unchanged.
+Unequal occupied exit 3 permits an available next-name retry only with unchanged source and reliable identity.
+Create/preserve exits 4/7: pause as change.
+Bad reports pause unknown.
+Exits 2/5/6/8 precede retries.
+Creation retries are uncapped, each with a new dispatch/entry.
+Proofs cannot exclude a third path sharing the file through a hard link.
+Final-leaf, parent-link and Windows limits remain.
 
 ### Active replacement and recovery execution
 
-Ordinary sequence needs checked results or stop evidence for missing results. Recovery always needs stop evidence, including in-process writers. It covers prior-started writers. Later writers follow ordinary results.
+Ordinary sequence needs checked results or stop evidence for missing results.
+Recovery always needs stop evidence, including in-process writers.
+It covers prior-started writers.
+Later writers follow ordinary results.
 Stop evidence: logged user confirmation that the earlier session and all its commands ended, for example after restart.
-Termination requests, tool/command returns, worker claims or missing thread results do not qualify. Only overlapping exclusive creations are exempt until occupied.
-Compare regular non-link leaves only with the intended eligible logged restore copy. Never guess.
+Termination requests, tool/command returns, worker claims or missing thread results do not qualify.
+Only overlapping exclusive creations are exempt until occupied.
+Compare regular non-link leaves only with the intended eligible logged restore copy.
+Never guess.
 Repair over present bytes needs command retention and restore-source verification against its own eligible hash.
-Separation: non-following `fs.lstatSync(path, {bigint:true})`: regular non-link leaves, distinct dev/ino pairs, unchanged dev/ino, size and mtimeNs across refresh. Else pause.
-Prove restore source separate from current/retained changed bytes. Refresh immediately before writing.
+Separation: non-following `fs.lstatSync(path, {bigint:true})`: regular non-link leaves, distinct dev/ino pairs, unchanged dev/ino, size and mtimeNs across refresh.
+Else pause.
+Prove restore source separate from current/retained changed bytes.
+Refresh immediately before writing.
 Absent destination: pause and report for command-creation restoration.
-Unchanged bytes: authorized edit retry only. Complete bound payload arrival: check/log without overwrite.
-Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.
-Before replacement, match design/plan payloads to approval/orchestrator decision. Maps bind to their writer's same-attempt report, never later reports/actions.
-Missing map report pauses whole edit recovery, including in-place edits, for the orchestrator decision. Check stored agreement before logging.
-Only successive post-evidence observations that disagree pause and void stop evidence, including retry/refresh mismatch or disappearance/reappearance. Create and preserve exits 4/7 pause without retry and void it.
+Unchanged bytes: authorized edit retry only.
+Complete bound payload arrival: check/log without overwrite.
+Otherwise retain changed bytes with checked recovery-only logging before restoration.
+Check restored bytes before retry.
+Before replacement, match design/plan payloads to approval/orchestrator decision.
+Maps bind to their writer's same-attempt report, never later reports/actions.
+Missing map report pauses whole edit recovery, including in-place edits, for the orchestrator decision.
+Check stored agreement before logging.
+Only successive post-evidence observations that disagree pause and void stop evidence, including retry/refresh mismatch or disappearance/reappearance.
+Create and preserve exits 4/7 pause without retry and void it.

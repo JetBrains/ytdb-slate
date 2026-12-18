@@ -20,11 +20,9 @@ Slate maintains no tree controller.
 
 ## Loading and planning
 
-Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for
-loading, the direct-child limit, and the implementer-requested split exception.
+Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for loading, the direct-child limit, and the implementer-requested split exception.
 Apply its split rule to the root and each expanded design track.
-Use its § Confirmation gate for approvals and § Track intention block and
-implementer response for scope.
+Use its § Confirmation gate for approvals and § Track intention block and implementer response for scope.
 
 Every change reads [change-records.md](change-records.md) § Identifiers, code ranges, and design markers and § Manual records and safe writes.
 Load [recursive-workflow.md](recursive-workflow.md) when the current or proposed plan contains a design track or review-fix child track.
@@ -38,8 +36,7 @@ Read the applicable sections before relying on their rules.
 Expand a design track when work reaches it.
 Each subtree root receives its own high-level design and independent risk assessment.
 A multi-track change requires a high-level design.
-An estimate above 100 counted lines and a proved DESIGN-TRIGGERING area remain
-separate design triggers.
+An estimate above 100 counted lines and a proved DESIGN-TRIGGERING area remain separate design triggers.
 Design tracks govern direct children only.
 Each design track completes the gates of a nested multi-track change.
 Each code track keeps its independent gates.
@@ -47,8 +44,7 @@ Use [track-workflow.md](track-workflow.md) § Confirmation gate for user-decisio
 <!-- nested-design-policy:end -->
 
 Parent approval does not approve children.
-Use [track-workflow.md](track-workflow.md) § Lifecycle and phases for design gates,
-§ Risk planning and reconciliation for risk records, and § Review coverage for reviews.
+Use [track-workflow.md](track-workflow.md) § Lifecycle and phases for design gates, § Risk planning and reconciliation for risk records, and § Review coverage for reviews.
 Use its § Delivery and termination for acceptance.
 
 ## Code-track sizing and split requests
@@ -134,8 +130,7 @@ For repair-state disagreement, stop and ask the user under [change-records.md](c
 No automatic rebuild lowers a repair count.
 
 A **folder fork** gives a different session owner new active records.
-Use [track-workflow.md](track-workflow.md) § Session handoff and the research log
-for same-owner resume, trusted handoff, and folder allocation.
+Use [track-workflow.md](track-workflow.md) § Session handoff and the research log for same-owner resume, trusted handoff, and folder allocation.
 At the first record write after a fork, name each direct source record as read-only.
 Use [change-records.md](change-records.md) § Manual records and safe writes for successor design, map and plan identity.
 Name the last source entry seen in each record, including the root log.
@@ -149,8 +144,7 @@ Do not invent a tree or gates from missing files.
 
 ## Handoff boundaries
 
-Use [track-workflow.md](track-workflow.md) § Confirmation gate for handoff timing,
-record order, and mandatory boundaries.
+Use [track-workflow.md](track-workflow.md) § Confirmation gate for handoff timing, record order, and mandatory boundaries.
 Use its § Resume order and reconciliation to check the summary's subtree entry.
 Existing context-budget, user-requested, and unfinished-session handoff rules still apply.
 
@@ -174,8 +168,7 @@ They have no separate pull requests, research logs, or implementer reports.
 Dispatch each child with the affected code track's identifier.
 Record child path numbers only in status entries.
 Use the affected track's identifier in commit titles, packages, and report names.
-Use [track-workflow.md](track-workflow.md) § Track intention block and implementer response
-for commit title and body forms.
+Use [track-workflow.md](track-workflow.md) § Track intention block and implementer response for commit title and body forms.
 Before user review, use `Track <n> fix round <r>: <intent title>`.
 After user review, use `Track <n> user review fix <r>: <intent title>` for requested fixes.
 Use `Track <n> fix round <r>: <intent title>` for gate corrections after user review.

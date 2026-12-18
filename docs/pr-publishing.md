@@ -4,7 +4,8 @@ A pull request proposes a branch's changes for review and merge.
 A draft pull request is not yet ready for that review.
 Use [track-workflow.md](track-workflow.md) for the common lifecycle.
 This document applies when `workflow.draftPRs` is enabled in home or trusted project `slate.json`.
-The default is false. When disabled, create no pull request.
+The default is false.
+When disabled, create no pull request.
 The research-log lifecycle is owned by track-workflow.md § Session handoff and the research log.
 
 ## One draft pull request
@@ -116,7 +117,8 @@ Ready status supplies no acceptance or permission for an agent merge.
 Apply this sequence even when the pull request is already ready.
 
 The flip to ready-for-review is the agent's last act before merge handoff.
-The user performs the merge. The agent never merges a pull request.
+The user performs the merge.
+The agent never merges a pull request.
 Post-flip fixes and post-merge verification remain agent duties.
 Execute this checklist in order:
 
@@ -149,7 +151,8 @@ Keep progress in the owning research log, not the description.
 Reconcile reviewer-pushed changes at renewed merge handoff.
 Reread the selected template and refresh final-result text only if the result or template changed.
 Before merge, summarize behavior changes since the previous summary.
-Use one no-change sentence when unchanged. The summary grants no approval.
+Use one no-change sentence when unchanged.
+The summary grants no approval.
 The description remains available on request.
 
 After root final acceptance, only required empty markers may be added without renewed acceptance.
@@ -192,7 +195,8 @@ Report delivery state only when a decision needs it.
 Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log.
 
 Abandonment also ends with `slate_change close`, even without a delivery artifact.
-Closing deletes nothing. Keep the folder and reports.
+Closing deletes nothing.
+Keep the folder and reports.
 Only the user deletes the change folder.
 
 Any cleanup required by layered peer review remains an agent duty under that process's rules.
