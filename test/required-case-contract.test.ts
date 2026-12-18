@@ -15,7 +15,11 @@ const jobArgs = ["--test", "--test-reporter=spec", "--test-reporter-destination=
 const nativePath = "test/notification-native-macos-readback.test.ts";
 const nativeName = "macOS native notification retains exact unique text in a new operating system store record";
 const logPath = "test/slate-log-files.test.ts";
-const logNames = ["track log creation publishes complete bytes across interruptions", "track log creation preserves occupants and checks the fork source"];
+const logNames = [
+	"track log creation publishes complete bytes across interruptions",
+	"track log creation preserves occupants and checks the fork source",
+	"hash refuses alternate names for the destination log",
+];
 const linuxJobArgs = [...jobArgs, logPath];
 const macJobArgs = [...jobArgs, nativePath, logPath];
 const windowsNativePath = "test/notification-native-windows-readback.test.ts";

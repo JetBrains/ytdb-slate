@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createChangeFolder } from "../extension/artifact-names.ts";
@@ -47,11 +48,102 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 	const store = new SlateStore({} as never);
 	Object.assign(store, { currentChange: f.folder, changeOwnerSessionId: "owner", orchestratorMode: true });
 	const ctx = { cwd: f.cwd, sessionManager: { getSessionId: () => "owner" } };
-	await assert.rejects(createSlateLog(store)("id", { action: "create", track: 2 }, undefined, undefined, ctx), /interrupted creation.*no-write/);
-	await assert.rejects(createSlateLog(store)("id", { action: "append", track: 2, type: "evidence", title: "Check", body: "Text" },
-		undefined, undefined, ctx), /interrupted creation.*no-write/);
-	assert.deepEqual(readFileSync(second), initial);
-	assert.equal(lstatSync(second).nlink, 2);
+	const date = new Date(0);
+	const log = createSlateLog(store, { now: () => date });
+	await log("id", { action: "append", track: 2, type: "evidence", title: "Check", body: "Text" }, undefined, undefined, ctx);
+	assert.deepEqual(readFileSync(second), Buffer.concat([initial, Buffer.from(`## [evidence] ${date.toISOString()} — Check\n\nText\n`)]));
+	assert.equal(lstatSync(second).nlink, 1);
+	await invoke(3, "create-visible");
+	const third = join(f.path, "track-3-research-log.md");
+	const identity = lstatSync(third, { bigint: true });
+	assert.deepEqual(readFileSync(third), initial);
+	assert.equal(identity.nlink, 2n);
+	await assert.rejects(log("id", { action: "create", track: 3 }, undefined, undefined, ctx),
+		{ message: "slate record: record already exists. Write state: no-write." });
+	assert.deepEqual(readFileSync(third), initial);
+	assert.equal(lstatSync(third, { bigint: true }).ino, identity.ino);
+	assert.equal(lstatSync(third).nlink, 1);
+	await invoke(4, "create-visible");
+	const fourth = join(f.path, "track-4-research-log.md");
+	assert.deepEqual(readFileSync(fourth), initial);
+	assert.equal(lstatSync(fourth).nlink, 2);
+	writeFileSync(join(f.path, "source.md"), "Map");
+	const digest = createHash("sha256").update("Map").digest("hex");
+	await log("id", { action: "hash", track: 4, file: "source.md", expected: digest, context: "Evidence" }, undefined, undefined, ctx);
+	assert.deepEqual(readFileSync(fourth), Buffer.concat([initial, Buffer.from(
+		`## [verification] ${date.toISOString()} — Checked record identity\n\nFile: source.md\nChecked SHA-256: ${digest}\n\nContext:\nEvidence\n`,
+	)]));
+	assert.equal(lstatSync(fourth).nlink, 1);
+
+	const stages = (track: number) => readdirSync(f.path).filter(name => name.startsWith(`.slate-log-track-${track}-research-log.md-`));
+	assert.equal(stages(1).length, 1);
+	for (const track of [2, 3, 4]) assert.deepEqual(stages(track), []);
+	for (const track of [5, 6, 7, 8]) {
+		const leaf = `track-${track}-research-log.md`;
+		const destination = join(f.path, leaf);
+		const temporary = `.slate-log-${leaf}-12345678-1234-4234-8234-123456789abc.tmp`;
+		const candidate = join(f.path, temporary);
+		writeFileSync(destination, initial);
+		const arbitrary = join(f.path, `arbitrary-${track}`);
+		const alias = track === 5 ? join(f.cwd, temporary) : track === 8 ? candidate : arbitrary;
+		linkSync(destination, alias);
+		const names = [destination, alias];
+		if (track === 7) {
+			writeFileSync(candidate, initial);
+			names.push(candidate);
+		}
+		if (track === 8) {
+			linkSync(destination, arbitrary);
+			names.push(arbitrary);
+		}
+		const before = names.map(name => lstatSync(name, { bigint: true }));
+		const directory = readdirSync(f.path);
+		await assert.rejects(log("id", { action: "append", track, type: "evidence", title: "Check", body: "Text" },
+			undefined, undefined, ctx), { message: "slate record: record has multiple names, possibly due to interrupted creation. Write state: no-write." });
+		assert.deepEqual(readdirSync(f.path), directory);
+		for (const [index, name] of names.entries()) {
+			assert.deepEqual(readFileSync(name), initial);
+			const after = lstatSync(name, { bigint: true });
+			assert.equal(after.ino, before[index]!.ino);
+			assert.equal(after.nlink, before[index]!.nlink);
+		}
+	}
+	complete();
+});
+
+requiredCase("hash refuses alternate names for the destination log", { timeout: 10000 }, async (t, complete) => {
+	const f = fixture(t);
+	const leaf = "research-log.md";
+	const path = join(f.path, leaf);
+	writeFileSync(path, initial);
+	const identity = lstatSync(path, { bigint: true });
+	const store = new SlateStore({} as never);
+	Object.assign(store, { currentChange: f.folder, changeOwnerSessionId: "owner", orchestratorMode: true });
+	const ctx = { cwd: f.cwd, sessionManager: { getSessionId: () => "owner" } };
+	const log = createSlateLog(store);
+	const expected = createHash("sha256").update(initial).digest("hex");
+	const names = [leaf];
+	const alternative = "RESEARCH-LOG.MD";
+	if (process.platform === "darwin" || process.platform === "win32" || existsSync(join(f.path, alternative))) {
+		names.push(alternative);
+	} else {
+		t.diagnostic("The Linux test folder does not resolve the alternate letter case. Check the exact name.");
+	}
+	if (process.platform === "win32") {
+		names.push("Research-Log.md");
+		for (const file of [leaf + ".", leaf + " "]) {
+			if (existsSync(join(f.path, file))) names.push(file);
+		}
+	}
+	for (const file of names) {
+		const alias = lstatSync(join(f.path, file), { bigint: true });
+		assert.equal(alias.dev, identity.dev);
+		assert.equal(alias.ino, identity.ino);
+		await assert.rejects(log("id", { action: "hash", file, expected, context: "Evidence" }, undefined, undefined, ctx),
+			{ message: "slate record: hash source is the destination log. Write state: no-write." });
+		assert.deepEqual(readFileSync(path), initial);
+		assert.deepEqual(readFileSync(join(f.path, file)), initial);
+	}
 	complete();
 });
 

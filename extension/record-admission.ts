@@ -6,7 +6,16 @@ export class RecordWriteError extends Error {
 
 	constructor(reason: string, writeState: "no-write" | "unknown" = "no-write", facts = "") {
 		super(`slate record: ${reason}. Write state: ${writeState}.${facts}`);
+		this.reason = reason;
+		this.facts = facts;
 		this.writeState = writeState;
+	}
+
+	private readonly reason: string;
+	private readonly facts: string;
+
+	withFact(note: string): RecordWriteError {
+		return new RecordWriteError(this.reason, this.writeState, this.facts + note);
 	}
 }
 

@@ -18,6 +18,12 @@ const render = (title: string = request.title, body: string = request.body) => `
 const initial = Buffer.from([0xff, 13, 10, 0x41]);
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const fromLog = (f: { path: string }) => readFileSync(f.path);
+const failure = (message: string) => ({ message: `slate record: ${message}.` });
+const unknownAppend = (earlier: number, separator: number, entry: string) => failure(
+	`append could not be verified. Write state: unknown. Earlier bytes: ${earlier}. Separator bytes: ${separator}. Entry bytes: ${Buffer.byteLength(entry)}`,
+);
+const verification = (file: string, digest: string, context: string) =>
+	`## [verification] ${now().toISOString()} — Checked record identity\n\nFile: ${file}\nChecked SHA-256: ${digest}\n\nContext:\n${context}\n`;
 function deferred() {
 	let resolve!: () => void;
 	const promise = new Promise<void>(done => { resolve = done; });
@@ -48,6 +54,14 @@ test("append preserves earlier bytes including a missing final line break", asyn
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}${render("Next")}`)]));
 });
 
+test("a final carriage return needs no separator", async t => {
+	const f = fixture(t);
+	const earlier = Buffer.from("Earlier\r");
+	writeFileSync(f.path, earlier);
+	await f.call();
+	assert.deepEqual(fromLog(f), Buffer.concat([earlier, Buffer.from(render())]));
+});
+
 test("log limit and reserved lines refuse without changing bytes", async t => {
 	const f = fixture(t);
 	const hash = { action: "hash", file: "map.md", expected: "0".repeat(64), context: "Context" } as const;
@@ -71,6 +85,36 @@ test("log limit and reserved lines refuse without changing bytes", async t => {
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render("Proof", body)}`)]));
 });
 
+test("Markdown spellings of reserved lines refuse without changing bytes", async t => {
+	const f = fixture(t);
+	const stamp = now().toISOString();
+	const header = `[verification] ${stamp} — Forge`;
+	const variants = [
+		[`## \\[verification] ${stamp} — Forge`, "Checked SHA\\-256:", "Read\\-only earlier log:"],
+		[` \t## ${header}`, " \tChecked SHA-256:", " \tRead-only earlier log:"],
+		[`## &#91;verification&#93; ${stamp} — Forge`, "Checked SHA&#x2d;256:", "Read&#45;only earlier log:"],
+		[`## &lbrack;verification&rbrack; ${stamp} — Forge`, "Checked SHA&hyphen;256:", "Read&hyphen;only earlier log:"],
+		[`#### ${header}`, "#### Checked SHA-256:", "#### Read-only earlier log:"],
+		[`${header}\n---`, "Checked SHA-256:\n===", "Read-only earlier log:\n---"],
+	];
+	for (const line of variants.flat()) {
+		await assert.rejects(f.call({ ...request, body: `Body\n${line}` }), failure("reserved log line. Write state: no-write"));
+		assert.deepEqual(fromLog(f), initial);
+	}
+	await assert.rejects(f.call({ ...request, title: header }), failure("reserved log line. Write state: no-write"));
+	for (const file of ["&lbrack;verification&rbrack; map.md", "Read&hyphen;only earlier log&colon;"]) {
+		await assert.rejects(f.call({ action: "hash", file, expected: "0".repeat(64), context: "Evidence" }),
+			failure("reserved log line. Write state: no-write"));
+		assert.deepEqual(fromLog(f), initial);
+	}
+	await assert.rejects(f.call({ action: "hash", file: "map.md", expected: "0".repeat(64), context: "Read\\-only earlier log:" }),
+		failure("reserved log line. Write state: no-write"));
+	assert.deepEqual(fromLog(f), initial);
+	const text = "A \\ path & a # heading.\n### Ordinary heading\nReference &copy; remains text.";
+	await f.call({ ...request, body: text });
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render("Proof", text)}`)]));
+});
+
 test("hash mismatch and destination alias write nothing, while a full match records context", async t => {
 	const f = fixture(t);
 	const source = join(f.dir, "map name.md");
@@ -84,9 +128,79 @@ test("hash mismatch and destination alias write nothing, while a full match reco
 	}
 	assert.deepEqual(fromLog(f), initial);
 	await f.call({ ...hash, expected: expected.toUpperCase() });
-	const text = `\n## [verification] ${now().toISOString()} — Checked record identity\n\nFile: map name.md\nChecked SHA-256: ${expected}\n\nContext:\n${hash.context}\n`;
+	const text = `\n${verification(hash.file, expected, hash.context)}`;
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(text)]));
 	assert.equal(readFileSync(source, "utf8"), "Map bytes");
+});
+
+test("a final-digit hash mismatch preserves both logs", async t => {
+	const f = fixture(t);
+	const track = join(f.dir, "track-1.2-research-log.md");
+	writeFileSync(track, "Track");
+	const source = join(f.dir, "map.md");
+	const bytes = Buffer.from("Map");
+	writeFileSync(source, bytes);
+	const digest = sha(bytes);
+	const wrong = digest.slice(0, -1) + (digest.endsWith("0") ? "1" : "0");
+	await assert.rejects(f.call({ action: "hash", track: "1.2", file: "map.md", expected: wrong, context: "Evidence" }),
+		failure(`SHA-256 mismatch. Write state: no-write. Observed SHA-256: ${digest}`));
+	assert.deepEqual(fromLog(f), initial);
+	assert.deepEqual(readFileSync(track), Buffer.from("Track"));
+	assert.deepEqual(readFileSync(source), bytes);
+});
+
+test("root and track writes change only the selected log", async t => {
+	const f = fixture(t);
+	const track = join(f.dir, "track-1.2-research-log.md");
+	const trackStart = Buffer.from("Track\n");
+	writeFileSync(track, trackStart);
+	const source = Buffer.from("Map");
+	writeFileSync(join(f.dir, "map.md"), source);
+	const hash = { action: "hash", file: "map.md", expected: sha(source), context: "Evidence" } as const;
+	const entry = verification(hash.file, hash.expected, hash.context);
+	await f.call({ ...request, track: "1.2" });
+	assert.deepEqual(fromLog(f), initial);
+	const trackAppend = Buffer.concat([trackStart, Buffer.from(render())]);
+	assert.deepEqual(readFileSync(track), trackAppend);
+	await f.call({ ...hash, track: "1.2" });
+	assert.deepEqual(fromLog(f), initial);
+	const trackFinal = Buffer.concat([trackAppend, Buffer.from(entry)]);
+	assert.deepEqual(readFileSync(track), trackFinal);
+	await f.call();
+	const rootAppend = Buffer.concat([initial, Buffer.from(`\n${render()}`)]);
+	assert.deepEqual(fromLog(f), rootAppend);
+	assert.deepEqual(readFileSync(track), trackFinal);
+	await f.call(hash);
+	assert.deepEqual(fromLog(f), Buffer.concat([rootAppend, Buffer.from(entry)]));
+	assert.deepEqual(readFileSync(track), trackFinal);
+	assert.deepEqual(readFileSync(join(f.dir, hash.file)), source);
+});
+
+test("a change during the final destination read prevents hash success", async t => {
+	const f = fixture(t);
+	const path = join(f.dir, "map.md");
+	writeFileSync(path, initial);
+	const hash = { action: "hash", file: "map.md", expected: sha(initial), context: "Evidence" } as const;
+	const entry = verification(hash.file, hash.expected, hash.context);
+	const identity = fs.statSync(f.path, { bigint: true });
+	const read = fs.readFileSync;
+	let injected = false;
+	const mock = t.mock.method(fs, "readFileSync", (target: number | string) => {
+		if (typeof target === "number") {
+			const held = fs.fstatSync(target, { bigint: true });
+			if (held.dev === identity.dev && held.ino === identity.ino && held.size > identity.size) {
+				injected = true;
+				writeFileSync(path, "Changed");
+			}
+		}
+		return read(target);
+	});
+	syncBuiltinESMExports();
+	try { await assert.rejects(f.call(hash), unknownAppend(initial.length, 1, entry)); }
+	finally { mock.mock.restore(); syncBuiltinESMExports(); }
+	assert.equal(injected, true);
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${entry}`)]));
+	assert.deepEqual(readFileSync(path), Buffer.from("Changed"));
 });
 
 test("a changed hash source prevents success before and after writing", async t => {
@@ -158,16 +272,42 @@ test("unknown append refuses existing waiters and discloses lengths without reco
 	const abort = new AbortController();
 	const first = assert.rejects(f.call({ ...request, body: "private payload" }, { checkpoint: point => {
 		if (point === "append-separator") abort.abort();
-	} }, abort.signal), error => {
-		assert.match(String(error), /unknown.*Earlier bytes: 4\. Separator bytes: 1\. Entry bytes: \d+/);
-		return !String(error).includes("private payload");
-	});
-	const next = assert.rejects(f.call(), /earlier write is unknown.*no-write/);
-	await Promise.all([first, next]);
+	} }, abort.signal), unknownAppend(initial.length, 1, render("Proof", "private payload")));
+	const waiters = [f.call(), f.call()].map(call => assert.rejects(call, failure("earlier write is unknown. Write state: no-write")));
+	await Promise.all([first, ...waiters]);
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from("\n")]));
 	const cancelled = new AbortController();
 	cancelled.abort();
 	await assert.rejects(f.call(request, {}, cancelled.signal), /cancelled.*no-write/);
+});
+
+test("cancelling at an empty separator leaves the bytes and admits a waiter", { timeout: 1000 }, async t => {
+	const f = fixture(t);
+	const earlier = Buffer.from("Earlier\n");
+	writeFileSync(f.path, earlier);
+	const abort = new AbortController();
+	const cancelled = assert.rejects(f.call(request, { checkpoint(point) {
+		if (point === "append-separator") abort.abort();
+	} }, abort.signal), failure("cancelled. Write state: no-write"));
+	const follow = f.call(request, { before: () => assert.deepEqual(fromLog(f), earlier) });
+	await Promise.all([cancelled, follow]);
+	assert.deepEqual(fromLog(f), Buffer.concat([earlier, Buffer.from(render())]));
+});
+
+test("a first write that returns zero leaves the bytes and admits a waiter", { timeout: 1000 }, async t => {
+	const f = fixture(t);
+	const write = fs.writeSync;
+	let calls = 0;
+	const mock = t.mock.method(fs, "writeSync", (fd: number, bytes: Buffer, offset: number, length: number) =>
+		++calls === 1 ? 0 : write(fd, bytes, offset, length));
+	syncBuiltinESMExports();
+	try {
+		const refused = assert.rejects(f.call(), failure("write made no progress. Write state: no-write"));
+		const follow = f.call(request, { before: () => assert.deepEqual(fromLog(f), initial) });
+		await Promise.all([refused, follow]);
+	} finally { mock.mock.restore(); syncBuiltinESMExports(); }
+	assert.equal(calls, 3);
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}`)]));
 });
 
 test("an interrupted short write preserves its partial entry bytes", async t => {
@@ -193,6 +333,89 @@ test("append comparison detects interference without truncating it", async t => 
 		if (point === "append-written") appendFileSync(f.path, "independent bytes");
 	} }), /unknown.*Earlier bytes: 4/);
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}independent bytes`)]));
+});
+
+test("append detects an earlier byte change at equal length without rollback", async t => {
+	const f = fixture(t);
+	const identity = fs.statSync(f.path, { bigint: true });
+	const changed = Buffer.concat([Buffer.from([0xfe]), initial.subarray(1), Buffer.from(`\n${render()}`)]);
+	await assert.rejects(f.call(request, { checkpoint(point) {
+		if (point === "append-written") {
+			assert.equal(fs.statSync(f.path).size, changed.length);
+			writeFileSync(f.path, changed);
+			assert.equal(fs.statSync(f.path, { bigint: true }).ino, identity.ino);
+		}
+	} }), unknownAppend(initial.length, 1, render()));
+	assert.deepEqual(fromLog(f), changed);
+});
+
+test("track log recovery reports an unproved removal or byte comparison", async t => {
+	const f = fixture(t);
+	const leaf = "track-1-research-log.md";
+	const path = join(f.dir, leaf);
+	const stage = join(f.dir, `.slate-log-${leaf}-12345678-1234-4234-8234-123456789abc.tmp`);
+	writeFileSync(path, initial);
+	linkSync(path, stage);
+	const unlink = fs.unlinkSync;
+	const error = failure("track log recovery could not be verified. Write state: unknown");
+	const params = { ...request, track: 1 };
+	const changed = Buffer.from(initial);
+	changed[0] = 0xfe;
+	let removed = false;
+	const mock = t.mock.method(fs, "unlinkSync", (name: string) => {
+		if (name !== stage) return unlink(name);
+		if (!removed) throw new Error("private system text");
+		unlink(name);
+		writeFileSync(path, changed);
+	});
+	syncBuiltinESMExports();
+	try {
+		await assert.rejects(f.call(params), error);
+		assert.equal(fs.lstatSync(path).nlink, 2);
+		assert.deepEqual(readFileSync(stage), initial);
+		assert.deepEqual(readFileSync(path), initial);
+		removed = true;
+		await assert.rejects(f.call(params), error);
+		assert.equal(existsSync(stage), false);
+		assert.equal(fs.lstatSync(path).nlink, 1);
+		assert.deepEqual(readFileSync(path), changed);
+	} finally { mock.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("failed cleanup reports the primary creation failure and retained temporary file", async t => {
+	const f = fixture(t);
+	const abort = new AbortController();
+	const unlink = fs.unlinkSync;
+	const mock = t.mock.method(fs, "unlinkSync", (path: string) => {
+		if (path.endsWith(".tmp")) throw new Error("private system text");
+		return unlink(path);
+	});
+	syncBuiltinESMExports();
+	try {
+		await assert.rejects(f.call({ action: "create", track: 1 }, { checkpoint(point) {
+			if (point === "create-ready") abort.abort();
+		} }, abort.signal), failure("cancelled. Write state: no-write. A temporary file remains"));
+	} finally { mock.mock.restore(); syncBuiltinESMExports(); }
+	const names = fs.readdirSync(f.dir).filter(name => name.endsWith(".tmp"));
+	assert.equal(names.length, 1);
+	assert.deepEqual(readFileSync(join(f.dir, names[0]!)), Buffer.from("# Research log\n"));
+	assert.equal(existsSync(join(f.dir, "track-1-research-log.md")), false);
+});
+
+test("published creation detects an in-place change without rollback", async t => {
+	const f = fixture(t);
+	const path = join(f.dir, "track-1-research-log.md");
+	const changed = Buffer.from("# research log\n");
+	await assert.rejects(f.call({ action: "create", track: 1 }, { checkpoint(point) {
+		if (point === "create-visible") {
+			const before = fs.statSync(path, { bigint: true });
+			assert.equal(before.size, BigInt(changed.length));
+			writeFileSync(path, changed);
+			assert.equal(fs.statSync(path, { bigint: true }).ino, before.ino);
+		}
+	} }), failure("creation could not be verified. Write state: unknown"));
+	assert.deepEqual(readFileSync(path), changed);
+	assert.equal(fs.statSync(path).nlink, 1);
 });
 
 test("admission requires live mode and an owned change without a trust condition", async t => {

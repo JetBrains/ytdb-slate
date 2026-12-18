@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, realpathSync,
-	unlinkSync, writeSync, type BigIntStats } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readdirSync, readFileSync,
+	realpathSync, unlinkSync, writeSync, type BigIntStats } from "node:fs";
+import { basename, join } from "node:path";
 import { isChangeFolder } from "./artifact-names.ts";
 import { RecordWriteError } from "./record-admission.ts";
 
@@ -33,15 +33,19 @@ export function changeRecordFolder(cwd: string, folder: string) {
 type Folder = ReturnType<typeof changeRecordFolder>;
 export type RecordCheckpoint = (point: "append-ready" | "append-separator" | "append-written" | "create-ready" | "create-visible") => void;
 
-function regular(found: BigIntStats | undefined): BigIntStats {
+const multipleNames = "record has multiple names, possibly due to interrupted creation";
+const stagePrefix = (path: string) => `.slate-log-${basename(path)}-`;
+const stageSuffix = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
+
+function regular(found: BigIntStats | undefined, links = 1n): BigIntStats {
 	if (!found?.isFile()) throw new RecordWriteError("missing or unsafe record file");
-	if (found.nlink !== 1n) refuse("record has multiple names, possibly due to interrupted creation");
+	if (found.nlink !== links) refuse(multipleNames);
 	return found;
 }
 
-function current(folder: Folder, path: string): BigIntStats {
+function current(folder: Folder, path: string, links = 1n): BigIntStats {
 	folder.check();
-	return regular(stat(path));
+	return regular(stat(path), links);
 }
 
 export function recordExists(folder: Folder, path: string): boolean {
@@ -52,23 +56,55 @@ export function recordExists(folder: Folder, path: string): boolean {
 	return found !== undefined;
 }
 
-function inspect(folder: Folder, path: string, fd: number, before: BigIntStats): BigIntStats {
-	const held = regular(fstatSync(fd, { bigint: true }));
-	if (!same(before, held) || !unchanged(held, current(folder, path))) refuse("record file changed");
+function inspect(folder: Folder, path: string, fd: number, before: BigIntStats, links = 1n): BigIntStats {
+	const held = regular(fstatSync(fd, { bigint: true }), links);
+	if (!same(before, held) || !unchanged(held, current(folder, path, links))) refuse("record file changed");
 	return held;
 }
 
-export function readRecord(folder: Folder, path: string) {
-	const identity = current(folder, path);
+function readCheckedRecord(folder: Folder, path: string, links: bigint) {
+	const identity = current(folder, path, links);
 	const fd = openSync(path, constants.O_RDONLY | flags);
 	let bytes: Buffer;
 	try {
-		if (!unchanged(identity, inspect(folder, path, fd, identity))) refuse("record file changed");
+		if (!unchanged(identity, inspect(folder, path, fd, identity, links))) refuse("record file changed");
 		bytes = readFileSync(fd);
-		if (!unchanged(identity, inspect(folder, path, fd, identity)) || BigInt(bytes.length) !== identity.size) refuse("record file changed");
+		if (!unchanged(identity, inspect(folder, path, fd, identity, links)) || BigInt(bytes.length) !== identity.size) refuse("record file changed");
 	} finally { closeSync(fd); }
-	if (!unchanged(identity, current(folder, path))) refuse("record file changed");
+	if (!unchanged(identity, current(folder, path, links))) refuse("record file changed");
 	return { bytes, identity };
+}
+
+export function readRecord(folder: Folder, path: string) {
+	return readCheckedRecord(folder, path, 1n);
+}
+
+export function recoverTrackLog(folder: Folder, path: string): void {
+	folder.check();
+	const found = stat(path);
+	if (!found?.isFile() || found.nlink === 1n) return;
+	if (found.nlink !== 2n) refuse(multipleNames);
+	const prefix = stagePrefix(path);
+	const stages = readdirSync(folder.path)
+		.filter(name => name.startsWith(prefix) && stageSuffix.test(name.slice(prefix.length)))
+		.map(name => join(folder.path, name))
+		.filter(stage => {
+			const candidate = stat(stage);
+			return candidate?.isFile() && candidate.nlink === 2n && same(found, candidate);
+		});
+	const stage = stages[0];
+	if (stage === undefined || stages.length !== 1) throw new RecordWriteError(multipleNames);
+	const before = readCheckedRecord(folder, path, 2n);
+	if (!unchanged(found, before.identity)) refuse("record file changed");
+	const staged = regular(stat(stage), 2n);
+	if (!unchanged(before.identity, staged) || !unchanged(staged, current(folder, path, 2n))) refuse("record file changed");
+	try {
+		unlinkSync(stage);
+		const after = readRecord(folder, path);
+		if (!same(before.identity, after.identity) || !before.bytes.equals(after.bytes)) refuse("recovery comparison failed");
+	} catch {
+		throw new RecordWriteError("track log recovery could not be verified", "unknown");
+	}
 }
 
 export function verifySource(folder: Folder, path: string, before: ReturnType<typeof readRecord>): void {
@@ -80,10 +116,11 @@ export function distinctRecords(a: BigIntStats, b: BigIntStats): void {
 	if (same(a, b)) refuse("hash source is the destination log");
 }
 
-function writeAll(fd: number, bytes: Buffer): void {
+function writeAll(fd: number, bytes: Buffer,
+	write: (fd: number, bytes: Buffer, offset: number, length: number) => number = writeSync): void {
 	let offset = 0;
 	while (offset < bytes.length) {
-		const count = writeSync(fd, bytes, offset, bytes.length - offset);
+		const count = write(fd, bytes, offset, bytes.length - offset);
 		if (count <= 0) refuse("write made no progress");
 		offset += count;
 	}
@@ -96,22 +133,28 @@ export function appendRecord(folder: Folder, path: string, entry: Buffer, prepar
 	const separator = Buffer.from(last === undefined || last === 10 || last === 13 ? "" : "\n");
 	const expected = Buffer.concat([before.bytes, separator, entry]);
 	let writing = false;
+	const append = (fd: number, bytes: Buffer, offset: number, length: number) => {
+		const earlierWrite = writing;
+		writing = true;
+		const count = writeSync(fd, bytes, offset, length);
+		if (count === 0) writing = earlierWrite;
+		return count;
+	};
 	try {
 		const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | flags);
 		try {
 			checkpoint("append-ready");
 			prepare();
 			if (!unchanged(before.identity, inspect(folder, path, fd, before.identity))) refuse("record file changed");
-			writing = true;
-			writeAll(fd, separator);
+			writeAll(fd, separator, append);
 			checkpoint("append-separator");
-			writeAll(fd, entry);
+			writeAll(fd, entry, append);
 			checkpoint("append-written");
-			prepare();
 			inspect(folder, path, fd, before.identity);
 		} finally { closeSync(fd); }
 		const after = readRecord(folder, path);
 		if (!same(before.identity, after.identity) || !after.bytes.equals(expected)) refuse("append comparison failed");
+		prepare();
 	} catch (error) {
 		if (!writing) throw error;
 		throw new RecordWriteError("append could not be verified", "unknown",
@@ -122,7 +165,7 @@ export function appendRecord(folder: Folder, path: string, entry: Buffer, prepar
 export function createRecord(folder: Folder, path: string, bytes: Buffer, prepare: () => void,
 	checkpoint: RecordCheckpoint): void {
 	if (recordExists(folder, path)) refuse("record already exists");
-	const stage = join(folder.path, `.slate-log-${randomUUID()}.tmp`);
+	const stage = join(folder.path, `${stagePrefix(path)}${randomUUID()}.tmp`);
 	let identity: BigIntStats | undefined;
 	let publishing = false;
 	try {
@@ -154,9 +197,14 @@ export function createRecord(folder: Folder, path: string, bytes: Buffer, prepar
 	} catch (error) {
 		if (publishing) throw new RecordWriteError("creation could not be verified", "unknown");
 		if (identity) {
-			folder.check();
-			const staged = stat(stage);
-			if (staged?.isFile() && staged.nlink === 1n && same(identity, staged)) unlinkSync(stage);
+			try {
+				folder.check();
+				const staged = stat(stage);
+				if (staged?.isFile() && staged.nlink === 1n && same(identity, staged)) unlinkSync(stage);
+			} catch {
+				const primary = error instanceof RecordWriteError ? error : new RecordWriteError("record check failed");
+				throw primary.withFact(" A temporary file remains.");
+			}
 		}
 		throw error;
 	}

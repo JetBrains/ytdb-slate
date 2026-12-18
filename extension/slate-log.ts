@@ -1,14 +1,23 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { RecordWriteError } from "./record-admission.ts";
-import { appendRecord, changeRecordFolder, createRecord, distinctRecords, readRecord, recordExists, verifySource,
-	type RecordCheckpoint } from "./record-files.ts";
+import { appendRecord, changeRecordFolder, createRecord, distinctRecords, readRecord, recordExists,
+	recoverTrackLog, verifySource, type RecordCheckpoint } from "./record-files.ts";
 import { READ_ONLY_EARLIER_LOG_PREFIX, RESEARCH_LOG_NAME, readOnlyEarlierLogLine, trackLogName } from "./record-names.ts";
 import type { SlateStore } from "./state.ts";
 
 const types = ["decision", "evidence", "ruling", "risk", "question", "focus", "verification", "handoff"] as const;
-const header = new RegExp(`^##\\s+\\[(?:${types.join("|")})\\]`, "i");
 const hashMarker = "Checked SHA-256:";
+const reference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/gu;
+const escapedPunctuation = /\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/gu;
+const wildcard = "\ufffc";
+const literal = (text: string) => [...text].map(char =>
+	`(?:\\u{${char.codePointAt(0)!.toString(16)}}|${wildcard})`).join("");
+const reserved = new RegExp(`^[#\\s${wildcard}]*(?:${[
+	literal("[") + "(?:" + types.map(literal).join("|") + ")" + literal("]"),
+	literal(hashMarker),
+	literal(READ_ONLY_EARLIER_LOG_PREFIX.trimEnd()),
+].join("|")})`, "iu");
 const lineBreak = /[\r\n\u0085\u2028\u2029]/u;
 const maxEntryBytes = 64 * 1024;
 
@@ -24,8 +33,8 @@ function requireText(value: unknown, single = false): asserts value is string {
 		throw new RecordWriteError("invalid log text");
 	}
 	for (const line of value.split(lineBreak)) {
-		const trimmed = line.trimStart();
-		if (header.test(trimmed) || trimmed.startsWith(hashMarker) || trimmed.startsWith(READ_ONLY_EARLIER_LOG_PREFIX.trimEnd())) {
+		const normalized = line.replace(escapedPunctuation, "$1").replace(reference, wildcard).trimStart();
+		if (reserved.test(normalized)) {
 			throw new RecordWriteError("reserved log line");
 		}
 	}
@@ -63,6 +72,7 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 				recheck();
 				const dir = changeRecordFolder(ctx.cwd, folder);
 				const path = join(dir.path, name);
+				if (name !== RESEARCH_LOG_NAME) recoverTrackLog(dir, path);
 				switch (request.action) {
 					case "append": {
 						if (!types.includes(request.type)) throw new RecordWriteError("invalid entry type");

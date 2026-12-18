@@ -29,7 +29,11 @@ export const requiredRoster: RequiredFile[] = [{
 	platforms: ["win32"],
 }, {
 	file: fileURLToPath(new URL("../test/slate-log-files.test.ts", import.meta.url)),
-	names: ["track log creation publishes complete bytes across interruptions", "track log creation preserves occupants and checks the fork source"],
+	names: [
+		"track log creation publishes complete bytes across interruptions",
+		"track log creation preserves occupants and checks the fork source",
+		"hash refuses alternate names for the destination log",
+	],
 }];
 
 /** Validate the whole roster before platform selection. Names are globally unique. */

@@ -156,13 +156,14 @@ required case with `platforms: ["darwin"]`. The Windows native file has one
 required case with `platforms: ["win32"]`. Each native file registers no case
 outside its platform. The safe record-write command file uses `platforms: ["win32"]`.
 Its six required cases run on real files with a 60-second suite limit.
-The track log file supplies two required cases. The roster has five files in total.
+The track log file supplies three required cases. The roster has five files in total.
 The selected roster has four files on Windows, three on macOS and two on Linux.
 
-The reporter runs only in the macOS and Windows job commands. The Linux runner
-uses its ordinary reporters without this required-file contract. Linux runs
-the shared helper and `test/required-case-contract.test.ts`. Those contract tests
-exercise the helper, reporter, roster and exact narrow-job command.
+The macOS and Windows job commands load the reporter. On Linux,
+`test/required-case-linux.test.ts` runs the reporter over the required files
+that the roster selects for Linux. The test requires a passing verdict.
+`test/required-case-contract.test.ts` checks the helper, reporter, roster and
+the exact macOS and Windows job commands.
 `tsconfig.json` includes the reporter and roster. Node executes their erasable
 TypeScript directly. Linux coverage and the patch gate include only
 `extension/**/*.ts`. The helper, reporter, roster and contract-test lines are
