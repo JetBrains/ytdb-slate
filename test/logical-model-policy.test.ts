@@ -388,16 +388,33 @@ test("trusted replacements remove shipped model rules from prompt and effective 
     assert.match(prompt, new RegExp(`custom guidance for ${replacement.model}`));
     assert.match(effective, new RegExp(`custom guidance for ${replacement.model}`));
   }
-  const promptGuidance = (text: string | undefined, model: string) =>
-    text?.split("\n").find((line) => line.startsWith(`| ${model} |`))?.split("|")[4];
-  const effectiveGuidance = (text: string, model: string) =>
-    text.split(/^- /m).find((block) => block.startsWith(`${model}:`))
-      ?.split("\n").find((line) => line.startsWith("  guidelines: "));
+  const promptGuidance = (text: string | undefined, model: string) => {
+    const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
+    assert.equal(rows.length, 1, `${model}: expected one prompt row`);
+    const columns = rows[0]!.split("|");
+    assert.equal(columns.length, 7, `${model}: expected five prompt cells`);
+    const guidance = columns[4]!;
+    assert.match(guidance, /^ .* $/, `${model}: expected prompt cell padding`);
+    return guidance.slice(1, -1);
+  };
+  const effectiveGuidance = (text: string, model: string) => {
+    const blocks = text.split(/^- /m).slice(1).filter((block) => block.startsWith(`${model}:`));
+    assert.equal(blocks.length, 1, `${model}: expected one effective output entry`);
+    const fields = blocks[0]!.split("\n").filter((line) => line.startsWith("  guidelines:"));
+    assert.equal(fields.length, 1, `${model}: expected one effective output guidelines line`);
+    const prefix = "  guidelines: ";
+    assert.ok(fields[0]!.startsWith(prefix), `${model}: expected effective output guidelines prefix`);
+    return fields[0]!.slice(prefix.length);
+  };
   for (const [model, phrase] of shippedPhrases) {
     assert.equal(promptGuidance(unreplacedPrompt, model)?.includes(phrase), true, `${model}: unreplaced prompt must contain ${phrase}`);
     assert.equal(effectiveGuidance(unreplacedEffective, model)?.includes(phrase), true, `${model}: unreplaced effective output must contain ${phrase}`);
     assert.equal(promptGuidance(prompt, model)?.includes(phrase), false, `${model}: replaced prompt must omit ${phrase}`);
     assert.equal(effectiveGuidance(effective, model)?.includes(phrase), false, `${model}: replaced effective output must omit ${phrase}`);
+  }
+  for (const { model, guidelines: [expected] } of replacements) {
+    assert.equal(promptGuidance(prompt, model), expected, `${model}: replaced prompt must equal custom guidance`);
+    assert.equal(effectiveGuidance(effective, model), expected, `${model}: replaced effective output must equal custom guidance`);
   }
   for (const staleRule of [
     "The Sol governing-rule preference for changes that amend governing rules expressed in prose overrides the general Flash preference.",

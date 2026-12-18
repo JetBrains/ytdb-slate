@@ -2129,9 +2129,20 @@ try {
 			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include, replace } } } });
 			const replacementPrompt = logicalRender.renderLogicalModelPrompt(replacementResolution.policy).text;
 			const replacementEffective = logicalRender.renderEffectiveLogicalModelPolicy(replacementResolution);
-			const promptGuidance = (text, model) => text?.split("\n").find((line) => line.startsWith(`| ${model} |`))?.split("|")[4];
-			const effectiveGuidance = (text, model) => text.split(/^- /m).find((block) => block.startsWith(`${model}:`))
-				?.split("\n").find((line) => line.startsWith("  guidelines: "));
+			const promptGuidance = (text, model) => {
+				const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
+				if (rows.length !== 1) return undefined;
+				const columns = rows[0].split("|");
+				const guidance = columns[4];
+				return columns.length === 7 && /^ .* $/.test(guidance) ? guidance.slice(1, -1) : undefined;
+			};
+			const effectiveGuidance = (text, model) => {
+				const blocks = text.split(/^- /m).slice(1).filter((block) => block.startsWith(`${model}:`));
+				if (blocks.length !== 1) return undefined;
+				const fields = blocks[0].split("\n").filter((line) => line.startsWith("  guidelines:"));
+				const prefix = "  guidelines: ";
+				return fields.length === 1 && fields[0].startsWith(prefix) ? fields[0].slice(prefix.length) : undefined;
+			};
 			const shippedGuidanceChecks = shippedPhrases.map(([model, phrase]) => ({
 				model, phrase,
 				unreplacedPromptHasPhrase: promptGuidance(unreplacedPrompt, model)?.includes(phrase) === true,
@@ -2140,13 +2151,19 @@ try {
 				replacedEffectiveOmitsPhrase: effectiveGuidance(replacementEffective, model)?.includes(phrase) === false,
 			}));
 			const shippedGuidanceRemoved = shippedGuidanceChecks.every((row) => row.unreplacedPromptHasPhrase && row.unreplacedEffectiveHasPhrase && row.replacedPromptOmitsPhrase && row.replacedEffectiveOmitsPhrase);
+			const guidanceComparisons = replace.map(({ model, guidelines: [expected] }) => ({
+				model, expected,
+				prompt: promptGuidance(replacementPrompt, model) ?? null,
+				effective: effectiveGuidance(replacementEffective, model) ?? null,
+			}));
+			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
 			const exclusionPrompt = logicalRender.renderLogicalModelPrompt(exclusionResolution.policy).text;
 			const exclusionEffective = logicalRender.renderEffectiveLogicalModelPolicy(exclusionResolution);
 			const exclusionReferencesStayConditional = exclusionPrompt !== undefined && [exclusionPrompt, exclusionEffective].every((text) => text.includes("Prefer Sol 6.1 over Astra.")) && !exclusionPrompt.includes("| sol-6.1 |") && !exclusionEffective.includes("- sol-6.1:");
-			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && shippedGuidanceRemoved && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { shippedGuidanceChecks, rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
+			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && shippedGuidanceRemoved && exactCustomGuidance && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { guidanceComparisons, shippedGuidanceChecks, rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
 			const recoveryPolicy = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1", "gemini-3.8-flash", "luna-6", "claude-opus-5.5"] }, compressor: { models: [{ model: "sol-6.1", effort: "medium" }, { model: "gemini-3.8-flash", effort: "low" }] } } } }).policy;
 			const preferences = new logicalRecovery.RecoveryPreferences(recoveryPolicy);
 			const admission = preferences.admit();
