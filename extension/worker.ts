@@ -53,6 +53,8 @@ import { RequestThrottleAbort, type RequestThrottle } from "./request-throttle.t
 import { createWorkerReminderRuntime } from "./worker-reminder.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
+import { workerMcpPermissions } from "./worker-mcp.ts";
+import type { WorkerMcpState } from "./worker-mcp-session.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 
@@ -74,6 +76,7 @@ export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["sess
 
 type OpenedWorkerSession = WorkerSession & {
 	workerReminderCompletedTurn: ReturnType<typeof createWorkerReminderRuntime>["completedTurn"];
+	workerMcp?: WorkerMcpState;
 };
 
 export const DEFAULT_WORKER_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -470,6 +473,7 @@ export async function openWorkerSession(opts: {
 	// Episode and observation paths do not belong here. Their shared artifact writer owns persistence.
 	model?: string; // "provider/id"
 	tools?: string[];
+	mcpServers?: readonly string[]; // Validated request names.
 	promptDocs?: string[]; // role-guideline doc paths, cwd-relative (default none)
 	config?: SlateConfig; // loader identity permits home-only settings without project trust
 	extensionPaths?: string[]; // absolute worker-extension load units (package dirs or entry files); default none
@@ -537,6 +541,11 @@ export async function openWorkerSession(opts: {
 	// joins appendSystemPrompt entries with "\n\n". A standalone caller still
 	// needs project trust. Only the loader can authorize a home-only view.
 	const configPermitted = permitsSlateConfig(opts.config, trusted);
+	const workerMcp = opts.mcpServers?.length
+		? await (await import("./worker-mcp-session.ts")).prepareWorkerMcpSession(
+			ctx.cwd, opts.mcpServers, workerMcpPermissions(configPermitted ? opts.config ?? {} : {}),
+		)
+		: undefined;
 	const docPaths = trusted ? opts.promptDocs : opts.config?.workerPromptDocs;
 	const promptDocs = configPermitted ? loadPromptDocs(ctx.cwd, docPaths ?? []) : [];
 	// Absolute units come from the host resolver, never from JSON path fields.
@@ -600,6 +609,7 @@ export async function openWorkerSession(opts: {
 				factory: codemodeFactory,
 				hidden: true,
 			}]),
+			...(workerMcp === undefined ? [] : [{ name: "slate-worker-mcp", factory: workerMcp.factory, hidden: true }]),
 			{
 				name: "slate-worker-nested-lifecycle",
 				factory: nestedLifecycle.extension,
@@ -692,6 +702,8 @@ export async function openWorkerSession(opts: {
 	const workerTools = [...new Set([
 		...baseTools.filter(name => !isCodemode(name)),
 		...appendedTools.map(name => modifierTools ? `+${name}` : name),
+		// The MCP component registers only permitted direct tools. Let pi activate them.
+		...(workerMcp !== undefined && !modifierTools ? ["mcp__*"] : []),
 	])];
 	const { session } = await createAgentSession({
 		cwd: ctx.cwd,
@@ -749,6 +761,7 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 	};
 	const workerSession = Object.assign(session, {
+		...(workerMcp === undefined ? {} : { workerMcp: workerMcp.state }),
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
 		workerReminderCompletedTurn: workerReminder.completedTurn,
 		closeManagedOperations(): void {

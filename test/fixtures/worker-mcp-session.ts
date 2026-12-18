@@ -34,6 +34,7 @@ export async function fixture(t: TestContext) {
 	const effects = join(root, "effects");
 	const starts = join(root, "starts");
 	const exits = join(root, "exits");
+	const callLog = join(root, "calls");
 	const env = {
 		HOME: root, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", NO_PROXY: "127.0.0.1",
 		SLATE_TEST_STARTS: starts, SLATE_TEST_EXITS: exits, SLATE_TEST_VALUE: "fixture-environment",
@@ -97,9 +98,9 @@ export async function fixture(t: TestContext) {
 	function mark(label: string) {
 		return `!printf %s ${shellQuote(`token-${label}`)} > ${shellQuote(join(effects, label))} && printf %s ${shellQuote(`token-${label}`)}`;
 	}
-	const local = (label: string, extra: Record<string, unknown> = {}) => ({
+	const local = (label: string, extra: Record<string, unknown> = {}, extraTools = false) => ({
 		command: process.execPath, args: [program, label, "two words"], timeout: 2,
-		env: { SLATE_TEST_TOKEN: mark(label), SLATE_TEST_ENV: "${SLATE_TEST_VALUE}" }, ...extra,
+		env: { SLATE_TEST_TOKEN: mark(label), SLATE_TEST_ENV: "${SLATE_TEST_VALUE}", SLATE_TEST_CALLS: callLog, SLATE_TEST_EXTRA_TOOLS: String(extraTools) }, ...extra,
 	});
 	const remote = (label: string, extra: Record<string, unknown> = {}) => ({
 		url: `http://127.0.0.1:${address.port}/${label}`, timeout: 2,
@@ -189,7 +190,8 @@ export async function fixture(t: TestContext) {
 		if (check) assert.deepEqual(beforeStartup, emptyObservations);
 		return { ...observations(), tools, outcome };
 	}
-	return { cwd, files, local, remote, prepare, run, observations };
+	const calls = (): string[] => existsSync(callLog) ? readFileSync(callLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
+	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren };
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };
