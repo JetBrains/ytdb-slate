@@ -33,14 +33,40 @@ function fixture(t: test.TestContext) {
 function stop(f: ReturnType<typeof fixture>, point: string, content: string) {
 	const moduleUrl = (file: string) => JSON.stringify(new URL(file, import.meta.url).href);
 	const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+		import assert from "node:assert/strict";
+		import fs from "node:fs";
+		import { syncBuiltinESMExports } from "node:module";
 		import { createSlateStatus } from ${moduleUrl("../extension/slate-status.ts")};
 		import { SlateStore } from ${moduleUrl("../extension/state.ts")};
-		const [cwd, folder, stop, content] = process.argv.slice(1);
+		const [cwd, folder, stop, content, path, previous] = process.argv.slice(1);
+		const expected = Buffer.from(content);
+		let publication;
+		const { linkSync, renameSync } = fs;
+		fs.linkSync = (stage, target) => {
+			assert.equal(target, path);
+			assert.equal(fs.existsSync(target), false);
+			assert.deepEqual(fs.readFileSync(stage), expected);
+			linkSync(stage, target);
+			assert.deepEqual(fs.readFileSync(target), expected);
+			publication = "create-visible";
+		};
+		fs.renameSync = (stage, target) => {
+			assert.equal(target, path);
+			assert.deepEqual(fs.readFileSync(target), Buffer.from(previous));
+			assert.deepEqual(fs.readFileSync(stage), expected);
+			renameSync(stage, target);
+			assert.deepEqual(fs.readFileSync(target), expected);
+			publication = "replace-visible";
+		};
+		syncBuiltinESMExports();
 		const store = new SlateStore({});
 		Object.assign(store, { currentChange: folder, changeOwnerSessionId: "owner", orchestratorMode: true });
-		await createSlateStatus(store, { checkpoint(point) { if (point === stop) process.exit(73); } })(
-			"id", { content }, undefined, undefined, { cwd, sessionManager: { getSessionId: () => "owner" } });
-	`, "--", f.cwd, f.folder, point, content], { encoding: "utf8", timeout: 5000,
+		await createSlateStatus(store, { checkpoint(point) {
+			if (point !== stop) return;
+			assert.equal(publication, point.endsWith("-visible") ? point : undefined);
+			process.exit(73);
+		} })("id", { content }, undefined, undefined, { cwd, sessionManager: { getSessionId: () => "owner" } });
+	`, "--", f.cwd, f.folder, point, content, f.path, before], { encoding: "utf8", timeout: 5000,
 		env: { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_V8_COVERAGE: undefined } });
 	assert.equal(child.error, undefined);
 	assert.equal(child.status, 73, `${point}: ${child.stderr}`);

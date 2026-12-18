@@ -54,13 +54,15 @@ test("status checks inclusive byte limits and only splits lines at line feeds", 
 	const line = "é".repeat(2048);
 	const full = (line + "\n").repeat(63) + line.slice(32) + "x";
 	assert.equal(Buffer.byteLength(full), 262144);
-	for (const content of [line, full]) {
+	for (const content of [line, `x\n${line}`, full]) {
 		await f.call(content);
 		assert.deepEqual(fromStatus(f), Buffer.from(content));
 	}
 	for (const [content, reason] of [
 		[full + "x", /status exceeds 256 KiB.*no-write/],
 		[line + "x", /status line exceeds 4 KiB.*no-write/],
+		[`x\n${line}x\nEnd`, /status line exceeds 4 KiB.*no-write/],
+		[`x\n${line}x`, /status line exceeds 4 KiB.*no-write/],
 		["\r".repeat(4097), /status line exceeds 4 KiB.*no-write/],
 		["\ud800", /invalid status text.*no-write/],
 		[123 as never, /invalid status text.*no-write/],
@@ -195,11 +197,11 @@ test("status keeps the primary failure when temporary cleanup fails", async t =>
 	assert.equal(readdirSync(f.dir).length, 1);
 });
 
-test("staging distinguishes a zero-byte write from a throw after a short write", async t => {
-	const f = fixture(t);
-	writeFileSync(f.path, initial);
+test("staging write failures leave status unchanged and do not stop waiters", { timeout: 1000 }, async t => {
 	const write = fs.writeSync;
 	for (const partial of [false, true]) {
+		const f = fixture(t);
+		writeFileSync(f.path, initial);
 		let calls = 0;
 		const mock = t.mock.method(fs, "writeSync", (fd: number, bytes: Buffer, offset: number, length: number) => {
 			calls++;
@@ -208,15 +210,57 @@ test("staging distinguishes a zero-byte write from a throw after a short write",
 			throw new Error("private system message");
 		});
 		syncBuiltinESMExports();
+		const restore = () => { mock.mock.restore(); syncBuiltinESMExports(); };
+		const first = assert.rejects(f.call(), partial
+			? { message: "slate record: record check failed. Write state: no-write." }
+			: { message: "slate record: write made no progress. Write state: no-write." });
+		const waiting = f.call("Waiting", { before() {
+			restore();
+			assert.equal(calls, partial ? 2 : 1);
+			assert.deepEqual(fromStatus(f), initial);
+			assert.deepEqual(readdirSync(f.dir), ["status.md"]);
+		} });
 		try {
-			await assert.rejects(f.call(), partial
-				? { message: "slate record: status staging could not be verified. Write state: unknown." }
-				: { message: "slate record: write made no progress. Write state: no-write." });
-		} finally { mock.mock.restore(); syncBuiltinESMExports(); }
-		assert.equal(calls, partial ? 2 : 1);
-		assert.deepEqual(fromStatus(f), initial);
+			for (const result of await Promise.allSettled([first, waiting])) {
+				if (result.status === "rejected") throw result.reason;
+			}
+		} finally { restore(); }
+		assert.deepEqual(fromStatus(f), Buffer.from("Waiting"));
 		assert.deepEqual(readdirSync(f.dir), ["status.md"]);
 	}
+});
+
+test("status reports a temporary file left without a verified identity", async t => {
+	const f = fixture(t);
+	writeFileSync(f.path, initial);
+	const inspect = t.mock.method(fs, "fstatSync", () => { throw new Error("private system message"); });
+	syncBuiltinESMExports();
+	try {
+		await assert.rejects(f.call(), {
+			message: "slate record: record check failed. Write state: no-write. A temporary file remains.",
+		});
+	} finally { inspect.mock.restore(); syncBuiltinESMExports(); }
+	assert.equal(inspect.mock.callCount(), 1);
+	const names = readdirSync(f.dir).sort();
+	assert.equal(names.length, 2);
+	assert.match(names[0]!, /^\.slate-log-status\.md-.*\.tmp$/u);
+	assert.deepEqual(readFileSync(join(f.dir, names[0]!)), Buffer.alloc(0));
+	assert.deepEqual(fromStatus(f), initial);
+});
+
+test("a failure after status recovery reports unknown and stops waiters", { timeout: 1000 }, async t => {
+	const f = fixture(t);
+	writeFileSync(f.path, initial);
+	const stage = join(f.dir, ".slate-log-status.md-12345678-1234-4234-8234-123456789abc.tmp");
+	fs.linkSync(f.path, stage);
+	const abort = new AbortController();
+	const first = assert.rejects(f.call("New", { checkpoint(point) {
+		if (point === "replace-ready") abort.abort();
+	} }, abort.signal), /status update could not be verified.*unknown/);
+	const waiting = assert.rejects(f.call("Waiting"), /earlier write is unknown.*no-write/);
+	await Promise.all([first, waiting]);
+	assert.deepEqual(fromStatus(f), initial);
+	assert.deepEqual(readdirSync(f.dir), ["status.md"]);
 });
 
 test("status detects staging interference before publication", async t => {
@@ -260,6 +304,16 @@ test("status requires mode and current ownership without a project trust check",
 	assert.equal(existsSync(f.path), false);
 	await f.call();
 	assert.deepEqual(fromStatus(f), Buffer.from(request.content));
+});
+
+test("status refuses when mode ends after admission", async t => {
+	const f = fixture(t);
+	writeFileSync(f.path, initial);
+	const names = readdirSync(f.dir);
+	await assert.rejects(f.call("New", { before() { f.store.orchestratorMode = false; } }),
+		/ownership changed.*no-write/);
+	assert.deepEqual(fromStatus(f), initial);
+	assert.deepEqual(readdirSync(f.dir), names);
 });
 
 test("real close, fork and successor adoption refuse during an admitted write", { timeout: 3000 }, async t => {
