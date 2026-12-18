@@ -14,6 +14,7 @@ import test, { type TestContext } from "node:test";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { registerSlateTools } from "../extension/tools.ts";
+import { loadConfig } from "../extension/config.ts";
 import { renderCompactResult } from "../extension/render.ts";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchResult } from "../extension/threads.ts";
@@ -2768,6 +2769,83 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.equal(await start, result.thread.id);
   assert.deepEqual(reports, [result.thread.id]);
 });
+
+test("the registered thread tool refuses requested MCP servers before it opens a worker", { timeout: 3000 }, async (t) => {
+  const f = startFixture(t);
+  const agent = join(f.ctx.cwd, "agent");
+  mkdirSync(agent);
+  writeFileSync(join(agent, "slate.json"), JSON.stringify({ workerMcp: { "issue-tracker": ["read"] } }));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const config = (() => {
+    try { return loadConfig(f.ctx.cwd, false, assert.fail); }
+    finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
+  })();
+  const manager = new ThreadManager(f.store, config, undefined, fixtureRuntime());
+  t.after(async () => { await manager.disposeAll(); }, { timeout: 3000 });
+  t.mock.method(manager as unknown as { openWorkerFor(): never }, "openWorkerFor", () => assert.fail("opened a worker"));
+  let tool!: ToolDefinition;
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => manager);
+  assert.partialDeepStrictEqual(tool.parameters, {
+    properties: { mcpServers: { type: "array", items: { type: "string" } } },
+  });
+  const execute = (value: unknown) => Promise.resolve(tool.execute(
+    "call", { ...f.opts, mcpServers: value }, undefined, undefined, f.ctx as ExtensionToolContext,
+  ));
+  for (const value of [null, "issue-tracker", [3], Array(1)]) {
+    assert.throws(() => tool.prepareArguments!({ ...f.opts, mcpServers: value }), /mcpServers must be a list of exact/);
+    await assert.rejects(execute(value), /mcpServers must be a list of exact/);
+  }
+  const request = ["issue-tracker", "issue-tracker"];
+  const args = { ...f.opts, mcpServers: request };
+  assert.deepEqual(tool.prepareArguments!(args), args);
+  await assert.rejects(execute(["issue-tracker", "issue_tracker"]), { message: 'This action cannot request MCP server "issue_tracker". Set at least one valid tool entry for that server in workerMcp. No worker started.' });
+  await assert.rejects(execute(request), /Worker MCP access is unavailable/);
+  assert.equal(f.store.threads.size, 0);
+  assert.equal(f.store.episodes.size, 0);
+});
+
+test("the registered thread tool treats an empty MCP request as an ordinary action", { timeout: 3000 }, async (t) => {
+  const f = startFixture(t);
+  let tool!: ToolDefinition;
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+  for (const params of [f.opts, { ...f.opts, mcpServers: [] }]) {
+    const result = await tool.execute("call", params, undefined, undefined, f.ctx as ExtensionToolContext);
+    assert.match(result.content[0]?.type === "text" ? result.content[0].text : "", /STATUS: OK[\s\S]*worker output/);
+  }
+  assert.equal(f.entries(), 2);
+});
+
+for (const path of ["preparation", "tool execution", "manager dispatch"] as const) {
+  test(`worker MCP ignores inherited requests during ${path}`, { timeout: 3000 }, async (t) => {
+    const f = startFixture(t);
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    let reads = 0;
+    const inherited = Object.assign(Object.create({
+      get mcpServers() { reads++; return null; },
+    }), f.opts);
+    const invalid = { ...f.opts, mcpServers: null };
+    const refusal = /mcpServers must be a list of exact/;
+    if (path === "preparation") {
+      assert.equal(tool.prepareArguments!(inherited), inherited);
+      assert.throws(() => tool.prepareArguments!(invalid), refusal);
+    } else if (path === "tool execution") {
+      const execute = async (args: unknown) => tool.execute("call", args, undefined, undefined, f.ctx as ExtensionToolContext);
+      const result = await execute(inherited);
+      assert.partialDeepStrictEqual(result.details, { status: "ok" });
+      await assert.rejects(execute(invalid), refusal);
+    } else {
+      const result = await f.manager.dispatch(inherited, f.ctx, undefined);
+      assert.equal(result.episode.status, "ok");
+      await assert.rejects(f.manager.dispatch(invalid as unknown as DispatchOptions, f.ctx, undefined), refusal);
+    }
+    assert.equal(reads, 0);
+  });
+}
 
 for (const scenario of ["success", "success with async scheduling", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
   test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${scenario}`, { timeout: 3_000 }, async (t) => {

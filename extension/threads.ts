@@ -54,6 +54,7 @@ import {
 } from "./worker.ts";
 import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
+import { selectWorkerMcpServers, workerMcpPermissions } from "./worker-mcp.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
 import { loadImplementationReviewGuidance, validateReviewPerspectives, type ReviewFileReader } from "./review-perspectives.ts";
@@ -118,6 +119,7 @@ export interface DispatchOptions {
 	effort?: unknown;
 	reason?: string; // sanitized dispatch rationale, required and at most 200 characters
 	tools?: string[];
+	mcpServers?: unknown;
 	/** Optional built-in implementation-review selection. Never persisted. */
 	reviewPerspectives?: unknown;
 }
@@ -434,6 +436,9 @@ export class ThreadManager {
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		if (Object.hasOwn(opts, "mcpServers") && selectWorkerMcpServers(workerMcpPermissions(this.config), opts.mcpServers).length > 0) {
+			throw new Error("Worker MCP access is unavailable. Omit mcpServers or pass an empty list to run without it. No worker started.");
+		}
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
