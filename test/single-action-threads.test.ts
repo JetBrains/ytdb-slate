@@ -2785,7 +2785,7 @@ test("the registered thread tool refuses requested MCP servers before it opens a
     }
   })();
   const manager = new ThreadManager(f.store, config, undefined, fixtureRuntime());
-  t.after(async () => { await manager.disposeAll(); });
+  t.after(async () => { await manager.disposeAll(); }, { timeout: 3000 });
   t.mock.method(manager as unknown as { openWorkerFor(): never }, "openWorkerFor", () => assert.fail("opened a worker"));
   let tool!: ToolDefinition;
   registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => manager);
@@ -2802,7 +2802,7 @@ test("the registered thread tool refuses requested MCP servers before it opens a
   const request = ["issue-tracker", "issue-tracker"];
   const args = { ...f.opts, mcpServers: request };
   assert.deepEqual(tool.prepareArguments!(args), args);
-  await assert.rejects(execute(["issue-tracker", "issue_tracker"]), /cannot request MCP server "issue_tracker"/);
+  await assert.rejects(execute(["issue-tracker", "issue_tracker"]), { message: 'This action cannot request MCP server "issue_tracker". Set at least one valid tool entry for that server in workerMcp. No worker started.' });
   await assert.rejects(execute(request), /Worker MCP access is unavailable/);
   assert.equal(f.store.threads.size, 0);
   assert.equal(f.store.episodes.size, 0);
@@ -2818,6 +2818,34 @@ test("the registered thread tool treats an empty MCP request as an ordinary acti
   }
   assert.equal(f.entries(), 2);
 });
+
+for (const path of ["preparation", "tool execution", "manager dispatch"] as const) {
+  test(`worker MCP ignores inherited requests during ${path}`, { timeout: 3000 }, async (t) => {
+    const f = startFixture(t);
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    let reads = 0;
+    const inherited = Object.assign(Object.create({
+      get mcpServers() { reads++; return null; },
+    }), f.opts);
+    const invalid = { ...f.opts, mcpServers: null };
+    const refusal = /mcpServers must be a list of exact/;
+    if (path === "preparation") {
+      assert.equal(tool.prepareArguments!(inherited), inherited);
+      assert.throws(() => tool.prepareArguments!(invalid), refusal);
+    } else if (path === "tool execution") {
+      const execute = async (args: unknown) => tool.execute("call", args, undefined, undefined, f.ctx as ExtensionToolContext);
+      const result = await execute(inherited);
+      assert.partialDeepStrictEqual(result.details, { status: "ok" });
+      await assert.rejects(execute(invalid), refusal);
+    } else {
+      const result = await f.manager.dispatch(inherited, f.ctx, undefined);
+      assert.equal(result.episode.status, "ok");
+      await assert.rejects(f.manager.dispatch(invalid as unknown as DispatchOptions, f.ctx, undefined), refusal);
+    }
+    assert.equal(reads, 0);
+  });
+}
 
 for (const scenario of ["success", "success with async scheduling", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
   test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${scenario}`, { timeout: 3_000 }, async (t) => {

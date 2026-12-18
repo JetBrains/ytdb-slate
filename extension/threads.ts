@@ -436,7 +436,7 @@ export class ThreadManager {
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
-		if (opts.mcpServers !== undefined && selectWorkerMcpServers(workerMcpPermissions(this.config), opts.mcpServers).length > 0) {
+		if (Object.hasOwn(opts, "mcpServers") && selectWorkerMcpServers(workerMcpPermissions(this.config), opts.mcpServers).length > 0) {
 			throw new Error("Worker MCP access is unavailable. Omit mcpServers or pass an empty list to run without it. No worker started.");
 		}
 		const runtime = this.logicalRuntime;

@@ -269,7 +269,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
-				assertWorkerMcpRequest(original.mcpServers);
+				if (Object.hasOwn(original, "mcpServers")) assertWorkerMcpRequest(original.mcpServers);
 			}
 			return args as Static<typeof parameters>;
 		},
@@ -355,7 +355,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					model: params.model,
 					reason: params.reason,
 					tools: params.tools,
-					mcpServers: raw.mcpServers,
+					mcpServers: Object.hasOwn(raw, "mcpServers") ? raw.mcpServers : undefined,
 					reviewPerspectives: raw.reviewPerspectives,
 				},
 				ctx,

@@ -74,7 +74,7 @@ export function selectWorkerMcpServers(permissions: WorkerMcpPermissions, value:
 	const names = [...new Set(value)];
 	for (const server of names) {
 		if (!permissions.entriesFor(server)) {
-			throw new Error(`This action cannot request MCP server ${JSON.stringify(server)}. No worker started.`);
+			throw new Error(`This action cannot request MCP server ${JSON.stringify(server)}. Set at least one valid tool entry for that server in workerMcp. No worker started.`);
 		}
 	}
 	return names;
