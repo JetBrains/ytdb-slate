@@ -2,7 +2,7 @@
   "schema": 2,
   "version": "0.23.0",
   "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
-  "status": "promoted",
+  "status": "complete",
   "upload": "verified",
   "promotion": "verified",
   "requestBaseSha": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
@@ -54,5 +54,5 @@
   "tag": "v0.23.0",
   "internalTag": "slate-candidate",
   "createdAt": "2026-12-18T14:31:28.365Z",
-  "updatedAt": "2026-12-18T15:26:33.184Z"
+  "updatedAt": "2026-12-18T15:26:52.181Z"
 }
