@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -412,7 +413,8 @@ test("trusted replacements remove shipped model rules from prompt and effective 
     assert.equal(promptGuidance(prompt, model)?.includes(phrase), false, `${model}: replaced prompt must omit ${phrase}`);
     assert.equal(effectiveGuidance(effective, model)?.includes(phrase), false, `${model}: replaced effective output must omit ${phrase}`);
   }
-  for (const { model, guidelines: [expected] } of replacements) {
+  for (const [model] of shippedPhrases) {
+    const expected = `custom guidance for ${model}`;
     assert.equal(promptGuidance(prompt, model), expected, `${model}: replaced prompt must equal custom guidance`);
     assert.equal(effectiveGuidance(effective, model), expected, `${model}: replaced effective output must equal custom guidance`);
   }
@@ -426,6 +428,9 @@ test("trusted replacements remove shipped model rules from prompt and effective 
   }
   assert.ok(prompt.includes(EXPECTED_GUIDANCE_MEANING));
   assert.ok(effective.includes(EXPECTED_GUIDANCE_MEANING));
+  // These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
+  assert.equal(createHash("sha256").update(prompt).digest("hex"), "bd092168e22ad4cf1b02e4c590408795f0bf0ae3bbc05bdeb19689ed5d55a10b", "complete replacement prompt");
+  assert.equal(createHash("sha256").update(effective).digest("hex"), "98787530e5dd03fc62b4bd45a64c3f5425513765f21217cac1c4582393d3f8ec", "complete replacement effective output");
 });
 
 test("remaining active guidance may refer to an excluded model without selecting it", () => {
