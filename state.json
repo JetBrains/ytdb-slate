@@ -2,9 +2,9 @@
   "schema": 2,
   "version": "0.23.0",
   "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
-  "status": "promotion-unknown",
+  "status": "promoted",
   "upload": "verified",
-  "promotion": "unknown",
+  "promotion": "verified",
   "requestBaseSha": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
   "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
   "releaseParent": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
@@ -46,10 +46,13 @@
     "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
     "execution": "50320670989:2",
     "expectedLatest": "0.22.0",
-    "intentAt": "2026-12-18T15:25:54.908Z"
+    "intentAt": "2026-12-18T15:25:54.908Z",
+    "before": "0.22.0",
+    "result": "verified",
+    "after": "0.23.0"
   },
   "tag": "v0.23.0",
   "internalTag": "slate-candidate",
   "createdAt": "2026-12-18T14:31:28.365Z",
-  "updatedAt": "2026-12-18T15:25:54.908Z"
+  "updatedAt": "2026-12-18T15:26:33.184Z"
 }
