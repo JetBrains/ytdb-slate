@@ -91,8 +91,8 @@ Main-session recovery stops and asks for a model choice.
 Handoff adoption pauses.
 
 To use these models, set an explicit `include` that lists every wanted model.
-The installation needs `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry to use both defaults.
-To use `astra-6.2`, the registry must contain `openai/gpt-6.2-astra`.
+The shipped routes for `sol-6.2` and `astra-6.3` require `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry.
+The shipped route for `astra-6.2` requires `openai/gpt-6.2-astra` in the pi model registry.
 
 Sonnet and Opus use this caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
 

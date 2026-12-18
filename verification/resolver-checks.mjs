@@ -2115,17 +2115,38 @@ try {
 				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
 				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
 			];
-			const replacementConfig = { router: { models: { include: [...logicalDefinitions.DEFAULT_LOGICAL_MODEL_NAMES, "gemini-3.8-flash"], replace: ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].map((model) => ({ model, guidelines: [`custom guidance for ${model}`] })) } } };
-			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: replacementConfig });
+			const shippedPhrases = [
+				["luna-6", "never primary research, implementation, design, or review"],
+				["sol-6.2", "default thread choice"],
+				["gemini-3.8-flash", "generally prefer over Luna when available"],
+				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
+			];
+			const include = [...logicalDefinitions.DEFAULT_LOGICAL_MODEL_NAMES, "gemini-3.8-flash"];
+			const replace = shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] }));
+			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include } } } });
+			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
+			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
+			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include, replace } } } });
 			const replacementPrompt = logicalRender.renderLogicalModelPrompt(replacementResolution.policy).text;
 			const replacementEffective = logicalRender.renderEffectiveLogicalModelPolicy(replacementResolution);
+			const promptGuidance = (text, model) => text?.split("\n").find((line) => line.startsWith(`| ${model} |`))?.split("|")[4];
+			const effectiveGuidance = (text, model) => text.split(/^- /m).find((block) => block.startsWith(`${model}:`))
+				?.split("\n").find((line) => line.startsWith("  guidelines: "));
+			const shippedGuidanceChecks = shippedPhrases.map(([model, phrase]) => ({
+				model, phrase,
+				unreplacedPromptHasPhrase: promptGuidance(unreplacedPrompt, model)?.includes(phrase) === true,
+				unreplacedEffectiveHasPhrase: effectiveGuidance(unreplacedEffective, model)?.includes(phrase) === true,
+				replacedPromptOmitsPhrase: promptGuidance(replacementPrompt, model)?.includes(phrase) === false,
+				replacedEffectiveOmitsPhrase: effectiveGuidance(replacementEffective, model)?.includes(phrase) === false,
+			}));
+			const shippedGuidanceRemoved = shippedGuidanceChecks.every((row) => row.unreplacedPromptHasPhrase && row.unreplacedEffectiveHasPhrase && row.replacedPromptOmitsPhrase && row.replacedEffectiveOmitsPhrase);
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
 			const exclusionPrompt = logicalRender.renderLogicalModelPrompt(exclusionResolution.policy).text;
 			const exclusionEffective = logicalRender.renderEffectiveLogicalModelPolicy(exclusionResolution);
 			const exclusionReferencesStayConditional = exclusionPrompt !== undefined && [exclusionPrompt, exclusionEffective].every((text) => text.includes("Prefer Sol 6.1 over Astra.")) && !exclusionPrompt.includes("| sol-6.1 |") && !exclusionEffective.includes("- sol-6.1:");
-			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
+			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && shippedGuidanceRemoved && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { shippedGuidanceChecks, rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
 			const recoveryPolicy = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1", "gemini-3.8-flash", "luna-6", "claude-opus-5.5"] }, compressor: { models: [{ model: "sol-6.1", effort: "medium" }, { model: "gemini-3.8-flash", effort: "low" }] } } } }).policy;
 			const preferences = new logicalRecovery.RecoveryPreferences(recoveryPolicy);
 			const admission = preferences.admit();

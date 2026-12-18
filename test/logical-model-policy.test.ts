@@ -367,8 +367,19 @@ test("prompt rendering pins exact instructions, columns, sanitation, and determi
 });
 
 test("trusted replacements remove shipped model rules from prompt and effective output", () => {
-  const replacements = ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].map((model) => ({ model, guidelines: [`custom guidance for ${model}`] }));
-  const resolution = resolve({ router: { models: { include: [...DEFAULT_NAMES, "gemini-3.8-flash"], replace: replacements } } });
+  const shippedPhrases = [
+    ["luna-6", "never primary research, implementation, design, or review"],
+    ["sol-6.2", "default thread choice"],
+    ["gemini-3.8-flash", "generally prefer over Luna when available"],
+    ["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
+  ] as const;
+  const include = [...DEFAULT_NAMES, "gemini-3.8-flash"];
+  const replacements = shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] }));
+  const unreplaced = resolve({ router: { models: { include } } });
+  assert.ok(unreplaced.policy);
+  const unreplacedPrompt = renderLogicalModelPrompt(unreplaced.policy).text;
+  const unreplacedEffective = renderEffectiveLogicalModelPolicy(unreplaced);
+  const resolution = resolve({ router: { models: { include, replace: replacements } } });
   assert.ok(resolution.policy);
   const prompt = renderLogicalModelPrompt(resolution.policy).text;
   const effective = renderEffectiveLogicalModelPolicy(resolution);
@@ -376,6 +387,17 @@ test("trusted replacements remove shipped model rules from prompt and effective 
   for (const replacement of replacements) {
     assert.match(prompt, new RegExp(`custom guidance for ${replacement.model}`));
     assert.match(effective, new RegExp(`custom guidance for ${replacement.model}`));
+  }
+  const promptGuidance = (text: string | undefined, model: string) =>
+    text?.split("\n").find((line) => line.startsWith(`| ${model} |`))?.split("|")[4];
+  const effectiveGuidance = (text: string, model: string) =>
+    text.split(/^- /m).find((block) => block.startsWith(`${model}:`))
+      ?.split("\n").find((line) => line.startsWith("  guidelines: "));
+  for (const [model, phrase] of shippedPhrases) {
+    assert.equal(promptGuidance(unreplacedPrompt, model)?.includes(phrase), true, `${model}: unreplaced prompt must contain ${phrase}`);
+    assert.equal(effectiveGuidance(unreplacedEffective, model)?.includes(phrase), true, `${model}: unreplaced effective output must contain ${phrase}`);
+    assert.equal(promptGuidance(prompt, model)?.includes(phrase), false, `${model}: replaced prompt must omit ${phrase}`);
+    assert.equal(effectiveGuidance(effective, model)?.includes(phrase), false, `${model}: replaced effective output must omit ${phrase}`);
   }
   for (const staleRule of [
     "The Sol governing-rule preference for changes that amend governing rules expressed in prose overrides the general Flash preference.",
