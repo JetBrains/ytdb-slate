@@ -336,7 +336,7 @@ test("TUI status warning re-arms after session_start", async () => {
   }));
 });
 
-const CHANGE = "change-20261218T062140Z-ca5e3be07058bda1b084638e1e25bc8a";
+const CHANGE = "change-20260101T000000Z-00000000000000000000000000000000";
 const LABEL = "<bold><accent>◆ slate orchestrator</accent></bold>";
 const COST = " ⋅ <muted>total $0.0000</muted>";
 const changeUrl = pathToFileURL(`${process.cwd()}/slate-changes/${CHANGE}`).href;
