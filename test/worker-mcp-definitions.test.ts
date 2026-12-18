@@ -246,6 +246,47 @@ test("Entry check preparation does not read project resources", { timeout: 3000 
 	assert.deepEqual(value.outcomes, [issue("two")]);
 });
 
+test("Entry check preparation preserves loaded extension modules", { timeout: 5000 }, async t => {
+	const f = fixture(t);
+	const ctx = f.context(false);
+	const extensionPath = join(ctx.cwd, "example.ts");
+	const counter = join(f.root, "evaluations");
+	writeFileSync(counter, "0");
+	writeFileSync(extensionPath, `
+		import { readFileSync, writeFileSync } from "node:fs";
+		const counter = ${JSON.stringify(counter)};
+		const count = Number(readFileSync(counter, "utf8")) + 1;
+		writeFileSync(counter, String(count));
+		export default function (pi: { registerTool: (tool: object) => void }) {
+			pi.registerTool({
+				name: "example_" + count,
+				label: "Example",
+				description: "Example tool",
+				parameters: { type: "object", properties: {} },
+				execute: async () => ({ content: [], details: null }),
+			});
+		}
+	`);
+	const load = async () => {
+		const loader = new DefaultResourceLoader({
+			cwd: ctx.cwd, agentDir: dirname(f.paths[0]),
+			additionalExtensionPaths: [extensionPath],
+			systemPrompt: "", appendSystemPrompt: [],
+			noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+		});
+		await loader.reload();
+		const { errors, extensions } = loader.getExtensions();
+		assert.deepEqual(errors, []);
+		return { count: readFileSync(counter, "utf8"), tools: extensions.flatMap(extension => [...extension.tools.keys()]) };
+	};
+	const expected = { count: "1", tools: ["example_1"] };
+	assert.deepEqual(await load(), expected);
+	assert.deepEqual(await load(), expected);
+	f.file(0, config({ one: good }));
+	assert.deepEqual(ready((await f.prepare())(ctx)).config.servers.map(entry => entry.config), [good]);
+	assert.deepEqual(await load(), expected);
+});
+
 test("prepared checks have independent name state in both orders", { timeout: 3000 }, async t => {
 	const f = fixture(t);
 	const order = ["same-name", "same_name"];

@@ -20,10 +20,10 @@ const record = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 const overrideFields = new Set(["enabled", "exposure", "toolExposure"]);
 
-async function prepareEntryCheck(agentDir: string): Promise<ExtensionAPI> {
+async function prepareEntryCheck(cwd: string, agentDir: string): Promise<ExtensionAPI> {
 	let api: ExtensionAPI | undefined;
 	const loader = new DefaultResourceLoader({
-		cwd: agentDir, agentDir, settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
+		cwd, agentDir, settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
 		systemPrompt: "", appendSystemPrompt: [],
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 		extensionFactories: [instance => { api = instance; }],
@@ -126,14 +126,14 @@ function compose(api: ExtensionAPI, ctx: Context, agentDir: string,
 }
 
 /** Prepare one action's entry check. Call the returned function once with pi's context. */
-export async function prepareWorkerMcpDefinitions(_cwd: string, request: readonly string[], permissions: WorkerMcpPermissions):
+export async function prepareWorkerMcpDefinitions(cwd: string, request: readonly string[], permissions: WorkerMcpPermissions):
 Promise<(ctx: Context) => WorkerMcpDefinitions> {
 	if (!request.length) return () => ready({ servers: [], errors: [] });
 	try {
 		const requested = new Set(request);
 		const permitted = new Set(permissions.serverNames);
 		const agentDir = getAgentDir();
-		let check: ExtensionAPI | undefined = await prepareEntryCheck(agentDir);
+		let check: ExtensionAPI | undefined = await prepareEntryCheck(cwd, agentDir);
 		return ctx => {
 			const current = check;
 			check = undefined;
