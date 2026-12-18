@@ -37,6 +37,7 @@ export async function fixture(t: TestContext) {
 	const env = {
 		HOME: root, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", NO_PROXY: "127.0.0.1",
 		SLATE_TEST_STARTS: starts, SLATE_TEST_EXITS: exits, SLATE_TEST_VALUE: "fixture-environment",
+		SLATE_TEST_TOKEN: undefined, SLATE_TEST_ENV: undefined,
 	};
 	const previous = { ...process.env };
 	const http: HttpObservation[] = [];
@@ -67,7 +68,10 @@ export async function fixture(t: TestContext) {
 			rmSync(root, { recursive: true, force: true });
 		}
 	}, { timeout: 5000 });
-	Object.assign(process.env, env);
+	for (const [key, value] of Object.entries(env)) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
 	for (const dir of [agentDir, join(cwd, ".pi"), effects]) mkdirSync(dir, { recursive: true });
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);

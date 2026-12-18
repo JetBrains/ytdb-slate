@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../extension/worker-mcp-definitions.ts";
@@ -118,6 +118,51 @@ test("unreadable project file leaves global definition", { timeout: 3000 }, asyn
 	mkdirSync(f.paths[1]);
 	const value = ready((await f.prepare())(f.context()));
 	assert.deepEqual(value.outcomes, [issue()]);
+	assert.deepEqual(value.config.servers.map(e => e.config), [good]);
+});
+
+test("Inaccessible project link leaves the user definition and reports a problem", { timeout: 3000 }, async t => {
+	const f = fixture(t);
+	f.file(0, config({ one: good }));
+	const locked = join(f.root, "locked");
+	mkdirSync(locked);
+	const target = join(locked, "mcp.json");
+	writeFileSync(target, JSON.stringify(config({ one: { enabled: false } })));
+	symlinkSync(target, f.paths[1]);
+	chmodSync(locked, 0o600);
+	try {
+		try {
+			readFileSync(f.paths[1]);
+			t.skip("Directory permissions do not restrict this test process");
+			return;
+		} catch (error) {
+			assert.equal((error as NodeJS.ErrnoException).code, "EACCES");
+		}
+		const value = ready((await f.prepare())(f.context()));
+		assert.deepEqual(value.outcomes, [issue()]);
+		assert.deepEqual(value.config.servers.map(e => e.config), [good]);
+	} finally {
+		chmodSync(locked, 0o700);
+	}
+});
+
+test("Project link cycle leaves the user definition and reports a problem", { timeout: 3000 }, async t => {
+	const f = fixture(t);
+	f.file(0, config({ one: good }));
+	symlinkSync(f.paths[1], f.paths[1]);
+	const value = ready((await f.prepare())(f.context()));
+	assert.deepEqual(value.outcomes, [issue()]);
+	assert.deepEqual(value.config.servers.map(e => e.config), [good]);
+});
+
+test("A path through a regular file counts as missing", { timeout: 3000 }, async t => {
+	const f = fixture(t);
+	f.file(0, config({ one: good }));
+	const projectConfigDir = dirname(f.paths[1]);
+	rmSync(projectConfigDir, { recursive: true });
+	writeFileSync(projectConfigDir, "");
+	const value = ready((await f.prepare())(f.context()));
+	assert.deepEqual(value.outcomes, []);
 	assert.deepEqual(value.config.servers.map(e => e.config), [good]);
 });
 

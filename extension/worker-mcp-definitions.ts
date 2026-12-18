@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CONFIG_DIR_NAME, DefaultResourceLoader, getAgentDir, SettingsManager,
@@ -46,10 +46,6 @@ function checkEntry(api: ExtensionAPI, name: string, candidate: unknown): McpSer
 	return accepted.config;
 }
 
-function readFile(path: string): unknown {
-	return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
-}
-
 function compose(api: ExtensionAPI, ctx: Context, agentDir: string,
 	requested: ReadonlySet<string>, permitted: ReadonlySet<string>): WorkerMcpDefinitions {
 	const entries = new Map<string, McpServerEntry>();
@@ -64,12 +60,20 @@ function compose(api: ExtensionAPI, ctx: Context, agentDir: string,
 	}
 
 	function acceptFile(source: string, scope: McpServerEntry["scope"]) {
-		if (!existsSync(source)) return;
+		let content: string;
+		try {
+			content = readFileSync(source, "utf8");
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (code === "ENOENT" || code === "ENOTDIR") return;
+			outcomes.push({ category: "configuration problem" });
+			return;
+		}
 		let doc: unknown;
 		try {
-			doc = readFile(source);
+			doc = JSON.parse(content.replace(/^\uFEFF/, ""));
 		} catch (error) {
-			if (!(error instanceof SyntaxError) && !(error instanceof Error && "code" in error)) throw error;
+			if (!(error instanceof SyntaxError)) throw error;
 			outcomes.push({ category: "configuration problem" });
 			return;
 		}

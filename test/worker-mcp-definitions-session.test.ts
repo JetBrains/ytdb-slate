@@ -117,6 +117,21 @@ const rows: Record<string, (f: Fixture) => Row> = {
 	"Project setting activates the script tool": ({ local }) => ({
 		user: doc({ one: local("user") }, false), project: doc({}, true), codemode: true, local: ["user"],
 	}),
+	"Project false replaces user true for the script tool": ({ local }) => ({
+		user: doc({ one: local("user") }, true), project: doc({}, false), codemode: false, local: ["user"],
+	}),
+	"Wrong project file shape leaves the script tool inactive": ({ local }) => ({
+		user: doc({ one: local("user") }, false), project: '{"mcpServers":[],"autoEnableCodemode":true}',
+		codemode: false, local: ["user"],
+	}),
+	"Malformed project file leaves the script tool inactive": ({ local }) => ({
+		user: doc({ one: local("user") }, false), project: '{"autoEnableCodemode":true,',
+		codemode: false, local: ["user"],
+	}),
+	"Untrusted project setting leaves the script tool inactive": ({ local }) => ({
+		user: doc({ one: local("user") }, false), project: doc({}, true),
+		trusted: false, codemode: false, local: ["user"],
+	}),
 	"Omitted project setting leaves the script tool inactive": ({ local }) => ({
 		user: doc({ one: local("user") }, false), project: doc(), codemode: false, local: ["user"],
 	}),
@@ -151,6 +166,18 @@ test("Only requested and permitted servers start", timeout, async t => {
 	const slate = await f.run(await f.prepare(["selected", "unpermitted"], ["selected", "unrequested", "remote"]));
 	expectEffects(f, slate, { local: ["selected"] });
 });
+
+for (const side of ["request", "permission"] as const) {
+	test(`Selection requires exact name case in the ${side}`, timeout, async t => {
+		const f = await fixture(t);
+		f.files(doc({ original: f.local("original"), selected: f.local("selected") }));
+		expectEffects(f, await f.run(), { local: ["original", "selected"] });
+		const exact = ["original", "selected"];
+		const different = ["ORIGINAL", "selected"];
+		const check = await f.prepare(side === "request" ? different : exact, side === "permission" ? different : exact);
+		expectEffects(f, await f.run(check), { local: ["selected"] });
+	});
+}
 
 test("Unselected entry reserves its namespace before selection", timeout, async t => {
 	const f = await fixture(t);
