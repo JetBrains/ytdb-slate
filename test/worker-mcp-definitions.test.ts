@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../extension/worker-mcp-definitions.ts";
 import { bindWorkerMcpPermissions, workerMcpPermissions } from "../extension/worker-mcp.ts";
@@ -182,6 +184,66 @@ test("preparation failure is fixed and empty request needs no loader", { timeout
 	assert.deepEqual((await f.prepare())(f.context()), { status: "failed", outcomes: [{ category: "failed" }] });
 	assert.deepEqual(ready((await f.prepare([]))(f.context())).config, { servers: [], errors: [] });
 	assert.equal(reload.mock.callCount(), 1);
+});
+
+test("Entry check preparation does not read project resources", { timeout: 3000 }, async t => {
+	const f = fixture(t);
+	const ctx = f.context(false);
+	f.file(0, config({ one: good, two: broken }));
+	f.file(1, config({ one: broken }));
+	for (const [name, content] of Object.entries({
+		".pi/SYSTEM.md": "Project system prompt",
+		".pi/APPEND_SYSTEM.md": "Project prompt addition",
+		".pi/settings.json": '{"packages":["./package"]}',
+		".pi/skills/example/SKILL.md": "---\nname: example\ndescription: Project skill\n---\n",
+		".pi/prompts/example.md": "Project prompt template",
+		".pi/extensions/example.ts": "export default function () {}",
+		".pi/themes/example.json": "{}",
+		"package/package.json": '{"name":"example"}',
+		"AGENTS.md": "Project context",
+	})) {
+		const path = join(ctx.cwd, name);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, content);
+	}
+
+	const paths = new Set<string>();
+	function observe(input: unknown) {
+		const path = input instanceof URL ? fileURLToPath(input) : Buffer.isBuffer(input) ? input.toString() : input;
+		if (typeof path !== "string") return;
+		const inside = relative(ctx.cwd, path);
+		if (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${sep}`)) paths.add(inside || ".");
+	}
+	const sync = ["readFileSync", "readdirSync", "opendirSync", "openSync", "existsSync", "statSync", "realpathSync"] as const;
+	const asyncMethods = ["readFile", "readdir", "opendir", "open", "stat", "realpath"] as const;
+	const glob = fs.globSync;
+	const globMock = t.mock.method(fs, "globSync", (...args: Parameters<typeof glob>) => {
+		observe(args[1]?.cwd ?? process.cwd());
+		return Reflect.apply(glob, fs, args);
+	});
+	const mocks = [...sync, ...asyncMethods].map(name => {
+		const original = fs[name];
+		return t.mock.method(fs, name, (...args: unknown[]) => {
+			observe(args[0]);
+			return Reflect.apply(original, fs, args);
+		});
+	});
+	const promiseMocks = asyncMethods.map(name => {
+		const original = fs.promises[name];
+		return t.mock.method(fs.promises, name, (...args: unknown[]) => {
+			observe(args[0]);
+			return Reflect.apply(original, fs.promises, args);
+		});
+	});
+	syncBuiltinESMExports();
+	const prepared = await f.prepare(["one", "two"]).finally(() => {
+		for (const mock of [globMock, ...mocks, ...promiseMocks]) mock.mock.restore();
+		syncBuiltinESMExports();
+	});
+	assert.deepEqual([...paths].sort(), [], "Preparation must not access the project directory");
+	const value = ready(prepared(ctx));
+	assert.deepEqual(value.config.servers.map(entry => entry.config), [good]);
+	assert.deepEqual(value.outcomes, [issue("two")]);
 });
 
 test("prepared checks have independent name state in both orders", { timeout: 3000 }, async t => {
