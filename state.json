@@ -2,14 +2,14 @@
   "schema": 2,
   "version": "0.23.0",
   "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
-  "status": "prepared",
+  "status": "claimed",
   "upload": "none",
   "promotion": "none",
   "requestBaseSha": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
-  "releaseSha": null,
-  "releaseParent": null,
-  "pullRequest": null,
-  "claimExecution": null,
+  "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
+  "releaseParent": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
+  "pullRequest": 681,
+  "claimExecution": "50320670989:1",
   "uploadExecution": null,
   "promoterExecution": null,
   "artifact": null,
@@ -20,5 +20,5 @@
   "tag": "v0.23.0",
   "internalTag": "slate-candidate",
   "createdAt": "2026-12-18T14:31:28.365Z",
-  "updatedAt": "2026-12-18T14:31:28.365Z"
+  "updatedAt": "2026-12-18T14:56:31.769Z"
 }
