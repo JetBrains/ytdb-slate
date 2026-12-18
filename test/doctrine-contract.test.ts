@@ -1251,10 +1251,26 @@ test("the audit rejects missing, unexpected, duplicate, incomplete, reordered an
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const read = (file: string) => readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8");
-const normalizePolicy = (file: string, source: string) => normalize(file === "track-workflow" ? source.replace(
-  /^(Every implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/m,
-  (_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
-) : source);
+const normalizePolicy = (file: string, source: string) => {
+  if (file !== "track-workflow") return normalize(source);
+  const pattern = /^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/gm;
+  const matches = [...source.matchAll(pattern)];
+  return normalize(matches.length === 1 ? source.replace(
+    pattern, (_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
+  ) : source);
+};
+
+test("dispatch preparation only changes the unique owned quote", () => {
+  const intro = "Every implementation dispatch carries this focused current-context block:";
+  const owner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${intro}`;
+  const example = `\`\`\`text\n${intro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+  const owned = `${owner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\n`;
+  const source = `${example}\n\n${owned}`;
+  assert.equal(normalizePolicy("track-workflow", source),
+    `\`\`\`text ${intro} > Alpha. > Beta. \`\`\` ${owner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`);
+  const repeated = source + owned;
+  assert.equal(normalizePolicy("track-workflow", repeated), normalize(repeated));
+});
 
 // Independent policy expectations make each weakening observable without a hash refresh.
 const policies: Record<string, Record<string, string>> = {

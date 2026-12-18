@@ -3064,8 +3064,8 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			 * anchor cannot silently turn a protected unit into no check at all.
 			 */
 			}
-			const regionUnit = (pattern) => (source) => {
-				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(match[1] ?? "")).filter((text) => text !== "");
+			const regionUnit = (pattern, prepare = (text) => text) => (source) => {
+				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(prepare(match[1] ?? ""))).filter((text) => text !== "");
 				return { count: matches.length, text: matches.length === 1 ? matches[0] : "" };
 			};
 			// Owned headings occur at line start outside fenced examples.
@@ -5565,20 +5565,21 @@ verbatim retention of every tool result.`);
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
-			const readImplementationRegion = (opening, closing) =>
-				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
+			const readImplementationRegion = (opening, closing, prepare) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"), prepare);
 			const readImplementationReference = readImplementationRegion(
 				/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
 				/Each implementation dispatch carries/,
+				(region) => region.replace(
+					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/,
+					(_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
+				),
 			);
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: (source) => readImplementationReference(source.replace(
-						/^(Every implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/m,
-						(_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
-					)),
+					extract: readImplementationReference,
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5802,6 +5803,14 @@ Record each grant in the override log.`,
 				const { count, text } = dispatchPolicyUnits[0].extract(source);
 				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
 			}
+			const dispatchIntro = "Every implementation dispatch carries this focused current-context block:";
+			const dispatchOwner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${dispatchIntro}`;
+			const dispatchLookalike = `\`\`\`text\n${dispatchIntro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+			const dispatchWithLookalike = `${dispatchLookalike}\n\n${dispatchOwner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\nEach implementation dispatch carries`;
+			const dispatchAfterPreparation = readImplementationReference(dispatchWithLookalike);
+			dispatchSamples.push({ id: "current-ignores-earlier-quote", ...dispatchAfterPreparation,
+				pass: dispatchAfterPreparation.count === 1 && dispatchAfterPreparation.text ===
+					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.` });
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
