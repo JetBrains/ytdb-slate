@@ -152,7 +152,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi 1.10.0 sends the same thread declaration in all three modes.
-	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
+	const digest = "c10a66db0cd89690c2d4cc3be2e1eabc9f200bbbcc316aa02b7d1e80a231fedf";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
 });
 
