@@ -470,9 +470,9 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const matchesBytes = (text, expected) => digest(Buffer.from(text)) === expected;
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
-  ["docs/change-records.md", "427b3120ca69408ae430ca04a72c2d98d2b9911895562aade8c7be928a43c2a5"],
-  ["docs/safe-record-write.md", "73dda64d2fa284c45ddb61cecae1156f8f5f384e078ea0ca186e10e32e6581bd"],
-  ["docs/record-write-recovery.md", "a8a7a5f753092bb4ad98f57fd3241c6c318be13c7d67d8766baaa4148c57f89a"],
+  ["docs/change-records.md", "8f3cd944c2fcef2b0ab01ed22db335d85beb8ecbca1ac80c22c5bc90bb4f386e"],
+  ["docs/safe-record-write.md", "072a155c21f152e4fca208b8ea850408fbd368fd3c3a328d5580f35e22b3cd48"],
+  ["docs/record-write-recovery.md", "2f30cbec7dd0f01778218354d3fd1572e457455e39824e7b8e78ed8b6c7c010d"],
  ]);
  for (const [owner, file] of [["C", "change-records"], ["W", "safe-record-write"], ["E", "record-write-recovery"]]) {
   record("byte-" + owner, matchesBytes(source[owner], hashes.get("docs/" + file + ".md")));

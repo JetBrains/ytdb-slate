@@ -150,7 +150,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       "On a match, pause.",
       "explicit waiver, or abandonment",
       "The user chooses",
-      "§ Delivery history and accounting. Renew acceptance",
+      "§ Delivery history and accounting.\n   Renew acceptance",
       "Renew acceptance of the rewritten head before delivery verification.",
     ]) assert.ok(delivery.includes(rule));
     assert.ok(delivery.includes("Keep all manual records and source chains."));

@@ -53,8 +53,11 @@ Each must be able to merge into `main` and pass all checks on its own.
 One sub-issue may need another to merge first.
 That order does not allow unfinished sub-issues to merge as one change.
 
-- More than five estimated tracks: A split is mandatory. Propose a valid split if you find one. If you cannot find one, explain why, ask the user how to proceed and record the decision.
-- Five estimated tracks or fewer: Propose a valid split only if a smaller part can merge on its own. That part must add new value on its own or prevent merge conflicts with other work by merging early.
+- More than five estimated tracks: A split is mandatory.
+  Propose a valid split if you find one.
+  If you cannot find one, explain why, ask the user how to proceed and record the decision.
+- Five estimated tracks or fewer: Propose a valid split only if a smaller part can merge on its own.
+  That part must add new value on its own or prevent merge conflicts with other work by merging early.
 
 If the assessment proposes a split, read [Propose and create sub-issues](#propose-and-create-sub-issues) and [Feature flags](#feature-flags).
 
@@ -183,9 +186,17 @@ If the update fails, record the actual disposition and do not claim the issue is
 
 If the merged issue has a parent, start the ancestor procedure at that parent:
 
-1. Read the ancestor and every sub-issue of that ancestor. Continue the check only if each sub-issue is resolved or counts as finished in this procedure. Count the current merged sub-issue as finished. This count does not set its `State` or replace user confirmation.
-2. Require a passed goal check for the ancestor. If the check did not run before final acceptance, run the check defined in [Parent goal check](#parent-goal-check) with the sub-issues that qualified in step 1. Apply [Feature flags](#feature-flags). If any goal remains unmet, use [Propose and create sub-issues](#propose-and-create-sub-issues) and leave the ancestor open.
-3. If both checks pass, add the ancestor to the list of qualifying ancestors. Count it as finished when checking its parent. Repeat at that parent, if it exists.
+1. Read the ancestor and every sub-issue of that ancestor.
+   Continue the check only if each sub-issue is resolved or counts as finished in this procedure.
+   Count the current merged sub-issue as finished.
+   This count does not set its `State` or replace user confirmation.
+2. Require a passed goal check for the ancestor.
+   If the check did not run before final acceptance, run the check defined in [Parent goal check](#parent-goal-check) with the sub-issues that qualified in step 1.
+   Apply [Feature flags](#feature-flags).
+   If any goal remains unmet, use [Propose and create sub-issues](#propose-and-create-sub-issues) and leave the ancestor open.
+3. If both checks pass, add the ancestor to the list of qualifying ancestors.
+   Count it as finished when checking its parent.
+   Repeat at that parent, if it exists.
 
 Stop checking at the first ancestor that does not qualify or that a worker cannot check.
 Tell the user which issue blocked closure.
