@@ -2121,12 +2121,14 @@ try {
 				["gemini-3.8-flash", "generally prefer over Luna when available"],
 				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
 			];
-			const include = [...logicalDefinitions.DEFAULT_LOGICAL_MODEL_NAMES, "gemini-3.8-flash"];
-			const replace = shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] }));
-			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include } } } });
+			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2", "gemini-3.8-flash"];
+			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: makeInclude() } } } });
 			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
 			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
-			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include, replace } } } });
+			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: {
+				include: makeInclude(),
+				replace: shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] })),
+			} } } });
 			const replacementPrompt = logicalRender.renderLogicalModelPrompt(replacementResolution.policy).text;
 			const replacementEffective = logicalRender.renderEffectiveLogicalModelPolicy(replacementResolution);
 			const promptGuidance = (text, model) => {

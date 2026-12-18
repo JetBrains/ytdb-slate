@@ -374,20 +374,24 @@ test("trusted replacements remove shipped model rules from prompt and effective 
     ["gemini-3.8-flash", "generally prefer over Luna when available"],
     ["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
   ] as const;
-  const include = [...DEFAULT_NAMES, "gemini-3.8-flash"];
-  const replacements = shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] }));
-  const unreplaced = resolve({ router: { models: { include } } });
+  const makeInclude = () => [...DEFAULT_NAMES, "gemini-3.8-flash"];
+  const unreplaced = resolve({ router: { models: { include: makeInclude() } } });
   assert.ok(unreplaced.policy);
   const unreplacedPrompt = renderLogicalModelPrompt(unreplaced.policy).text;
   const unreplacedEffective = renderEffectiveLogicalModelPolicy(unreplaced);
-  const resolution = resolve({ router: { models: { include, replace: replacements } } });
+  const resolution = resolve({ router: { models: {
+    include: makeInclude(),
+    replace: shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] })),
+  } } });
   assert.ok(resolution.policy);
   const prompt = renderLogicalModelPrompt(resolution.policy).text;
   const effective = renderEffectiveLogicalModelPolicy(resolution);
   assert.ok(prompt);
-  for (const replacement of replacements) {
-    assert.match(prompt, new RegExp(`custom guidance for ${replacement.model}`));
-    assert.match(effective, new RegExp(`custom guidance for ${replacement.model}`));
+  for (const [model] of shippedPhrases) {
+    const literalModel = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const guidance = new RegExp(`custom guidance for ${literalModel}`);
+    assert.match(prompt, guidance);
+    assert.match(effective, guidance);
   }
   const promptGuidance = (text: string | undefined, model: string) => {
     const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
