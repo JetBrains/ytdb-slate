@@ -92,6 +92,14 @@ export async function fixture(t: TestContext) {
 		for await (const chunk of request) body += chunk;
 		const message = JSON.parse(body);
 		http.push({ path: request.url!, method: message.method, headers: request.headers });
+		if (request.url === "/needs-sign-in") {
+			response.writeHead(401, { "www-authenticate": "Bearer" }).end();
+			return;
+		}
+		if (request.url === "/notice") {
+			response.writeHead(500).end(noticeMarker);
+			return;
+		}
 		const result = reply(message);
 		if (result) response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
 		else response.writeHead(202).end();
@@ -135,7 +143,7 @@ export async function fixture(t: TestContext) {
 		bindWorkerMcpPermissions(holder, Object.fromEntries(permitted.map(name => [name, ["*"]])), assert.fail);
 		return prepareWorkerMcpDefinitions(cwd, request, workerMcpPermissions(holder));
 	}
-	async function run(check?: Check, { trusted = true, injectFailure = false } = {}) {
+	async function run(check?: Check, { trusted = true, injectFailure = false, notices }: { trusted?: boolean; injectFailure?: boolean; notices?: string[] } = {}) {
 		assert.deepEqual(liveChildren(), []);
 		for (const path of [starts, exits]) rmSync(path, { force: true });
 		for (const label of readdirSync(effects)) rmSync(join(effects, label));
@@ -173,7 +181,9 @@ export async function fixture(t: TestContext) {
 		let tools: string[];
 		try {
 			const { session } = runtime;
-			await session.bindExtensions({ mode: "print", onError: error => errors.push(error), commandContextActions: {
+			await session.bindExtensions({ mode: "print",
+				uiContext: notices ? { ...session.extensionRunner.getUIContext(), notify: message => notices.push(message) } : undefined,
+				onError: error => errors.push(error), commandContextActions: {
 				waitForIdle: () => session.waitForIdle(), newSession: unexpected, fork: unexpected,
 				navigateTree: unexpected, switchSession: unexpected, reload: unexpected,
 			} });
@@ -199,5 +209,6 @@ export async function fixture(t: TestContext) {
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };
+export const noticeMarker = "fabricated-connection-error-marker";
 export const secret = "fabricated-rejected-value";
 export const rejected = { command: secret, enabled: secret };

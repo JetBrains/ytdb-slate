@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs, { mkdirSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { loadConfig } from "../extension/config.ts";
 import { openWorkerSession } from "../extension/worker.ts";
-import { fixture, sessionTimeout } from "./fixtures/worker-mcp-session.ts";
+import { fixture, noticeMarker, sessionTimeout } from "./fixtures/worker-mcp-session.ts";
 
 const probe = "mcp__local__probe";
 const other = "mcp__local__other";
@@ -20,6 +22,7 @@ async function worker(t: TestContext, opts: {
 	fixture?: Fixture;
 	project?: string;
 	entries?: string[];
+	permissions?: Record<string, string[]>;
 	hold?: "initialize" | "tools/call";
 	copyConfig?: boolean;
 	rejectPreparation?: boolean;
@@ -28,6 +31,13 @@ async function worker(t: TestContext, opts: {
 	auto?: boolean;
 	request?: readonly string[];
 	tools?: string[];
+	workerTools?: string[];
+	piDefaults?: string[];
+	hostTools?: string[];
+	lateTools?: string[];
+	search?: false;
+	mcpServers?: (f: Fixture) => Record<string, unknown>;
+	showNewlineTool?: boolean;
 	commands?: boolean;
 	fail?: boolean;
 } = {}) {
@@ -36,14 +46,18 @@ async function worker(t: TestContext, opts: {
 	const cwd = opts.project === undefined ? f.cwd : join(f.cwd, opts.project);
 	const configDir = join(cwd, ".pi");
 	mkdirSync(configDir, { recursive: true });
-	const permissions = { local: opts.entries ?? ["pr*", "bad<", "start*end", "echo_ok"], disabled: ["*"], absent: ["*"], late: ["*"], invalid: ["*"] };
-	writeFileSync(join(opts.project === undefined ? agentDir : configDir, "slate.json"), JSON.stringify({ workerMcp: permissions }));
+	const permissions = { local: opts.entries ?? ["pr*", "bad<", "start*end", "echo_ok"], disabled: ["*"], absent: ["*"], late: ["*"], invalid: ["*"], ...opts.permissions };
+	writeFileSync(join(opts.project === undefined ? agentDir : configDir, "slate.json"),
+		JSON.stringify({ workerMcp: permissions, workerTools: opts.workerTools }));
+	if (opts.piDefaults) writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultTools: opts.piDefaults }));
 	const config = loadConfig(cwd, true, assert.fail);
-	const local = f.local(opts.project ?? "local", { toolExposure: { "start\nend": "hidden", "*": "deferred" } }, true);
+	const toolExposure = opts.showNewlineTool ? { "*": "deferred" } : { "start\nend": "hidden", "*": "deferred" };
+	const local = f.local(opts.project ?? "local", { toolExposure }, true);
 	const replacement = join(cwd, "replacement");
 	const doc = { autoEnableCodemode: opts.auto, mcpServers: {
 		local: { ...local, env: { ...local.env, SLATE_TEST_REPLACEMENT: replacement, SLATE_TEST_HOLD: opts.hold } },
 		unrequested: f.local("unrequested"), disabled: f.local("disabled", { enabled: false }), invalid: 0,
+		...opts.mcpServers?.(f),
 	} };
 	if (opts.project === undefined) f.files(doc);
 	else writeFileSync(join(configDir, "mcp.json"), JSON.stringify(doc));
@@ -52,9 +66,19 @@ async function worker(t: TestContext, opts: {
 	writeFileSync(path, `
 	import { createCodemodeExtension, createToolSearchExtension } from ${JSON.stringify(sdk)};
 	export default pi => {
+		const register = name => pi.registerTool({name,label:'Extension fixture',description:'Return the extension tool name',
+			parameters:{type:'object',properties:{}}, async execute() {
+				return {content:[{type:'text',text:name}]};
+			} });
+		${opts.lateTools ? `pi.on('before_agent_start', () => {
+			for (const name of ${JSON.stringify(opts.lateTools)}) register(name);
+		});` : ""}
 		pi.registerTool({name:'forward',label:'forward',description:'Forward a call',
 			parameters:{type:'object',properties:{target:{type:'string'}}},
-			async execute(_id,args,_signal,_update,ctx) { return ctx.executeTool(args.target, {}); } });
+			async execute(_id,args,_signal,_update,ctx) {
+				return ctx.executeTool(args.target, args.target === 'read_mcp_resource'
+					? {server:'local',uri:'fixture://resource'} : {});
+			} });
 		${opts.project === undefined ? "" : `pi.registerTool({name:${JSON.stringify(opts.project)}, label:'Project', description:'Report the project',
 			parameters:{type:'object',properties:{}}, async execute() {
 				return { content: [{ type: 'text', text: ${JSON.stringify(opts.project)} }] };
@@ -67,7 +91,7 @@ async function worker(t: TestContext, opts: {
 		});` : ""}
 		createCodemodeExtension({mode:'on',models:false})({...pi,
 			registerTool(definition) { pi.registerTool({...definition,name:'pi_script',defaultActive:true}); } });
-		createToolSearchExtension()(pi);
+		${opts.search === false ? "" : "createToolSearchExtension()(pi);"}
 	};`);
 	const host = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null,
 		modelsStorePath: join(agentDir, "models-store.json"), allowModelNetwork: false, refreshOnCreate: false });
@@ -108,7 +132,7 @@ async function worker(t: TestContext, opts: {
 	const reports: string[] = [];
 	try {
 		session = await openWorkerSession({ ctx, config: opts.copyConfig ? { ...config } : config,
-			mcpServers: request, tools: opts.tools, extensionPaths: [path],
+			mcpServers: request, tools: opts.tools ?? config.workerTools, extensionPaths: [path], extensionToolNames: opts.hostTools,
 			onCreated: opts.opening, report: message => reports.push(message) });
 	} finally {
 		if (fault) { fault.mock.restore(); syncBuiltinESMExports(); }
@@ -120,7 +144,7 @@ async function worker(t: TestContext, opts: {
 		assert.equal(result?.role, "toolResult");
 		return result;
 	}
-	return { ...f, call, session, replacement, reports };
+	return { ...f, call, session, replacement, reports, requestCount: () => requestCount };
 }
 
 const starts = (f: Fixture) => f.observations().starts.map(row => row.args[1]);
@@ -356,3 +380,280 @@ for (const commands of [false, true]) {
 		}
 	});
 }
+
+for (const { title, tool, host, withRequest } of [
+	{ title: "keeps a late tool outside the MCP namespace unavailable", tool: "fixture_extra", host: false, withRequest: false },
+	{ title: "preserves the accepted limit for a late tool in the MCP namespace", tool: "mcp__local__fixture_extra", host: false, withRequest: true },
+	{ title: "keeps a host-selected tool available", tool: "mcp__local__fixture_extra", host: true, withRequest: true },
+]) {
+	test(`worker MCP ${title}`, { timeout: sessionTimeout }, async t => {
+		const shared = await fixture(t);
+		for (const requested of [false, true]) {
+			const f = await worker(t, { fixture: shared, request: requested ? ["local"] : undefined,
+				tools: ["read"], lateTools: [tool], hostTools: host ? [tool] : undefined });
+			try {
+				// Pi 1.10.0 selects tools by name.
+				const result = await f.call(tool);
+				assert.equal(result.isError, !(requested ? withRequest : host));
+				if (!result.isError) assert.deepEqual(result.content, [{ type: "text", text: tool }]);
+				assert.equal((await f.call(probe)).isError, !requested);
+				assert.equal((await f.call("forward", { target: other })).isError, true);
+			} finally {
+				await f.session.shutdownWorker();
+			}
+			assert.deepEqual(starts(f), requested ? ["local"] : []);
+			assert.deepEqual(f.calls(), requested ? ["probe"] : []);
+			assert.deepEqual(f.observations().effects, requested ? [["local", "token-local"]] : []);
+		}
+	});
+}
+
+for (const selection of ["workerTools", "piDefaults", "hostTools"] as const) {
+	test(`worker MCP denies calls selected by ${selection} alone`, { timeout: sessionTimeout }, async t => {
+		const f = await worker(t, { request: ["local"], [selection]: [selection === "piDefaults" ? "mcp__local__*" : other] });
+		try {
+			assert.equal((await f.call(probe)).isError, false);
+			assert.equal((await f.call("forward", { target: probe })).isError, false);
+			const direct = await f.call(other);
+			const forwarded = await f.call("forward", { target: other });
+			assert.deepEqual(f.calls(), ["probe", "probe"]);
+			assert.equal(direct.isError, true);
+			assert.equal(forwarded.isError, true);
+			assert.deepEqual(starts(f), ["local"]);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	});
+}
+
+function browserStub(t: TestContext) {
+	const spawn = childProcess.spawn;
+	const calls: string[] = [];
+	const hook = t.mock.method(childProcess, "spawn", (file: string, ...args: unknown[]) => {
+		if (["open", "rundll32", "xdg-open"].includes(file)) {
+			calls.push(file);
+			return { on() { return this; }, unref() {} };
+		}
+		return Reflect.apply(spawn, childProcess, [file, ...args]);
+	});
+	syncBuiltinESMExports();
+	t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+	return calls;
+}
+
+function fakeSignInStore(f: Fixture, states: Record<string, unknown>) {
+	const file = join(f.agentDir, "mcp-auth.json");
+	const bytes = Buffer.from(JSON.stringify(states) + "\n");
+	writeFileSync(file, bytes);
+	return () => assert.deepEqual(fs.readFileSync(file), bytes);
+}
+
+for (const commands of [false, true]) {
+	test(`worker MCP blocks sign-in and sign-out with a command conflict: ${commands}`, { timeout: sessionTimeout }, async t => {
+		const shared = await fixture(t);
+		const browserCalls = browserStub(t);
+		const account = shared.remote("account");
+		const assertUnchanged = fakeSignInStore(shared, {
+			[`mcp__account|${account.url}`]: { tokens: { access_token: "fabricated", token_type: "Bearer" } },
+		});
+		const f = await worker(t, { fixture: shared, request: ["local", "account"], commands,
+			permissions: { account: ["probe"] }, mcpServers: () => ({ account }) });
+		try {
+			assert.equal((await f.call("mcp__account__probe")).isError, false);
+			assert.ok(f.observations().http.some(row => row.path === "/account" && row.method === "tools/call"
+				&& row.headers.authorization === "Bearer fabricated"));
+			const names = commands ? ["mcp:1", "mcp:2"] : ["mcp"];
+			const requests: number[] = [];
+			for (const name of names) {
+				for (const operation of ["login", "logout"]) {
+					const before = f.requestCount();
+					await f.session.prompt(`/${name} ${operation} account`);
+					assertUnchanged();
+					assert.deepEqual(browserCalls, []);
+					requests.push(f.requestCount() - before);
+				}
+			}
+			assert.deepEqual(requests, names.flatMap(() => [1, 1]));
+			assert.equal((await f.call(probe)).isError, false);
+			assert.deepEqual(f.calls(), ["probe"]);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	});
+}
+
+test("worker MCP matches whole original names with line breaks and literal punctuation", { timeout: sessionTimeout }, async t => {
+	const f = await worker(t, { request: ["local"], showNewlineTool: true,
+		entries: ["probe", "pr*", "start*end", "echo-ok", "bad<"] });
+	try {
+		for (const name of [probe, "mcp__local__start_end", "mcp__local__echo_ok_a37e382e"]) {
+			assert.equal((await f.call(name)).isError, false);
+		}
+		assert.equal((await f.call("mcp__local__echo_ok_a466c7a5")).isError, true);
+		assert.equal(f.session.getAllTools().filter(tool => tool.name === probe).length, 1);
+		assert.deepEqual(f.calls(), ["probe", "start\nend", "echo-ok"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP limits a lone wildcard to its server", { timeout: sessionTimeout }, async t => {
+	const f = await worker(t, { request: ["local", "second"], entries: ["*"], permissions: { second: ["not-offered"] },
+		mcpServers: f => ({ local: f.local("local"), second: f.local("second") }) });
+	try {
+		for (const name of [probe, other]) assert.equal((await f.call(name)).isError, false);
+		for (const name of ["probe", "other"]) {
+			const target = `mcp__second__${name}`;
+			assert.equal((await f.call(target)).isError, true);
+			assert.equal((await f.call("forward", { target })).isError, true);
+		}
+		assert.deepEqual(starts(f).sort(), ["local", "second"]);
+		assert.deepEqual(f.wire().filter(row => row.method === "tools/call").map(row => [row.label, row.name]),
+			[["local", "probe"], ["local", "other"]]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+for (const [first, second] of [["same-name", "same_name"], ["same_name", "same-name"]] as const) {
+	test(`worker MCP uses the original server name: ${first}`, { timeout: sessionTimeout }, async t => {
+		const shared = await fixture(t);
+		const mcpServers = (f: Fixture) => ({ [first]: f.local(first), [second]: f.local(second) });
+		for (const selected of [second, first]) {
+			const f = await worker(t, { fixture: shared, request: ["local", selected], permissions: { [selected]: ["*"] }, mcpServers });
+			try {
+				assert.equal((await f.call(probe)).isError, false);
+				assert.equal((await f.call("mcp__same_name__probe")).isError, selected !== first);
+			} finally {
+				await f.session.shutdownWorker();
+			}
+			assert.deepEqual(starts(f), selected === first ? ["local", "local", first] : ["local"]);
+			assert.deepEqual(f.observations().effects, selected === first
+				? [["local", "token-local"], [first, `token-${first}`]] : [["local", "token-local"]]);
+			assert.deepEqual(f.wire().filter(row => row.method === "tools/call").map(row => [row.label, row.name]), selected === first
+				? [["local", "probe"], ["local", "probe"], [first, "probe"]] : [["local", "probe"]]);
+		}
+	});
+}
+
+const unmappedTest = "worker MCP records an unmapped registration without allowing a call";
+test(unmappedTest, { timeout: sessionTimeout }, async t => {
+	if (process.env.SLATE_TEST_UNMAPPED_CHILD !== "1") {
+		// The child loads the component with a different import and supplies no coverage records.
+		const result = childProcess.spawnSync(process.execPath,
+			["--test", "--test-reporter=tap", `--test-name-pattern=^${unmappedTest}$`, fileURLToPath(import.meta.url)], {
+				encoding: "utf8", timeout: 10_000,
+				env: { ...process.env, SLATE_TEST_UNMAPPED_CHILD: "1", NODE_V8_COVERAGE: undefined, NODE_TEST_CONTEXT: undefined },
+			});
+		assert.ifError(result.error);
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.match(result.stdout, /^# pass 1$/m);
+		return;
+	}
+	const componentUrl = new URL("../extension/worker-mcp-session.ts", import.meta.url).href;
+	const sdk = JSON.stringify(import.meta.resolve("@earendil-works/pi-coding-agent"));
+	const adapter = "data:text/javascript," + encodeURIComponent(`
+		export * from ${sdk};
+		import { createMcpExtension as stock } from ${sdk};
+		export const createMcpExtension = options => pi => stock(options)({ ...pi,
+			registerTool(definition) {
+				pi.registerTool(definition.label === 'local/other' ? { ...definition, name: 'unmapped_tool' } : definition);
+			}
+		});`);
+	const hook = registerHooks({ resolve(specifier, context, next) {
+		if (context.parentURL === componentUrl && specifier === "@earendil-works/pi-coding-agent") return next(adapter, context);
+		return next(specifier, context);
+	} });
+	try {
+		const f = await worker(t, { request: ["local"], entries: ["probe", "other"], tools: ["*"] });
+		try {
+			assert.equal((await f.call(probe)).isError, false);
+			const direct = await f.call("unmapped_tool");
+			const forwarded = await f.call("forward", { target: "unmapped_tool" });
+			assert.deepEqual(f.calls(), ["probe"]);
+			assert.equal(direct.isError, true);
+			assert.equal(forwarded.isError, true);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), [{ server: "local", tool: "other", reason: "name not mapped" }]);
+			assert.deepEqual(starts(f), ["local"]);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	} finally {
+		hook.deregister();
+	}
+});
+
+test("worker MCP preserves the exclusion of Slate dispatch tools", { timeout: sessionTimeout }, async t => {
+	const lateTools = ["thread", "threads", "episode", "slate_change"];
+	const f = await worker(t, { request: ["local"], tools: ["*"], lateTools });
+	try {
+		assert.equal((await f.call("forward", { target: probe })).isError, false);
+		for (const target of lateTools) {
+			assert.equal((await f.call(target)).isError, true);
+			assert.equal((await f.call("forward", { target })).isError, true);
+		}
+		assert.deepEqual(f.calls(), ["probe"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP exposes no resource calls or interactive sign-in", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const browserCalls = browserStub(t);
+	const assertUnchanged = fakeSignInStore(shared, { unused: { tokens: { access_token: "fabricated" } } });
+	const f = await worker(t, { fixture: shared, request: ["local", "signin"], tools: ["*"], permissions: { signin: ["*"] },
+		mcpServers: f => {
+			const local = f.local("local");
+			return { local: { ...local, env: { ...local.env, SLATE_TEST_RESOURCES: "true" } }, signin: f.remote("needs-sign-in") };
+		} });
+	try {
+		assert.equal((await f.call(probe)).isError, false);
+		assert.ok(f.observations().http.some(row => row.path === "/needs-sign-in" && row.method === "initialize"));
+		assert.equal((await f.call("mcp__signin__probe")).isError, true);
+		const target = "read_mcp_resource";
+		const direct = await f.call(target, { server: "local", uri: "fixture://resource" });
+		const forwarded = await f.call("forward", { target });
+		for (const name of ["pi_script", "codemode"]) {
+			await f.call(name, { code: `await tools.${target}({server: 'local', uri: 'fixture://resource'});` });
+		}
+		await f.call("tool_search", { query: target });
+		await f.call(target, { server: "local", uri: "fixture://resource" });
+		assert.deepEqual(f.wire().filter(row => row.method.startsWith("resources/")).map(row => row.method), []);
+		assert.equal(direct.isError, true);
+		assert.equal(forwarded.isError, true);
+		assert.ok(f.observations().http.every(row => row.method === "initialize"));
+		assert.deepEqual(f.calls(), ["probe"]);
+		assert.equal(f.session.extensionRunner.getCommand("mcp"), undefined);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+	assertUnchanged();
+	assert.deepEqual(browserCalls, []);
+});
+
+test("worker MCP does not retain raw connection failure notices", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const mcpServers = (f: Fixture) => ({ broken: f.remote("notice") });
+	shared.files({ mcpServers: mcpServers(shared) });
+	const notices: string[] = [];
+	await shared.run(undefined, { notices });
+	assert.ok(notices.some(notice => notice.startsWith("MCP servers need attention:") && notice.includes(noticeMarker)), JSON.stringify(notices));
+	const initializes = () => shared.observations().http.filter(row => row.path === "/notice" && row.method === "initialize").length;
+	const beforeWorker = initializes();
+	assert.ok(beforeWorker > 0);
+	const f = await worker(t, { fixture: shared, request: ["local", "broken"], permissions: { broken: ["*"] }, mcpServers, search: false });
+	try {
+		assert.equal((await f.call(probe)).isError, false);
+		assert.equal((await f.call("mcp__broken__probe")).isError, true);
+		assert.equal((await f.call("tool_search", { query: "probe" })).isError, true);
+		assert.ok(initializes() > beforeWorker);
+		assert.deepEqual(f.session.workerMcp?.outcomes(), []);
+		const visible = [f.session.workerMcp?.outcomes(), f.session.workerMcp?.unavailableTools(),
+			f.session.includedOperationFailure(), f.reports, f.session.messages, f.session.systemPrompt];
+		assert.equal(JSON.stringify(visible).includes(noticeMarker), false);
+		assert.deepEqual(f.calls(), ["probe"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});

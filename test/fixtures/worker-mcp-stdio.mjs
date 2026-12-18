@@ -21,6 +21,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   }) + "\n")
   if (request.method === SLATE_TEST_HOLD) continue
   const marker = process.env.SLATE_TEST_REPLACEMENT
-  const response = reply(request, process.env.SLATE_TEST_EXTRA_TOOLS === "true", marker !== undefined && existsSync(marker))
+  const response = reply(request, process.env.SLATE_TEST_EXTRA_TOOLS === "true", marker !== undefined && existsSync(marker), process.env.SLATE_TEST_RESOURCES === "true")
   if (response) process.stdout.write(JSON.stringify(response) + "\n")
 }
