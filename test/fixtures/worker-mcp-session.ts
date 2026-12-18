@@ -35,6 +35,7 @@ export async function fixture(t: TestContext) {
 	const starts = join(root, "starts");
 	const exits = join(root, "exits");
 	const callLog = join(root, "calls");
+	const wireLog = join(root, "wire");
 	const env = {
 		HOME: root, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", NO_PROXY: "127.0.0.1",
 		SLATE_TEST_STARTS: starts, SLATE_TEST_EXITS: exits, SLATE_TEST_VALUE: "fixture-environment",
@@ -100,7 +101,7 @@ export async function fixture(t: TestContext) {
 	}
 	const local = (label: string, extra: Record<string, unknown> = {}, extraTools = false) => ({
 		command: process.execPath, args: [program, label, "two words"], timeout: 2,
-		env: { SLATE_TEST_TOKEN: mark(label), SLATE_TEST_ENV: "${SLATE_TEST_VALUE}", SLATE_TEST_CALLS: callLog, SLATE_TEST_EXTRA_TOOLS: String(extraTools) }, ...extra,
+		env: { SLATE_TEST_TOKEN: mark(label), SLATE_TEST_ENV: "${SLATE_TEST_VALUE}", SLATE_TEST_CALLS: callLog, SLATE_TEST_WIRE: wireLog, SLATE_TEST_EXTRA_TOOLS: String(extraTools) }, ...extra,
 	});
 	const remote = (label: string, extra: Record<string, unknown> = {}) => ({
 		url: `http://127.0.0.1:${address.port}/${label}`, timeout: 2,
@@ -191,7 +192,10 @@ export async function fixture(t: TestContext) {
 		return { ...observations(), tools, outcome };
 	}
 	const calls = (): string[] => existsSync(callLog) ? readFileSync(callLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
-	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren };
+	function wire(): { label: string; method: string; name?: string }[] {
+		return existsSync(wireLog) ? readFileSync(wireLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
+	}
+	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows };
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };

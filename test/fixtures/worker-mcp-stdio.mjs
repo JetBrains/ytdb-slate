@@ -15,6 +15,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (request.method === "tools/call" && SLATE_TEST_CALLS) {
     appendFileSync(SLATE_TEST_CALLS, JSON.stringify(request.params.name) + "\n")
   }
+  const { SLATE_TEST_WIRE, SLATE_TEST_HOLD } = process.env
+  if (SLATE_TEST_WIRE) appendFileSync(SLATE_TEST_WIRE, JSON.stringify({
+    label: process.argv[2], method: request.method, name: request.params?.name,
+  }) + "\n")
+  if (request.method === SLATE_TEST_HOLD) continue
   const marker = process.env.SLATE_TEST_REPLACEMENT
   const response = reply(request, process.env.SLATE_TEST_EXTRA_TOOLS === "true", marker !== undefined && existsSync(marker))
   if (response) process.stdout.write(JSON.stringify(response) + "\n")

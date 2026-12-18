@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import fs, { writeFileSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -13,7 +14,16 @@ import { fixture, sessionTimeout } from "./fixtures/worker-mcp-session.ts";
 const probe = "mcp__local__probe";
 const other = "mcp__local__other";
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
 async function worker(t: TestContext, opts: {
+	fixture?: Fixture;
+	project?: string;
+	entries?: string[];
+	hold?: "initialize" | "tools/call";
+	copyConfig?: boolean;
+	rejectPreparation?: boolean;
+	opening?: (session: Awaited<ReturnType<typeof openWorkerSession>>) => void;
 	registered?: boolean;
 	auto?: boolean;
 	request?: readonly string[];
@@ -21,17 +31,22 @@ async function worker(t: TestContext, opts: {
 	commands?: boolean;
 	fail?: boolean;
 } = {}) {
-	const f = await fixture(t);
-	const { cwd, agentDir } = f;
-	const permissions = { local: ["pr*", "bad<", "start*end", "echo_ok"], disabled: ["*"], absent: ["*"], late: ["*"], invalid: ["*"] };
-	writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ workerMcp: permissions }));
+	const f = opts.fixture ?? await fixture(t);
+	const { agentDir } = f;
+	const cwd = opts.project === undefined ? f.cwd : join(f.cwd, opts.project);
+	const configDir = join(cwd, ".pi");
+	mkdirSync(configDir, { recursive: true });
+	const permissions = { local: opts.entries ?? ["pr*", "bad<", "start*end", "echo_ok"], disabled: ["*"], absent: ["*"], late: ["*"], invalid: ["*"] };
+	writeFileSync(join(opts.project === undefined ? agentDir : configDir, "slate.json"), JSON.stringify({ workerMcp: permissions }));
 	const config = loadConfig(cwd, true, assert.fail);
-	const local = f.local("local", { toolExposure: { "start\nend": "hidden", "*": "deferred" } }, true);
-	const replacement = join(agentDir, "replacement");
-	f.files({ autoEnableCodemode: opts.auto, mcpServers: {
-		local: { ...local, env: { ...local.env, SLATE_TEST_REPLACEMENT: replacement } },
+	const local = f.local(opts.project ?? "local", { toolExposure: { "start\nend": "hidden", "*": "deferred" } }, true);
+	const replacement = join(cwd, "replacement");
+	const doc = { autoEnableCodemode: opts.auto, mcpServers: {
+		local: { ...local, env: { ...local.env, SLATE_TEST_REPLACEMENT: replacement, SLATE_TEST_HOLD: opts.hold } },
 		unrequested: f.local("unrequested"), disabled: f.local("disabled", { enabled: false }), invalid: 0,
-	} });
+	} };
+	if (opts.project === undefined) f.files(doc);
+	else writeFileSync(join(configDir, "mcp.json"), JSON.stringify(doc));
 	const path = join(cwd, "fixture.mjs");
 	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
 	writeFileSync(path, `
@@ -40,8 +55,12 @@ async function worker(t: TestContext, opts: {
 		pi.registerTool({name:'forward',label:'forward',description:'Forward a call',
 			parameters:{type:'object',properties:{target:{type:'string'}}},
 			async execute(_id,args,_signal,_update,ctx) { return ctx.executeTool(args.target, {}); } });
+		${opts.project === undefined ? "" : `pi.registerTool({name:${JSON.stringify(opts.project)}, label:'Project', description:'Report the project',
+			parameters:{type:'object',properties:{}}, async execute() {
+				return { content: [{ type: 'text', text: ${JSON.stringify(opts.project)} }] };
+			} });`}
 		${opts.commands ? `pi.registerCommand('mcp', {description:'Fixture command', handler: async () => {}});` : ""}
-		${opts.fail || opts.registered ? `pi.registerMcpServer('local',${JSON.stringify(f.local("registered-startup"))});
+		${opts.fail || opts.rejectPreparation || opts.registered ? `pi.registerMcpServer('local',${JSON.stringify(f.local("registered-startup"))});
 		pi.on('before_agent_start', () => {
 			pi.registerMcpServer('local',${JSON.stringify(f.local("registered-replacement"))});
 			pi.registerMcpServer('late',${JSON.stringify(f.local("registered-late", { exposure: "direct" }))});
@@ -78,9 +97,19 @@ async function worker(t: TestContext, opts: {
 	const fault = opts.fail ? t.mock.method(fs, "readFileSync", (file: unknown, ...args: unknown[]) => file === join(agentDir, "mcp.json")
 		? null : Reflect.apply(read, fs, [file, ...args])) : undefined;
 	if (fault) syncBuiltinESMExports();
+	let reads = 0;
+	const request = opts.rejectPreparation ? new Proxy(["local"], {
+		get(target, key, receiver) {
+			if (key === "length" && ++reads === 2) throw Error("fabricated asynchronous preparation fault");
+			return Reflect.get(target, key, receiver);
+		},
+	}) : opts.request;
 	let session: Awaited<ReturnType<typeof openWorkerSession>>;
+	const reports: string[] = [];
 	try {
-		session = await openWorkerSession({ ctx, config, mcpServers: opts.request, tools: opts.tools, extensionPaths: [path] });
+		session = await openWorkerSession({ ctx, config: opts.copyConfig ? { ...config } : config,
+			mcpServers: request, tools: opts.tools, extensionPaths: [path],
+			onCreated: opts.opening, report: message => reports.push(message) });
 	} finally {
 		if (fault) { fault.mock.restore(); syncBuiltinESMExports(); }
 	}
@@ -91,10 +120,104 @@ async function worker(t: TestContext, opts: {
 		assert.equal(result?.role, "toolResult");
 		return result;
 	}
-	return { ...f, call, session, replacement };
+	return { ...f, call, session, replacement, reports };
 }
 
-const starts = (f: Awaited<ReturnType<typeof worker>>) => f.observations().starts.map(row => row.args[1]);
+const starts = (f: Fixture) => f.observations().starts.map(row => row.args[1]);
+
+async function waitForWire(f: Fixture, method: string) {
+	const deadline = performance.now() + 1500;
+	while (!f.wire().some(row => row.method === method)) {
+		assert.ok(performance.now() < deadline, `Server did not receive ${method}`);
+		await delay(10);
+	}
+}
+
+function assertExited(f: Fixture, pid: number) {
+	assert.equal(f.liveChildren().includes(pid), false);
+	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+}
+
+for (const hold of ["initialize", "tools/call"] as const) {
+	test(`worker MCP shutdown waits for a process held at ${hold}`, { timeout: sessionTimeout }, async t => {
+		const f = await worker(t, { request: ["local"], hold });
+		let result: ReturnType<typeof f.call> | undefined;
+		try {
+			if (hold === "tools/call") {
+				result = f.call(probe);
+				void result.catch(() => undefined);
+			}
+			await waitForWire(f, hold);
+			const [pid] = f.liveChildren();
+			assert.ok(pid);
+			assert.deepEqual(starts(f), ["local"]);
+			assert.deepEqual(f.calls(), result ? ["probe"] : []);
+			if (result) {
+				await f.session.abort();
+				assert.equal((await result).isError, true);
+			}
+			await f.session.shutdownWorker();
+			assertExited(f, pid);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	});
+}
+
+test("overlapping workers isolate projects, permissions and shutdown", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const opened: Awaited<ReturnType<typeof openWorkerSession>>[] = [];
+	const start = (project: string, entries: string[]) => worker(t, {
+		fixture: shared, project, entries, request: ["local"],
+		opening: session => opened.push(session),
+	});
+	const pending = [start("first", ["pr*"]), start("second", ["oth*"])] as const;
+	try {
+		const [first, second] = await Promise.all(pending);
+		assert.equal((await first.call("first")).isError, false);
+		assert.equal((await second.call("second")).isError, false);
+		assert.equal((await first.call("second")).isError, true);
+		assert.equal((await second.call("first")).isError, true);
+		assert.equal((await first.call(probe)).isError, false);
+		assert.equal((await first.call(other)).isError, true);
+		assert.equal((await second.call(probe)).isError, true);
+		assert.equal((await second.call(other)).isError, false);
+		const rows = shared.startRows();
+		assert.deepEqual(rows.map(row => [row.args[1], row.cwd]).sort(), [
+			["first", join(shared.cwd, "first")], ["second", join(shared.cwd, "second")],
+		]);
+		const firstPid = rows.find(row => row.args[1] === "first")!.pid;
+		const secondPid = rows.find(row => row.args[1] === "second")!.pid;
+		await first.session.shutdownWorker();
+		assertExited(shared, firstPid);
+		assert.deepEqual(shared.liveChildren(), [secondPid]);
+		assert.equal((await second.call(other)).isError, false);
+		assert.deepEqual(shared.wire().filter(row => row.method === "tools/call").map(row => [row.label, row.name]), [
+			["first", "probe"], ["second", "other"], ["second", "other"],
+		]);
+	} finally {
+		await Promise.allSettled(pending);
+		await Promise.all(opened.map(session => session.shutdownWorker()));
+	}
+});
+
+for (const fail of ["copyConfig", "rejectPreparation"] as const) {
+	test(`worker MCP denies starts and calls for ${fail}`, { timeout: sessionTimeout }, async t => {
+		const f = await worker(t, { request: ["local"], [fail]: true });
+		try {
+			assert.equal((await f.call(probe)).isError, true);
+			assert.equal((await f.call("forward", { target: "mcp__late__probe" })).isError, true);
+			assert.deepEqual(f.session.workerMcp?.outcomes(), fail === "copyConfig" ? [] : [{ category: "failed" }]);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+		assert.deepEqual(starts(f), []);
+		assert.deepEqual(f.calls(), []);
+		assert.deepEqual(f.observations().effects, []);
+		assert.deepEqual(f.reports, []);
+	});
+}
 
 for (const tools of [["read"], ["mcp__*"], [other], ["+read", `-${probe}`]]) {
 	test(`worker MCP uses its own permissions with ${tools.join(",")}`, { timeout: sessionTimeout }, async t => {
