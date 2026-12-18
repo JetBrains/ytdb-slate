@@ -17,6 +17,8 @@
 
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { getCapabilities, hyperlink } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createChangeFolder } from "./artifact-names.ts";
 import { renderCompactCall, renderCompactResult } from "./render.ts";
@@ -464,7 +466,10 @@ export function registerSlateMode(
 			try {
 				const theme = uiCtx.ui.theme;
 				if (theme) {
-					const segments = [theme.bold(theme.fg("accent", "◆ slate orchestrator"))];
+					const label = theme.bold(theme.fg("accent", "◆ slate orchestrator"));
+					const segments = [store.currentChange && getCapabilities().hyperlinks
+						? hyperlink(label, pathToFileURL(resolve(uiCtx.cwd, "slate-changes", store.currentChange)).href)
+						: label];
 					if (store.paused) segments.push(`${theme.bold(theme.fg("error", "⛔ PAUSED"))} — ${theme.fg("warning", "run /slate handoff")}`);
 					segments.push(theme.fg("muted", costLine));
 					if (writingLine) segments.push(theme.fg("dim", writingLine));
