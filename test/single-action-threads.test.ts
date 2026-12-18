@@ -2803,9 +2803,17 @@ test("the registered thread tool refuses requested MCP servers before it opens a
   const args = { ...f.opts, mcpServers: request };
   assert.deepEqual(tool.prepareArguments!(args), args);
   await assert.rejects(execute(["issue-tracker", "issue_tracker"]), { message: 'This action cannot request MCP server "issue_tracker". Set at least one valid tool entry for that server in workerMcp. No worker started.' });
-  await assert.rejects(execute(request), /Worker MCP access is unavailable/);
   assert.equal(f.store.threads.size, 0);
   assert.equal(f.store.episodes.size, 0);
+  const accepted = new Error("Reached dispatch with a validated request");
+  const run = t.mock.method(manager as unknown as {
+    runDispatch(thread: ThreadRecord, options: DispatchOptions): never;
+  }, "runDispatch", (_thread: ThreadRecord, options: DispatchOptions) => {
+    assert.deepEqual(options.mcpServers, ["issue-tracker"]);
+    throw accepted;
+  });
+  await assert.rejects(execute(request), { message: accepted.message });
+  assert.equal(run.mock.callCount(), 1);
 });
 
 test("the registered thread tool treats an empty MCP request as an ordinary action", { timeout: 3000 }, async (t) => {

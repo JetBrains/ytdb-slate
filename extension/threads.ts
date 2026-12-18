@@ -124,6 +124,8 @@ export interface DispatchOptions {
 	reviewPerspectives?: unknown;
 }
 
+type AcceptedDispatchOptions = Omit<DispatchOptions, "mcpServers"> & { mcpServers: readonly string[] };
+
 /**
  * An apply-time rejection: the world moved between the early validation and the
  * dispatch. Thrown ONLY from the pre-prompt phase, and caught separately from
@@ -436,9 +438,9 @@ export class ThreadManager {
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
-		if (Object.hasOwn(opts, "mcpServers") && selectWorkerMcpServers(workerMcpPermissions(this.config), opts.mcpServers).length > 0) {
-			throw new Error("Worker MCP access is unavailable. Omit mcpServers or pass an empty list to run without it. No worker started.");
-		}
+		const { mcpServers: request, ...actionOptions } = Object.hasOwn(opts, "mcpServers")
+			? opts : { ...opts, mcpServers: undefined };
+		const mcpServers = selectWorkerMcpServers(workerMcpPermissions(this.config), request);
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
@@ -452,7 +454,7 @@ export class ThreadManager {
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
 		const type = parseThreadType(opts.type, true)!
 		const contextEpisodeIds = normalizeContextEpisodeIds(opts.contextEpisodeIds);
-		const accepted: DispatchOptions = { ...opts, reason, type, contextEpisodeIds };
+		const accepted: AcceptedDispatchOptions = { ...actionOptions, reason, type, contextEpisodeIds, mcpServers };
 		const prompt = this.buildPrompt(accepted, ctx.cwd);
 		const reviewGuidance = selected === undefined ? undefined : loadImplementationReviewGuidance(selected, this.readReviewFile);
 		const folderGuidance = changeGuidance(capturedChange, isJudgementThreadType(type));
@@ -547,6 +549,7 @@ export class ThreadManager {
 		ctx: ExtensionContext;
 		open: SessionOpenDecision;
 		tools: string[] | undefined;
+		mcpServers: readonly string[];
 		report: (message: string) => void;
 		requestContract: WorkerRequestContract;
 		reviewGuidance?: string;
@@ -588,6 +591,7 @@ export class ThreadManager {
 					runtimeFolder: this.runtimeFolder,
 					model: args.open.model,
 					tools: args.tools,
+					mcpServers: args.mcpServers,
 					promptDocs: this.config.workerPromptDocs,
 					config: this.config,
 					extensionPaths: extensions.paths,
@@ -713,7 +717,7 @@ export class ThreadManager {
 
 	private async runDispatch(
 		thread: ThreadRecord,
-		opts: DispatchOptions,
+		opts: AcceptedDispatchOptions,
 		prompt: string,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
@@ -781,7 +785,7 @@ export class ThreadManager {
 
 	private async runDispatchInner(
 		thread: ThreadRecord,
-		opts: DispatchOptions,
+		opts: AcceptedDispatchOptions,
 		prompt: string,
 		episodeId: string,
 		ctx: ExtensionContext,
@@ -1101,6 +1105,7 @@ export class ThreadManager {
 					ctx,
 					open,
 					tools: thread.tools,
+					mcpServers: opts.mcpServers,
 					report: routeWarn,
 					requestContract,
 					reviewGuidance,
@@ -1410,6 +1415,12 @@ export class ThreadManager {
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}, and Slate could not save that terminal state: ${sanitizeForNotify(cancellationSaveError instanceof Error ? cancellationSaveError.message : String(cancellationSaveError), 200)}.`));
 			}
 			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
+		}
+
+		for (const { server, tool, reason } of session?.workerMcp?.unavailableTools() ?? []) {
+			const quoted = JSON.stringify(tool).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufff9-\ufffb]/g,
+				char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+			routeWarn(`slate: MCP server ${server} tool ${quoted} is unavailable: ${reason}.`, "A permitted MCP tool is unavailable.");
 		}
 
 		const failedTools = [...toolErrors.keys()].sort();

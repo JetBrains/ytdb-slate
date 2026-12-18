@@ -371,7 +371,7 @@ for (const { label, workerMcp, refusal } of [
   {
     label: "permitted server",
     workerMcp: { tracker: ["read"] },
-    refusal: "Worker MCP access is unavailable. Omit mcpServers or pass an empty list to run without it. No worker started.",
+    refusal: undefined,
   },
 ]) {
   test(`main startup installs the worker MCP dispatch permissions: ${label}`, { timeout: 3000 }, async (t) => {
@@ -402,7 +402,20 @@ for (const { label, workerMcp, refusal } of [
     await api.emit("session_start", {}, ctx);
     const thread = tools.find((tool) => tool.name === "thread")!;
     const args = { task: "read a document", type: "general", model: "fixture", reason: "test fixture", mcpServers: ["tracker"] };
-    await assert.rejects(async () => thread.execute("call", thread.prepareArguments!(args), undefined, undefined, ctx), { message: refusal });
+    const execute = async () => thread.execute("call", thread.prepareArguments!(args), undefined, undefined, ctx);
+    if (refusal) {
+      await assert.rejects(execute, { message: refusal });
+    } else {
+      const accepted = new Error("Reached dispatch with a validated request");
+      const run = t.mock.method(ThreadManager.prototype as unknown as {
+        runDispatch(thread: unknown, options: { mcpServers: readonly string[] }): never;
+      }, "runDispatch", (_thread: unknown, options: { mcpServers: readonly string[] }) => {
+        assert.deepEqual(options.mcpServers, ["tracker"]);
+        throw accepted;
+      });
+      await assert.rejects(execute, { message: accepted.message });
+      assert.equal(run.mock.callCount(), 1);
+    }
     assert.equal(open.mock.callCount(), 0);
   });
 }
