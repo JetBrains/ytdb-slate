@@ -2,16 +2,16 @@
   "schema": 2,
   "version": "0.23.0",
   "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
-  "status": "published",
+  "status": "promotion-unknown",
   "upload": "verified",
-  "promotion": "none",
+  "promotion": "unknown",
   "requestBaseSha": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
   "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
   "releaseParent": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
   "pullRequest": 681,
   "claimExecution": "50320670989:1",
   "uploadExecution": "50320670989:1",
-  "promoterExecution": null,
+  "promoterExecution": "50320670989:2",
   "artifact": {
     "file": "ytdb-slate-0.23.0.tgz",
     "sha256": "f738178cef0ca01d9a4d34c5bdfa6b969d7c4d277788e2651d6446b6e0970dbe",
@@ -29,10 +29,27 @@
     "integrity": "sha512-CB1GPyX8ZY9efVoXv6kS8JJOYoB0GZTdYpFFqi6pcKlNiQMisPKoFdHQ8ZvTTpWEzt76YD2NGRAxn1CzxGpeZw=="
   },
   "installFailures": [],
-  "installProof": null,
-  "promotionEvidence": null,
+  "installProof": {
+    "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
+    "version": "0.23.0",
+    "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
+    "releaseParent": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
+    "execution": "50320670989:2",
+    "registryIntegrity": "sha512-CB1GPyX8ZY9efVoXv6kS8JJOYoB0GZTdYpFFqi6pcKlNiQMisPKoFdHQ8ZvTTpWEzt76YD2NGRAxn1CzxGpeZw==",
+    "proof": {
+      "command": "slate",
+      "source": "npm:ytdb-slate@0.23.0"
+    }
+  },
+  "promotionEvidence": {
+    "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
+    "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
+    "execution": "50320670989:2",
+    "expectedLatest": "0.22.0",
+    "intentAt": "2026-12-18T15:25:54.908Z"
+  },
   "tag": "v0.23.0",
   "internalTag": "slate-candidate",
   "createdAt": "2026-12-18T14:31:28.365Z",
-  "updatedAt": "2026-12-18T15:25:09.828Z"
+  "updatedAt": "2026-12-18T15:25:54.908Z"
 }

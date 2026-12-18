@@ -1,0 +1,12 @@
+{
+  "identity": "7c9d51a372974874389ab1ed8c1c30a31f77489bca26ead1ae9b68326dfc6f99",
+  "version": "0.23.0",
+  "releaseSha": "1e2be6b2e0fd7005fc3f3d5b64b526541de14761",
+  "releaseParent": "9b53e39d4c65d7915b57c17b5ec1b5c18e5208e8",
+  "execution": "50320670989:2",
+  "registryIntegrity": "sha512-CB1GPyX8ZY9efVoXv6kS8JJOYoB0GZTdYpFFqi6pcKlNiQMisPKoFdHQ8ZvTTpWEzt76YD2NGRAxn1CzxGpeZw==",
+  "proof": {
+    "command": "slate",
+    "source": "npm:ytdb-slate@0.23.0"
+  }
+}
