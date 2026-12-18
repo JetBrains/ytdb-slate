@@ -10,9 +10,12 @@ const types = ["decision", "evidence", "ruling", "risk", "question", "focus", "v
 const hashMarker = "Checked SHA-256:";
 const bracketedTypes = types.map(type => `[${type}]`);
 const reserved = [...bracketedTypes.map(type => `## ${type}`), hashMarker, READ_ONLY_EARLIER_LOG_PREFIX.trimEnd()];
-const lineBreak = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/u;
-const singleLineControl = /[\x00-\x1f\x7f\u0085\u2028\u2029]/u;
+const lineBreak = /\r\n|[\r\n\v\f\x1c-\x1e\u0085\u2028\u2029]/u;
+const singleLineControl = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
+const maxLineBytes = 4096;
 const maxEntryBytes = 64 * 1024;
+// The separator of a later append belongs to that append, not to this mark.
+const endMark = "\nEnd of entry.";
 
 type LogRequest =
 	| { action: "append"; track?: string | number; type: typeof types[number]; title: string; body: string }
@@ -21,13 +24,17 @@ type LogRequest =
 
 type LogContext = { cwd: string; sessionManager: { getSessionId(): string } };
 
+function reservedPrefix(text: string, start = 0): string | undefined {
+	return reserved.find(prefix => text.startsWith(prefix, start));
+}
+
 function requireText(value: unknown, single = false): asserts value is string {
 	if (typeof value !== "string" || !value.trim() || /[\0\p{Surrogate}]/u.test(value) || (single && singleLineControl.test(value))) {
 		throw new RecordWriteError("invalid log text");
 	}
 	for (const line of value.split(lineBreak)) {
 		const start = line.replace(/^[ \t]+/u, "");
-		if (reserved.some(prefix => start.startsWith(prefix)) || (single && bracketedTypes.some(type => start.startsWith(type)))) {
+		if (reservedPrefix(start) || (single && bracketedTypes.some(type => start.startsWith(type)))) {
 			throw new RecordWriteError("reserved log line");
 		}
 	}
@@ -42,14 +49,65 @@ function requireBasename(file: string): void {
 	}
 }
 
-function encode(type: typeof types[number], title: string, text: string, now: () => Date, fields = ""): Buffer {
-	let fenceLength = 3;
-	for (const [run] of text.matchAll(/`+/gu)) fenceLength = Math.max(fenceLength, run.length + 1);
-	const fence = "`".repeat(fenceLength);
-	const separator = /[\r\n]$/u.test(text) ? "" : "\n";
-	const bytes = Buffer.from(`## [${type}] ${now().toISOString()} — ${title}\n${fields}${fence}\n${text}${separator}${fence}\n`);
+function wrapText(text: string) {
+	let addedLineBreaks = 0;
+	let splitWord = false;
+	const stored = text.split("\n").map(line => {
+		let remaining = Buffer.byteLength(line);
+		if (remaining <= maxLineBytes) return line;
+
+		// A nonzero value gives the end of the reserved start at this offset.
+		const unsafe = new Uint32Array(line.length + 1);
+		for (let i = line.length - 1; i >= 0; i--) {
+			if (line[i] === " " || line[i] === "\t") unsafe[i] = unsafe[i + 1]!;
+			else {
+				const prefix = reservedPrefix(line, i);
+				if (prefix) unsafe[i] = i + prefix.length;
+			}
+		}
+
+		const parts: string[] = [];
+		let start = 0;
+		while (remaining > maxLineBytes || unsafe[start]) {
+			type Break = { end: number; next: number; bytes: number; space: boolean };
+			const choices: (Break | undefined)[] = [];
+			const reservedEnd = unsafe[start]!;
+			let index = start;
+			let bytes = 0;
+			const consider = (end: number, next: number, consumed: number, rank: number, space: boolean) => {
+				if (reservedEnd && end >= reservedEnd) return;
+				choices[rank + (unsafe[next] ? 3 : 0)] = { end, next, bytes: consumed, space };
+			};
+			for (const char of line.slice(start)) {
+				if (char === " ") consider(index, index + 1, bytes + 1, /[.!?]/u.test(line.charAt(index - 1)) ? 0 : 1, true);
+				bytes += Buffer.byteLength(char);
+				index += char.length;
+				if (bytes > maxLineBytes || index >= line.length) break;
+				consider(index, index, bytes, 2, false);
+			}
+			// If all next starts are unsafe, the next iteration breaks before
+			// the end of that reserved start. Every choice consumes a character.
+			const choice = choices.find(Boolean)!;
+			parts.push(line.slice(start, choice.end));
+			addedLineBreaks++;
+			if (!choice.space && /\S/u.test(line.charAt(choice.end - 1)) && /\S/u.test(line.charAt(choice.next))
+				&& !lineBreak.test(line.charAt(choice.end - 1)) && !lineBreak.test(line.charAt(choice.next))) splitWord = true;
+			remaining -= choice.bytes;
+			start = choice.next;
+		}
+		parts.push(line.slice(start));
+		return parts.join("\n");
+	}).join("\n");
+	return { stored, addedLineBreaks, splitWord };
+}
+
+function encode(type: typeof types[number], title: string, text: string, now: () => Date, fields?: string) {
+	if (Buffer.byteLength(text) > maxEntryBytes) throw new RecordWriteError("log entry exceeds 64 KiB");
+	const { stored, addedLineBreaks, splitWord } = wrapText(text);
+	const label = fields === undefined ? "Body" : "Note";
+	const bytes = Buffer.from(`## [${type}] ${now().toISOString()} — ${title}\n${fields ?? ""}${label} bytes: ${Buffer.byteLength(stored)}\n${stored}${endMark}`);
 	if (bytes.length > maxEntryBytes) throw new RecordWriteError("log entry exceeds 64 KiB");
-	return bytes;
+	return { bytes, addedLineBreaks, splitWord };
 }
 
 /** Execute a log call without registering it with Pi. */
@@ -64,7 +122,7 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 			} catch { throw new RecordWriteError("invalid track identifier"); }
 			const cancel = () => { if (signal?.aborted) throw new RecordWriteError("cancelled"); };
 			const checkpoint: RecordCheckpoint = point => { options.checkpoint?.(point); cancel(); };
-			await store.recordAdmission.run(store, () => ctx.sessionManager.getSessionId(), name, signal, async (folder, source, recheck) => {
+			const layout = await store.recordAdmission.run(store, () => ctx.sessionManager.getSessionId(), name, signal, async (folder, source, recheck) => {
 				if (options.before) await options.before();
 				recheck();
 				const dir = changeRecordFolder(ctx.cwd, folder);
@@ -74,9 +132,11 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 					case "append": {
 						if (!types.includes(request.type)) throw new RecordWriteError("invalid entry type");
 						requireText(request.title, true);
+						if (Buffer.byteLength(request.title) > 300) throw new RecordWriteError("log title exceeds 300 bytes");
 						requireText(request.body);
-						appendRecord(dir, path, encode(request.type, request.title, request.body, now), cancel, checkpoint);
-						break;
+						const { bytes, ...layout } = encode(request.type, request.title, request.body, now);
+						appendRecord(dir, path, bytes, cancel, checkpoint);
+						return layout;
 					}
 					case "create": {
 						const earlier = source === undefined ? undefined : changeRecordFolder(ctx.cwd, source);
@@ -88,7 +148,7 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 								throw new RecordWriteError("earlier log changed");
 							}
 						}, checkpoint);
-						break;
+						return { addedLineBreaks: 0, splitWord: false };
 					}
 					case "hash": {
 						requireBasename(request.file);
@@ -101,14 +161,14 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 						distinctRecords(observed.identity, readRecord(dir, path).identity);
 						const digest = createHash("sha256").update(observed.bytes).digest("hex");
 						if (digest !== request.expected.toLowerCase()) throw new RecordWriteError("SHA-256 mismatch", "no-write", ` Observed SHA-256: ${digest}.`);
-						const entry = encode("verification", "Checked record identity", request.context, now,
+						const { bytes, ...layout } = encode("verification", "Checked record identity", request.context, now,
 							`\nFile: ${request.file}\n${hashMarker} ${digest}\n\nContext:\n`);
-						appendRecord(dir, path, entry, () => { cancel(); verifySource(dir, file, observed); }, checkpoint);
-						break;
+						appendRecord(dir, path, bytes, () => { cancel(); verifySource(dir, file, observed); }, checkpoint);
+						return layout;
 					}
 				}
 			});
-			return { content: [{ type: "text" as const, text: "Slate verified the stored log bytes." }], details: { name, action: request.action } };
+			return { content: [{ type: "text" as const, text: "Slate verified the stored log bytes." }], details: { name, action: request.action, ...layout } };
 		} catch (error) {
 			if (error instanceof RecordWriteError) throw error;
 			throw new RecordWriteError("record check failed");

@@ -51,7 +51,7 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 	const date = new Date(0);
 	const log = createSlateLog(store, { now: () => date });
 	await log("id", { action: "append", track: 2, type: "evidence", title: "Check", body: "Text" }, undefined, undefined, ctx);
-	assert.deepEqual(readFileSync(second), Buffer.concat([initial, Buffer.from(`## [evidence] ${date.toISOString()} — Check\n\`\`\`\nText\n\`\`\`\n`)]));
+	assert.deepEqual(readFileSync(second), Buffer.concat([initial, Buffer.from(`## [evidence] ${date.toISOString()} — Check\nBody bytes: 4\nText\nEnd of entry.`)]));
 	assert.equal(lstatSync(second).nlink, 1);
 	await invoke(3, "create-visible");
 	const third = join(f.path, "track-3-research-log.md");
@@ -71,7 +71,7 @@ requiredCase("track log creation publishes complete bytes across interruptions",
 	const digest = createHash("sha256").update("Map").digest("hex");
 	await log("id", { action: "hash", track: 4, file: "source.md", expected: digest, context: "Evidence" }, undefined, undefined, ctx);
 	assert.deepEqual(readFileSync(fourth), Buffer.concat([initial, Buffer.from(
-		`## [verification] ${date.toISOString()} — Checked record identity\n\nFile: source.md\nChecked SHA-256: ${digest}\n\nContext:\n\`\`\`\nEvidence\n\`\`\`\n`,
+		`## [verification] ${date.toISOString()} — Checked record identity\n\nFile: source.md\nChecked SHA-256: ${digest}\n\nContext:\nNote bytes: 8\nEvidence\nEnd of entry.`,
 	)]));
 	assert.equal(lstatSync(fourth).nlink, 1);
 

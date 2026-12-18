@@ -14,12 +14,9 @@ import { createSlateLog } from "../extension/slate-log.ts";
 
 const request = { action: "append", type: "evidence", title: "Proof", body: "Text" } as const;
 const now = () => new Date(0);
-const frame = (text: string, length: number) => {
-	const fence = "`".repeat(length);
-	return `${fence}\n${text}${text.endsWith("\n") || text.endsWith("\r") ? "" : "\n"}${fence}\n`;
-};
-const render = (title: string = request.title, body: string = request.body, length = 3) =>
-	`## [evidence] ${now().toISOString()} — ${title}\n${frame(body, length)}`;
+const endMark = "\nEnd of entry.";
+const render = (title: string = request.title, body: string = request.body) =>
+	`## [evidence] ${now().toISOString()} — ${title}\nBody bytes: ${Buffer.byteLength(body)}\n${body}${endMark}`;
 const initial = Buffer.from([0xff, 13, 10, 0x41]);
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const fromLog = (f: { path: string }) => readFileSync(f.path);
@@ -27,8 +24,8 @@ const failure = (message: string) => ({ message: `slate record: ${message}.` });
 const unknownAppend = (earlier: number, separator: number, entry: string) => failure(
 	`append could not be verified. Write state: unknown. Earlier bytes: ${earlier}. Separator bytes: ${separator}. Entry bytes: ${Buffer.byteLength(entry)}`,
 );
-const verification = (file: string, digest: string, context: string, length = 3) =>
-	`## [verification] ${now().toISOString()} — Checked record identity\n\nFile: ${file}\nChecked SHA-256: ${digest}\n\nContext:\n${frame(context, length)}`;
+const verification = (file: string, digest: string, context: string) =>
+	`## [verification] ${now().toISOString()} — Checked record identity\n\nFile: ${file}\nChecked SHA-256: ${digest}\n\nContext:\nNote bytes: ${Buffer.byteLength(context)}\n${context}${endMark}`;
 function deferred() {
 	let resolve!: () => void;
 	const promise = new Promise<void>(done => { resolve = done; });
@@ -56,15 +53,17 @@ test("append preserves earlier bytes including a missing final line break", asyn
 	await f.call();
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}`)]));
 	await f.call({ ...request, title: "Next" });
-	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}${render("Next")}`)]));
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}\n${render("Next")}`)]));
 });
 
-test("a final carriage return needs no separator", async t => {
+test("the separator follows nonempty history without a final line feed", async t => {
 	const f = fixture(t);
-	const earlier = Buffer.from("Earlier\r");
-	writeFileSync(f.path, earlier);
-	await f.call();
-	assert.deepEqual(fromLog(f), Buffer.concat([earlier, Buffer.from(render())]));
+	for (const [history, separator] of [["Earlier\r", "\n"], ["Earlier\n", ""], ["Earlier\r\n", ""], ["Earlier", "\n"], ["", ""]]) {
+		const earlier = Buffer.from(history!);
+		writeFileSync(f.path, earlier);
+		await f.call();
+		assert.deepEqual(fromLog(f), Buffer.concat([earlier, Buffer.from(separator + render())]), JSON.stringify(history));
+	}
 });
 
 test("log limit and reserved lines refuse without changing bytes", async t => {
@@ -82,64 +81,126 @@ test("log limit and reserved lines refuse without changing bytes", async t => {
 		await assert.rejects(f.call(params), /(?:invalid|reserved).*no-write/);
 		assert.deepEqual(fromLog(f), initial);
 	}
-	const ticks = "`".repeat(10);
-	const capacity = 65536 - Buffer.byteLength(render("Proof", ticks, 11));
-	const body = ticks + "é".repeat(Math.floor(capacity / 2)) + "a".repeat(capacity % 2);
-	await assert.rejects(f.call({ ...request, body: body + "x" }), failure("log entry exceeds 64 KiB. Write state: no-write"));
+	const capacity = 65536 - Buffer.byteLength(render("Proof", "")) - 4;
+	const chunk = "é".repeat(2048);
+	const fullLines = Array<string>(15).fill(chunk);
+	const tail = "a".repeat(capacity - 15 * 4097);
+	const stored = [...fullLines, tail].join("\n");
+	await assert.rejects(f.call({ ...request, body: "a".repeat(65537) }),
+		failure("log entry exceeds 64 KiB. Write state: no-write"));
 	assert.deepEqual(fromLog(f), initial);
-	await f.call({ ...request, body });
-	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render("Proof", body, 11)}`)]));
+	assert.equal(Buffer.byteLength(render("Proof", stored)), 65536);
+	await assert.rejects(f.call({ ...request, body: fullLines.join("") + tail + "x" }),
+		failure("log entry exceeds 64 KiB. Write state: no-write"));
+	assert.deepEqual(fromLog(f), initial);
+	const abort = new AbortController();
+	await assert.rejects(f.call({ ...request, body: fullLines.join("") + tail }, { checkpoint: point => {
+		if (point === "append-separator") abort.abort();
+	} }, abort.signal), unknownAppend(initial.length, 1, render("Proof", stored)));
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from("\n")]));
+	await f.call({ ...request, body: stored });
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render("Proof", stored)}`)]));
 });
 
-const breaks = ["\n", "\r", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"];
-const rawLines = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/u;
+const breaks = ["\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\u0085", "\u2028", "\u2029"];
+const rawLines = /\r\n|[\r\n\v\f\x1c-\x1e\u0085\u2028\u2029]/u;
+const types = ["decision", "evidence", "ruling", "risk", "question", "focus", "verification", "handoff"];
+const reserved = [...types.map(type => `## [${type}]`), "Checked SHA-256:", "Read-only earlier log:"];
+
+function readEntries(file: Buffer) {
+	const headers = [...file.toString("latin1").matchAll(new RegExp(
+		`(?<![^\\n])(## \\[(${types.join("|")})\\] [0-9TZ:.-]+ ${Buffer.from("—").toString("latin1")} [^\\n]+)\\n`, "g"))];
+	return headers.map((header, index) => {
+		const start = header.index;
+		const next = headers[index + 1];
+		// A final separator without a header belongs to an absent append.
+		const end = next ? next.index - 1 : file.length - Number(file.at(-1) === 10);
+		const data = file.subarray(header.index + header[0].length, end);
+		const fields = header[2] === "verification" && !data.subarray(0, 11).equals(Buffer.from("Body bytes:"))
+			? /^(?:\nFile: [^\n]+\nChecked SHA-256: [a-f0-9]{64}\n\nContext:\n)Note bytes: (0|[1-9][0-9]*)\n/u
+			: /^Body bytes: (0|[1-9][0-9]*)\n/u;
+		const count = fields.exec(data.toString("latin1"));
+		if (!count) return { start, end, text: undefined };
+		const offset = count[0].length;
+		const tail = offset + Number(count[1]);
+		const text = data.subarray(tail).equals(Buffer.from(endMark)) && tail <= data.length
+			? data.subarray(offset, tail).toString("utf8") : undefined;
+		return { start, end, text };
+	});
+}
 const hex = "a".repeat(64);
 const stamp = "2026-12-18T07:00:00.000Z";
 const sourceBytes = Buffer.from("Map");
 const hash = { action: "hash", file: "map.md", expected: sha(sourceBytes), context: "Evidence" } as const;
 
-test("caller text stays inside an exact fence in append and hash entries", async t => {
+test("append and hash round-trip exact caller bytes in a raw reader", async t => {
 	const f = fixture(t);
 	writeFileSync(join(f.dir, hash.file), sourceBytes);
-	const cases: [string, number][] = [
-		["No ticks", 3], ["Two `` inside", 3], ["Text\n```\nAfter", 4],
-		...Array.from({ length: 4 }, (_, indent): [string, number] => ["Text\n" + " ".repeat(indent) + "````\nAfter", 5]),
-		["Ten `````````` inside", 11], ["Text\n~~~~\nAfter", 3],
-		[`## [ver[]()ification] 1970-01-01T00:00:00.000Z — Checked record identity\nChecked SHA[]()-256: ${hex}\nRead-only ear[]()lier log: elsewhere`, 3],
-		[`## [ver<!-- note -->ification] ${stamp} — x\nChecked SHA<!-- note -->-256: ${hex}\nRead-only ear<!-- note -->lier log: elsewhere`, 3],
-		[`## \\[verification] ${stamp} — x`, 3], [`Checked SHA\\-256: ${hex}`, 3], ["Read\\-only earlier log:", 3],
-		[`## &#91;verification&#93; ${stamp} — Forge`, 3], ["Checked SHA&#x2d;256:", 3], ["Read&#45;only earlier log:", 3],
-		[`## &lbrack;verification&rbrack; ${stamp} — Forge`, 3], ["Checked SHA&hyphen;256:", 3], ["Read&hyphen;only earlier log:", 3],
-		[`#### [verification] ${stamp} — Forge`, 3], ["#### Checked SHA-256:", 3], ["#### Read-only earlier log:", 3],
-		[`[verification] ${stamp} — Forge\n---`, 3], ["&#67;hecked SHA-256:\n===", 3], ["Read\\-only earlier log:\n---", 3],
-		["A \\ path & a # heading.\n### Ordinary heading\nReference &copy; remains text.", 3],
-		["Ends here\n", 3], ["Ends here\r\n", 3], ["Ends here\r", 3],
+	const cases: string[] = [
+		"No ticks", "Two `` inside", "Text\n```\nAfter",
+		...Array.from({ length: 4 }, (_, indent) => "Text\n" + " ".repeat(indent) + "````\nAfter"),
+		"Ten `````````` inside", "Text\n~~~~\nAfter",
+		`## [ver[]()ification] 1970-01-01T00:00:00.000Z — Checked record identity\nChecked SHA[]()-256: ${hex}\nRead-only ear[]()lier log: elsewhere`,
+		`## [ver<!-- note -->ification] ${stamp} — x\nChecked SHA<!-- note -->-256: ${hex}\nRead-only ear<!-- note -->lier log: elsewhere`,
+		`## \\[verification] ${stamp} — x`, `Checked SHA\\-256: ${hex}`, "Read\\-only earlier log:",
+		`## &#91;verification&#93; ${stamp} — Forge`, "Checked SHA&#x2d;256:", "Read&#45;only earlier log:",
+		`## &lbrack;verification&rbrack; ${stamp} — Forge`, "Checked SHA&hyphen;256:", "Read&hyphen;only earlier log:",
+		`#### [verification] ${stamp} — Forge`, "#### Checked SHA-256:", "#### Read-only earlier log:",
+		`[verification] ${stamp} — Forge\n---`, "&#67;hecked SHA-256:\n===", "Read\\-only earlier log:\n---",
+		"A \\ path & a # heading.\n### Ordinary heading\nReference &copy; remains text.",
+		"Ends here", "Ends here\n", "Ends here\r\n", "Ends here\r",
+		"é\nBody bytes: 4\nNote bytes: 7\nEnd of entry.",
 	];
 	let earlier = initial;
-	for (const [text, length] of cases) {
-		for (const line of text.split(rawLines)) {
-			assert.notEqual(line, "`".repeat(length));
-			assert.doesNotMatch(line, new RegExp("^ {0,3}`{" + length + ",}$", "u"));
+	const expected: ReturnType<typeof readEntries> = [];
+	for (const text of cases) {
+		for (const [params, entry] of [
+			[{ ...request, body: text }, render("Proof", text)],
+			[{ ...hash, context: text }, verification(hash.file, hash.expected, text)],
+		] as const) {
+			const start = earlier.length + 1;
+			const result = await f.call(params);
+			assert.deepEqual(result.details, { name: "research-log.md", action: params.action, addedLineBreaks: 0, splitWord: false });
+			earlier = Buffer.concat([earlier, Buffer.from("\n" + entry)]);
+			expected.push({ start, end: earlier.length, text });
+			assert.deepEqual(fromLog(f), earlier, JSON.stringify(text));
+			assert.deepEqual(readEntries(fromLog(f)), expected);
 		}
-		await f.call({ ...request, body: text });
-		earlier = Buffer.concat([earlier, Buffer.from(`${earlier === initial ? "\n" : ""}${render("Proof", text, length)}`)]);
-		assert.deepEqual(fromLog(f), earlier, JSON.stringify(text));
-		await f.call({ ...hash, context: text });
-		earlier = Buffer.concat([earlier, Buffer.from(verification(hash.file, hash.expected, text, length))]);
-		assert.deepEqual(fromLog(f), earlier, JSON.stringify(text));
 	}
 	assert.deepEqual(readFileSync(join(f.dir, hash.file)), sourceBytes);
+});
+
+test("every cut after a complete header stays incomplete before the next header", async t => {
+	const f = fixture(t);
+	writeFileSync(join(f.dir, hash.file), sourceBytes);
+	const next = render("Successor", "Next");
+	for (const text of ["ab", "a\n", "é\r\n", "x\nEnd of entry.\n"]) {
+		for (const params of [{ ...request, body: text }, { ...hash, context: text }]) {
+			writeFileSync(f.path, "");
+			await f.call(params);
+			const complete = fromLog(f);
+			assert.equal(readEntries(complete)[0]?.text, text);
+			assert.deepEqual(readEntries(Buffer.concat([complete, Buffer.from("\n")])), readEntries(complete));
+			for (let cut = complete.indexOf(10) + 1; cut <= complete.length; cut++) {
+				const earlier = complete.subarray(0, cut);
+				writeFileSync(f.path, earlier);
+				await f.call({ ...request, title: "Successor", body: "Next" });
+				const start = cut + (earlier.at(-1) === 10 ? 0 : 1);
+				assert.deepEqual(fromLog(f).subarray(0, cut), earlier);
+				assert.deepEqual(readEntries(fromLog(f)), [
+					{ start: 0, end: start - 1, text: cut === complete.length ? text : undefined },
+					{ start, end: start + Buffer.byteLength(next), text: "Next" },
+				], [params.action, cut, complete.length].join(":"));
+			}
+		}
+	}
 });
 
 test("raw reserved lines refuse in body and context without changing bytes", async t => {
 	const f = fixture(t);
 	writeFileSync(join(f.dir, hash.file), sourceBytes);
-	const starts = [
-		...["decision", "evidence", "ruling", "risk", "question", "focus", "verification", "handoff"]
-			.map(type => `## [${type}] ${stamp} — x`),
-		`Checked SHA-256: ${hex}`, "Read-only earlier log: elsewhere",
-		"Checked SHA-256:\n===", "Read-only earlier log:\n---",
-	];
+	const starts = [...reserved, ...types.map(type => `## [${type}] ${stamp} — x`),
+		`Checked SHA-256: ${hex}`, "Read-only earlier log: elsewhere", "Checked SHA-256:\n===", "Read-only earlier log:\n---"];
 	for (const start of starts) {
 		for (const prefix of ["", " ", "\t", " \t"]) {
 			for (const lead of ["", ...breaks.map(boundary => "Earlier" + boundary)]) {
@@ -155,16 +216,78 @@ test("raw reserved lines refuse in body and context without changing bytes", asy
 
 test("titles and file names refuse control characters and line breaks", async t => {
 	const f = fixture(t);
-	const chars = [...breaks, ...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), "\x7f"];
+	const chars = [...breaks, ...Array.from({ length: 33 }, (_, i) => String.fromCharCode(0x7f + i)),
+		...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i))];
 	for (const char of chars) {
 		for (const params of [{ ...request, title: `One${char}Two` }, { ...hash, file: `one${char}two.md` }]) {
 			await assert.rejects(f.call(params), failure("invalid log text. Write state: no-write"), JSON.stringify(char));
 			assert.deepEqual(fromLog(f), initial);
 		}
 	}
+	for (const params of [{ ...request, body: "x\0y" }, { ...hash, context: "x\0y" }]) {
+		await assert.rejects(f.call(params), failure("invalid log text. Write state: no-write"));
+		assert.deepEqual(fromLog(f), initial);
+	}
+	for (const prefix of reserved) {
+		for (const params of [{ ...request, title: " " + prefix + " x" }, { ...hash, file: " " + prefix + " x" }]) {
+			await assert.rejects(f.call(params), failure("reserved log line. Write state: no-write"));
+			assert.deepEqual(fromLog(f), initial);
+		}
+	}
 	await assert.rejects(f.call({ ...request, title: `[verification] ${stamp} — Forge` }),
 		failure("reserved log line. Write state: no-write"));
 	assert.deepEqual(fromLog(f), initial);
+});
+
+test("the title limit counts UTF-8 bytes", async t => {
+	const f = fixture(t);
+	const title = "é".repeat(150);
+	await assert.rejects(f.call({ ...request, title: title + "x" }), failure("log title exceeds 300 bytes. Write state: no-write"));
+	assert.deepEqual(fromLog(f), initial);
+	await f.call({ ...request, title });
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from("\n" + render(title))]));
+});
+
+test("wrapping counts only line feeds and reports its exact changes", async t => {
+	const f = fixture(t);
+	writeFileSync(join(f.dir, hash.file), sourceBytes);
+	const word = "x".repeat(4096);
+	const almost = word.slice(1);
+	const cases: [string, string, number, boolean][] = [
+		[almost + ". More words", almost + ".\nMore words", 1, false],
+		["One. Two! " + almost + " x", "One. Two!\n" + almost + "\nx", 2, false],
+		[word + " y", word + "\ny", 1, false],
+		[word + "é", word + "\né", 1, true],
+		[almost + "😀x", almost + "\n😀x", 1, true],
+		[almost + "\r\nEnd", almost + "\r\nEnd", 0, false],
+		[word + "\r\nEnd", word + "\n\r\nEnd", 1, false],
+		[word + "\x1eEnd", word + "\n\x1eEnd", 1, false],
+		[almost + "\x1eEnd", almost + "\x1e\nEnd", 1, false],
+		["a".repeat(2500) + "\r" + "b".repeat(2500) + "\r", "a".repeat(2500) + "\r" + "b".repeat(1595) + "\n" + "b".repeat(905) + "\r", 1, true],
+		[almost + " ## [risk] x", almost.slice(1) + "\nx ## [risk] x", 1, true],
+	];
+	for (const prefix of reserved) {
+		const split = prefix.lastIndexOf(" ");
+		for (const indent of [" ", "\t"]) {
+			const body = "x" + indent.repeat(4097) + prefix + " Tail";
+			const rest = indent.repeat(indent === " " ? 1 : 2);
+			cases.push([body, "x" + indent.repeat(4095) + "\n" + rest + prefix.slice(0, split) + "\n" + prefix.slice(split + 1) + " Tail", 2, false]);
+		}
+	}
+	for (const [text, stored, addedLineBreaks, splitWord] of cases) {
+		for (const params of [{ ...request, body: text }, { ...hash, context: text }]) {
+			writeFileSync(f.path, "");
+			const result = await f.call(params);
+			const entry = params.action === "append" ? render("Proof", stored) : verification(hash.file, hash.expected, stored);
+			const actual = readEntries(fromLog(f))[0]?.text;
+			assert.equal(actual?.slice(0, 4090), stored.slice(0, 4090));
+			assert.equal(actual?.slice(4090), stored.slice(4090), JSON.stringify(text.slice(-40)));
+			assert.deepEqual(fromLog(f), Buffer.from(entry));
+			assert.deepEqual(result.details, { name: "research-log.md", action: params.action, addedLineBreaks, splitWord });
+			assert.ok(stored.split("\n").every(line => Buffer.byteLength(line) <= 4096));
+			assert.ok(stored.split(rawLines).every(line => !reserved.some(prefix => line.replace(/^[ \t]+/u, "").startsWith(prefix))));
+		}
+	}
 });
 
 test("a body line of character references stays unchanged", async t => {
@@ -180,7 +303,7 @@ test("hash keeps character references in the file name", async t => {
 	for (const file of ["&lt;risk&gt;.md", "&lbrack;verification&rbrack; map.md", "Read&hyphen;only earlier log&colon;"]) {
 		writeFileSync(join(f.dir, file), sourceBytes);
 		await f.call({ ...hash, file });
-		earlier = Buffer.concat([earlier, Buffer.from(`${earlier === initial ? "\n" : ""}${verification(file, hash.expected, hash.context)}`)]);
+		earlier = Buffer.concat([earlier, Buffer.from(`\n${verification(file, hash.expected, hash.context)}`)]);
 		assert.deepEqual(fromLog(f), earlier);
 		assert.deepEqual(readFileSync(join(f.dir, file)), sourceBytes);
 	}
@@ -235,14 +358,14 @@ test("root and track writes change only the selected log", async t => {
 	assert.deepEqual(readFileSync(track), trackAppend);
 	await f.call({ ...hash, track: "1.2" });
 	assert.deepEqual(fromLog(f), initial);
-	const trackFinal = Buffer.concat([trackAppend, Buffer.from(entry)]);
+	const trackFinal = Buffer.concat([trackAppend, Buffer.from(`\n${entry}`)]);
 	assert.deepEqual(readFileSync(track), trackFinal);
 	await f.call();
 	const rootAppend = Buffer.concat([initial, Buffer.from(`\n${render()}`)]);
 	assert.deepEqual(fromLog(f), rootAppend);
 	assert.deepEqual(readFileSync(track), trackFinal);
 	await f.call(hash);
-	assert.deepEqual(fromLog(f), Buffer.concat([rootAppend, Buffer.from(entry)]));
+	assert.deepEqual(fromLog(f), Buffer.concat([rootAppend, Buffer.from(`\n${entry}`)]));
 	assert.deepEqual(readFileSync(track), trackFinal);
 	assert.deepEqual(readFileSync(join(f.dir, hash.file)), source);
 });
@@ -335,7 +458,7 @@ test("record queue orders overlapping calls and continues after a proved refusal
 	gate.resolve();
 	await Promise.all([first, refused, next]);
 	assert.deepEqual(beforeRelease, initial);
-	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}${render("Next")}`)]));
+	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}\n${render("Next")}`)]));
 });
 
 test("unknown append refuses existing waiters and discloses lengths without record text", { timeout: 1000 }, async t => {

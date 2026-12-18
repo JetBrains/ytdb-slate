@@ -130,7 +130,7 @@ export function appendRecord(folder: Folder, path: string, entry: Buffer, prepar
 	checkpoint: RecordCheckpoint): void {
 	const before = readRecord(folder, path);
 	const last = before.bytes.at(-1);
-	const separator = Buffer.from(last === undefined || last === 10 || last === 13 ? "" : "\n");
+	const separator = Buffer.from(last === undefined || last === 10 ? "" : "\n");
 	const expected = Buffer.concat([before.bytes, separator, entry]);
 	let writing = false;
 	const append = (fd: number, bytes: Buffer, offset: number, length: number) => {
