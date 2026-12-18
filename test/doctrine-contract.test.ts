@@ -1253,10 +1253,10 @@ const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const read = (file: string) => readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8");
 const normalizePolicy = (file: string, source: string) => {
   if (file !== "track-workflow") return normalize(source);
-  const pattern = /^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/gm;
+  const pattern = /^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/gm;
   const matches = [...source.matchAll(pattern)];
   return normalize(matches.length === 1 ? source.replace(
-    pattern, (_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
+    pattern, (_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
   ) : source);
 };
 
@@ -1270,6 +1270,14 @@ test("dispatch preparation only changes the unique owned quote", () => {
     `\`\`\`text ${intro} > Alpha. > Beta. \`\`\` ${owner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`);
   const repeated = source + owned;
   assert.equal(normalizePolicy("track-workflow", repeated), normalize(repeated));
+  for (const [label, quote] of [
+    ["white space after", "\n\n> The cup is blue.\n> The plate is round.\n \n"],
+    ["white space before", "\n\t  \u00a0\n> The cup is blue.\n> The plate is round.\n\n"],
+    ["indented quote", "\n\n  > The cup is blue.\n\t> The plate is round.\n\n"],
+  ]) {
+    assert.equal(normalizePolicy("track-workflow", `${owner}${quote}Outside.\n> Still outside.`),
+      `${owner.replace("\n", " ")} > The cup is blue. The plate is round. Outside. > Still outside.`, label);
+  }
 });
 
 // Independent policy expectations make each weakening observable without a hash refresh.

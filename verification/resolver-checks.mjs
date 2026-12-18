@@ -5571,8 +5571,8 @@ verbatim retention of every tool result.`);
 				/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
 				/Each implementation dispatch carries/,
 				(region) => region.replace(
-					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/,
-					(_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
+					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/,
+					(_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
 				),
 			);
 			const dispatchPolicyUnits = [
@@ -5807,10 +5807,15 @@ Record each grant in the override log.`,
 			const dispatchOwner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${dispatchIntro}`;
 			const dispatchLookalike = `\`\`\`text\n${dispatchIntro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
 			const dispatchWithLookalike = `${dispatchLookalike}\n\n${dispatchOwner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\nEach implementation dispatch carries`;
-			const dispatchAfterPreparation = readImplementationReference(dispatchWithLookalike);
-			dispatchSamples.push({ id: "current-ignores-earlier-quote", ...dispatchAfterPreparation,
-				pass: dispatchAfterPreparation.count === 1 && dispatchAfterPreparation.text ===
-					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.` });
+			for (const [id, source] of [
+				["current-ignores-earlier-quote", dispatchWithLookalike],
+				["current-accepts-space-after-quote", dispatchWithLookalike.replace("long.\n\n", "long.\n \n")],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 1 && text ===
+					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`,
+				});
+			}
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
