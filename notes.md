@@ -1,25 +1,41 @@
-# ytdb-slate 0.22.0
+# ytdb-slate 0.23.0
 
-This release adds a private model choice for each project. It also extends the shipped guidance for the `luna-6` logical model.
+This release adds baseline maps and implementation maps to the Slate workflow. It ships Astra 6.3 as a default logical model. It requires pi 1.10.0 or later.
 
 ## Highlights
 
-- You can now save a private model for a project. Run `/slate model save` to save the current model and thinking level of the main session. The main session is the session that you start and type into. The thinking level is the pi setting for the amount of reasoning of the model. Slate stores the choice in `slate-preferences.json` in the pi agent directory, outside the repository. Other developers of the project do not receive your choice.
-- Slate applies the saved choice when an interactive main session starts with no conversation messages. This rule covers a new launch and `/new`. The rule applies with orchestrator mode on or off. In orchestrator mode, the main session plans the work and worker threads perform it.
-- `/slate model` shows the saved choice and the project key. The project key identifies the project in `slate-preferences.json`. `/slate model clear` removes the choice.
-- An explicit `--model` option has priority over the saved model and the saved thinking level. With `--thinking` alone, Slate uses that thinking level with the saved model.
-- Slate does not apply the choice in a worker thread or in the session that follows a handoff. A handoff transfers the work to a new session. Slate also does not apply the choice in a session opened with `/resume`, `/fork` or `--fork`, or on `/reload`. The same holds for print mode, JSON mode and remote procedure call (RPC) mode.
-- The shipped guidance for the logical model `luna-6` has three more cautions. A logical model is a model name in Slate routing, and `luna-6` serves auxiliary tasks. The cautions cover long file paths, text that must stay exact, and check commands that write to a record file. The model list, the ratings and the routing rules did not change.
+- The workflow now has two maps. A baseline map describes the affected code before a change. An implementation map describes the delivered code. Each map names the source commit that it describes. Reviewers check the facts of a map separately from the design.
+- The orchestrator now explains the design, the current behavior and the delivered behavior in its own words. The orchestrator is the main session that plans the work and talks to you. It gives you the internal design file or map file only when you ask for that file.
+- The orchestrator now chooses the clearest form for each explanation. The forms are text, tables, diagrams and pseudocode. The instructions name nine Mermaid diagram types that pi can show.
+- Slate ships a new command, `safe-record-write`. New changes use it to write design, map and plan records. The command creates a file only when no file exists at the path. It keeps a copy of a record before a replacement and compares the complete content.
+- Worker threads now receive the writing guidance. A worker thread performs one action for the orchestrator. The guidance arrives inside a hidden tool reminder. `writing.remindTurns` sets the interval for the orchestrator and for worker threads.
+- The `◆ slate orchestrator` status label now opens the folder of the open change. The label is a link only when the terminal supports hyperlinks.
+- The workflow now keeps the first implementation, each review fix and each correction in separate commits. Checks cover each fix and the combined result.
+- A worker thread can now write a lasting local file outside `slate-changes/`. The task must quote your request and use the path that you named. This rule gives no permission to publish the file.
+- Astra 6.3 replaces Astra 6.2 in the default routing. A logical model is a model name in Slate routing. The default logical models are now `luna-6`, `sol-6.2`, `astra-6.3` and `fable-5-2`. The shipped guidance and cautions for these four models are revised.
+- `slate.json` accepts a new temporary key, `workflow.asyncThreadScheduling`. The default is `false`. The key has no effect in this release.
+- The README now sends defect reports and feature requests to the YouTrack project SLA. Community discussion moves from Zulip to GitHub Discussions.
+
+## Fixes
+
+- Slate no longer sends the **Input needed** notification after a run that only starts worker threads. The rule applies when the last assistant message calls only `thread` and the run shows no text. Slate keeps the notification when it cannot confirm both conditions.
+- When recovery discards a later attempt of a worker action, Slate can keep the last completed answer of that action.
+
+## Breaking changes
+
+1. Slate now requires pi 1.10.0 or later. Slate shows no warning on an older version. Action: Update pi to 1.10.0 or later before you update Slate.
+2. `astra-6.2` is no longer a default logical model. Slate refuses a dispatch that names `astra-6.2`. A main session on `openai/gpt-6.2-astra` has no logical model, so recovery asks for a model choice and handoff adoption pauses. A handoff transfers the work to a new session. Action: Check that your pi model list offers `openai/gpt-6.3-astra`. To keep Astra 6.2, set `router.models.include` to a list that names every model you want, including `astra-6.2`.
+3. A custom model named `astra-6.3` in `router.models.add` now conflicts with the shipped model. Action: Move that entry to `router.models.replace`. If another custom model uses the route `openai/gpt-6.3-astra`, set a `router.models.include` list without the shipped `astra-6.3`.
+4. The shipped routing guidance is longer. The limit for the routing policy stays at 19,400 characters. A project policy with long custom guidance can now exceed that limit, and Slate then blocks the policy. Action: If Slate reports that the policy is too long, shorten your custom guidance or cautions.
 
 ## Compatibility
 
-No configuration keys or defaults in `slate.json` changed. Existing users need no action. Without a saved choice, Slate keeps the model that pi selected and shows no notice.
+The default of `writing.remindTurns` changes from `4` to `5`. Set `"writing": { "remindTurns": 4 }` in `slate.json` to keep the earlier interval.
 
-The project key is the real path of the Git common directory. Worktrees of one clone share one choice. Separate clones do not share a choice. If you move a clone, save the choice again.
+No configuration key was removed or renamed. `workflow.asyncThreadScheduling` is the only new key.
 
-Slate now treats any `/slate` input whose first word starts with `model` as a model command. For an invalid form, Slate shows the valid forms and leaves orchestrator mode unchanged.
+A change that was open before the update keeps its earlier record rules. Slate moves such a change to the new record rules only after you permit it.
 
 ## SDK compatibility
 
-Slate was tested with the pi software development kit (SDK) at version 1.6.0. Pi 1.6.0 remains the minimum supported version.
-
+Slate was tested with the pi software development kit (SDK) at version 1.10.0. Pi 1.10.0 is the minimum supported version.
