@@ -1251,6 +1251,10 @@ test("the audit rejects missing, unexpected, duplicate, incomplete, reordered an
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const read = (file: string) => readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8");
+const normalizePolicy = (file: string, source: string) => normalize(file === "track-workflow" ? source.replace(
+  /^(Every implementation dispatch carries this focused current-context block:\r?\n\r?\n> [^\r\n]*)((?:\r?\n> [^\r\n]*)*)(?=\r?\n\r?\n)/m,
+  (_block, first, rest) => first + rest.replace(/(\r?\n)> /g, "$1"),
+) : source);
 
 // Independent policy expectations make each weakening observable without a hash refresh.
 const policies: Record<string, Record<string, string>> = {
@@ -1343,7 +1347,7 @@ const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.e
 for (const [file, rules] of Object.entries(policies)) {
   for (const [name, rule] of Object.entries(rules)) {
     test(`${file} has one ${name} clause`, () => {
-      const source = normalize(read(file));
+      const source = normalizePolicy(file, read(file));
       const accepts = (text: string) => hasPolicyPhrases(text, Object.values(rules));
       assert.ok(accepts(source), file);
       assert.ok(accepts(`${source} Unrelated framing.`));
@@ -1399,7 +1403,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["track-workflow", "migration folds in a correction", "Later corrections need a new user-approved design version."],
   ] as const;
   for (const [file, scenario, operand] of cases) {
-    const source = normalize(read(file));
+    const source = normalizePolicy(file, read(file));
     const accepts = (text: string) => hasPolicyPhrases(text, Object.values(policies[file]!));
     assert.ok(accepts(source), scenario);
     assert.equal(source.split(operand).length - 1, 1, scenario);

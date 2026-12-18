@@ -110,7 +110,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
       "Log each preserved head and branch in its owning log.",
       "After rewriting, reconcile markers and recorded ranges against preserved evidence.",
       "Keep original marker evidence, not just rewritten titles.",
-      "Log the rewritten head separately. Keep the earlier review binding unchanged.",
+      "Log the rewritten head separately.\nKeep the earlier review binding unchanged.",
       "Renew acceptance of the rewritten head before delivery verification.",
       "Pause if those bindings cannot be established.",
       "Completed descendant ranges need not form one uninterrupted subtree slice.",
@@ -186,8 +186,8 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
     }
     for (const [file, rule] of [
       ["docs/user-notes.md", "- every finding and its disposition."],
-      [workflowFile, "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-      [workflowFile, "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."],
+      [workflowFile, "Accepted history is delivery.\nAcceptance adds no commit or rewrite."],
+      [workflowFile, "A bootstrap commit created to open a draft pull request uses `Bootstrap: <intent title>`."],
     ] as const) {
       const source = readFileSync(join(fixture, file), "utf8");
       assert.ok(source.includes(rule));
@@ -203,7 +203,7 @@ test("delivery references stay inside reviewed contexts across shipped docs", { 
     await check("new unreferenced nested document", { "docs/new/nested/unrelated.md": "# Notes\n\nThis document contains an unrelated note.\n" }, true);
     await check("harmless wrapping in reviewed list and loading paragraph", {
       "README.md": readme.replace(readmeReference, readmeReference.replace(" — the compact", " —\n  the compact")),
-      [workflowFile]: workflow.replace("Immediately before preparing any track package or final change package, read\n", "Immediately before preparing any track\npackage or final change package, read\n"),
+      [workflowFile]: workflow.replace("Immediately before preparing any track package or final change package, read ", "Immediately before preparing any track\npackage or final change package, read\n"),
     }, true);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
