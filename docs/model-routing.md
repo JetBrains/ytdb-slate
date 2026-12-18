@@ -72,25 +72,27 @@ forecasts. Membership changes do not rescale them.
 | `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
 | `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
 | `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
+| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.3 cautions below |
 | `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol 6.1 cautions below |
 | `gemini-3.8-flash` | `medium` | 43 | 14 | `google-vertex` | `google-vertex/gemini-3.8-flash` | Default thread choice. Generally prefer over Luna when available. A more specific active guideline overrides this general Flash preference. | reviewer and evidence caution below |
 | `claude-opus-5.5` | `high` | 70 | 30 | `anthropic` | `anthropic/claude-opus-5-5` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Opus 5.5 as the default implementer. | scope caution below |
 | `gpt-6-astra` | `medium` | 67 | 28 | `openai` | `openai/gpt-6-astra` | Do not select Astra as the default implementer. Prefer Sol 6.1 over Astra. | none |
-| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.2. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
+| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
 
-The nine definitions above include four default models. Their order is
-`luna-6`, `sol-6.2`, `astra-6.2`, and `fable-5-2`.
+The ten definitions above include four default models. Their order is
+`luna-6`, `sol-6.2`, `astra-6.3`, and `fable-5-2`.
 
-With `include` omitted, `sol-6.1`, `gpt-6-astra`, `claude-opus-5.5`,
+With `include` omitted, `sol-6.1`, `gpt-6-astra`, `astra-6.2`, `claude-opus-5.5`,
 `gemini-3.8-flash`, and `claude-sonnet-5.5` are outside the pool.
 Slate refuses a dispatch that names one unless `router.models.include` names it.
-A main session on an older Sol, Astra, Opus, Sonnet, or Gemini route has no logical model
-by default. Main-session recovery stops and asks for a model choice.
+A main session on an older Sol, Astra, Opus, Sonnet, or Gemini route has no logical model by default.
+This rule includes `openai/gpt-6.2-astra`.
+Main-session recovery stops and asks for a model choice.
 Handoff adoption pauses.
 
-To use these models, set an explicit `include`
-that lists every wanted model. The two new physical routes must exist in
-the pi model registry for the installation.
+To use these models, set an explicit `include` that lists every wanted model.
+The installation needs `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry to use both defaults.
+To use `astra-6.2`, the registry must contain `openai/gpt-6.2-astra`.
 
 Sonnet and Opus use this caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
 
@@ -128,7 +130,7 @@ Sol 6.2 uses these cautions in order:
 9. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 
-Astra 6.2 uses these cautions in order:
+Astra 6.2 and Astra 6.3 use these cautions in order:
 
 1. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
 2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
@@ -166,6 +168,11 @@ It copies Sol 6.2 cost from Sol 6.1.
 
 Astra 6.2 capability is a direct project decision.
 The project scales its cost from `gpt-6-astra`.
+
+Astra 6.3 ratings are project judgments dated 2026-12-18.
+They have no benchmark source.
+The project copies Astra 6.3 capability from Fable 5.2.
+It scales Astra 6.3 cost from Fable 5.2.
 
 The other shipped ratings use project judgments proportionally scaled on 2026-11-12.
 Fable 5.2 ratings are project judgments with no
