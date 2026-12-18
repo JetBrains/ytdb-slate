@@ -818,14 +818,17 @@ export function registerSlateHandoff(
 			const selected = purpose ?? retained ?? "user-request";
 			pi.appendEntry("slate-handoff-purpose", { sessionId, purpose: selected });
 			await ctx.waitForIdle();
-			await performHandoff(ctx, focus, summaryVisible, selected, (fresh) => {
-				if (!(parentManager instanceof SessionManager)) return;
-				try {
-					parentManager.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: selected, consumed: true });
-				} catch (error) {
-					reportFailure(fresh, `slate: could not record the handoff purpose as consumed: ${sanitizeForNotify(String(error))}`);
-				}
-			});
+			const finishTransfer = store.recordAdmission.beginTransfer();
+			try {
+				await performHandoff(ctx, focus, summaryVisible, selected, (fresh) => {
+					if (!(parentManager instanceof SessionManager)) return;
+					try {
+						parentManager.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: selected, consumed: true });
+					} catch (error) {
+						reportFailure(fresh, `slate: could not record the handoff purpose as consumed: ${sanitizeForNotify(String(error))}`);
+					}
+				});
+			} finally { finishTransfer(); }
 		});
 	};
 

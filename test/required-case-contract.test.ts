@@ -14,12 +14,15 @@ const jobArgs = ["--test", "--test-reporter=spec", "--test-reporter-destination=
 	"test/notification-push-portable.test.ts"];
 const nativePath = "test/notification-native-macos-readback.test.ts";
 const nativeName = "macOS native notification retains exact unique text in a new operating system store record";
-const macJobArgs = [...jobArgs, nativePath];
+const logPath = "test/slate-log-files.test.ts";
+const logNames = ["track log creation publishes complete bytes across interruptions", "track log creation preserves occupants and checks the fork source"];
+const linuxJobArgs = [...jobArgs, logPath];
+const macJobArgs = [...jobArgs, nativePath, logPath];
 const windowsNativePath = "test/notification-native-windows-readback.test.ts";
 const windowsNativeName = "Windows native notification retains exact unique text in operating system toast history";
 const recordPath = "test/safe-record-write.test.ts";
 const recordNames = requiredRoster[3]!.names;
-const windowsJobArgs = [jobArgs[0]!, "--test-concurrency=1", ...jobArgs.slice(1), windowsNativePath, recordPath];
+const windowsJobArgs = [jobArgs[0]!, "--test-concurrency=1", ...jobArgs.slice(1), windowsNativePath, recordPath, logPath];
 
 function fixture(t: test.TestContext, platform = "linux") {
 	const root = mkdtempSync(join(tmpdir(), "slate-required-case-"));
@@ -39,10 +42,12 @@ function fixture(t: test.TestContext, platform = "linux") {
 	}
 	writeFileSync(join(root, recordPath), platform === "win32" ? prefix + recordNames.map(name =>
 		`requiredCase(${JSON.stringify(name)}, {}, async (t, complete) => { complete(); });`).join("\n") : "");
+	writeFileSync(join(root, logPath), prefix + logNames.map(name =>
+		`requiredCase(${JSON.stringify(name)}, {}, async (t, complete) => { complete(); });`).join("\n"));
 	return root;
 }
 
-function execute(root: string, body: string, args = jobArgs) {
+function execute(root: string, body: string, args = linuxJobArgs) {
 	writeFileSync(join(root, "test/notification-push-portable.test.ts"), body);
 	const env: NodeJS.ProcessEnv = { ...process.env, CI: "true", NODE_NO_WARNINGS: "1" };
 	// A nested CLI must own its runner instead of inheriting the parent test context.
@@ -138,11 +143,12 @@ test("required reporter rejects optional, failed, absent and repeated results", 
 });
 
 test("required roster validates global uniqueness before platform selection", () => {
-	assert.equal(selectRequiredFiles().size, process.platform === "win32" ? 3 : process.platform === "darwin" ? 2 : 1);
-	assert.equal(selectRequiredFiles(requiredRoster, "linux").size, 1);
-	assert.equal(selectRequiredFiles(requiredRoster, "win32").size, 3);
-	assert.equal(selectRequiredFiles(requiredRoster, "darwin").size, 2);
-	assert.equal(requiredRoster.length, 4);
+	assert.equal(selectRequiredFiles().size, process.platform === "win32" ? 4 : process.platform === "darwin" ? 3 : 2);
+	assert.equal(selectRequiredFiles(requiredRoster, "linux").size, 2);
+	assert.equal(selectRequiredFiles(requiredRoster, "win32").size, 4);
+	assert.equal(selectRequiredFiles(requiredRoster, "darwin").size, 3);
+	assert.equal(requiredRoster.length, 5);
+	assert.deepEqual(requiredRoster[4], { file: fileURLToPath(new URL(logPath, source)), names: logNames });
 	assert.deepEqual(requiredRoster[3], { file: fileURLToPath(new URL(recordPath, source)),
 		names: [
 			"safe record writes preserve exclusive creation and complete byte identity",
@@ -179,6 +185,9 @@ for (const [platform, args] of [["win32", windowsJobArgs], ["darwin", macJobArgs
 		const job = workflow.split(`  ${platform === "darwin" ? "macos" : "windows"}-notification-push:`)[1]!.split(/\n  [a-z][a-z-]+:/)[0]!;
 		assert.deepEqual(job.match(/^        run: node .*$/gm), [`        run: node ${args.join(" ")}`]);
 		assert.equal(execute(root, good, args).status, 0);
+		const missingLog = execute(root, good, args.filter(arg => arg !== logPath));
+		assert.notEqual(missingLog.status, 0, "omitting the log file must fail");
+		assert.match(missingLog.output, /REQUIRED CASE VERDICT: FAIL/);
 		for (const body of ["", "process.exit(0);", bodies("process.exit(0);"), bodies("complete();", "return;"),
 			good.replace(names[0]!, "renamed"), good.split("\n").slice(0, 2).join("\n"),
 			prefix + 'import { describe } from "node:test"; describe.skip("outer", () => {\n' + good.replace(prefix, "") + '\n});',
@@ -205,7 +214,7 @@ for (const [platform, args] of [["win32", windowsJobArgs], ["darwin", macJobArgs
 			writeFileSync(recordFile, recordGood);
 		}
 		{
-			assert.notEqual(execute(root, good, jobArgs).status, 0, "omitting the native file must fail");
+			assert.notEqual(execute(root, good, linuxJobArgs).status, 0, "omitting the native file must fail");
 			const path = platform === "darwin" ? nativePath : windowsNativePath;
 			const name = platform === "darwin" ? nativeName : windowsNativeName;
 			const nativeFile = join(root, path), nativeGood = readFileSync(nativeFile, "utf8");

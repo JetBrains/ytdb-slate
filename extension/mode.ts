@@ -498,6 +498,7 @@ export function registerSlateMode(
 			if (params.action === "close") {
 				if (!store.currentChange) throw new Error("slate: no change is open");
 				store.assertNoActionTemporaryOwners();
+				store.recordAdmission.invalidate();
 				const old = store.currentChange;
 				const source = store.sourceChange;
 				const owner = store.changeOwnerSessionId;

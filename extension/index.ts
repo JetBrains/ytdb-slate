@@ -235,6 +235,7 @@ export default function (pi: ExtensionAPI) {
 	// that entry still belongs to the parent and must never become writable here.
 	pi.on("session_start", (_event, ctx) => {
 		if (!store.currentChange || store.changeOwnerSessionId === ctx.sessionManager.getSessionId()) return;
+		store.recordAdmission.invalidate();
 		const source = store.currentChange; // validated during restore or handoff adoption
 		try {
 			const next = createChangeFolder();

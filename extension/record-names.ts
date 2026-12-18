@@ -23,9 +23,14 @@ export function implementerReportName(value: unknown): string {
 	return `track-${trackIdentifier(value)}-implementer-report.md`;
 }
 
+export function trackLogName(value: unknown): string {
+	return `track-${trackIdentifier(value)}-research-log.md`;
+}
+
+export const RESEARCH_LOG_NAME = "research-log.md";
 export const READ_ONLY_EARLIER_LOG_PREFIX = "Read-only earlier log: ";
-/** The argument is one validated change-folder name, not a path. */
-export function readOnlyEarlierLogLine(change: string): string {
+/** The arguments identify the source change and optionally its track. */
+export function readOnlyEarlierLogLine(change: string, track?: string | number): string {
 	if (!isChangeFolder(change)) throw new Error("The read-only source needs a valid change folder.");
-	return `${READ_ONLY_EARLIER_LOG_PREFIX}slate-changes/${change}/research-log.md`;
+	return `${READ_ONLY_EARLIER_LOG_PREFIX}slate-changes/${change}/${track === undefined ? RESEARCH_LOG_NAME : trackLogName(track)}`;
 }
