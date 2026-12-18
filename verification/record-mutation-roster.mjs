@@ -470,7 +470,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const matchesBytes = (text, expected) => digest(Buffer.from(text)) === expected;
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
-  ["docs/change-records.md", "d63a25f99ec49d24d7f8a88220563268aaf90dd7fbda82a2b14765303e444c96"],
+  ["docs/change-records.md", "8f3cd944c2fcef2b0ab01ed22db335d85beb8ecbca1ac80c22c5bc90bb4f386e"],
   ["docs/safe-record-write.md", "072a155c21f152e4fca208b8ea850408fbd368fd3c3a328d5580f35e22b3cd48"],
   ["docs/record-write-recovery.md", "2f30cbec7dd0f01778218354d3fd1572e457455e39824e7b8e78ed8b6c7c010d"],
  ]);

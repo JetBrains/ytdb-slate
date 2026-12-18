@@ -18,11 +18,11 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-radius.md
 
-d63a25f99ec49d24d7f8a88220563268aaf90dd7fbda82a2b14765303e444c96  docs/change-records.md
+8f3cd944c2fcef2b0ab01ed22db335d85beb8ecbca1ac80c22c5bc90bb4f386e  docs/change-records.md
 
 6112aebcd9369fd6e3608721145c0e898ee1949a697c5913e6b747311496e7bc  docs/configuration.md
 
-188de58a3e9476ff819e2df815a6fca9888ec7fcfc1792427cc128260cc16157  docs/context-budget.md
+a16ade819d8b3a4b2bdb7af301c1aaf4765562d8f683873b002410b1339d0364  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-29a02230fa759d692f20222fee1dc43c8d74b66fd1499d181f361927996a5efa  verification/README.md
+6d0d9fdb78edb65d773b7e6d1d12e1081cfcd1f06b78025789cb5065c0cd15a8  verification/README.md
