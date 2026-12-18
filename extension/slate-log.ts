@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { RecordWriteError } from "./record-admission.ts";
 import { appendRecord, changeRecordFolder, createRecord, distinctRecords, readRecord, recordExists,
-	recoverTrackLog, verifySource, type RecordCheckpoint } from "./record-files.ts";
+	recoverTrackLog, RECORD_LINE_LIMIT as maxLineBytes, verifySource, type RecordCheckpoint } from "./record-files.ts";
 import { READ_ONLY_EARLIER_LOG_PREFIX, RESEARCH_LOG_NAME, readOnlyEarlierLogLine, trackLogName } from "./record-names.ts";
 import type { SlateStore } from "./state.ts";
 
@@ -12,7 +12,6 @@ const bracketedTypes = types.map(type => `[${type}]`);
 const reserved = [...bracketedTypes.map(type => `## ${type}`), hashMarker, READ_ONLY_EARLIER_LOG_PREFIX.trimEnd()];
 const lineBreak = /\r\n|[\r\n\v\f\x1c-\x1e\u0085\u2028\u2029]/u;
 const singleLineControl = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
-const maxLineBytes = 4096;
 const maxEntryBytes = 64 * 1024;
 // The separator of a later append belongs to that append, not to this mark.
 const endMark = "\nEnd of entry.";

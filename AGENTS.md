@@ -79,7 +79,7 @@ The Linux jobs use the version-specific `ubuntu-24.04` runner label. They keep t
 
 The narrow jobs are `macOS notification push` on `macos-15` (arm64) and `Windows notification push` on `windows-2025` (x64). These labels fix the operating-system line, not the image revision. Missing prerequisites fail and no required case skips.
 
-Both jobs run `test/slate-log-files.test.ts`. The Windows job also runs `test/safe-record-write.test.ts` and uses `--test-concurrency=1`.
+Both jobs run `test/slate-log-files.test.ts` and `test/slate-status-files.test.ts`. The Windows job also runs `test/safe-record-write.test.ts` and uses `--test-concurrency=1`.
 
 The Linux jobs install `dbus`, `libnotify-bin`, `python3-dbus-next`, `openssh-client`, `openssh-server` and `tmux` with `apt-get` before the five checks. See [verification/README.md § Continuous integration](verification/README.md#continuous-integration) for commands, notification check details and the duty to re-measure the Node structured-event schema.
 

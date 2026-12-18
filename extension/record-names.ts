@@ -28,6 +28,7 @@ export function trackLogName(value: unknown): string {
 }
 
 export const RESEARCH_LOG_NAME = "research-log.md";
+export const STATUS_NAME = "status.md";
 export const READ_ONLY_EARLIER_LOG_PREFIX = "Read-only earlier log: ";
 /** The arguments identify the source change and optionally its track. */
 export function readOnlyEarlierLogLine(change: string, track?: string | number): string {

@@ -110,16 +110,16 @@ limit and pin Node 24.18.0. They inherit the read-only workflow permission,
 reuse the Linux action SHAs and install with `npm ci --ignore-scripts`.
 Neither job starts a pi session. The workflow configures no required-check ruleset.
 
-The Windows job runs four files in order with ordinary `spec` output visible:
+The Windows job runs five files in order with ordinary `spec` output visible:
 
 ```text
-node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-windows-readback.test.ts test/safe-record-write.test.ts test/slate-log-files.test.ts
+node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-windows-readback.test.ts test/safe-record-write.test.ts test/slate-log-files.test.ts test/slate-status-files.test.ts
 ```
 
-The macOS job runs three files in one invocation with the same reporters:
+The macOS job runs four files in one invocation with the same reporters:
 
 ```text
-node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-macos-readback.test.ts test/slate-log-files.test.ts
+node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-macos-readback.test.ts test/slate-log-files.test.ts test/slate-status-files.test.ts
 ```
 
 The Linux suite also discovers the portable file. The first case sends one notification
@@ -156,8 +156,8 @@ required case with `platforms: ["darwin"]`. The Windows native file has one
 required case with `platforms: ["win32"]`. Each native file registers no case
 outside its platform. The safe record-write command file uses `platforms: ["win32"]`.
 Its six required cases run on real files with a 60-second suite limit.
-The track log file supplies three required cases. The roster has five files in total.
-The selected roster has four files on Windows, three on macOS and two on Linux.
+The track log file supplies three required cases. The status file supplies four required cases.
+The roster has six files. The selected roster has five files on Windows, four on macOS and three on Linux.
 
 The macOS and Windows job commands load the reporter. On Linux,
 `test/required-case-linux.test.ts` runs the reporter over the required files

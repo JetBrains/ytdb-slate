@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readdirSync, readFileSync,
-	realpathSync, unlinkSync, writeSync, type BigIntStats } from "node:fs";
+	realpathSync, renameSync, unlinkSync, writeSync, type BigIntStats } from "node:fs";
 import { basename, join } from "node:path";
 import { isChangeFolder } from "./artifact-names.ts";
 import { RecordWriteError } from "./record-admission.ts";
@@ -31,7 +31,9 @@ export function changeRecordFolder(cwd: string, folder: string) {
 }
 
 type Folder = ReturnType<typeof changeRecordFolder>;
-export type RecordCheckpoint = (point: "append-ready" | "append-separator" | "append-written" | "create-ready" | "create-visible") => void;
+export const RECORD_LINE_LIMIT = 4096;
+export type RecordCheckpoint = (point: "append-ready" | "append-separator" | "append-written" |
+	"status-stage-ready" | "create-ready" | "create-visible" | "replace-ready" | "replace-visible") => void;
 
 const multipleNames = "record has multiple names, possibly due to interrupted creation";
 const stagePrefix = (path: string) => `.slate-log-${basename(path)}-`;
@@ -80,6 +82,10 @@ export function readRecord(folder: Folder, path: string) {
 }
 
 export function recoverTrackLog(folder: Folder, path: string): void {
+	recoverRecord(folder, path, "track log recovery could not be verified");
+}
+
+function recoverRecord(folder: Folder, path: string, failure: string): void {
 	folder.check();
 	const found = stat(path);
 	if (!found?.isFile() || found.nlink === 1n) return;
@@ -103,7 +109,7 @@ export function recoverTrackLog(folder: Folder, path: string): void {
 		const after = readRecord(folder, path);
 		if (!same(before.identity, after.identity) || !before.bytes.equals(after.bytes)) refuse("recovery comparison failed");
 	} catch {
-		throw new RecordWriteError("track log recovery could not be verified", "unknown");
+		throw new RecordWriteError(failure, "unknown");
 	}
 }
 
@@ -164,48 +170,80 @@ export function appendRecord(folder: Folder, path: string, entry: Buffer, prepar
 
 export function createRecord(folder: Folder, path: string, bytes: Buffer, prepare: () => void,
 	checkpoint: RecordCheckpoint): void {
-	if (recordExists(folder, path)) refuse("record already exists");
+	publishRecord(folder, path, bytes, prepare, checkpoint);
+}
+
+export function writeStatusRecord(folder: Folder, path: string, bytes: Buffer, prepare: () => void,
+	checkpoint: RecordCheckpoint): void {
+	recoverRecord(folder, path, "status recovery could not be verified");
+	folder.check();
+	const found = stat(path);
+	const previous = found && regular(found);
+	publishRecord(folder, path, bytes, prepare, checkpoint, { previous });
+}
+
+function publishRecord(folder: Folder, path: string, bytes: Buffer, prepare: () => void,
+	checkpoint: RecordCheckpoint, status?: { previous: BigIntStats | undefined }): void {
+	const previous = status?.previous;
+	if (!previous && recordExists(folder, path)) refuse("record already exists");
 	const stage = join(folder.path, `${stagePrefix(path)}${randomUUID()}.tmp`);
 	let identity: BigIntStats | undefined;
 	let publishing = false;
+	let stageWriting = false;
 	try {
 		folder.check();
 		const fd = openSync(stage, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | flags, 0o600);
 		try {
 			identity = regular(fstatSync(fd, { bigint: true }));
+			if (status) checkpoint("status-stage-ready");
 			inspect(folder, stage, fd, identity);
-			writeAll(fd, bytes);
+			writeAll(fd, bytes, status ? (target, data, offset, length) => {
+				const earlierWrite = stageWriting;
+				stageWriting = true;
+				const count = writeSync(target, data, offset, length);
+				if (count === 0) stageWriting = earlierWrite;
+				return count;
+			} : undefined);
 		} finally { closeSync(fd); }
-		checkpoint("create-ready");
+		stageWriting = false;
+		checkpoint(previous ? "replace-ready" : "create-ready");
 		prepare();
 		const ready = readRecord(folder, stage);
-		if (!same(identity, ready.identity) || !bytes.equals(ready.bytes)) refuse("creation staging check failed");
-		publishing = true;
-		try { linkSync(stage, path); } catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-			publishing = false;
-			refuse("record already exists");
+		if (!same(identity, ready.identity) || !bytes.equals(ready.bytes)) refuse(previous ? "replacement staging check failed" : "creation staging check failed");
+		if (previous) {
+			if (!unchanged(previous, current(folder, path))) refuse("record file changed");
+			publishing = true;
+			renameSync(stage, path);
+			checkpoint("replace-visible");
+		} else {
+			publishing = true;
+			try { linkSync(stage, path); } catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				publishing = false;
+				refuse("record already exists");
+			}
+			checkpoint("create-visible");
+			folder.check();
+			const staged = stat(stage), visible = stat(path);
+			if (!staged?.isFile() || !visible?.isFile() || !same(identity, staged) || !same(identity, visible) ||
+				staged.nlink !== 2n || visible.nlink !== 2n) refuse("record file changed");
+			unlinkSync(stage);
 		}
-		checkpoint("create-visible");
-		folder.check();
-		const staged = stat(stage), visible = stat(path);
-		if (!staged?.isFile() || !visible?.isFile() || !same(identity, staged) || !same(identity, visible) ||
-			staged.nlink !== 2n || visible.nlink !== 2n) refuse("record file changed");
-		unlinkSync(stage);
 		const after = readRecord(folder, path);
-		if (!same(identity, after.identity) || !after.bytes.equals(bytes)) refuse("creation comparison failed");
+		if (!same(identity, after.identity) || !after.bytes.equals(bytes)) refuse("publication comparison failed");
 	} catch (error) {
-		if (publishing) throw new RecordWriteError("creation could not be verified", "unknown");
+		if (publishing) throw new RecordWriteError(previous ? "replacement could not be verified" : "creation could not be verified", "unknown");
+		const primary = stageWriting ? new RecordWriteError("status staging could not be verified", "unknown") : error;
 		if (identity) {
 			try {
 				folder.check();
 				const staged = stat(stage);
 				if (staged?.isFile() && staged.nlink === 1n && same(identity, staged)) unlinkSync(stage);
 			} catch {
-				const primary = error instanceof RecordWriteError ? error : new RecordWriteError("record check failed");
-				throw primary.withFact(" A temporary file remains.");
+				const refusal = primary instanceof RecordWriteError ? primary : new RecordWriteError("record check failed");
+				throw refusal.withFact(" A temporary file remains.");
 			}
 		}
-		throw error;
+		throw primary;
 	}
 }

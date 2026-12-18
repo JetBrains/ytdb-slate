@@ -20,13 +20,20 @@ const logNames = [
 	"track log creation preserves occupants and checks the fork source",
 	"hash refuses alternate names for the destination log",
 ];
-const linuxJobArgs = [...jobArgs, logPath];
-const macJobArgs = [...jobArgs, nativePath, logPath];
+const statusPath = "test/slate-status-files.test.ts";
+const statusNames = [
+	"status first creation exposes only complete bytes and recovers its temporary name",
+	"status recovery preserves ineligible names and bytes",
+	"status replacement exposes only complete versions across stops",
+	"status first creation does not replace an occupant",
+];
+const linuxJobArgs = [...jobArgs, logPath, statusPath];
+const macJobArgs = [...jobArgs, nativePath, logPath, statusPath];
 const windowsNativePath = "test/notification-native-windows-readback.test.ts";
 const windowsNativeName = "Windows native notification retains exact unique text in operating system toast history";
 const recordPath = "test/safe-record-write.test.ts";
 const recordNames = requiredRoster[3]!.names;
-const windowsJobArgs = [jobArgs[0]!, "--test-concurrency=1", ...jobArgs.slice(1), windowsNativePath, recordPath, logPath];
+const windowsJobArgs = [jobArgs[0]!, "--test-concurrency=1", ...jobArgs.slice(1), windowsNativePath, recordPath, logPath, statusPath];
 
 function fixture(t: test.TestContext, platform = "linux") {
 	const root = mkdtempSync(join(tmpdir(), "slate-required-case-"));
@@ -47,6 +54,8 @@ function fixture(t: test.TestContext, platform = "linux") {
 	writeFileSync(join(root, recordPath), platform === "win32" ? prefix + recordNames.map(name =>
 		`requiredCase(${JSON.stringify(name)}, {}, async (t, complete) => { complete(); });`).join("\n") : "");
 	writeFileSync(join(root, logPath), prefix + logNames.map(name =>
+		`requiredCase(${JSON.stringify(name)}, {}, async (t, complete) => { complete(); });`).join("\n"));
+	writeFileSync(join(root, statusPath), prefix + statusNames.map(name =>
 		`requiredCase(${JSON.stringify(name)}, {}, async (t, complete) => { complete(); });`).join("\n"));
 	return root;
 }
@@ -147,11 +156,12 @@ test("required reporter rejects optional, failed, absent and repeated results", 
 });
 
 test("required roster validates global uniqueness before platform selection", () => {
-	assert.equal(selectRequiredFiles().size, process.platform === "win32" ? 4 : process.platform === "darwin" ? 3 : 2);
-	assert.equal(selectRequiredFiles(requiredRoster, "linux").size, 2);
-	assert.equal(selectRequiredFiles(requiredRoster, "win32").size, 4);
-	assert.equal(selectRequiredFiles(requiredRoster, "darwin").size, 3);
-	assert.equal(requiredRoster.length, 5);
+	assert.equal(selectRequiredFiles().size, process.platform === "win32" ? 5 : process.platform === "darwin" ? 4 : 3);
+	assert.equal(selectRequiredFiles(requiredRoster, "linux").size, 3);
+	assert.equal(selectRequiredFiles(requiredRoster, "win32").size, 5);
+	assert.equal(selectRequiredFiles(requiredRoster, "darwin").size, 4);
+	assert.equal(requiredRoster.length, 6);
+	assert.deepEqual(requiredRoster[5], { file: fileURLToPath(new URL(statusPath, source)), names: statusNames });
 	assert.deepEqual(requiredRoster[4], { file: fileURLToPath(new URL(logPath, source)), names: logNames });
 	assert.deepEqual(requiredRoster[3], { file: fileURLToPath(new URL(recordPath, source)),
 		names: [
@@ -192,6 +202,9 @@ for (const [platform, args] of [["win32", windowsJobArgs], ["darwin", macJobArgs
 		const missingLog = execute(root, good, args.filter(arg => arg !== logPath));
 		assert.notEqual(missingLog.status, 0, "omitting the log file must fail");
 		assert.match(missingLog.output, /REQUIRED CASE VERDICT: FAIL/);
+		const missingStatus = execute(root, good, args.filter(arg => arg !== statusPath));
+		assert.notEqual(missingStatus.status, 0, "omitting the status file must fail");
+		assert.match(missingStatus.output, /REQUIRED CASE VERDICT: FAIL/);
 		for (const body of ["", "process.exit(0);", bodies("process.exit(0);"), bodies("complete();", "return;"),
 			good.replace(names[0]!, "renamed"), good.split("\n").slice(0, 2).join("\n"),
 			prefix + 'import { describe } from "node:test"; describe.skip("outer", () => {\n' + good.replace(prefix, "") + '\n});',
