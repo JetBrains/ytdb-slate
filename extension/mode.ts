@@ -74,6 +74,7 @@ import {
 	type WritingChecker,
 } from "./writing.ts";
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
+import { renderWorkerMcpGuidance, workerMcpPermissions } from "./worker-mcp.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
 const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
@@ -335,6 +336,10 @@ Plan. Workers execute.
 		(n) => (trusted ? buildWritingRule(n) : ""),
 		(n) => (trusted ? buildDesignRule(n) : ""),
 		(n) => (trusted ? `\n${n}. Follow these interaction requirements:\n${renderInteractionRequirements("   ")}` : ""),
+		(n) => {
+			const guidance = renderWorkerMcpGuidance(workerMcpPermissions(config), trusted);
+			return guidance === undefined ? "" : `\n${n}. ${guidance}`;
+		},
 	])}`;
 }
 

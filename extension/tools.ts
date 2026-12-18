@@ -227,7 +227,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		reason: Type.String({ description: "Required short reason for this logical model choice.", maxLength: 200 }),
 		tools: Type.Optional(Type.Array(Type.String(), { description: "Worker tool allowlist (new threads only)" })),
 		mcpServers: Type.Optional(Type.Array(Type.String(), {
-			description: "Exact Model Context Protocol (MCP) server names, not tool names. Omit or pass an empty list to request no servers. Slate checks the names against workerMcp and refuses any nonempty request while worker MCP access is unavailable.",
+			description: "Exact Model Context Protocol (MCP) server names, not tool names. Omit or pass an empty list for no servers. Slate rejects the action if workerMcp does not permit a name.",
 		})),
 		reviewPerspectives: Type.Optional(Type.Array(
 			Type.String({ description: `Names: ${REVIEW_PERSPECTIVES.map((role) => role.name).join(", ")}` }),

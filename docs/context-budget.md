@@ -149,12 +149,12 @@ reminder fires. Later requests resend it with the rest of the conversation.
 ## What always-loaded tool definitions cost the budget
 
 The registered `thread` tool description is 973 UTF-8 bytes. Its serialized
-parameter schema is 2,438 bytes from `JSON.stringify(parameters)`. The schema
+parameter schema is 2,379 bytes from `JSON.stringify(parameters)`. The schema
 requires logical `model` and `reason`. It includes the bounded `context` list,
 the optional implementer `trackNumber` with canonical dotted identifiers,
 the built-in `reviewPerspectives` list, and the 200-character reason limit.
 The optional `mcpServers` list names Model Context Protocol (MCP) servers.
-The two values total 3,411 bytes before provider
+The two values total 3,352 bytes before provider
 framing. The figure excludes the tool name, prompt text, and outer serialization.
 
 ## Compaction policy
@@ -232,6 +232,14 @@ as the trusted shipped-default fixture above. Both prompts include routing,
 writing and interaction rules. `test/config-loading.test.ts` renders both through the real entry hooks
 and checks that equality. Home preferences can change this size, just as trusted
 project preferences can.
+
+With one requestable server, the trusted shipped-default doctrine uses 12,820
+portable characters for a one-character name and 12,883 for a 64-character name.
+Both cases use 78 lines and five paths. Each further name adds its length plus
+two separator characters.
+The boundary rows grant no worker MCP permissions.
+Slate adds the guidance only for requestable servers from trusted settings and
+sets no runtime size cap, as with worker-extension guidance.
 
 The canonical maximal baseline uses all four default logical models, all
 three workflow options, and the fixed capped worker roster. Its largest variant

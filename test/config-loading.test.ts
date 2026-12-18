@@ -332,7 +332,7 @@ class Api {
   }
 }
 
-test("main startup warns about worker MCP settings without publishing MCP guidance", { timeout: 10000 }, async (t) => {
+test("main startup warns about invalid worker MCP settings and lists only requestable servers", { timeout: 10000 }, async (t) => {
   const f = fixture(t);
   const api = new Api();
   const notifications: unknown[][] = [];
@@ -354,6 +354,11 @@ test("main startup warns about worker MCP settings without publishing MCP guidan
   await api.emit("session_start", {}, ctx);
   assert.ok(notifications.some(([message, level]) => /invalid server name/.test(String(message)) && level === "warning"));
   assert.ok(notifications.some(([message, level]) => /ignored tool entry 2 for "tracker"/.test(String(message)) && level === "warning"));
+  const guidance = "\n15. Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: tracker.";
+  assert.deepEqual(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx),
+    baseline.map((result) => result?.systemPrompt === undefined ? result : { ...result, systemPrompt: result.systemPrompt + guidance }));
+  f.put(f.project, { orchestratorModeDefault: true, workerMcp: { tracker: [null, ""], empty: [] } });
+  await api.emit("session_start", {}, ctx);
   assert.deepEqual(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx), baseline);
 });
 
@@ -562,6 +567,23 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2711, paths: 4, lines: 33 });
   assert.deepEqual(metrics(homeEnabled), { portable: 12691, paths: 5, lines: 77 });
+
+  const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
+  const long = "b".repeat(64);
+  const cases = [
+    { names: ["a"], portable: 12820 },
+    { names: [long], portable: 12883 },
+    { names: [long, "a", "z_2"], portable: 12891 },
+  ];
+  for (const { names, portable } of cases) {
+    f.put(f.project, { workerMcp: Object.fromEntries(names.map((name) => [name, ["PRIVATE_TOOL_PATTERN*"]])) });
+    const actual = await render(true);
+    assert.equal(actual, trusted + "\n15. Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: " + names.join(", ") + ".");
+    assert.deepEqual(metrics(actual), { portable, paths: 5, lines: 78 });
+    assert.equal(await render(false), homeEnabled, "untrusted project takes no effect");
+  }
+  assert.ok(published.includes("With one requestable server, the trusted shipped-default doctrine uses 12,820\nportable characters for a one-character name and 12,883 for a 64-character name."));
+  assert.ok(published.includes("Both cases use 78 lines and five paths. Each further name adds its length plus\ntwo separator characters."));
 });
 
 test("real entry shares home routing, doctrine, writing cadence and startup settings in untrusted sessions", { timeout: 10000 }, async (t) => {
