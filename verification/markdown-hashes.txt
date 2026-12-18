@@ -2,7 +2,7 @@
 
 323979ae8bc6bda3c447ca3e323678e4199ffa6658e7be4e855e4a8a4f00f17c  .pi/review-perspectives/workflow-structure.md
 
-d8f1edd313e25785959ce0f31700290eb38e01a06ecd75bfbd5127c8798fb1ae  .pi/sub-issue-split.md
+887cf0357739f4024f40fd4c525e6b35f7c2273a08c03453edb1610dbbd007db  .pi/sub-issue-split.md
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
