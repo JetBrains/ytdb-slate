@@ -1252,6 +1252,34 @@ test("the audit rejects missing, unexpected, duplicate, incomplete, reordered an
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const read = (file: string) => readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8");
+const normalizePolicy = (file: string, source: string) => {
+  if (file !== "track-workflow") return normalize(source);
+  const pattern = /^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/gm;
+  const matches = [...source.matchAll(pattern)];
+  return normalize(matches.length === 1 ? source.replace(
+    pattern, (_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
+  ) : source);
+};
+
+test("dispatch preparation only changes the unique owned quote", () => {
+  const intro = "Every implementation dispatch carries this focused current-context block:";
+  const owner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${intro}`;
+  const example = `\`\`\`text\n${intro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+  const owned = `${owner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\n`;
+  const source = `${example}\n\n${owned}`;
+  assert.equal(normalizePolicy("track-workflow", source),
+    `\`\`\`text ${intro} > Alpha. > Beta. \`\`\` ${owner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`);
+  const repeated = source + owned;
+  assert.equal(normalizePolicy("track-workflow", repeated), normalize(repeated));
+  for (const [label, quote] of [
+    ["white space after", "\n\n> The cup is blue.\n> The plate is round.\n \n"],
+    ["white space before", "\n\t  \u00a0\n> The cup is blue.\n> The plate is round.\n\n"],
+    ["indented quote", "\n\n  > The cup is blue.\n\t> The plate is round.\n\n"],
+  ]) {
+    assert.equal(normalizePolicy("track-workflow", `${owner}${quote}Outside.\n> Still outside.`),
+      `${owner.replace("\n", " ")} > The cup is blue. The plate is round. Outside. > Still outside.`, label);
+  }
+});
 
 // Independent policy expectations make each weakening observable without a hash refresh.
 const policies: Record<string, Record<string, string>> = {
@@ -1344,7 +1372,7 @@ const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.e
 for (const [file, rules] of Object.entries(policies)) {
   for (const [name, rule] of Object.entries(rules)) {
     test(`${file} has one ${name} clause`, () => {
-      const source = normalize(read(file));
+      const source = normalizePolicy(file, read(file));
       const accepts = (text: string) => hasPolicyPhrases(text, Object.values(rules));
       assert.ok(accepts(source), file);
       assert.ok(accepts(`${source} Unrelated framing.`));
@@ -1400,7 +1428,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["track-workflow", "migration folds in a correction", "Later corrections need a new user-approved design version."],
   ] as const;
   for (const [file, scenario, operand] of cases) {
-    const source = normalize(read(file));
+    const source = normalizePolicy(file, read(file));
     const accepts = (text: string) => hasPolicyPhrases(text, Object.values(policies[file]!));
     assert.ok(accepts(source), scenario);
     assert.equal(source.split(operand).length - 1, 1, scenario);

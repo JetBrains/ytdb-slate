@@ -2905,7 +2905,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				["judged proof section is exact", proofSection === expectedProofSection, proofSection],
 				["first late proved area requires Reviewer I and its specialist", /If Reviewer I has not covered the range,\s+dispatch Reviewer I and the new area specialist/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle), riskLifecycle],
 				["late area after size-triggered Reviewer I adds only its specialist", /If Reviewer I already ran\s+because of size or another proved area, dispatch only the new area specialist\.\s+Do not dispatch Reviewer I again/.test(riskLifecycle), riskLifecycle],
-				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent\norchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
+				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent orchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
 				["implementer reports size followed by one unplanned-risk line", /names any map statements its fix relies on and ends with approximate counted lines, then\s+`unplanned risk: none` or one line/.test(workflow), workflow.match(/.{0,100}unplanned risk.{0,140}/s)?.[0]],
 			]);
 
@@ -3109,8 +3109,8 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			 * anchor cannot silently turn a protected unit into no check at all.
 			 */
 			}
-			const regionUnit = (pattern) => (source) => {
-				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(match[1] ?? "")).filter((text) => text !== "");
+			const regionUnit = (pattern, prepare = (text) => text) => (source) => {
+				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(prepare(match[1] ?? ""))).filter((text) => text !== "");
 				return { count: matches.length, text: matches.length === 1 ? matches[0] : "" };
 			};
 			// Owned headings occur at line start outside fenced examples.
@@ -4952,7 +4952,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "7b8c1eddda7103ca43361ff0787e161a4887969e740f3dfbf07ea5047adb6f1c";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "e54b6c864fe3673758bce4db85db31456f6f9ec3eff5cf0d3d6534492e841747";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5055,7 +5055,7 @@ Disclose relevant concerns in the user package.`),
 				},
 				{
 					id: "scope-outcome", source: workflow,
-					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?= A scope exception from an)/gm),
+					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?=(?: |\r?\n)A scope exception from an)/gm),
 					expected: normalizeText(`The fourth outcome appears as a tracked issue.
 When the project has no issue tracker, record the deferral in the owning research log.`),
 				},
@@ -5514,8 +5514,8 @@ verbatim retention of every tool result.`);
 			});
 			const keptAnchors = [
 				["notes-accounting", "- every finding and its disposition."],
-				["workflow-accounting", "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."]
+				["workflow-accounting", "Accepted history is delivery.\nAcceptance adds no commit or rewrite."],
+				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses `Bootstrap: <intent title>`."]
 			].map(([id, rule]) => {
 				const unit = headingOwnedUnits.find((unit) => unit.id === id);
 				return { id, rule, present: unit.extract(unit.source).rawText.includes(rule) };
@@ -5610,16 +5610,21 @@ verbatim retention of every tool result.`);
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
-			const readImplementationRegion = (opening, closing) =>
-				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
+			const readImplementationRegion = (opening, closing, prepare) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"), prepare);
+			const readImplementationReference = readImplementationRegion(
+				/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
+				/Each implementation dispatch carries/,
+				(region) => region.replace(
+					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/,
+					(_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
+				),
+			);
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: readImplementationRegion(
-						/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
-						/Each implementation dispatch carries/,
-					),
+					extract: readImplementationReference,
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5843,6 +5848,19 @@ Record each grant in the override log.`,
 				const { count, text } = dispatchPolicyUnits[0].extract(source);
 				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
 			}
+			const dispatchIntro = "Every implementation dispatch carries this focused current-context block:";
+			const dispatchOwner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${dispatchIntro}`;
+			const dispatchLookalike = `\`\`\`text\n${dispatchIntro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+			const dispatchWithLookalike = `${dispatchLookalike}\n\n${dispatchOwner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\nEach implementation dispatch carries`;
+			for (const [id, source] of [
+				["current-ignores-earlier-quote", dispatchWithLookalike],
+				["current-accepts-space-after-quote", dispatchWithLookalike.replace("long.\n\n", "long.\n \n")],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 1 && text ===
+					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`,
+				});
+			}
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
@@ -5882,7 +5900,7 @@ Record each grant in the override log.`,
 				dispatchSamples.push({ id: `${index}-${id}`, ...result, pass: body !== dispatchBodies[index] && result.pass });
 			}
 			// Exact pins include the report and ownership rules after the trigger list.
-			const reportRule = regionUnit(/^For each code track, the implementer creates\n([\s\S]*?)(?=^Tracks are contiguous)/gm);
+			const reportRule = regionUnit(/^For each code track, the implementer creates(?: |\r?\n)([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
 			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
