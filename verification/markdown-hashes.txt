@@ -22,7 +22,7 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 6112aebcd9369fd6e3608721145c0e898ee1949a697c5913e6b747311496e7bc  docs/configuration.md
 
-a16ade819d8b3a4b2bdb7af301c1aaf4765562d8f683873b002410b1339d0364  docs/context-budget.md
+b38bb7734269b8f9604842e0a62993679b1b2186635bad64c70eb61f83440e1c  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
@@ -34,7 +34,7 @@ acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-
 
 b529f9d85b395ed6cec995ab260b8dcb2ffea2ec6fb1d8a637d669735a7aed00  docs/maps.md
 
-b4b2097b32efde12265638df30efbaf73db99ba0ed55cb764c54a3009660b649  docs/model-routing.md
+cfe66bf6fcf1cfa2a993cba8c732a147f28ef5484faf2ea902a2289e330e4713  docs/model-routing.md
 
 cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
 
@@ -42,21 +42,21 @@ cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publis
 
 befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive-workflow.md
 
-5e88766faf4b58aba0715e704b38619c02cb9a0c851c037700600d554f6a5784  docs/review-common-policy.md
+7f205ddab2005e28f387e134d6d6cb0583482f32047ca06a167f406baee9d930  docs/review-common-policy.md
 
 2a1e258f615ca00f0b60c2c3d2aa84cea96d4f675d4becdc23a6a8c4331deb96  docs/review-implementation-input.md
 
-2cfb0836a1ca5c27ebb339f7a47bc9289f104b500d40c76431bf90a5c0c1fcb8  docs/review-perspectives/cb.md
+1afcc81472567fa69862346c05b15f9799a72b8bdb2882e63f7ca68b86ad45aa  docs/review-perspectives/cb.md
 
 06d44d10e8b3cc7fe6eed9cc55664de16d537dde312efa13f66836e2834ac85f  docs/review-perspectives/cn.md
 
 8ef24e2626e15ea913f620eaa9d316800efdbebaba20d988b02e7b814ce0545c  docs/review-perspectives/du.md
 
-e67783731753a842d163c9bc5f06518bae86dcdc81eb494f0aca43bb3673b2b6  docs/review-perspectives/gr.md
+5d9e361ecf49c6b62e68a906eda51c7c22af53f58dc61cfdacbed2a4e484e2ae  docs/review-perspectives/gr.md
 
 b6ab79a7d8c35e1a805a2e245354cab9785e9da56d03a5058343870b51bca25a  docs/review-perspectives/lx.md
 
-26d53a3672241a70e70ca0e76dbbaaed9a60898d3adf6f6d4a76f3988810c7eb  docs/review-perspectives/nl.md
+7f1c57bd0397d46851442c63738e3eadf838c324c4f9a2bfbc7f860b7d59ac81  docs/review-perspectives/nl.md
 
 f119af6c5a40fb439c3a0915042eeb262ffe2a43e1edc40ace8d796713ab5be4  docs/review-perspectives/pf.md
 
@@ -66,11 +66,13 @@ ec5853500f59a21ebc9d1602dc7195a8d4817a79203143aa7c45abbf02a29971  docs/review-pe
 
 4b9c343265f2a5df1a123e2c0c9508a2029394d71bc54f13fedab308bf560217  docs/review-perspectives/se.md
 
-5409fe071a02a885fb34521a59e9dd1fc3e0b08b655864593e9a51f44cb0b8aa  docs/review-perspectives/tq.md
+3f70ad2daaddcf492e1358281a08740a37893142f896267abe03aa42f6bf06f9  docs/review-perspectives/tq.md
 
-a527dcd58276be7808e0a284add5f1dc08036ee9a522db85a4d5aeab3dd7b2f2  docs/review-perspectives/uf.md
+42947002f5c76e3d2c19f257726719b0e119db465c235ebccb16f4e265661e8b  docs/review-perspectives/uf.md
 
-e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-rules.md
+077624cc664cf608ef0add1de7c102c3b5399d5c640a9b68f9a9d19976367f32  docs/review-rules.md
+
+f1b123ce5c184061c4e41e97138328052537e527196956eea95171052d125c77  docs/review-write-scope.md
 
 0b2cc4672063783bc918b0321ccefe3710176068b55115c84e4910acb74f2109  docs/roadmap.md
 
@@ -98,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-6d0d9fdb78edb65d773b7e6d1d12e1081cfcd1f06b78025789cb5065c0cd15a8  verification/README.md
+1379d4287ca8057e9cd3231a5cd527f98e78da7f511e4043770ccd65d336429a  verification/README.md

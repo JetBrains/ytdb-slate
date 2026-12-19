@@ -1,8 +1,10 @@
 ## Common review policy
 
-Review the assigned work without editing the reviewed artifacts. Apply your charter only within its assigned scope. Use the generic reviewer evidence standards supplied with this review.
+Never edit the reviewed checkout.
+Apply your charter only within its assigned scope. Use the generic reviewer evidence standards supplied with this review.
 
-Before applying your charter, run the writing checker on the unified review diff. In a Slate action with an open change, write the checker diff only in the supplied action folder. Otherwise, use a private operating-system temporary folder outside the checkout. Delete only your own diff after use. Write nothing else.
+Before applying your charter, run the writing checker on the unified review diff. In a Slate action with an open change, write the checker diff only in the supplied action folder. Otherwise, use a private operating-system temporary folder outside the checkout. Delete only your own diff after use.
+[Fault checks](review-write-scope.md) use your outside clone.
 
 ```bash
 node <installed-writing-checker> --diff <regular-temp-diff> --format text

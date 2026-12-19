@@ -2,7 +2,8 @@
 
 **Definition.** Unreported-failure design quality means clear reporting responsibility and maintainable paths that give each in-scope product failure an observable signal.
 
-**Charter.** The code reviewer is read-only. It reports inside this area only. Prefix `UF`.
+**Charter.** The code reviewer reports only within this area.
+Use prefix `UF`.
 
 1. Enumerate every in-scope failure mode of the changed behaviour, and name the exact signal that detects each one. Record a mode with no signal as a defect.
 2. For each failure mode, name the place that owes the report and the observable form of that report, for example the exit status, the stream, the stated rejection reason, the failing check or the recorded event.

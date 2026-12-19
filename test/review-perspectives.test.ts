@@ -102,14 +102,14 @@ test("selected guidance reaches the worker system blocks in selection order, onc
     // These independent duties fail when the source is lost, even if both generated copies agree.
     assert.match(expected, /In a Slate action with an open change, write the checker diff only in the supplied action folder\./);
     assert.match(expected, /Otherwise, use a private operating-system temporary folder outside the checkout\./);
-    assert.match(expected, /Delete only your own diff after use\. Write nothing else\./);
+    assert.match(expected, /Delete only your own diff after use\./);
     assert.equal(occurrences(expected, "write the checker diff only"), 1);
     const openRules = changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true)!;
     const noChangeRules = changeGuidance(undefined, true);
-    assert.match(openRules, /Write only your own writing-checker diff in the supplied action folder\. Write nothing else\./);
+    assert.match(openRules, /Write only your own writing-checker diff in the supplied action folder\./);
     assert.match(openRules, /Delete the diff before finishing/);
     assert.match(noChangeRules, /Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout/);
-    assert.match(noChangeRules, /Delete the diff and its private folder after use\. Write nothing else/);
+    assert.match(noChangeRules, /Delete the diff and its private folder after use\./);
     assert.equal(calls[0]!.opts.task, base.task);
     assert.equal(calls[0]!.prompt, base.task);
     assert.doesNotMatch(calls[0]!.prompt, /research[- ]log|implementer[- ]report|slate-changes\//i);

@@ -2,7 +2,8 @@
 
 **Definition.** Non-local design quality means a maintainable representation of a shared relation that makes agreement between its execution-read applications understandable without requiring centralization.
 
-**Charter.** The code reviewer is read-only and reports inside this area only. Prefix `NL`.
+**Charter.** The code reviewer reports only within this area.
+Use prefix `NL`.
 
 The non-local logic defect area owns an agreement between places that an execution reads. The governing-rule defect area owns agreement between rule documents.
 

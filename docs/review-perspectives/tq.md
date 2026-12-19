@@ -2,7 +2,7 @@
 
 **Definition.** Test design quality means reliable, isolated, maintainable, and diagnostic evidence for the behavior a test claims to protect.
 
-**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record. Remain read-only. Use prefix `TQ`.
+**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record. Use prefix `TQ`.
 
 The final response must contain both sections below, even when it ends with `No findings.`. A section may say not applicable only with an artifact-specific reason. Missing either section makes the review incomplete.
 
