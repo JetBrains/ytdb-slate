@@ -208,7 +208,8 @@ the user removes them.
 
 ## Fix loop and gate verdicts
 
-Reviewers find. Implementers fix.
+Reviewers find.
+Implementers fix.
 Review threads never edit the reviewed checkout.
 Route fixes
 to the original implementer unless the context is compromised or repeatedly

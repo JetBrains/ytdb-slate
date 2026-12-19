@@ -5285,7 +5285,7 @@ verbatim retention of every tool result.`);
 				["structure section complete", structural !== "" && structureTerms.every((term) => structural.includes(term)), structureTerms.filter((term) => !structural.includes(term))],
 				["not-applicable requires artifact reason", /not applicable only with an artifact-specific\s+reason/.test(composite), composite.slice(0, 500)],
 				["missing either is incomplete even with No findings", /Missing either section makes the review incomplete/.test(composite) && /No findings\./.test(composite), composite.slice(0, 500)],
-				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record. Use prefix `TQ`.\n"), composite.slice(0, 500)],
+				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record.\nUse prefix `TQ`.\n"), composite.slice(0, 500)],
 			]);
 
 			reviewerICharter = readFileSync(join(REPO, "docs", "review-perspectives", "ri.md"), "utf8");
@@ -5706,14 +5706,14 @@ Record each grant in the override log.`,
 			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "7f205ddab2005e28f387e134d6d6cb0583482f32047ca06a167f406baee9d930", expected = expectedDestination) =>
 				reviewerRawHash(source) === digest && hidden === expected;
 			const samplePolicy = "Red.", sampleDigest = reviewerRawHash(samplePolicy), sampleDestination = "Box 1";
-			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
+			checkAll("contract-review-destinations", "each change state names its own diff destination, the guidance permits the reviewer's own outside clone, and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
 				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
 				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
-				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "f1b123ce5c184061c4e41e97138328052537e527196956eea95171052d125c77", "complete owner source"],
+				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "ea2f917fc9c8226dce6e5670a14decad0fb1918f0dd95e24eab1221aca340fb7", "complete owner source"],
 				["the common policy states the boundary and links the clone method to the owner", commonReview.split("\nNever edit the reviewed checkout.\n").length === 2 && commonReview.split("\n[Fault checks](review-write-scope.md) use your outside clone.\n").length === 2, "both common policy statements"],
-				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 2).join("\n") === "Reviewers find. Implementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
+				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 3).join("\n") === "Reviewers find.\nImplementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder.\nDelete the diff before finishing.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use."), "both change states"],
 			]);
 			const dispatchProductionRules = [
@@ -7324,7 +7324,14 @@ The accounting covers:`),
 				["each worker guidance anchor occurs once", preambleRules.every(([source, rule]) => appearsOnce(source, rule)), preambleRules],
 				["the report stop rule occurs once", appearsOnce(reportSource, reportRule), reportRule],
 				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && guidanceBytes(worker.changeGuidance(change, review), review) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => guidanceBytes(worker.changeGuidance(change, review), review) + 2)],
-				["review guidance counts agree across different installed prefix lengths", [reviewBlock, noReviewBlock].every((expected) => { const prefix = "/fixture/é/another/docs/"; const relocated = expected.replace(installedDocsPrefix, prefix); return Buffer.byteLength(relocated) !== Buffer.byteLength(expected) && guidanceBytes(relocated, true, prefix) === guidanceBytes(expected, true); }), "both review states"],
+				["review guidance counts agree across different installed prefix lengths", [reviewBlock, noReviewBlock].every((expected) => {
+					const prefixes = ["/fixture/e/another/docs/", "/fixture/é/another/docs/"];
+					const [first, second] = prefixes.map((prefix) => expected.replace(installedDocsPrefix, prefix));
+					const portable = guidanceBytes(expected, true);
+					return Buffer.byteLength(first) !== Buffer.byteLength(second)
+						&& guidanceBytes(first, true, prefixes[0]) === portable
+						&& guidanceBytes(second, true, prefixes[1]) === portable;
+				}), "both review states"],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
 				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = guidanceBytes(worker.changeGuidance(change, review), review); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
 				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => guidanceBytes(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n"), review).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals${review ? " (portable)" : ""} are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],

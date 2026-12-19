@@ -52,7 +52,7 @@ befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive
 
 8ef24e2626e15ea913f620eaa9d316800efdbebaba20d988b02e7b814ce0545c  docs/review-perspectives/du.md
 
-5d9e361ecf49c6b62e68a906eda51c7c22af53f58dc61cfdacbed2a4e484e2ae  docs/review-perspectives/gr.md
+c91d80e1fde343f01765e96706aca7e1d852dbe0563bb9102133e36d0fe98e76  docs/review-perspectives/gr.md
 
 b6ab79a7d8c35e1a805a2e245354cab9785e9da56d03a5058343870b51bca25a  docs/review-perspectives/lx.md
 
@@ -66,13 +66,13 @@ ec5853500f59a21ebc9d1602dc7195a8d4817a79203143aa7c45abbf02a29971  docs/review-pe
 
 4b9c343265f2a5df1a123e2c0c9508a2029394d71bc54f13fedab308bf560217  docs/review-perspectives/se.md
 
-3f70ad2daaddcf492e1358281a08740a37893142f896267abe03aa42f6bf06f9  docs/review-perspectives/tq.md
+045ac8c4f18f01fe8b2b36eca9f7a9bc49b03916b809dac5273f02a5d526ce31  docs/review-perspectives/tq.md
 
 42947002f5c76e3d2c19f257726719b0e119db465c235ebccb16f4e265661e8b  docs/review-perspectives/uf.md
 
-077624cc664cf608ef0add1de7c102c3b5399d5c640a9b68f9a9d19976367f32  docs/review-rules.md
+f34259a9173e1f9a999e83aa11be9126dc607f7c5899b1fe6c77806598cadffa  docs/review-rules.md
 
-f1b123ce5c184061c4e41e97138328052537e527196956eea95171052d125c77  docs/review-write-scope.md
+ea2f917fc9c8226dce6e5670a14decad0fb1918f0dd95e24eab1221aca340fb7  docs/review-write-scope.md
 
 0b2cc4672063783bc918b0321ccefe3710176068b55115c84e4910acb74f2109  docs/roadmap.md
 

@@ -986,7 +986,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals."));
   const protectedHashes: Record<string, string> = {
     "MAPS_DOC": "b529f9d85b395ed6cec995ab260b8dcb2ffea2ec6fb1d8a637d669735a7aed00",
-    "REVIEW_RULES_DOC": "077624cc664cf608ef0add1de7c102c3b5399d5c640a9b68f9a9d19976367f32"
+    "REVIEW_RULES_DOC": "f34259a9173e1f9a999e83aa11be9126dc607f7c5899b1fe6c77806598cadffa"
   };
   for (const [id, expected] of Object.entries(protectedHashes)) {
     assert.equal(createHash("sha256").update(source(id)).digest("hex"), expected, `${id} matches the reviewed bytes`);
