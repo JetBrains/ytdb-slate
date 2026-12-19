@@ -334,15 +334,15 @@ Portable review sizes omit the installed documentation directory prefix and keep
 | Canonical addition | Block bytes | Separator bytes | Complete bytes | Limit |
 | --- | ---: | ---: | ---: | ---: |
 | Open-change record-writing system | 1123 | 2 | 1125 | 1126 |
-| Open-change review system | 592 | 2 | 594 | 600 |
+| Open-change review system | 695 | 2 | 697 | 700 |
 | No-change record-writing system | 149 | 2 | 151 | 180 |
-| No-change review system | 510 | 2 | 512 | 600 |
+| No-change review system | 613 | 2 | 615 | 700 |
 | Open-change hidden action message | 162 | 0 | 162 | 180 |
 | No-change hidden action message | 0 | 0 | 0 | 0 |
 
 The message includes both final line feeds. System blocks have no final line feed.
 Open-change record-writing system totals are 2,442 or 3,604 bytes without or with writing guidance.
-Open-change review system totals (portable) are 4,066 or 4,610 bytes without or with writing guidance.
+Open-change review system totals (portable) are 4,169 or 4,713 bytes without or with writing guidance.
 These totals exclude selected review guidance, prompt documents, base Pi text, and provider framing.
 
 The parent-session cache key stays unchanged.
@@ -662,26 +662,26 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 | 4. Focus reconfirmation | off | nested | 139619 | 34905 | 168576 | 42144 | 222229 | 55558 | 242768 | 60692 |
 | 4. Focus reconfirmation | on | ordinary | 135810 | 33953 | 135810 | 33953 | 218420 | 54605 | 218420 | 54605 |
 | 4. Focus reconfirmation | on | nested | 151131 | 37783 | 185420 | 46355 | 233741 | 58436 | 259612 | 64903 |
-| 5. Adversarial design review | off | ordinary | 148467 | 37117 | 148467 | 37117 | 258960 | 64740 | 258960 | 64740 |
-| 5. Adversarial design review | off | nested | 163788 | 40947 | 192928 | 48232 | 274281 | 68571 | 296293 | 74074 |
-| 5. Adversarial design review | on | ordinary | 159979 | 39995 | 159979 | 39995 | 270472 | 67618 | 270472 | 67618 |
-| 5. Adversarial design review | on | nested | 175300 | 43825 | 209772 | 52443 | 285793 | 71449 | 313137 | 78285 |
-| 6. Final design approval | off | ordinary | 148467 | 37117 | 148467 | 37117 | 258960 | 64740 | 258960 | 64740 |
-| 6. Final design approval | off | nested | 163788 | 40947 | 192928 | 48232 | 274281 | 68571 | 296293 | 74074 |
-| 6. Final design approval | on | ordinary | 159979 | 39995 | 159979 | 39995 | 270472 | 67618 | 270472 | 67618 |
-| 6. Final design approval | on | nested | 175300 | 43825 | 209772 | 52443 | 285793 | 71449 | 313137 | 78285 |
-| 7. Track loop | off | ordinary | 171768 | 42942 | 171768 | 42942 | 286858 | 71715 | 309373 | 77344 |
-| 7. Track loop | off | nested | 187089 | 46773 | 217559 | 54390 | 286858 | 71715 | 309373 | 77344 |
-| 7. Track loop | on | ordinary | 183280 | 45820 | 183280 | 45820 | 298370 | 74593 | 326218 | 81555 |
-| 7. Track loop | on | nested | 198601 | 49651 | 234403 | 58601 | 298370 | 74593 | 326218 | 81555 |
-| 8. Final acceptance | off | ordinary | 171768 | 42942 | 171768 | 42942 | 286858 | 71715 | 309373 | 77344 |
-| 8. Final acceptance | off | nested | 187089 | 46773 | 217559 | 54390 | 286858 | 71715 | 309373 | 77344 |
-| 8. Final acceptance | on | ordinary | 183280 | 45820 | 183280 | 45820 | 298370 | 74593 | 326218 | 81555 |
-| 8. Final acceptance | on | nested | 198601 | 49651 | 234403 | 58601 | 298370 | 74593 | 326218 | 81555 |
-| 9. Delivery | off | ordinary | 171768 | 42942 | 171768 | 42942 | 286858 | 71715 | 309373 | 77344 |
-| 9. Delivery | off | nested | 187089 | 46773 | 217559 | 54390 | 286858 | 71715 | 309373 | 77344 |
-| 9. Delivery | on | ordinary | 183280 | 45820 | 183280 | 45820 | 298370 | 74593 | 326218 | 81555 |
-| 9. Delivery | on | nested | 198601 | 49651 | 234403 | 58601 | 298370 | 74593 | 326218 | 81555 |
+| 5. Adversarial design review | off | ordinary | 148462 | 37116 | 148467 | 37117 | 258955 | 64739 | 258960 | 64740 |
+| 5. Adversarial design review | off | nested | 163783 | 40946 | 192928 | 48232 | 274276 | 68569 | 296293 | 74074 |
+| 5. Adversarial design review | on | ordinary | 159974 | 39994 | 159979 | 39995 | 270467 | 67617 | 270472 | 67618 |
+| 5. Adversarial design review | on | nested | 175295 | 43824 | 209772 | 52443 | 285788 | 71447 | 313137 | 78285 |
+| 6. Final design approval | off | ordinary | 148462 | 37116 | 148467 | 37117 | 258955 | 64739 | 258960 | 64740 |
+| 6. Final design approval | off | nested | 163783 | 40946 | 192928 | 48232 | 274276 | 68569 | 296293 | 74074 |
+| 6. Final design approval | on | ordinary | 159974 | 39994 | 159979 | 39995 | 270467 | 67617 | 270472 | 67618 |
+| 6. Final design approval | on | nested | 175295 | 43824 | 209772 | 52443 | 285788 | 71447 | 313137 | 78285 |
+| 7. Track loop | off | ordinary | 171763 | 42941 | 171768 | 42942 | 286853 | 71714 | 309373 | 77344 |
+| 7. Track loop | off | nested | 187084 | 46771 | 217559 | 54390 | 286853 | 71714 | 309373 | 77344 |
+| 7. Track loop | on | ordinary | 183275 | 45819 | 183280 | 45820 | 298365 | 74592 | 326218 | 81555 |
+| 7. Track loop | on | nested | 198596 | 49649 | 234403 | 58601 | 298365 | 74592 | 326218 | 81555 |
+| 8. Final acceptance | off | ordinary | 171763 | 42941 | 171768 | 42942 | 286853 | 71714 | 309373 | 77344 |
+| 8. Final acceptance | off | nested | 187084 | 46771 | 217559 | 54390 | 286853 | 71714 | 309373 | 77344 |
+| 8. Final acceptance | on | ordinary | 183275 | 45819 | 183280 | 45820 | 298365 | 74592 | 326218 | 81555 |
+| 8. Final acceptance | on | nested | 198596 | 49649 | 234403 | 58601 | 298365 | 74592 | 326218 | 81555 |
+| 9. Delivery | off | ordinary | 171763 | 42941 | 171768 | 42942 | 286853 | 71714 | 309373 | 77344 |
+| 9. Delivery | off | nested | 187084 | 46771 | 217559 | 54390 | 286853 | 71714 | 309373 | 77344 |
+| 9. Delivery | on | ordinary | 183275 | 45819 | 183280 | 45820 | 298365 | 74592 | 326218 | 81555 |
+| 9. Delivery | on | nested | 198596 | 49649 | 234403 | 58601 | 298365 | 74592 | 326218 | 81555 |
 
 ### Session starts
 

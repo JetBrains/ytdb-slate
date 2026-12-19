@@ -174,16 +174,16 @@ const approvedGrowthCeilings: Record<string, [number, number]> = {
   "3 on ordinary": [135810, 218420], "3 on nested": [151131, 233741],
   "4 off ordinary": [124298, 206908], "4 off nested": [139619, 222229],
   "4 on ordinary": [135810, 218420], "4 on nested": [151131, 233741],
-  "5 off ordinary": [148467, 258960], "5 off nested": [163788, 274281],
-  "5 on ordinary": [159979, 270472], "5 on nested": [175300, 285793],
-  "6 off ordinary": [148467, 258960], "6 off nested": [163788, 274281],
-  "6 on ordinary": [159979, 270472], "6 on nested": [175300, 285793],
-  "7 off ordinary": [171768, 286858], "7 off nested": [187089, 286858],
-  "7 on ordinary": [183280, 298370], "7 on nested": [198601, 298370],
-  "8 off ordinary": [171768, 286858], "8 off nested": [187089, 286858],
-  "8 on ordinary": [183280, 298370], "8 on nested": [198601, 298370],
-  "9 off ordinary": [171768, 286858], "9 off nested": [187089, 286858],
-  "9 on ordinary": [183280, 298370], "9 on nested": [198601, 298370],
+  "5 off ordinary": [148462, 258955], "5 off nested": [163783, 274276],
+  "5 on ordinary": [159974, 270467], "5 on nested": [175295, 285788],
+  "6 off ordinary": [148462, 258955], "6 off nested": [163783, 274276],
+  "6 on ordinary": [159974, 270467], "6 on nested": [175295, 285788],
+  "7 off ordinary": [171763, 286853], "7 off nested": [187084, 286853],
+  "7 on ordinary": [183275, 298365], "7 on nested": [198596, 298365],
+  "8 off ordinary": [171763, 286853], "8 off nested": [187084, 286853],
+  "8 on ordinary": [183275, 298365], "8 on nested": [198596, 298365],
+  "9 off ordinary": [171763, 286853], "9 off nested": [187084, 286853],
+  "9 on ordinary": [183275, 298365], "9 on nested": [198596, 298365],
   "1 off nested resume": [103510, 215960], "1 on nested resume": [115022, 227472],
 };
 
@@ -479,7 +479,7 @@ const lastingWriteReadGrowth = 1186;
 const reflowDelta = (key: string, side: number) => Number(key.split(" ")[0]) >= 7 ? 10 : side === 1 ? -2 : 0;
 // The prior review text adjustment changes measured bytes and growth ceilings, not size limits.
 const reviewPhaseDelta = (key: string, side: number) =>
-  Number(key.split(" ")[0]) < 5 ? -20 : side === 0 ? -10 : -69;
+  Number(key.split(" ")[0]) < 5 ? -20 : side === 0 ? -15 : -74;
 const beforeReviewDelta = (key: string, measured: readonly number[]) =>
   measured.map((value, side) => value - reviewPhaseDelta(key, side));
 const reviewLayoutDelta = (key: string, side: number) => {
@@ -1067,14 +1067,14 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals."));
   const protectedHashes: Record<string, string> = {
     "MAPS_DOC": "b529f9d85b395ed6cec995ab260b8dcb2ffea2ec6fb1d8a637d669735a7aed00",
-    "REVIEW_RULES_DOC": "21f52c6093c6ce4cc04cce92f367c180548e6bdfc69e1fe7a39710c62445ae79"
+    "REVIEW_RULES_DOC": "6c3190096bb388a7d8ed8b599dbece9558d33ac7c53803b4314983915ae6e298"
   };
   for (const [id, expected] of Object.entries(protectedHashes)) {
     assert.equal(createHash("sha256").update(source(id)).digest("hex"), expected, `${id} matches the reviewed bytes`);
   }
   assert.equal(referenceOnly.MAPS_DOC, pending[0].reason);
   const writeScopeReferences = occurrences.filter((r: any) => r.target === "review-write-scope.md");
-  assert.equal(writeScopeReferences.length, 2);
+  assert.equal(writeScopeReferences.length, 3);
   assert.equal(referenceOnly.REVIEW_WRITE_SCOPE_DOC, "Review-thread-only rule reference, no orchestrator read duty.");
   assert.ok(writeScopeReferences.every((r: any) => r.reason === referenceOnly.REVIEW_WRITE_SCOPE_DOC && r.recipient === undefined));
   assert.ok((reads as Read[]).every((r) => r[0] !== "REVIEW_WRITE_SCOPE_DOC"));
