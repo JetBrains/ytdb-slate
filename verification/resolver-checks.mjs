@@ -5758,7 +5758,7 @@ Record each grant in the override log.`,
 			const originalInputSource = reviews.replace(reflowedInput, originalInput);
 			const changedInputs = [
 				["changed word", reflowedInput.replace("Applicable designs", "Suitable designs")],
-				["removed paragraph", reflowedInput.replace(/^[\s\S]*?\n\n/, "")],
+				["removed paragraph", reflowedInput.slice(0, reflowedInput.lastIndexOf("\n\n"))],
 				["added paragraph", reflowedInput + "\n\nAdditional paragraph."],
 			];
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
