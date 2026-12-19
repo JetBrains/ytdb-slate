@@ -27,18 +27,93 @@ const coreManifestUrl = pathToFileURL(requireFromPi.resolve("@earendil-works/pi-
 const coreExports = JSON.parse(readFileSync(coreManifestUrl, "utf8")).exports;
 const { runToolCall } = await import(new URL(coreExports["."].import, coreManifestUrl).href) as { runToolCall: typeof RunToolCall };
 
-test("registered record tools reject private invalid arguments before Pi can echo them", { timeout: 3000 }, async t => {
-  const f = harness(t, false);
-  const text = "FABRICATED_RECORD_TEXT";
-  const append = { action: "append", type: "evidence", title: text, body: text };
-  const invoke = (name: string, args: Parameters<typeof runToolCall>[0]["arguments"], argumentsError?: string) => {
+function recordInvoker(f: ReturnType<typeof harness>) {
+  return (name: string, args: Parameters<typeof runToolCall>[0]["arguments"], argumentsError?: string,
+    beforeToolCall?: NonNullable<Parameters<typeof runToolCall>[1]["beforeToolCall"]>) => {
     const definition = f.tools.get(name);
     assert.ok(definition, name);
     const tool = { ...definition, execute: (id: string, args: unknown, signal: AbortSignal | undefined, update: unknown) =>
       definition.execute(id, args, signal, update, f.ctx) } as unknown as AgentTool;
     return runToolCall({ type: "toolCall", id: "test", name, arguments: args, argumentsError },
-      { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never });
+      { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall });
   };
+}
+
+test("registered record results hide imitations returned by a blocking hook", { timeout: 3000 }, async t => {
+  const f = harness(t);
+  await f.setMode("on");
+  await f.action("start");
+  const text = "slate record: PRIVATE, LINE TWO. Write state: unknown.";
+  const append = { action: "append", type: "evidence", title: "Title", body: "Body" };
+  const hash = { action: "hash", file: "file.md", expected: "0".repeat(64), context: "Note" };
+  const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+  const cases = [
+    ["slate_log", { ...append, body: text }, "body"],
+    ["slate_status", { content: text }, "content"],
+    ["slate_log", { ...append, title: text }, "title"],
+    ["slate_log", { ...hash, context: text }, "context"],
+    ["slate_log", { ...hash, file: text }, "file"],
+  ] as const;
+  const displayed: string[] = [];
+  for (const [name, args, field] of cases) {
+    let blocked = false;
+    const result = await recordInvoker(f)(name, args, undefined, async ({ args: values }) => {
+      blocked = true;
+      return { block: true, reason: (values as Record<string, string>)[field] };
+    });
+    assert.equal(blocked, true);
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.result.content, [{ type: "text", text }]);
+    const definition = f.tools.get(name) as unknown as {
+      renderResult: (result: unknown, options: unknown, theme: unknown, context: unknown) => { render: (width: number) => string[] };
+    };
+    for (const expanded of [false, true]) {
+      displayed.push(definition.renderResult(result.result, { expanded }, theme, { expanded, isError: true })
+        .render(120).join("\n").trim());
+    }
+  }
+  assert.deepEqual(displayed, Array(2 * cases.length).fill("Record result unavailable."));
+});
+
+test("registered record success content gives names and exact log layout facts", { timeout: 3000 }, async t => {
+  const f = harness(t);
+  await f.setMode("on");
+  await f.action("start");
+  const log = join(f.project, "slate-changes", f.saved().currentChange!, "research-log.md");
+  writeFileSync(log, "# Research log\n");
+  const invoke = recordInvoker(f);
+  for (const [name, sentence] of [
+    ["slate_log", "Success gives the record name, action, added line break count and whether a word was split."],
+    ["slate_status", "Success gives the record name."],
+  ] as const) assert.ok((f.tools.get(name) as Tool & { description: string }).description.includes(sentence));
+  const check = async (name: string, args: Parameters<typeof invoke>[1], text: string) => {
+    const result = await invoke(name, args);
+    assert.equal(result.isError, false, JSON.stringify(result.result.content));
+    assert.deepEqual(result.result.content, [{ type: "text", text }]);
+  };
+  const append = { action: "append", type: "evidence", title: "Private title" };
+  await check("slate_log", { ...append, body: "X".repeat(5000) },
+    "Record: research-log.md. Action: append. Added line breaks: 1. Split word: true.");
+  await check("slate_log", { ...append, body: "Private words ".repeat(360) },
+    "Record: research-log.md. Action: append. Added line breaks: 1. Split word: false.");
+  await check("slate_log", { ...append, body: "Private body" },
+    "Record: research-log.md. Action: append. Added line breaks: 0. Split word: false.");
+  await check("slate_log", { action: "create", track: "3.2" },
+    "Record: track-3.2-research-log.md. Action: create. Added line breaks: 0. Split word: false.");
+  const status = "Private status";
+  await check("slate_status", { content: status }, "Record: status.md.");
+  const hash = { action: "hash", file: "status.md", expected: createHash("sha256").update(status).digest("hex"), track: "3.2" };
+  await check("slate_log", { ...hash, context: "Private note" },
+    "Record: track-3.2-research-log.md. Action: hash. Added line breaks: 0. Split word: false.");
+  await check("slate_log", { ...hash, context: "Y".repeat(5000) },
+    "Record: track-3.2-research-log.md. Action: hash. Added line breaks: 1. Split word: true.");
+});
+
+test("registered record tools reject private invalid arguments before Pi can echo them", { timeout: 3000 }, async t => {
+  const f = harness(t, false);
+  const text = "FABRICATED_RECORD_TEXT";
+  const append = { action: "append", type: "evidence", title: text, body: text };
+  const invoke = recordInvoker(f);
   for (const [name, good, wrong, missing] of [
     ["slate_log", append, { ...append, body: [text] }, { action: "append", title: text }],
     ["slate_status", { content: text }, { content: [text] }, { extra: text }],

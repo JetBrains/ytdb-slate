@@ -183,7 +183,8 @@ export function createSlateLog(store: SlateStore, options: { now?: () => Date; b
 					}
 				}
 			});
-			return { content: [{ type: "text" as const, text: "Slate verified the stored log bytes." }], details: { name, action: request.action, ...layout } };
+			const text = `Record: ${name}. Action: ${request.action}. Added line breaks: ${layout.addedLineBreaks}. Split word: ${layout.splitWord}.`;
+			return { content: [{ type: "text" as const, text }], details: { name, action: request.action, ...layout } };
 		} catch (error) {
 			if (error instanceof RecordWriteError) throw error;
 			throw new RecordWriteError("record check failed");

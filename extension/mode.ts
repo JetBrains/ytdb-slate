@@ -95,7 +95,7 @@ function prepareRecordArguments<S extends TSchema>(schema: S) {
 	};
 }
 
-const recordDescription = "No write path is accepted. Verify prerequisites before dependent calls. A failure without a write state means the tool did not run. Orchestrator mode only.";
+const recordDescription = "No write path is accepted. Verify prerequisites before dependent calls. Slate errors give a reason and write state. Orchestrator mode only.";
 
 /**
  * Build the orchestrator doctrine. Rules 8–10 reference the package-shipped
@@ -556,7 +556,7 @@ export function registerSlateMode(
 	pi.registerTool({
 		name: "slate_log",
 		label: "Slate research log",
-		description: "Append needs type, title and body. Create needs track. Create writes `# Research log` followed by one line feed. If the direct source folder has that track log, create writes `Read-only earlier log: slate-changes/<source>/track-<track>-research-log.md` followed by one line feed instead. Use the direct source folder name for <source> and the canonical track identifier for <track>. Hash needs file (a name in the current change folder), expected (full SHA-256) and context. Omit track for root append or hash. The title limit is 300 bytes. The stored entry limit is 64 KiB (1 KiB is 1,024 bytes). Slate adds line breaks to body and context lines over 4 KiB. Results give name, action and wrapping details. A hash mismatch can remove a temporary name but changes no record bytes. " + recordDescription,
+		description: "Append needs type, title and body. Create needs track. Create writes `# Research log` followed by one line feed. If the direct source folder has that track log, create writes `Read-only earlier log: slate-changes/<source>/track-<track>-research-log.md` followed by one line feed instead. Use the direct source folder name for <source> and the canonical track identifier for <track>. Hash needs file (a name in the current change folder), expected (full SHA-256) and context. Omit track for root append or hash. The title limit is 300 bytes. The stored entry limit is 64 KiB (1 KiB is 1,024 bytes). Slate adds line breaks to body and context lines over 4 KiB. Success gives the record name, action, added line break count and whether a word was split. A hash mismatch can remove a temporary name but changes no record bytes. " + recordDescription,
 		parameters: logParameters,
 		prepareArguments: prepareLog,
 		execute: (id, args, signal, update, ctx) => runLog(id, prepareLog(args), signal, update, ctx),
@@ -565,7 +565,7 @@ export function registerSlateMode(
 	pi.registerTool({
 		name: "slate_status",
 		label: "Slate status",
-		description: "Create or replace status.md in the current change. Supply the entire file as content. The limits are 256 KiB per file and 4 KiB per line (1 KiB is 1,024 bytes). Slate refuses long lines without adding breaks. Results give the record name. " + recordDescription,
+		description: "Create or replace status.md in the current change. Supply the entire file as content. The limits are 256 KiB per file and 4 KiB per line (1 KiB is 1,024 bytes). Slate refuses long lines without adding breaks. Success gives the record name. " + recordDescription,
 		parameters: statusParameters,
 		prepareArguments: prepareRecordArguments(statusParameters),
 		execute: createSlateStatus(store),

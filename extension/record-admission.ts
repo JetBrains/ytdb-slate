@@ -1,6 +1,52 @@
 import { isChangeFolder } from "./artifact-names.ts";
 import type { SlateStore } from "./state.ts";
 
+export const RECORD_WRITE_REASONS = Object.freeze([
+	"SHA-256 mismatch",
+	"append comparison failed",
+	"append could not be verified",
+	"cancelled",
+	"change ownership changed",
+	"creation could not be verified",
+	"creation staging check failed",
+	"earlier log changed",
+	"earlier write is unknown",
+	"hash source changed",
+	"hash source is the destination log",
+	"invalid change folder",
+	"invalid entry type",
+	"invalid expected SHA-256",
+	"invalid hash file name",
+	"invalid log action",
+	"invalid log text",
+	"invalid record arguments",
+	"invalid status text",
+	"invalid track identifier",
+	"log entry exceeds 64 KiB",
+	"log title exceeds 300 bytes",
+	"missing or unsafe record file",
+	"open owned change required",
+	"orchestrator mode required",
+	"ownership transfer active",
+	"publication comparison failed",
+	"record already exists",
+	"record check failed",
+	"record file changed",
+	"record folder changed",
+	"record has multiple names, possibly due to interrupted creation",
+	"record tool registration unavailable",
+	"recovery comparison failed",
+	"replacement could not be verified",
+	"replacement staging check failed",
+	"reserved log line",
+	"status exceeds 256 KiB",
+	"status line exceeds 4 KiB",
+	"status recovery could not be verified",
+	"track log recovery could not be verified",
+	"unsafe record folder",
+	"write made no progress",
+] as const);
+
 export class RecordWriteError extends Error {
 	readonly writeState: "no-write" | "unknown";
 

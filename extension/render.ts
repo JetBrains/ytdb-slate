@@ -4,7 +4,8 @@
  */
 
 import { Text } from "@earendil-works/pi-tui";
-import { trackIdentifier } from "./record-names.ts";
+import { RECORD_WRITE_REASONS } from "./record-admission.ts";
+import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
 	fg: (color: "error" | "toolTitle" | "warning" | "success", text: string) => string;
@@ -142,6 +143,10 @@ export function renderCompactResult(
 	}
 }
 
+const recordFailureLines = RECORD_WRITE_REASONS.flatMap(reason =>
+	["no-write", "unknown"].map(state => `slate record: ${reason}. Write state: ${state}.`));
+const unavailableRecordResult = "Record result unavailable.";
+
 export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: unknown) => boolean) {
 	return {
 		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
@@ -161,18 +166,24 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 		},
 		renderResult(result: unknown, _options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
 			try {
-				const name = object(object(result).details).name;
-				if (context?.isError || object(result).isError === true) {
-					// Pi converts thrown errors and blocked calls to text without details.
-					const error = /^slate record: .*?\. Write state: (?:no-write|unknown)\./su.exec(contentText(result));
-					return new Text(theme.fg("error", error ? protectDisplay(error[0], true) : `${tool}: tool did not run`), 0, 0);
+				const data = object(result);
+				if (context?.isError === true || data.isError === true) {
+					const content = data.content;
+					const part = Array.isArray(content) && content.length === 1 ? object(content[0]) : {};
+					const text = part.type === "text" ? part.text : undefined;
+					const line = typeof text === "string" ? recordFailureLines.find(line => text.startsWith(line)) : undefined;
+					return new Text(theme.fg("error", line ?? unavailableRecordResult), 0, 0);
 				}
-				const namePattern = tool === "slate_status" ? /^status\.md$/u : /^(?:track-[1-9]\d*(?:\.[1-9]\d*)*-)?research-log\.md$/u;
-				if (typeof name !== "string" || !namePattern.test(name)) return failedDisplay(tool, theme);
-				return new Text(theme.fg("success", `✓ ${name}`), 0, 0);
+				const name = object(data.details).name;
+				if (tool === "slate_status" ? name === STATUS_NAME : name === RESEARCH_LOG_NAME ||
+					(typeof name === "string" && name.startsWith("track-") && name.endsWith(`-${RESEARCH_LOG_NAME}`) &&
+						name === trackLogName(name.slice(6, -1 - RESEARCH_LOG_NAME.length)))) {
+					return new Text(theme.fg("success", `✓ ${name}`), 0, 0);
+				}
 			} catch {
-				return failedDisplay(tool, theme);
+				// Invalid result data has no safe display fields.
 			}
+			return new Text(theme.fg("error", unavailableRecordResult), 0, 0);
 		},
 	};
 }

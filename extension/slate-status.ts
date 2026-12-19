@@ -34,7 +34,7 @@ export function createSlateStatus(store: SlateStore, options: { before?: () => v
 						recheck();
 					});
 				});
-			return { content: [{ type: "text" as const, text: "Slate verified the stored status bytes." }], details: { name: STATUS_NAME } };
+			return { content: [{ type: "text" as const, text: `Record: ${STATUS_NAME}.` }], details: { name: STATUS_NAME } };
 		} catch (error) {
 			if (error instanceof RecordWriteError) throw error;
 			throw new RecordWriteError("record check failed");
