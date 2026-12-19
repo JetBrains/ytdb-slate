@@ -1507,14 +1507,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7261, lines: 9, paths: 0 }, trusted: { portable: 12691, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 12761, lines: 78, paths: 6 },
-			extensions: { portable: 14038, lines: 87, paths: 5 }, allTails: { portable: 14108, lines: 88, paths: 6 },
-			followUp: { portable: 14112, lines: 88, paths: 5 }, routing: { portable: 14091, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 14182, lines: 89, paths: 6 }, draftRouting: { portable: 14157, lines: 89, paths: 6 },
-			followUpRouting: { portable: 14165, lines: 89, paths: 5 }, maximal: { portable: 14231, lines: 90, paths: 6 },
-			maximalOpen: { portable: 14429, lines: 91, paths: 6 }, maximalLinked: { portable: 14659, lines: 93, paths: 6 },
-			dogfood: { portable: 14847, lines: 115, paths: 6 },
+			prompt: { portable: 7241, lines: 9, paths: 0 }, trusted: { portable: 12671, lines: 77, paths: 5 },
+			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 12741, lines: 78, paths: 6 },
+			extensions: { portable: 14018, lines: 87, paths: 5 }, allTails: { portable: 14088, lines: 88, paths: 6 },
+			followUp: { portable: 14092, lines: 88, paths: 5 }, routing: { portable: 14071, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 14162, lines: 89, paths: 6 }, draftRouting: { portable: 14137, lines: 89, paths: 6 },
+			followUpRouting: { portable: 14145, lines: 89, paths: 5 }, maximal: { portable: 14211, lines: 90, paths: 6 },
+			maximalOpen: { portable: 14409, lines: 91, paths: 6 }, maximalLinked: { portable: 14639, lines: 93, paths: 6 },
+			dogfood: { portable: 14827, lines: 115, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1589,7 +1589,7 @@ try {
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
 			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26675 && portable(featureOffTight) === 26749 && portable(routingWithoutDrafts) === 26658 && portable(routingWithFollowUp) === 26732 && portable(routing) === 26724 && portable(deferred) === 26798 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32333 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32313 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -2110,9 +2110,9 @@ try {
 				"| --- | ---: | ---: | --- | --- |",
 				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call. / May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task. / For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count. / For an append with cat, name exactly one source file in the command. / In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record. |",
 
-				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
+				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
 				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
 			];
 			const shippedPhrases = [
@@ -2161,8 +2161,8 @@ try {
 			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
 			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "bd092168e22ad4cf1b02e4c590408795f0bf0ae3bbc05bdeb19689ed5d55a10b"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "98787530e5dd03fc62b4bd45a64c3f5425513765f21217cac1c4582393d3f8ec";
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "211e24d2e41145f99b108160ef2cfc486167a772b4165ef7d3f460be4fcb53fd"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "0eb66c2fe5d278db009c7aa13ca3480ee95887750973e84279cdaaa57f66c9db";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
@@ -3451,7 +3451,7 @@ Use [track-workflow.md](track-workflow.md) § Migration for compatibility.
 Use its § Session handoff and the research log for ownership.`);
 			}
 			const protectedRepairOwners = Object.freeze({
-				"repair-rounds": "b7dff47aa20e7c4d89ca59b7eded2a0cf27e268d8a1895f92083372ee943ebc3",
+				"repair-rounds": "a7d6b2ac241121d23c2cc3818b6a1830bd73c0556d40aa3f80c4f4e7ecda5bb2",
 				"repair-consultations": "782230608dd19a0d4c15b5c9914f257f8824a366e6b1dbda8aef3b8c0fba63e8",
 				"child-fix-title": "423264fe845a64f12e87dafc1740bf71ba8cbc23d8afd6344bc14bd6f98a1348",
 			});
@@ -5330,7 +5330,7 @@ verbatim retention of every tool result.`);
 				["structure section complete", structural !== "" && structureTerms.every((term) => structural.includes(term)), structureTerms.filter((term) => !structural.includes(term))],
 				["not-applicable requires artifact reason", /not applicable only with an artifact-specific\s+reason/.test(composite), composite.slice(0, 500)],
 				["missing either is incomplete even with No findings", /Missing either section makes the review incomplete/.test(composite) && /No findings\./.test(composite), composite.slice(0, 500)],
-				["read-only with no episode or proof", /Receive no implementer episode or area proof[\s\S]*?Remain read-only/.test(composite), composite.slice(0, 500)],
+				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record.\nUse prefix `TQ`.\n"), composite.slice(0, 500)],
 			]);
 
 			reviewerICharter = readFileSync(join(REPO, "docs", "review-perspectives", "ri.md"), "utf8");
@@ -5352,13 +5352,13 @@ verbatim retention of every tool result.`);
 				du: "5f98a4e3bcffb695991f5392abb713de9f11454e3248656ad85ee4c2e1494ba2",
 				se: "e5ae88718099d595c980f69656360a139e211be350aba99ea7e355c09b68741b",
 				pf: "af38f563163b97f67efe45abc46c5e1bdce68776693afa9844db183c64975b0a",
-				tq: "43c7a1c5a9dcac5231418f9b6ab62a939d58c4ff57271f32885f285ecf05aa6f",
+				tq: "15f0d7e900022c28d8df973c47a21f970c3f4613e25da62a0fe95d19d2b470f5",
 				pl: "3703addd5b7a2053b5ccf6690d9d667f0960c0a3262a90f429d60e8af41fb3f0",
 				lx: "8ffe81106b898339eb8c7e16e4e9038990d507c998237ee8090f7ad4df3690bd",
-				nl: "9d051b97359b808c194f7d54b0a089aefff36cea079dd30434a10bb083e24ecd",
-				cb: "44f92af0aeffa0291865155b25ee684bf196609ce7236b761aaf7ecc1eb9ba66",
-				gr: "275af27cfca56a905dc72b6c73ec484e6533d1e8e15e8b363d812c1e62bfb2ef",
-				uf: "d63fddb00199e3c8c4a4081d8c79c45f4032b36c1ca2be9618dd05af9caaa9fd",
+				nl: "b72f12c2792f2f61634806f5f30ff4a532568708a0e33df88fb42229b6de4e65",
+				cb: "08036c677092dd8f5b56a8ac7ca6989784cfad250a9882d4921ae5bd10d4cd94",
+				gr: "1508ef2eb39d453e7942ea0ef25158a59f86a48c77802ca5cc92325e5031f4fa",
+				uf: "dad2086d02ce724cbeb3711e40c4dc18d960e28f695c36f98d8744fafd75f1f1",
 			});
 			approvedContentDigests = Object.freeze({
 				ri: "6b596c25457b580f5a593ab1ffdb3ea907918f662d2d271250f576bed009c5b4",
@@ -5366,13 +5366,13 @@ verbatim retention of every tool result.`);
 				du: "c071f183e9800ae2bc1f5699cd082b4c8db257254b1d11bb5db3f27fa352a116",
 				se: "7ae8a9e8f634eb0b89ea1d93696a3980c0b9a6fae07a55367dba23c3a195cdca",
 				pf: "937a95ce4d39fc87838af1ff5395784ed2513eb8ddb17f13db2930afea9793a4",
-				tq: "6bf2cf6a0dbeaca34ae3f1863a74c7439f5e4eea20214b468dad4ccb16c2b909",
+				tq: "64114943d702dddd9a5a81c09d5a7d6ad4b17aa81591648a7e38c9ee4384b774",
 				pl: "6071f77d0d16ffbbd1c2d6ce983e550d196975cd8198033585bebb0240eaeedb",
 				lx: "b4901530603b43fc77c0c95d2ad441571e9f0cebb55341e3cddf36aac361d1a3",
-				nl: "74260f79d168799b366bd09d81f4c0aeaa0f8e0a718e501f8adb4c9adf27e5c6",
-				cb: "16ad62095e4ec3f10f2c1f8695b6ae79eef5fa84207acb48d2a5c6eef6caf340",
-				gr: "d5fad1c142feb9f6e6f5c7df417fa3912d682ad51778209a2fd96dca24eaacd6",
-				uf: "efb19733563bb215894cd47cbdc5fa2ac36e1bb064c290df528243cd03b2ca5e",
+				nl: "8f37e51ddf7577d6ae8a299004fb625b563b9192d2aec0e7999d9939421e02b8",
+				cb: "ab824610fd31b2b7c8492cadeb0083bcf72be1b9bffda83482a34de81896a10a",
+				gr: "f1afbe7f954f79ab461789a1d41b97ec2f492ec20093d2c1ba95e59d5df90846",
+				uf: "e1a84320dd17fb329b9fa34c4fbe515e7e3634ebad0b3c5b84e766085d210860",
 			});
 			roles = reviewPerspectives?.REVIEW_PERSPECTIVES ?? [];
 			roleFiles = Object.fromEntries(roles.map((role) => { let content = ""; try { content = readFileSync(role.file, "utf8"); } catch { /* contract-review-structure reports the missing file */ } return [role.prefix.toLowerCase(), content]; }));
@@ -5563,10 +5563,10 @@ verbatim retention of every tool result.`);
 
 			const dispatchReference = "Research log: `slate-changes/<change>/research-log.md`. Report: `slate-changes/<change>/track-<number>-implementer-report.md`. Use supplied references and excerpts. Read further history only for unresolved relevant questions.\n";
 			const boundedCharters = [
-				["non-local logic defect reviewer charter", "nl", 2464, "Non-local logic defect reviewer"],
-				["consumer contract break reviewer charter", "cb", 2748, "Consumer contract break reviewer"],
-				["governing-rule defect reviewer charter", "gr", 2857, "Governing-rule defect reviewer"],
-				["unreported failure reviewer charter", "uf", 2389, "Unreported failure reviewer"],
+				["non-local logic defect reviewer charter", "nl", 2451, "Non-local logic defect reviewer"],
+				["consumer contract break reviewer charter", "cb", 2735, "Consumer contract break reviewer"],
+				["governing-rule defect reviewer charter", "gr", 2844, "Governing-rule defect reviewer"],
+				["unreported failure reviewer charter", "uf", 2376, "Unreported failure reviewer"],
 			];
 			const measureCharter = (source, heading) => ({
 				count: (source.match(new RegExp("^# " + heading + "$", "gm")) ?? []).length === 1 && source.includes("**Charter.**") ? 1 : 0,
@@ -5581,12 +5581,12 @@ verbatim retention of every tool result.`);
 			].join("\n");
 			const contextBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
 			const expectedInjected = [
-				["Reviewer I", 9260, 9137], ["Concurrency reviewer", 7922, 7799],
-				["Data loss and recovery reviewer", 8117, 7994], ["Security reviewer", 8064, 7941],
-				["Performance reviewer", 8119, 7996], ["Test-quality and structure reviewer", 9373, 9250],
-				["Prose reviewer", 8331, 8208], ["Licensing reviewer", 8062, 7939],
-				["Non-local logic defect reviewer", 9059, 8936], ["Consumer contract break reviewer", 9343, 9220],
-				["Governing-rule defect reviewer", 9452, 9329], ["Unreported failure reviewer", 8984, 8861],
+				["Reviewer I",9271,9148], ["Concurrency reviewer",7933,7810],
+				["Data loss and recovery reviewer",8128,8005], ["Security reviewer",8075,7952],
+				["Performance reviewer",8130,8007], ["Test-quality and structure reviewer",9366,9243],
+				["Prose reviewer",8342,8219], ["Licensing reviewer",8073,7950],
+				["Non-local logic defect reviewer",9057,8934], ["Consumer contract break reviewer",9341,9218],
+				["Governing-rule defect reviewer",9450,9327], ["Unreported failure reviewer",8982,8859],
 			];
 			const docsPrefix = paths.REVIEW_RULES_DOC.slice(0, -"review-rules.md".length);
 			const extensionPrefix = paths.WRITING_CHECKER.slice(0, -"writing-check.mjs".length);
@@ -5601,10 +5601,10 @@ verbatim retention of every tool result.`);
 			checkAll("contract-review-sizes", "production-rendered per-perspective injected bytes, portable path basis, and published table match exact independent pins", [
 				["all twelve portable sizes are exact and rendered bytes add both installed path prefixes", injected.every(([, rendered, portable], i) => portable === expectedInjected[i][2] && rendered === portable + Buffer.byteLength(docsPrefix, "utf8") + Buffer.byteLength(extensionPrefix, "utf8")), injected],
 				["all twelve published rows use the declared 123-byte prefix basis and exact portable pins", JSON.stringify(publishedInjected) === JSON.stringify(expectedInjected) && publishedInjected.every(([, rendered, portable]) => rendered === portable + 123) && contextBudget.includes("prefixes totaling 123 UTF-8 bytes") && contextBudget.includes("Prefixes totaling 145 bytes add 22 bytes"), publishedInjected],
-				["policy growth stays within 100 bytes and review rules within the approved 24,403-byte cap", Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841 === 89 && reviewRulesFit(reviews), { policy: Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841, reviewRules: Buffer.byteLength(reviews) }],
+				["policy growth stays within 100 bytes and review rules within the approved 24,403-byte cap", Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841 === 100 && reviewRulesFit(reviews) && Buffer.byteLength(reviews) <= 24200, { policy: Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841, reviewRules: Buffer.byteLength(reviews) }],
 				["approved cap and child ceiling pass equality and fail the first extra UTF-8 byte", [[24403, reviewRulesFit], [24203, childReviewRulesFit]].every(([cap, fits]) => fits("x".repeat(cap)) && !fits("x".repeat(cap + 1))) && childReviewRulesFit(reviews), Buffer.byteLength(reviews)],
 				["all approved perspective content matches independent snapshots", Object.entries(approvedContentDigests).every(([id, expected]) => hash(roleFiles[id] ?? "") === expected), Object.fromEntries(Object.entries(roleFiles).map(([id, content]) => [id, hash(content)]))],
-				["common and implementation text keep independent approved snapshots", hash(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) === "bbf3bd833faabba61dad28de933320d88c8cb77ab34c450e361ce77139311227" && hash(readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8")) === "03cfcbc6326c9c98d783316069dc7880b18e42513d1906d04d4d3ae7b69ab177", "two shared source files"],
+				["common and implementation text keep independent approved snapshots", hash(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) === "526bac4b99d5b6928522061de3a0b6132b9b6bc815e23fd3b7b572d623d2cb6c" && hash(readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8")) === "03cfcbc6326c9c98d783316069dc7880b18e42513d1906d04d4d3ae7b69ab177", "two shared source files"],
 			]);
 
 			// Complete owned policy units use independent expectations. Exact equality is
@@ -5723,7 +5723,7 @@ Record each grant in the override log.`,
 ];
 			const reviewerRawHash = (text) => createHash("sha256").update(text).digest("hex");
 			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment);
-			const writeScope = "Never edit reviewed artifacts. The common review policy permits only the reviewer's writing-checker diff.";
+			const writeScope = "Use a fresh `reviewer` or `adversarial` thread per review.\nNever edit the reviewed checkout.\n[Fault checks](review-write-scope.md) use your own outside clone.\nRun independent reviewers in parallel.";
 			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = originalParagraphDigests, count = 10) => {
 				const unit = reviewerInput.extract(source), paragraphs = inputParagraphs(source);
 				return unit.count === 1 && unit.text === expected && paragraphs.length === count
@@ -5753,15 +5753,18 @@ Record each grant in the override log.`,
 			const commonReview = readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8");
 			const hiddenDestination = readFileSync(join(REPO, "extension", "threads.ts"), "utf8").match(/^\s*content: (`Action temporary folder:[^\n]+`),$/m)?.[1];
 			const expectedDestination = '`Action temporary folder: ${path}\\nFollow the folder rules in the worker preamble.\\n`';
-			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "5e88766faf4b58aba0715e704b38619c02cb9a0c851c037700600d554f6a5784", expected = expectedDestination) =>
+			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "7f205ddab2005e28f387e134d6d6cb0583482f32047ca06a167f406baee9d930", expected = expectedDestination) =>
 				reviewerRawHash(source) === digest && hidden === expected;
 			const samplePolicy = "Red.", sampleDigest = reviewerRawHash(samplePolicy), sampleDestination = "Box 1";
-			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
+			checkAll("contract-review-destinations", "each change state names its own diff destination, the guidance permits the reviewer's own outside clone, and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
 				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
 				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
-				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
+				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "ea2f917fc9c8226dce6e5670a14decad0fb1918f0dd95e24eab1221aca340fb7", "complete owner source"],
+				["the common policy states the boundary and links the clone method to the owner", commonReview.split("\nNever edit the reviewed checkout.\n").length === 2 && commonReview.split("\n[Fault checks](review-write-scope.md) use your outside clone.\n").length === 2, "both common policy statements"],
+				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 3).join("\n") === "Reviewers find.\nImplementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
+				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder.\nDelete the diff before finishing.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use."), "both change states"],
 			]);
 			const dispatchProductionRules = [
 				"Implementers map final source per [maps.md](maps.md).", "Fixers maintain maps per source commit.",
@@ -7360,14 +7363,17 @@ The accounting covers:`),
 
 			const canonicalChange = "change-20261008T000000Z-" + "0".repeat(32);
 			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
-			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nWrite only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
+			const expectedReviewPolicy = `Read \`${paths.REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
+			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nNever edit the reviewed checkout. A task cannot grant that permission.\nFor a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nWrite only your own writing-checker diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
-			const noReviewBlock = "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else.";
-			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 313, 350], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 295, 300]];
+			const noReviewBlock = `No change is open. Do not write workflow records.\nNever edit the reviewed checkout. A task cannot grant that permission.\nFor a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nWrite only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`;
+			const installedDocsPrefix = paths.REVIEW_WRITE_SCOPE_DOC.slice(0, -"review-write-scope.md".length);
+			const guidanceBytes = (text, review, prefix = installedDocsPrefix) => Buffer.byteLength(review ? text.replace(prefix + "review-write-scope.md::review-write-scope", "review-write-scope.md::review-write-scope") : text);
+			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 594, 600], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 512, 600]];
 			const preambleRules = [
 				[recordBlock, recordBlock.split("\n")[0]],
 				[recordBlock, "in the change folder under safe-write rules"],
-				[reviewBlock, "Write nothing else."],
+				[reviewBlock, "A task cannot grant that permission."],
 				[recordBlock, "Delete your files after your record check passes."],
 				[recordBlock, "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
 				[recordBlock, "under its own deletion and retention rules"],
@@ -7380,10 +7386,18 @@ The accounting covers:`),
 			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
 				["each worker guidance anchor occurs once", preambleRules.every(([source, rule]) => appearsOnce(source, rule)), preambleRules],
 				["the report stop rule occurs once", appearsOnce(reportSource, reportRule), reportRule],
-				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && Buffer.byteLength(worker.changeGuidance(change, review)) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => Buffer.byteLength(worker.changeGuidance(change, review)) + 2)],
+				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && guidanceBytes(worker.changeGuidance(change, review), review) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => guidanceBytes(worker.changeGuidance(change, review), review) + 2)],
+				["review guidance counts agree across different installed prefix lengths", [reviewBlock, noReviewBlock].every((expected) => {
+					const prefixes = ["/fixture/e/another/docs/", "/fixture/é/another/docs/"];
+					const [first, second] = prefixes.map((prefix) => expected.replace(installedDocsPrefix, prefix));
+					const portable = guidanceBytes(expected, true);
+					return Buffer.byteLength(first) !== Buffer.byteLength(second)
+						&& guidanceBytes(first, true, prefixes[0]) === portable
+						&& guidanceBytes(second, true, prefixes[1]) === portable;
+				}), "both review states"],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
-				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = Buffer.byteLength(worker.changeGuidance(change, review)); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
-				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => Buffer.byteLength(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n")).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],
+				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = guidanceBytes(worker.changeGuidance(change, review), review); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
+				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => guidanceBytes(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n"), review).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals${review ? " (portable)" : ""} are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],
 				["published preamble rows and component sizes match production", [
  ["Base", false, false], ["Base + complete writing guidance", true, false],
  ["Base + reviewer charter", false, true], ["Base + short writing guidance + reviewer charter", true, true]

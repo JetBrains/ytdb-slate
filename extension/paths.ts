@@ -29,6 +29,7 @@ export const RECURSIVE_WORKFLOW_DOC = join(DOCS_DIR, "recursive-workflow.md");
 export const PR_PUBLISHING_DOC = join(DOCS_DIR, "pr-publishing.md");
 export const REVIEW_RULES_DOC = join(DOCS_DIR, "review-rules.md");
 export const REVIEW_COMMON_POLICY_DOC = join(DOCS_DIR, "review-common-policy.md");
+export const REVIEW_WRITE_SCOPE_DOC = join(DOCS_DIR, "review-write-scope.md");
 export const REVIEW_IMPLEMENTATION_INPUT_DOC = join(DOCS_DIR, "review-implementation-input.md");
 export const REVIEW_RI_DOC = join(DOCS_DIR, "review-perspectives", "ri.md");
 export const REVIEW_CN_DOC = join(DOCS_DIR, "review-perspectives", "cn.md");

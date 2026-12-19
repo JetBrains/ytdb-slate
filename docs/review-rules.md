@@ -2,7 +2,10 @@
 
 These rules govern machine review of worker changes. The orchestrator creates review threads as needed from proved focus areas and the implementer's approximate track size.
 
-Use a fresh `reviewer` or `adversarial` thread per review. Never edit reviewed artifacts. The common review policy permits only the reviewer's writing-checker diff. Run independent reviewers in parallel.
+Use a fresh `reviewer` or `adversarial` thread per review.
+Never edit the reviewed checkout.
+[Fault checks](review-write-scope.md) use your own outside clone.
+Run independent reviewers in parallel.
 
 ### Reviewer input contract
 
@@ -205,7 +208,10 @@ the user removes them.
 
 ## Fix loop and gate verdicts
 
-Reviewers find. Implementers fix. Review threads never edit files. Route fixes
+Reviewers find.
+Implementers fix.
+Review threads never edit the reviewed checkout.
+Route fixes
 to the original implementer unless the context is compromised or repeatedly
 fails. The fixer receives the review episode reference, synthesized compact
 finding index, and the focused current-context block required by

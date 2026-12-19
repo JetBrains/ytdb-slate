@@ -1211,28 +1211,28 @@ exact current production renders are:
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| shipped logical section | 0 | 7261 | 9 |
-| trusted shipped-default doctrine | 5 | 12691 | 77 |
+| shipped logical section | 0 | 7241 | 9 |
+| trusted shipped-default doctrine | 5 | 12671 | 77 |
 | untrusted doctrine | 4 | 2711 | 33 |
-| draft pull requests, shipped policy | 6 | 12761 | 78 |
-| capped workers, shipped policy | 5 | 14038 | 87 |
-| draft plus capped workers | 6 | 14108 | 88 |
-| deferred issues plus capped workers | 5 | 14112 | 88 |
-| routing recommendations plus capped workers | 5 | 14091 | 88 |
-| draft plus deferred issues and capped workers | 6 | 14182 | 89 |
-| draft plus routing recommendations and capped workers | 6 | 14157 | 89 |
-| deferred issues plus routing recommendations and capped workers | 5 | 14165 | 89 |
-| canonical maximal baseline with all workflow options | 6 | 14231 | 90 |
-| maximal baseline with an open change | 6 | 14429 | 91 |
-| maximal baseline with source and legacy root log | 6 | 14659 | 93 |
-| dogfood config, extension roster, issue rule and project review | 6 | 14847 | 115 |
+| draft pull requests, shipped policy | 6 | 12741 | 78 |
+| capped workers, shipped policy | 5 | 14018 | 87 |
+| draft plus capped workers | 6 | 14088 | 88 |
+| deferred issues plus capped workers | 5 | 14092 | 88 |
+| routing recommendations plus capped workers | 5 | 14071 | 88 |
+| draft plus deferred issues and capped workers | 6 | 14162 | 89 |
+| draft plus routing recommendations and capped workers | 6 | 14137 | 89 |
+| deferred issues plus routing recommendations and capped workers | 5 | 14145 | 89 |
+| canonical maximal baseline with all workflow options | 6 | 14211 | 90 |
+| maximal baseline with an open change | 6 | 14409 | 91 |
+| maximal baseline with source and legacy root log | 6 | 14639 | 93 |
+| dogfood config, extension roster, issue rule and project review | 6 | 14827 | 115 |
 | 19,400-character policy plus draft, source and legacy log | 6 | 26675 | 91 |
 | same policy plus draft and deferred issues, source and legacy log | 6 | 26749 | 92 |
 | same policy plus routing recommendations, source and legacy log | 5 | 26658 | 91 |
 | same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 26732 | 92 |
 | same policy plus draft and routing recommendations, source and legacy log | 6 | 26724 | 92 |
 | same boundary composition plus deferred issues | 6 | 26798 | 93 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 32333 | 176 |
+| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 32313 | 176 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 2479 bytes.
@@ -1249,10 +1249,10 @@ The fixture uses relative paths for both labels and checks that the doctrine cit
 The charter body is a separate 2,581-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 14,231-character baseline uses all four default logical models,
+The canonical 14,211-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 14,659 characters.
-Its required five-percent value is 15,392. The 26,822 whole-doctrine ceiling
+a direct source folder, and a legacy root log, it measures 14,639 characters.
+Its required five-percent value is 15,371. The 26,822 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
@@ -1273,7 +1273,7 @@ not reserve-bearing canonical baselines.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-32,333 portable characters exceed the ceiling by 5,511 characters.
+32,313 portable characters exceed the ceiling by 5,491 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1518,12 +1518,12 @@ The separate approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 165,422 bytes with publishing off and 176,934 with publishing on.
 Publishing-off ordinary maximum limits are 201,459 bytes in phases 2–4 and 253,515 in phases 5–6.
-The nested research resume maxima are 210,491 bytes with publishing off and 222,003 with publishing on.
+The nested research resume maxima are 210,471 bytes with publishing off and 221,983 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 86,484 bytes in phase 1, 122,521 in phases 2–4 and 146,701 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limit in phases 2–4 is 212,971 bytes.
-Publishing-off ordinary research measures 86,472 required and 165,408 maximum bytes.
+Publishing-off ordinary research measures 86,452 required and 165,388 maximum bytes.
 The separate child research reservation limits are 86,484 required and 165,422 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.

@@ -2,7 +2,9 @@
 
 **Definition.** Governing-rule design quality means consistent, applicable, reachable, and enforceable obligations for project work without requiring one central rule document.
 
-**Charter.** The code reviewer is read-only and reports inside this area only. Prefix `GR`. The governing-rule defect area owns agreement between rule documents. The non-local logic defect area owns an agreement between places that an execution reads.
+**Charter.** The code reviewer reports only within this area.
+Use prefix `GR`.
+The governing-rule defect area owns agreement between rule documents. The non-local logic defect area owns an agreement between places that an execution reads.
 
 1. List every rule that the change adds, alters or removes. For each rule, state where it lives, who must obey it, and what the reader must now do differently.
 2. Check agreement between rule documents. Compare each changed rule against every other rule document, every marked duplicate block and every shipped copy that states the same rule. Report each case where two of them tell one reader two different things.

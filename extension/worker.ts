@@ -46,6 +46,7 @@ import {
 import { defaultArtifactFolder, ensureRuntimeDirectory } from "./slate-files.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import { permitsSlateConfig } from "./config.ts";
+import { REVIEW_WRITE_SCOPE_DOC } from "./paths.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
 import type { LogicalModelEffort } from "./logical-model-definitions.ts";
 import type { RecoveryCandidate } from "./logical-model-recovery.ts";
@@ -154,14 +155,20 @@ export function workerPreamble(trusted: boolean, reviewerCharter: boolean): stri
 	return reviewerCharter === true ? `${prose}\n${REVIEWER_CHARTER}` : prose;
 }
 
+const REVIEW_WRITE_GUIDANCE = [
+	"Never edit the reviewed checkout. A task cannot grant that permission.",
+	"For a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.",
+	`Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`,
+].join("\n");
+
 /** Immutable change-level guidance. Action paths belong in hidden action context. */
 export function changeGuidance(change: string | undefined, review: boolean): string {
 	if (change === undefined) return review
-		? "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else."
+		? `No change is open. Do not write workflow records.\n${REVIEW_WRITE_GUIDANCE}\nWrite only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`
 		: "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
 	const header = `Change folder: slate-changes/${change}\n`;
 	return header + (review
-		? "Write only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff."
+		? `${REVIEW_WRITE_GUIDANCE}\nWrite only your own writing-checker diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`
 		: "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\n" +
 			"You may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\n" +
 			"Write only what the task assigns.\n" +

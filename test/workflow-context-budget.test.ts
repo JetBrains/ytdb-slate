@@ -197,7 +197,7 @@ test("preservation share controls every phase and session coordinate", async () 
   assert.deepEqual(start, preservationStart[key]!.map((n) => n - 1), `source-stage preservation proof ${key}`);
   const ceilings = approvedGrowthCeilings[extra ? `${key} resume` : key]!;
   assert.deepEqual(actual, [phaseTotals[key]![0], phaseTotals[key]![1]! + extra]);
-  assert.deepEqual(actual, ceilings, `exact approved growth ceiling ${key}`);
+  assert.deepEqual(beforeReviewDelta(key, actual), ceilings, `exact approved growth ceiling ${key}`);
   actual.forEach((value, i) => {
    checkLimit(value, ceilings[i]!, key);
    checkLimit(ceilings[i]!, ceilings[i]!, key);
@@ -287,7 +287,7 @@ async function render(publishing: boolean): Promise<string> {
 }
 function membership(ids: Record<string, string>): void {
   assert.equal(new Set(Object.values(ids)).size, Object.keys(ids).length, "duplicate exported identity");
-  for (const id of new Set([...(reads as Read[]).map((r) => r[0]), "MAPS_DOC", "SAFE_RECORD_WRITE_DOC", "DESIGN_FORMAT_DOC"])) {
+  for (const id of new Set([...(reads as Read[]).map((r) => r[0]), "MAPS_DOC", "SAFE_RECORD_WRITE_DOC", "DESIGN_FORMAT_DOC", "REVIEW_WRITE_SCOPE_DOC"])) {
     assert.ok(ids[id], `missing export ${id}`);
     assert.ok(!relative(directory, ids[id]!).startsWith(".."), `escaped export ${id}`);
     assert.ok(statSync(ids[id]!).isFile(), `missing file ${id}`);
@@ -452,8 +452,13 @@ const internalDesignDelta: Record<string, [number, number]> = {
 const shippedGuidanceGrowth = 2323;
 const lastingWriteReadGrowth = 1186;
 const reflowDelta = (key: string, side: number) => Number(key.split(" ")[0]) >= 7 ? 10 : side === 1 ? -2 : 0;
+// The review text changes measured bytes, not approved ceilings.
+const reviewPhaseDelta = (key: string, side: number) =>
+  Number(key.split(" ")[0]) < 5 ? -20 : side === 0 ? -10 : -69;
+const beforeReviewDelta = (key: string, measured: readonly number[]) =>
+  measured.map((value, side) => value - reviewPhaseDelta(key, side));
 const phaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12)]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + reviewPhaseDelta(key, side))]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -475,7 +480,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
     const key = `${phase} ${scenario}`, start = classificationStart[key]!;
     assert.deepEqual(start, placementTotals[key], `source-stage placement proof ${key}`);
     assert.deepEqual(pair, phaseTotals[key]);
-    assert.deepEqual(pair, approvedGrowthCeilings[key], `exact approved growth ceiling ${key}`);
+    assert.deepEqual(beforeReviewDelta(key, pair), approvedGrowthCeilings[key], `exact approved growth ceiling ${key}`);
     pair.forEach((n, side) => checkLimit(n, approvedGrowthCeilings[key]![side]!, key));
     pair.forEach((n, side) => checkLimit(n, limits[key][side], key));
   }
@@ -488,8 +493,10 @@ test("placement keeps exception membership, phase shares and literal worker ceil
       const key = `${through} ${scenario}`;
       const resume = entry.phase === 1 && through === 1 && entry.id !== "research" && scenario.endsWith("nested");
       const ceilings = approvedGrowthCeilings[resume ? `${key} resume` : key];
-      assert.deepEqual([size + total(required), size + total(maximum)], ceilings,
+      const measured = [size + total(required), size + total(maximum)];
+      assert.deepEqual(beforeReviewDelta(key, measured), ceilings,
         `exact approved growth ceiling ${entry.id} ${key}`);
+      measured.forEach((value, side) => checkLimit(value, ceilings![side]!, key));
     }
   }
   const common = total([["CHANGE_RECORDS_DOC", 1, "worker", "worker", ["Manual records and safe writes"]]]);
@@ -841,8 +848,9 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     sources[documentName(exported[id]!)] = union(entries.flatMap((r) => sections(source(id), r[4]))).map(([a, b]) => source(id).slice(a, b)).join("");
   }
   const doctrines = await Promise.all([render(false), render(true)]);
-  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [12889, 12959]);
+  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [12869, 12939]);
   doctrines.forEach((text, i) => { sources[`doctrine-${i}`] = text; });
+  sources["review-write-scope.md"] = source("REVIEW_WRITE_SCOPE_DOC");
   sources["maps.md"] = source("MAPS_DOC").split("\n").find((line) => line.includes("for shared forms."))!;
   sources["context-budget.md"] = source("CONTEXT_BUDGET_DOC").split("\n").filter((line) =>
     line.includes("for its worker readers.") || line.includes("in design-writing tasks")).join("\n");
@@ -935,7 +943,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 86472, maximumBytes: 165408, withFivePercentReserve: [90796, 173679] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 86452, maximumBytes: 165388, withFivePercentReserve: [90775, 173658] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -978,12 +986,17 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.ok(source("CONTEXT_BUDGET_DOC").includes("Only its worker read is a separate excluded cost. Its orchestrator read enters phase totals."));
   const protectedHashes: Record<string, string> = {
     "MAPS_DOC": "b529f9d85b395ed6cec995ab260b8dcb2ffea2ec6fb1d8a637d669735a7aed00",
-    "REVIEW_RULES_DOC": "e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce"
+    "REVIEW_RULES_DOC": "f34259a9173e1f9a999e83aa11be9126dc607f7c5899b1fe6c77806598cadffa"
   };
   for (const [id, expected] of Object.entries(protectedHashes)) {
     assert.equal(createHash("sha256").update(source(id)).digest("hex"), expected, `${id} matches the reviewed bytes`);
   }
   assert.equal(referenceOnly.MAPS_DOC, pending[0].reason);
+  const writeScopeReferences = occurrences.filter((r: any) => r.target === "review-write-scope.md");
+  assert.equal(writeScopeReferences.length, 2);
+  assert.equal(referenceOnly.REVIEW_WRITE_SCOPE_DOC, "Review-thread-only rule reference, no orchestrator read duty.");
+  assert.ok(writeScopeReferences.every((r: any) => r.reason === referenceOnly.REVIEW_WRITE_SCOPE_DOC && r.recipient === undefined));
+  assert.ok((reads as Read[]).every((r) => r[0] !== "REVIEW_WRITE_SCOPE_DOC"));
   assert.match(source("MAPS_DOC"), /about 1,500 words/);
   assert.match(source("DIAGRAM_RULES_DOC"), /under 40\s+nodes/);
   for (const entry of sessionEntries) for (const scenario of scenarios.filter((s: string) => entry.plans.includes(s.split(" ")[1]))) {
