@@ -1253,7 +1253,7 @@ The measurement does not bound tools from personal server settings.
 The canonical 14,179-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
 a direct source folder, and a legacy root log, it measures 14,607 characters.
-Its required five-percent value is 15,344. The 26,822 whole-doctrine ceiling
+Its required five-percent value is 15,338. The 26,822 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
@@ -1267,7 +1267,7 @@ portable characters or 105 lines is valid. A section at 19,401 characters or
 compositions and the 26,671-character and 26,745-character feature-off
 compatibility controls include the current change, direct source, and legacy
 root log. They prove that an exact-boundary policy fits the 26,822-character
-whole-doctrine ceiling. The 26,794-character control has 22 characters of headroom.
+whole-doctrine ceiling. The 26,794-character control has 28 characters of headroom.
 A valid third worker unit with a 22-character label and all three workflow
 options measures 26,822. A 23-character label measures 26,823 and fails. These controls are
 not reserve-bearing canonical baselines.

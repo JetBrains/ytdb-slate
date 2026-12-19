@@ -237,7 +237,7 @@ project preferences can.
 The canonical maximal baseline uses all four default logical models, all
 three workflow options, and the fixed capped worker roster. Its largest variant
 has an open change, one direct source folder, and a legacy root log. Its
-five-percent requirement is `ceil(14,607 × 1.05) = 15,344`.
+five-percent requirement is `ceil(14,607 × 1.05) = 15,338`.
 The 26,822 whole-doctrine ceiling exceeds it. The table pins all eight
 combinations of the three workflow options with the capped worker roster. The
 project fixture reads `.pi/slate.json`.
@@ -246,7 +246,7 @@ Render the doctrine again when that file, `.pi/issue-workflow.md` or `.pi/review
 The four routing-enabled rows from 26,654 through 26,794 are
 boundary-composition controls. The 26,671 and 26,745 rows keep the
 routing-recommendation feature off as compatibility controls. The 26,794 row
-pins the capped-roster boundary composition. It has 22 characters of headroom.
+pins the capped-roster boundary composition. It has 28 characters of headroom.
 Each row combines a valid logical section padded to exactly 19,400 characters with supported doctrine tails. The rows do not define reserve-bearing
 baselines. Every row remains below the 26,822 portable-character ceiling.
 A valid third worker unit with a 22-character label reaches 26,822 exactly
