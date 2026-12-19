@@ -323,20 +323,20 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					"Before each action’s first report write, copy the report to a temporary file. " +
 					"For a new report, use an empty copy. " +
 					"Write each new text to its own temporary file. " +
-					"Create reports with the first `>>` append. " +
+					"Create reports with the first `>>`. " +
 					"Append each temporary file with `>>`. " +
-					"After its last write, the implementer checks the whole report once with `cat` and `cmp`. " +
-					"The report must equal the start copy followed by every appended temporary file in order. " +
+					"After the last write, the implementer checks the whole report once with `cat` and `cmp`. " +
+					"The report must equal the start copy plus all appended temporary files in order. " +
 					"Report the path, comparison and result in the final response. " +
 					"Report a failed or unclear append or check and stop. Never retry that append. " +
 					"Map duties apply in new or migrated changes. " +
-					`For assigned maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing. ` +
+					`For maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing. ` +
 					"Maps explain committed source at implementation end. " +
 					"For each delivered source commit, fixers update affected statements and the named commit, even if no statement changes. " +
-					`Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash logging and successor checks: record-only. ` +
+					`Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash and successor checks: record-only. ` +
 					"Keep interrupted edits as edits even when their destinations vanish. " +
 					"Pause map writes unless the task names the destination, creation or edit, write and check methods, read-only sources and, for edits, the eligible stored-bytes hash and verified preserved-copy path." +
-					" Tasks name checked map-attempt entries. Record-only: match stored bytes to the writer's same-attempt report before logging." +
+					" Tasks name checked map-attempt entries. A record-only worker checks stored bytes against the writer's same-attempt report. The orchestrator logs the result." +
 					(store.sourceChange
 						? ` If the source folder has this track's report, continue it in this new report and name slate-changes/${store.sourceChange}/${reportName} as read-only in the new report's first entry. Do not edit the source report. If an assigned map exists only in the source folder, pause map writing until a record-only worker creates its successor copy. Do not create a replacement map from scratch. Never write in the read-only source folder \`slate-changes/${store.sourceChange}/\`.`
 						: "")

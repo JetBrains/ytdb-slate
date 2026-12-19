@@ -144,7 +144,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			const request = requests[0]!;
 			const expectedNames = {
 				print: ["read", "bash", "edit", "write", "thread", "threads", "episode"],
-				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "grep", "find", "ls"],
+				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "grep", "find", "ls"],
 				codemode: ["read", "codemode", "thread"],
 			};
 			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);

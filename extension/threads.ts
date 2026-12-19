@@ -414,11 +414,9 @@ export class ThreadManager {
 		onProgress?: (p: DispatchProgress) => void,
 		publishStart?: (id: string) => void,
 	): Promise<DispatchResult> {
-		// There is NO pause guard here, on purpose. A paused orchestrator must still
-		// dispatch workers, because it saves the project state in the research log
-		// through one worker before it writes the handoff brief (handoff.ts pause
-		// instructions, docs/context-budget.md). New USER prompts are refused at the
-		// pi input hook in mode.ts instead, so the pause still stops new user work.
+		// Worker dispatch stays open for handoff preparation. The owner writes
+		// handoff entries with slate_log. The pi input hook in mode.ts refuses
+		// new user prompts while Slate is paused.
 		if (opts.threadId !== undefined) {
 			throw new Error('The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".');
 		}

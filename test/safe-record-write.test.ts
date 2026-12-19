@@ -156,7 +156,7 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	const precedence = "Known exits 2, 5, 6, 8, create exits 4/7, a command that cannot run and unavailable exclusive creation take precedence.";
 	requireCount(common, precedenceRule, 0);
 	requireBefore(reference, precedence, "For create,");
-	const delegation = "Failed or unclear creation: only common command-result retries.";
+	const delegation = "Failed or unclear command creation: only common command-result retries.";
 	requireRules(recovery, [delegation]);
 	const command = readFileSync(SAFE_RECORD_WRITE, "utf8");
 	for (const newline of ["\n", "\r\n"]) {
@@ -270,11 +270,12 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	assert.equal(workerRoute(["accept"], "create", proof), "accept");
 	for (const key of Object.keys(proof)) assert.equal(workerRoute(["accept"], "create", { ...proof, [key]: null }), "pause unknown", key);
 	for (const op of ["hash", "compare"]) assert.equal(route(op, 0, [{ operation: op, code: "ok" }]), "pause unknown");
-	const ban = "Never delete, move, rename, truncate or overwrite a creation occupant as repair.";
+	const ban = "Never delete, move, rename, truncate or overwrite a command creation occupant.";
 	requirePresence(common, ban);
 	for (const [source, rule] of [
 		[common, "Creation uses any available logged/approval source hash as expected."],
-		[common, "Log only the agreed full hash and check the entry."],
+		[common, "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder."],
+		[common, "For permitted sources outside it, a record-only worker checks the reported hash."],
 		[recovery, "A logged interrupted edit stays an edit even when the destination vanishes."],
 	]) {
 		requireRules(source!, [rule!]);

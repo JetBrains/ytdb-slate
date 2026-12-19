@@ -256,14 +256,14 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "tw-candidate-replacement", "tw-record-disclosure", "tw-record-request", "tw-archive-offer", "tw-current-duties", "tw-current-writer-rules",
     ]],
     ["docs/change-records.md", ["records-lasting-write", "records-lasting-write-task", "records-lasting-write-privacy"]],
-    ["docs/review-write-scope.md", ["review-write-scope"]],
+    ["docs/review-write-scope.md", ["review-write-scope", "gate-missing-run"]],
     ["docs/delivery-packages.md", ["pkg-reference-privacy"]],
     ["docs/recursive-workflow.md", ["recursive-acceptance-references"]],
     ["docs/user-notes.md", ["notes-package-references"]],
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 50);
+  assert.equal(owners.length, 51);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);

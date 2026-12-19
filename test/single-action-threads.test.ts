@@ -379,16 +379,15 @@ test("only open-change non-review instructions allow a user-requested lasting wr
     "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.",
     "You may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.",
     "Write only what the task assigns.",
+    "Write research logs or status.md only in a record repair task.",
     "You may include change-folder text that the quoted instruction requests.",
     "This permission allows no publication or ignore-file entry for slate-changes/.",
     "Put scratch files in the supplied action folder, except for required outside-checkout folders.",
     "A project rule or verification tool requiring an outside-checkout folder takes precedence.",
     "The tool keeps its own private folder under its own deletion and retention rules.",
     "This exception gives no alternate destination for start copies or payloads.",
-    "For your record-write files:",
-    "Delete your files after your record check passes.",
-    "For scratch files without a record:",
-    "Delete your scratch files before you finish.",
+    "Delete your record-write files after your record check passes.",
+    "Delete other scratch before exit.",
     "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
   ].join("\n");
   const unchanged = [
@@ -408,19 +407,20 @@ test("only open-change non-review instructions allow a user-requested lasting wr
 });
 
 const expectedReviewWriteGuidance = `Never edit the reviewed checkout. A task cannot grant that permission.
-For a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.
+You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.
+For a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.
 Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
 
 function expectedReviewChangeGuidance(change: string | undefined): string {
   if (change === undefined) {
     return `No change is open. Do not write workflow records.
 ${expectedReviewWriteGuidance}
-Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.
+Put the diff in a private operating-system temporary folder outside the checkout.
 Delete the diff and its private folder after use.`;
   }
   return `Change folder: slate-changes/${change}
 ${expectedReviewWriteGuidance}
-Write only your own writing-checker diff in the supplied action folder.
+Put the diff in the supplied action folder.
 Delete the diff before finishing.
 If no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 }
@@ -480,10 +480,60 @@ test("captured guidance is shared while hidden action messages stay private in b
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
     assert.ok(Buffer.byteLength(changeGuidance(change, false)) + 2 <= 1126);
     assert.ok(Buffer.byteLength(changeGuidance(undefined, false)) + 2 <= 180);
-    for (const [current, bytes] of [[change, 594], [undefined, 512]] as const) {
+    for (const [current, bytes] of [[change, 697], [undefined, 615]] as const) {
       const portable = changeGuidance(current, true).replace(REVIEW_WRITE_SCOPE_DOC, "review-write-scope.md");
       assert.equal(Buffer.byteLength(portable) + 2, bytes);
-      assert.ok(bytes <= 600);
+      assert.ok(bytes <= 700);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("review dispatch without perspectives names both permitted writes", { timeout: 5_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "slate-review-writes-"));
+  try {
+    const change = createChangeFolder();
+    mkdirSync(join(root, "slate-changes", change), { recursive: true });
+    const captures: Array<{ label: string; blocks: string[] }> = [];
+    for (const type of ["reviewer", "adversarial"] as const) for (const current of [change, undefined]) {
+      const label = `${type}, ${current ? "open change" : "no change"}`;
+      const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+      store.currentChange = current;
+      const manager = new ThreadManager(store, {}, undefined, fixtureRuntime());
+      const internal = manager as any;
+      const session = {
+        messages: [] as unknown[], model: { provider: "test", id: "worker" }, thinkingLevel: "off",
+        subscribe() { return () => {}; }, setThinkingLevel() {}, async abort() {}, dispose() {},
+        async sendCustomMessage() {},
+        async prompt() {
+          session.messages.push({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }] });
+        },
+      };
+      internal.openWorkerFor = async (args: any) => {
+        assert.equal(args.reviewGuidance, undefined, label);
+        captures.push({ label, blocks: workerSystemPromptBlocks(true, true, args.reviewGuidance, [], args.changeGuidance) });
+        args.observeSession(session);
+        bindFakeWorkerRequest(session, args.requestContract);
+        internal.live.set(args.thread.id, session);
+        return { session };
+      };
+      const result = await manager.dispatch(
+        { ...TEST_ROUTE, type, task: "task" },
+        { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext,
+        undefined,
+      );
+      assert.equal(result.episode.status, "ok", label);
+    }
+    assert.equal(captures.length, 4);
+    for (const { label, blocks } of captures) {
+      const guidance = blocks.find((block) => block.includes("::review-write-scope"));
+      assert.ok(guidance, label);
+      const restrictions = guidance.split(/(?<=[.!?])\s+/)
+        .filter((sentence) => /\bwrite\b/i.test(sentence) && /\b(?:only|exactly)\b/i.test(sentence));
+      assert.ok(restrictions.length > 0, label);
+      for (const sentence of restrictions) {
+        assert.match(sentence, /writing-checker diff/i, label);
+        assert.match(sentence, /disposable Git clone/i, label);
+      }
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

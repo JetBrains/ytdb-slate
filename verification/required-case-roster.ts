@@ -27,6 +27,21 @@ export const requiredRoster: RequiredFile[] = [{
 		"safe record writes bound reports and guard the production interface"
 	],
 	platforms: ["win32"],
+}, {
+	file: fileURLToPath(new URL("../test/slate-log-files.test.ts", import.meta.url)),
+	names: [
+		"track log creation publishes complete bytes across interruptions",
+		"track log creation preserves occupants and checks the fork source",
+		"hash refuses alternate names for the destination log",
+	],
+}, {
+	file: fileURLToPath(new URL("../test/slate-status-files.test.ts", import.meta.url)),
+	names: [
+		"status first creation exposes only complete bytes and recovers its temporary name",
+		"status recovery preserves ineligible names and bytes",
+		"status replacement exposes only complete versions across stops",
+		"status first creation does not replace an occupant",
+	],
 }];
 
 /** Validate the whole roster before platform selection. Names are globally unique. */

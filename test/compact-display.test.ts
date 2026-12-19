@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import ts from "typescript";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { registerSlateTools } from "../extension/tools.ts";
+import { RECORD_WRITE_REASONS } from "../extension/record-admission.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { sanitizeThreadDevMode, SlateStore } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
-import { ActionDisplayProgress, protectDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
+import { ActionDisplayProgress, protectDisplay, recordDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
@@ -72,6 +74,110 @@ for (const tool of tools) {
   });
 }
 
+
+test("record display limits the label and handles invalid display inputs", () => {
+  const display = recordDisplay("slate_log", () => true);
+  const title = "T".repeat(60) + "FULL TITLE TAIL";
+  const append = { action: "append", type: "evidence", track: "3.2", title, body: "PRIVATE BODY" };
+  assert.equal(output(display.renderCall(append, theme)), `slate_log append track 3.2 evidence ${"T".repeat(60)}`);
+  assert.match(output(display.renderCall(append, theme, { expanded: true })), /FULL TITLE TAIL[\s\S]*PRIVATE BODY/);
+  assert.equal(output(display.renderCall({ action: "create", track: 3 }, theme)), "slate_log create track 3");
+  assert.equal(output(display.renderCall({ action: "hash", context: "PRIVATE NOTE" }, theme)), "slate_log hash root log");
+  assert.match(output(display.renderCall({ ...append, track: "03" }, theme)), /invalid display data/);
+  assert.equal(output(display.renderResult({ details: { name: "track-3.2-research-log.md" } }, { expanded: false }, theme)), "✓ track-3.2-research-log.md");
+});
+
+test("record results use one neutral line for malformed data and unlisted errors", () => {
+  const error = (text: unknown) => ({ content: [{ type: "text", text }], details: { name: "status.md" } });
+  const malformed = [undefined, null, [], 42, { isError: true },
+    { get details(): never { throw new Error("PRIVATE DETAIL"); } },
+    { get content(): never { throw new Error("PRIVATE CONTENT"); } },
+    { content: [null, { type: "text", text: 1 }] },
+    { content: [{ type: "text", text: "slate record: cancelled. Write state: no-write." }, null] },
+    error(42), error("slate record: cancelled PRIVATE. Write state: unknown."),
+    error("slate record: cancelled. Write state: retry."),
+    error("PRIVATE\nslate record: cancelled. Write state: unknown."),
+  ];
+  for (const tool of ["slate_log", "slate_status"] as const) {
+    const display = recordDisplay(tool, () => true);
+    for (const expanded of [false, true]) {
+      for (const result of malformed) {
+        assert.equal(output(display.renderResult(result, { expanded }, theme, { isError: true })), "Record result unavailable.");
+      }
+      for (const name of ["status.md\n", "research-log.md\n", "track-01-research-log.md", "track-9007199254740992-research-log.md",
+        "track-" + "1.".repeat(64) + "1-research-log.md", "PRIVATE", null, undefined]) {
+        assert.equal(output(display.renderResult({ details: { name } }, { expanded }, theme)), "Record result unavailable.");
+      }
+      assert.equal(output(display.renderResult({ get details(): never { throw new Error("PRIVATE DETAIL"); } },
+        { expanded }, theme)), "Record result unavailable.");
+      assert.equal(output(display.renderResult({ isError: true }, { expanded }, theme)), "Record result unavailable.");
+    }
+  }
+});
+
+test("a saved record result follows the same display rules", () => {
+  const result = { content: [{ type: "text", text: "slate record: SHA-256 mismatch. Write state: no-write. Observed SHA-256: PRIVATE." }],
+    details: {}, isError: true };
+  const saved = JSON.stringify(result);
+  for (const expanded of [false, true]) {
+    const view = (value: unknown) => output(recordDisplay("slate_log", () => true).renderResult(value, { expanded }, theme));
+    assert.equal(view(result), "slate record: SHA-256 mismatch. Write state: no-write.");
+    assert.equal(view(JSON.parse(saved)), view(result));
+  }
+});
+
+test("both record displays show every fixed reason and suppress extra text", () => {
+  const directory = new URL("../extension/", import.meta.url);
+  const sources = readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".ts")).map(name => {
+    const path = new URL(name, directory);
+    const text = readFileSync(path, "utf8");
+    return /RecordWriteError/u.test(text)
+      ? ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true) : undefined;
+  }).filter(source => source !== undefined);
+  const visit = (node: ts.Node, check: (node: ts.Node) => void) => {
+    check(node);
+    node.forEachChild(child => visit(child, check));
+  };
+  const reasons = new Set<string>();
+  for (const source of sources) {
+    const collect = (expr: ts.Expression | undefined): void => {
+      assert.ok(expr);
+      if (ts.isStringLiteral(expr)) reasons.add(expr.text);
+      else if (ts.isConditionalExpression(expr)) {
+        collect(expr.whenTrue);
+        collect(expr.whenFalse);
+      } else if (ts.isIdentifier(expr) && expr.text === "multipleNames") {
+        const declaration = source.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
+          .find(node => node.name.getText(source) === expr.text);
+        collect(declaration?.initializer);
+      } else assert.fail(`Unresolved record reason: ${expr.getText(source)}`);
+    };
+    visit(source, node => {
+      if (ts.isNewExpression(node) && node.expression.getText(source) === "RecordWriteError") {
+        const reason = node.arguments?.[0];
+        // Check forwarding separately from the producers of new reasons.
+        const forwarded = reason?.getText(source);
+        if (source.fileName === "record-admission.ts" && forwarded === "this.reason") return;
+        if (source.fileName === "record-files.ts" && (forwarded === "failure" || forwarded === "reason")) return;
+        collect(reason);
+      }
+      if (source.fileName === "record-files.ts" && ts.isCallExpression(node)) {
+        if (node.expression.getText(source) === "refuse") collect(node.arguments[0]);
+        if (node.expression.getText(source) === "recoverRecord") collect(node.arguments[2]);
+      }
+    });
+  }
+  assert.ok(reasons.size > 0);
+  assert.deepEqual([...RECORD_WRITE_REASONS].sort(), [...reasons].sort());
+  for (const tool of ["slate_log", "slate_status"] as const) {
+    const display = recordDisplay(tool, () => true);
+    for (const reason of reasons) for (const state of ["no-write", "unknown"]) for (const expanded of [false, true]) {
+      const expected = `slate record: ${reason}. Write state: ${state}.`;
+      const result = { content: [{ type: "text", text: expected + " PRIVATE BODY" }], details: { content: "PRIVATE CONTENT" } };
+      assert.equal(output(display.renderResult(result, { expanded }, theme, { expanded, isError: true })), expected);
+    }
+  }
+});
 
 test("threadDevMode accepts only booleans and defaults to false", () => {
   for (const value of [undefined, false, true, null, 0, 1, "true", [], {}]) {

@@ -21,6 +21,7 @@ import { sanitizeForNotify } from "./notify.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
 import { createWritingReminderRuntime, type WritingReminderRuntime } from "./writing-reminder.ts";
 import type { ActionTemporary } from "./action-temporary.ts";
+import { RecordAdmission } from "./record-admission.ts";
 
 /**
  * Snapshot records are unversioned. Older snapshots may contain fields this
@@ -849,6 +850,7 @@ export class SlateStore {
 	currentChange?: string;
 	changeOwnerSessionId?: string;
 	sourceChange?: string;
+	readonly recordAdmission = new RecordAdmission();
 	/** Exact live action handles. Snapshots contain no temporary ownership. */
 	readonly actionTemporaryOwners = new Set<ActionTemporary>();
 	assertNoActionTemporaryOwners(): void {
@@ -860,7 +862,7 @@ export class SlateStore {
 	runtimeFolder = createRuntimeStorageFolder();
 	startRuntime(): void { this.runtimeFolder = createRuntimeStorageFolder(); }
 	orchestratorMode = false;
-	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatches stay open for the state save. */
+	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatch and the owner's slate_log stay open for handoff preparation. */
 	paused = false;
 	pauseReason: "context-budget" | "adoption" | undefined;
 	/**
@@ -949,6 +951,7 @@ export class SlateStore {
 	 * adoption in handoff.ts.
 	 */
 	adoptSnapshot(latest: SlateSnapshot | undefined, ctx: ExtensionContext): void {
+		this.recordAdmission.invalidate();
 		this.threads.clear();
 		this.episodes.clear();
 		this.threadSeq = 0;

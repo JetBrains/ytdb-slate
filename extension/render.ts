@@ -4,6 +4,8 @@
  */
 
 import { Text } from "@earendil-works/pi-tui";
+import { RECORD_WRITE_REASONS } from "./record-admission.ts";
+import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
 	fg: (color: "error" | "toolTitle" | "warning" | "success", text: string) => string;
@@ -71,6 +73,11 @@ function failedDisplay(tool: string, theme: ThemeLike): Text {
 	return new Text(theme.fg("error", `✗ ${tool}: invalid display data`), 0, 0);
 }
 
+function callText(tool: string, label: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
+	const title = theme.fg("toolTitle", theme.bold(tool)) + (label ? ` ${label}` : "");
+	return new Text(context?.expanded ? `${title}\n${inspection(args)}` : title, 0, 0);
+}
+
 export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	try {
 		const data = object(args);
@@ -80,9 +87,7 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 			return failedDisplay(tool, theme);
 		}
 		const label = tool === "thread" ? short(data.name, 60) : tool === "slate_change" ? short(data.action, 20) : "";
-		let text = theme.fg("toolTitle", theme.bold(tool)) + (label ? ` ${label}` : "");
-		if (context?.expanded) text += `\n${inspection(args)}`;
-		return new Text(text, 0, 0);
+		return callText(tool, label, args, theme, context);
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -136,6 +141,51 @@ export function renderCompactResult(
 	} catch {
 		return failedDisplay(tool, theme);
 	}
+}
+
+const recordFailureLines = RECORD_WRITE_REASONS.flatMap(reason =>
+	["no-write", "unknown"].map(state => `slate record: ${reason}. Write state: ${state}.`));
+const unavailableRecordResult = "Record result unavailable.";
+
+export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: unknown) => boolean) {
+	return {
+		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				if (!valid(args)) return failedDisplay(tool, theme);
+				const data = object(args);
+				let label = "status.md";
+				if (tool === "slate_log") {
+					const record = data.track === undefined ? "root log" : `track ${trackIdentifier(data.track)}`;
+					label = `${data.action} ${record}`;
+					if (data.action === "append") label += ` ${data.type} ${short(data.title, 60)}`;
+				}
+				return callText(tool, label, args, theme, context);
+			} catch {
+				return failedDisplay(tool, theme);
+			}
+		},
+		renderResult(result: unknown, _options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				const data = object(result);
+				if (context?.isError === true || data.isError === true) {
+					const content = data.content;
+					const part = Array.isArray(content) && content.length === 1 ? object(content[0]) : {};
+					const text = part.type === "text" ? part.text : undefined;
+					const line = typeof text === "string" ? recordFailureLines.find(line => text.startsWith(line)) : undefined;
+					return new Text(theme.fg("error", line ?? unavailableRecordResult), 0, 0);
+				}
+				const name = object(data.details).name;
+				if (tool === "slate_status" ? name === STATUS_NAME : name === RESEARCH_LOG_NAME ||
+					(typeof name === "string" && name.startsWith("track-") && name.endsWith(`-${RESEARCH_LOG_NAME}`) &&
+						name === trackLogName(name.slice(6, -1 - RESEARCH_LOG_NAME.length)))) {
+					return new Text(theme.fg("success", `✓ ${name}`), 0, 0);
+				}
+			} catch {
+				// Invalid result data has no safe display fields.
+			}
+			return new Text(theme.fg("error", unavailableRecordResult), 0, 0);
+		},
+	};
 }
 
 export function renderThreadCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
