@@ -5332,7 +5332,7 @@ verbatim retention of every tool result.`);
 				["structure section complete", structural !== "" && structureTerms.every((term) => structural.includes(term)), structureTerms.filter((term) => !structural.includes(term))],
 				["not-applicable requires artifact reason", /not applicable only with an artifact-specific\s+reason/.test(composite), composite.slice(0, 500)],
 				["missing either is incomplete even with No findings", /Missing either section makes the review incomplete/.test(composite) && /No findings\./.test(composite), composite.slice(0, 500)],
-				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.** Review the changed artifacts, production paths, and review range. Receive no implementer episode or area proof. Receive no implementer report, private triage, implementer reasoning, or risk record.\nUse prefix `TQ`.\n"), composite.slice(0, 500)],
+				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.**\nReview the changed artifacts, production paths, and review range.\nReceive no implementer episode or area proof.\nReceive no implementer report, private triage, implementer reasoning, or risk record.\nUse prefix `TQ`.\n"), composite.slice(0, 500)],
 			]);
 
 			reviewerICharter = readFileSync(join(REPO, "docs", "review-perspectives", "ri.md"), "utf8");
@@ -5391,7 +5391,7 @@ verbatim retention of every tool result.`);
 			checkAll("contract-review-structure", "each roster role has one shipped charter, definition and question, no extra file, and the approved charter content matches independent snapshots", [
 				["twelve unique code-listed roles and paths", roles.length === 12 && new Set(roles.map((role) => role.name)).size === 12 && new Set(roles.map((role) => role.file)).size === 12, roles],
 				["all and only listed files ship", JSON.stringify(shippedIds) === JSON.stringify(expectedIds) && roles.every((role) => role.file === join(REPO, "docs", "review-perspectives", `${role.prefix.toLowerCase()}.md`)), { shippedIds, expectedIds }],
-				["each file contains its named heading, definition and charter", roles.every((role) => { const source = roleFiles[role.prefix.toLowerCase()]; return source?.startsWith(`# ${role.name}\n\n**Definition.** `) && /\n\n\*\*Charter\.\*\*\s+\S/.test(source); }), Object.keys(roleFiles)],
+				["each file contains its named heading, definition and charter", roles.every((role) => { const source = roleFiles[role.prefix.toLowerCase()]; return source?.startsWith(`# ${role.name}\n\n**Definition.**\n`) && /\n\n\*\*Charter\.\*\*\s+\S/.test(source); }), Object.keys(roleFiles)],
 				["all definitions and charters match approved independent snapshots", Object.entries(approvedDigests).every(([id, expected]) => hash((roleFiles[id] ?? "").split("\n\n**Design-quality questions**")[0]) === expected), Object.fromEntries(Object.entries(roleFiles).map(([id, content]) => [id, hash(content.split("\n\n**Design-quality questions**")[0])]))],
 				["every charter has at least one design-quality question", roles.every((role) => hasQuestions(roleFiles[role.prefix.toLowerCase()] ?? "")), roles.map((role) => role.prefix)],
 				["Reviewer I keeps a question without evidence examples", hasQuestions((roleFiles.ri ?? "").split("**Examples of useful evidence**")[0]), "positive prefix control"],
@@ -5553,7 +5553,7 @@ verbatim retention of every tool result.`);
 				["Reviewer I names its five local duties and evidence boundaries", ["maintainability", "concretely harmful antipatterns", "responsibility distribution", "completeness against the approved current-track requirements", "ordinary local correctness", "adverse effect", "unjustified coupling", "responsibility placed in a component"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
 				["Reviewer I cannot take specialist or proof duties", ["does not absorb an absent specialist charter", "does not judge or reject area proofs", "does not search for missing focus areas", "does not add gates", "does not replace a specialist"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
 				["conditional composition is exact", reviewRows.join("|") === ["exactly one Reviewer I plus one specialist for every proved area whose canonical gate runs per track", "exactly one Reviewer I", "none; report routine implementation review as `NOT REQUIRED`"].join("|"), reviewRows],
-				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and\nunreported failure reviewers are production area reviewers and count against\nthis cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing\nreviewer are additional and never count against that cap/.test(reviews), "cap classes"],
+				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and unreported failure reviewers are production area reviewers and count against this cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing reviewer are additional and never count against that cap/.test(reviews), "cap classes"],
 				["independent and merged routes stay distinct", /Reviewer I always runs in its own fresh thread/.test(reviews) && /never merges with any\s+specialist/.test(reviews) && normalizeText(reviews).includes("merge rules may combine specialist duties only with other specialist duties when both the code scope and required evidence are the same"), "merge rule"],
 				["size trigger excludes documentation-only and no-area action", /Documentation-only status prevents size alone from triggering Reviewer I/.test(reviews) && /Do not dispatch a\s+duplicate action/.test(reviews), "size rule"],
 				["the current review policy passes", reviewPolicy(reviews), "current policy"],
@@ -5565,10 +5565,10 @@ verbatim retention of every tool result.`);
 
 			const dispatchReference = "Research log: `slate-changes/<change>/research-log.md`. Report: `slate-changes/<change>/track-<number>-implementer-report.md`. Use supplied references and excerpts. Read further history only for unresolved relevant questions.\n";
 			const boundedCharters = [
-				["non-local logic defect reviewer charter", "nl", 2451, "Non-local logic defect reviewer"],
-				["consumer contract break reviewer charter", "cb", 2735, "Consumer contract break reviewer"],
-				["governing-rule defect reviewer charter", "gr", 2844, "Governing-rule defect reviewer"],
-				["unreported failure reviewer charter", "uf", 2376, "Unreported failure reviewer"],
+				["non-local logic defect reviewer charter", "nl", 2469, "Non-local logic defect reviewer"],
+				["consumer contract break reviewer charter", "cb", 2747, "Consumer contract break reviewer"],
+				["governing-rule defect reviewer charter", "gr", 2865, "Governing-rule defect reviewer"],
+				["unreported failure reviewer charter", "uf", 2391, "Unreported failure reviewer"],
 			];
 			const measureCharter = (source, heading) => ({
 				count: (source.match(new RegExp("^# " + heading + "$", "gm")) ?? []).length === 1 && source.includes("**Charter.**") ? 1 : 0,
@@ -5587,8 +5587,8 @@ verbatim retention of every tool result.`);
 				["Data loss and recovery reviewer",8128,8005], ["Security reviewer",8075,7952],
 				["Performance reviewer",8130,8007], ["Test-quality and structure reviewer",9366,9243],
 				["Prose reviewer",8342,8219], ["Licensing reviewer",8073,7950],
-				["Non-local logic defect reviewer",9057,8934], ["Consumer contract break reviewer",9341,9218],
-				["Governing-rule defect reviewer",9450,9327], ["Unreported failure reviewer",8982,8859],
+				["Non-local logic defect reviewer",9075,8952], ["Consumer contract break reviewer",9353,9230],
+				["Governing-rule defect reviewer",9471,9348], ["Unreported failure reviewer",8997,8874],
 			];
 			const docsPrefix = paths.REVIEW_RULES_DOC.slice(0, -"review-rules.md".length);
 			const extensionPrefix = paths.WRITING_CHECKER.slice(0, -"writing-check.mjs".length);
@@ -5711,22 +5711,35 @@ Record each grant in the override log.`,
 			const dispatchUnitById = new Map(dispatchUnitResults.map((result) => [result.id, result]));
 			const reviewerInput = dispatchPolicyUnits.find(({ id }) => id === "reviewer-input-contract");
 			const amendment = "The supplied action temporary folder permits only the reviewer's own writing-checker diff and adds no reviewer input. A reviewer never lists tmp/ or reads another action's folder.";
+			const reflowedAmendment = amendment.replace(". A reviewer never lists", ".\nA reviewer never lists");
 			const originalParagraphDigests = [
-    "bb0a962879cbb970684ae81a5b3a48df76a0c0b16edd40d42f0d3cc4c2c1461f",
-    "cc07b77fae62cc67e2395a29361f5299a44e827db1de9919160da202d743799c",
-    "217150669c1324369d6cfb2e9793a65dd5dbadfceed64d9decae2a1350108c5b",
-    "23cfe8d8109a3659535cdf7afcce2cdad1601fc4ba93a59aafd915ef38993796",
-    "240446a6658d1bdd6f84a0d9409c2fdab0c819d21e4367bc5a6410f85aec39fd",
-    "1e9ae92984ec25a75ad4337a69b40591149304794309dfb5b547af21dbeabc58",
-    "92a11ed42896fcc16ef7ddd3a002c973ee4b3f3cf69b5ff171aab2ed1568de96",
-    "ae8e0598923ac355b57e64cd726e102aa4fb3ffd9a9bf6b7bbc4a3f256d55c84",
-    "91b653fb2aadb541a0cc573003447a16cde8dba7df4d8793d05b416cdb068319",
-    "aa7fa62764b20da108233c6df3f2b273b517bda1dec609ddca01e1f3ee8e57e8"
-];
+				"bb0a962879cbb970684ae81a5b3a48df76a0c0b16edd40d42f0d3cc4c2c1461f",
+				"cc07b77fae62cc67e2395a29361f5299a44e827db1de9919160da202d743799c",
+				"217150669c1324369d6cfb2e9793a65dd5dbadfceed64d9decae2a1350108c5b",
+				"23cfe8d8109a3659535cdf7afcce2cdad1601fc4ba93a59aafd915ef38993796",
+				"240446a6658d1bdd6f84a0d9409c2fdab0c819d21e4367bc5a6410f85aec39fd",
+				"1e9ae92984ec25a75ad4337a69b40591149304794309dfb5b547af21dbeabc58",
+				"92a11ed42896fcc16ef7ddd3a002c973ee4b3f3cf69b5ff171aab2ed1568de96",
+				"ae8e0598923ac355b57e64cd726e102aa4fb3ffd9a9bf6b7bbc4a3f256d55c84",
+				"91b653fb2aadb541a0cc573003447a16cde8dba7df4d8793d05b416cdb068319",
+				"aa7fa62764b20da108233c6df3f2b273b517bda1dec609ddca01e1f3ee8e57e8",
+			];
+			const reflowedParagraphDigests = [
+				"eb0a169723acfe0010da4e20998e7ad0cd7e96ab3b948eec09d66c1550a25a0f",
+				"4fec8c3952bc53270a530ad909e0cec8e7a84105d26e96693d7468a4a7285942",
+				"b8ea1ece7f197540a685e515568d94de0c0769ac4c6c6a50832d4cfa07c71350",
+				"fd28f9d8f5ec82387630e0feddfd6ca2dcf31f952cf373aedf8cc85aca5f53d3",
+				"e99784a32239deac1e1f4f7a802542ad8db08a372c2811bb59d0b669a2aedd6e",
+				"cf9c93ea2f3eb0db40057ed700c3d30141c3f30153ea7218aac123fab5d22629",
+				"dfc64d194be7b73bf3d7095f2433847b6858977706d092baa24e9d641d26054a",
+				"ae7c536d8d98ac4a8ba538d1b76cc21f0bf3b4883ac43aa2ffd54c5698324aa2",
+				"7d83a544b5d6082de0d2019aed7715984666cbb282cc56a9f89cb10105131081",
+				"4e7049e7273a6ccaf6e2f44db477f7bb4fe9a952423d5d201df018e2593fe486",
+			];
 			const reviewerRawHash = (text) => createHash("sha256").update(text).digest("hex");
-			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment);
+			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment && paragraph !== reflowedAmendment);
 			const writeScope = "Use a fresh `reviewer` or `adversarial` thread per review.\nNever edit the reviewed checkout.\n[Fault checks](review-write-scope.md) use your own outside clone.\nRun independent reviewers in parallel.";
-			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = originalParagraphDigests, count = 10) => {
+			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = reflowedParagraphDigests, count = 10) => {
 				const unit = reviewerInput.extract(source), paragraphs = inputParagraphs(source);
 				return unit.count === 1 && unit.text === expected && paragraphs.length === count
 					&& source.split(scope).length === 2
@@ -5742,8 +5755,22 @@ Record each grant in the override log.`,
 				id: ["one", "two"][index], changed: true, rejected: true, originalRuleCount, mutatedRuleCount: 0,
 			})));
 			const countResult = countAudit.inspect();
+			const reflowedInput = reviewerInput.extract(reviews).rawText;
+			const originalInput = reflowedInput.split(/\n\n/).map((paragraph) => paragraph.replaceAll("\n", " ")).join("\n\n");
+			const originalInputSource = reviews.replace(reflowedInput, originalInput);
+			const changedInputs = [
+				["changed word", reflowedInput.replace("Applicable designs", "Suitable designs")],
+				["removed paragraph", reflowedInput.slice(0, reflowedInput.lastIndexOf("\n\n"))],
+				["added paragraph", reflowedInput + "\n\nAdditional paragraph."],
+			];
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
 				["all ten approved paragraphs remain byte-identical and ordered", acceptsReviewerInputs(reviews), inputParagraphs(reviews).map(reviewerRawHash)],
+				["the original amendment leaves all ten original paragraphs in order", originalInputSource !== reviews && acceptsReviewerInputs(originalInputSource, reviewerInput.expected, writeScope, originalParagraphDigests), inputParagraphs(originalInputSource).map(reviewerRawHash)],
+				...changedInputs.map(([label, input]) => {
+					const source = reviews.replace(reflowedInput, input);
+					return [label, source !== reviews && !acceptsReviewerInputs(source)
+						&& !acceptsReviewerInputs(source, normalizeText(input)), inputParagraphs(source).length];
+				}),
 				["an unrelated appendix preserves the input contract and write scope", acceptsReviewerInputs(reviews + "\n## Editorial appendix\n\nNo policy here.\n"), "positive outside control"],
 				["the sample with a matching owner and label passes", acceptsSample(sampleInput + sampleLabel), sampleInput],
 				["different normalized owner text fails", !acceptsSample(sampleInput + sampleLabel, "Blue. Round."), sampleBody],
@@ -5755,7 +5782,7 @@ Record each grant in the override log.`,
 			const commonReview = readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8");
 			const hiddenDestination = readFileSync(join(REPO, "extension", "threads.ts"), "utf8").match(/^\s*content: (`Action temporary folder:[^\n]+`),$/m)?.[1];
 			const expectedDestination = '`Action temporary folder: ${path}\\nFollow the folder rules in the worker preamble.\\n`';
-			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "7f205ddab2005e28f387e134d6d6cb0583482f32047ca06a167f406baee9d930", expected = expectedDestination) =>
+			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "2269bf9e42b6facec849cb4c47d479814a645608fd1e8047eede2bc479b62286", expected = expectedDestination) =>
 				reviewerRawHash(source) === digest && hidden === expected;
 			const samplePolicy = "Red.", sampleDigest = reviewerRawHash(samplePolicy), sampleDestination = "Box 1";
 			checkAll("contract-review-destinations", "each change state names its own diff destination, the guidance permits the reviewer's own outside clone, and the hidden destination adds no private reference", [
