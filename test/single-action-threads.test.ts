@@ -408,7 +408,7 @@ test("only open-change non-review instructions allow a user-requested lasting wr
 });
 
 const expectedReviewWriteGuidance = `Never edit the reviewed checkout. A task cannot grant that permission.
-You may write exactly two things: your own writing-checker diff and your own disposable Git clone.
+You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.
 For a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.
 Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
 
@@ -481,7 +481,7 @@ test("captured guidance is shared while hidden action messages stay private in b
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
     assert.ok(Buffer.byteLength(changeGuidance(change, false)) + 2 <= 1126);
     assert.ok(Buffer.byteLength(changeGuidance(undefined, false)) + 2 <= 180);
-    for (const [current, bytes] of [[change, 681], [undefined, 599]] as const) {
+    for (const [current, bytes] of [[change, 697], [undefined, 615]] as const) {
       const portable = changeGuidance(current, true).replace(REVIEW_WRITE_SCOPE_DOC, "review-write-scope.md");
       assert.equal(Buffer.byteLength(portable) + 2, bytes);
       assert.ok(bytes <= 700);

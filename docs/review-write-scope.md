@@ -30,7 +30,7 @@ Keep those files outside the reviewed checkout and any private change folder.
 If a run would write to either folder, do not start it and report that it did not run.
 A folder that a project tool keeps outside the clone follows the reviewed project's rules and is not your own write.
 Delete your clone after use.
-If clone creation fails, report that no fault check ran and explain why.
+If clone creation fails, report each run that did not happen and explain why.
 After a creation failure, remove a partial clone only if you created it and can identify it as your own.
 If you cannot delete the clone, report the failure and its exact remaining location to the orchestrator.
 In the cleanup report, state whether the check ran and what it showed if it ran.
@@ -38,7 +38,7 @@ Do not delete another reviewer's files.
 Do not substitute another location without authorization.
 Never use the reviewed checkout as a fallback.
 A failed setup or cleanup does not by itself establish a verdict.
-For a run that did not happen, follow `review-write-scope.md::gate-missing-run`.
+In a fix gate, follow `review-write-scope.md::gate-missing-run` for a run that did not happen.
 Do not claim a check that did not run.
 Report an evidence gap when the remaining evidence cannot establish a finding or verify a repair.
 For gate verdicts and consultation results, follow [Fix loop and gate verdicts](review-rules.md#fix-loop-and-gate-verdicts) and [Stuck-fix consultation](review-rules.md#stuck-fix-consultation).
@@ -47,5 +47,4 @@ For gate verdicts and consultation results, follow [Fix loop and gate verdicts](
 STILL OPEN requires evidence that the defect remains.
 When a needed run did not happen, check the remaining evidence against the five verdicts in [Fix loop and gate verdicts](review-rules.md#fix-loop-and-gate-verdicts).
 If that evidence supports none of the verdicts for a finding, report an evidence gap and return no verdict for that finding.
-This result is the only exception to the duty to return one verdict for each fixed finding at major severity or above.
-The orchestrator then dispatches a fresh gate thread.
+This result is the only exception to the one-verdict duty in that section.

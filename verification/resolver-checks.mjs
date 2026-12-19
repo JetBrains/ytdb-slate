@@ -3451,7 +3451,7 @@ Use [track-workflow.md](track-workflow.md) § Migration for compatibility.
 Use its § Session handoff and the research log for ownership.`);
 			}
 			const protectedRepairOwners = Object.freeze({
-				"repair-rounds": "24e379dc1c6223da3970cf1107442cdd3611a7298da1bb9488665f92019e714e",
+				"repair-rounds": "f32ddc094d57ac4977018b27af23e7b6babf78318bea8ad359abb1a98bb1d1a5",
 				"repair-consultations": "782230608dd19a0d4c15b5c9914f257f8824a366e6b1dbda8aef3b8c0fba63e8",
 				"child-fix-title": "423264fe845a64f12e87dafc1740bf71ba8cbc23d8afd6344bc14bd6f98a1348",
 			});
@@ -5788,7 +5788,7 @@ Record each grant in the override log.`,
 				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
 				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
-				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "2a5bbd66af7e8cb998f116c522da6ba28e98d30a743599d19d40bfad7a5fed11", "complete owner source"],
+				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "f8f793d82de25a67c1b86774c62dc196607507e0357c5c9ed5976a2205346dda", "complete owner source"],
 				["the common policy states the boundary and links the clone method to the owner", commonReview.split("\nNever edit the reviewed checkout.\n").length === 2 && commonReview.split("\n[Fault checks](review-write-scope.md) use your outside clone.\n").length === 2, "both common policy statements"],
 				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 3).join("\n") === "Reviewers find.\nImplementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Put the diff in the supplied action folder.\nDelete the diff before finishing.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use."), "both change states"],
@@ -7391,12 +7391,12 @@ The accounting covers:`),
 			const canonicalChange = "change-20261008T000000Z-" + "0".repeat(32);
 			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
 			const expectedReviewPolicy = `Read \`${paths.REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
-			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things: your own writing-checker diff and your own disposable Git clone.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
+			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
-			const noReviewBlock = `No change is open. Do not write workflow records.\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things: your own writing-checker diff and your own disposable Git clone.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`;
+			const noReviewBlock = `No change is open. Do not write workflow records.\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`;
 			const installedDocsPrefix = paths.REVIEW_WRITE_SCOPE_DOC.slice(0, -"review-write-scope.md".length);
 			const guidanceBytes = (text, review, prefix = installedDocsPrefix) => Buffer.byteLength(review ? text.replace(prefix + "review-write-scope.md::review-write-scope", "review-write-scope.md::review-write-scope") : text);
-			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 681, 700], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 599, 700]];
+			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 697, 700], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 615, 700]];
 			const preambleRules = [
 				[recordBlock, recordBlock.split("\n")[0]],
 				[recordBlock, "in the change folder under safe-write rules"],
@@ -7405,7 +7405,7 @@ The accounting covers:`),
 				[recordBlock, "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
 				[recordBlock, "under its own deletion and retention rules"],
 				[recordBlock, "This exception gives no alternate destination for start copies or payloads."],
-				[reviewBlock, "You may write exactly two things: your own writing-checker diff and your own disposable Git clone."],
+				[reviewBlock, "You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents."],
 			];
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");

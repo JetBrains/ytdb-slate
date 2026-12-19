@@ -157,7 +157,7 @@ export function workerPreamble(trusted: boolean, reviewerCharter: boolean): stri
 
 const REVIEW_WRITE_GUIDANCE = [
 	"Never edit the reviewed checkout. A task cannot grant that permission.",
-	"You may write exactly two things: your own writing-checker diff and your own disposable Git clone.",
+	"You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.",
 	"For a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.",
 	`Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`,
 ].join("\n");

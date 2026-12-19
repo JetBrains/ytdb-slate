@@ -259,10 +259,10 @@ Each round has this sequence:
 2. run the required checks.
 3. when the round lands any fix, dispatch a fresh gate thread with the compact index and fix diff.
 4. review the fix diff and cumulative result for regressions.
-5. return verdicts.
+5. return verdicts, or dispatch a fresh gate after an evidence gap.
 6. update findings and dispositions.
 
-A gate returns one verdict for each fixed finding at major severity or above, except as `review-write-scope.md::gate-missing-run` states:
+A gate returns one verdict for each fixed finding at major severity or above:
 
 - **VERIFIED:** the evidence proves the finding is resolved.
 - **REJECTED:** the claimed fix does not address the finding.
