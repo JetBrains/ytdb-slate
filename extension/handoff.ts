@@ -407,10 +407,11 @@ export function registerSlateHandoff(
 	const pauseInstructions = (headline: string) =>
 		[
 			headline,
-			"Do not start other user work. Save the project state in the research log through exactly one worker at a time.",
-			"Wait for that worker result and verify that it reports success before writing the final HANDOFF BRIEF.",
-			"If preparation fails or is incomplete, report that fact instead of claiming that the state was saved.",
-			"Reply with a concise HANDOFF BRIEF — overall goal, per-thread state with episode ids, immediate next actions.",
+			"Start no other user work. The owning orchestrator can use slate_log.",
+			"Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+			"Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+			"Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+			"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
 			"Then instruct the user to run /slate handoff --context-budget [optional focus] to continue in a fresh session where all threads and episodes are restored automatically.",
 			`Alternatively, start a new pi session manually, run /slate on, and have the new orchestrator read the episode files under ${CONFIG_DIR_NAME}/slate/<runtime folder>/episodes/ (or the legacy ${CONFIG_DIR_NAME}/slate/episodes/).`,
 		].join("\n");
@@ -433,7 +434,7 @@ export function registerSlateHandoff(
 			if (percent < threshold) return;
 			const pct = Math.round(percent);
 			notifyText = `slate: context at ${pct}% (budget ${threshold}%) — paused. Run /slate handoff --context-budget [focus] to continue in a fresh session.`;
-			headline = `[slate] Context is at ${pct}% — over the ${threshold}% budget. Slate auto-paused: user prompts are refused, and state-save workers remain available.`;
+			headline = `[slate] Context is at ${pct}% — over the ${threshold}% budget. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.`;
 		} else {
 			// BUDGET mode: absolute token budget resolved against the LIVE model.
 			const usage = ctx.getContextUsage();
@@ -466,7 +467,7 @@ export function registerSlateHandoff(
 					? ` (configured ${configured.toLocaleString("en-US")}, clamped for this model's context window)`
 					: "";
 			notifyText = `slate: context at ${used} tokens (budget ${cap}${clampNote}) — paused. Run /slate handoff --context-budget [focus] to continue in a fresh session.`;
-			headline = `[slate] Context is at ${used} tokens — over the ${cap}-token budget${clampNote}. Slate auto-paused: user prompts are refused, and state-save workers remain available.`;
+			headline = `[slate] Context is at ${used} tokens — over the ${cap}-token budget${clampNote}. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.`;
 		}
 
 		store.paused = true;
@@ -523,7 +524,7 @@ export function registerSlateHandoff(
 			{
 				customType: "slate-pause",
 				content: `${pauseInstructions(
-					"[slate] pi hit its auto-compaction threshold; slate cancelled the compaction and auto-paused instead: user prompts are refused, and state-save workers remain available. (While paused, a repeat compaction passes through as the escape valve.)",
+					"[slate] Pi reached its auto-compaction threshold. Slate cancelled compaction and paused. Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available. (While paused, a repeat compaction passes through as the escape valve.)",
 				)}\n(If slate has since been resumed or unpaused, disregard this message.)`,
 				display: false,
 			},
@@ -818,14 +819,17 @@ export function registerSlateHandoff(
 			const selected = purpose ?? retained ?? "user-request";
 			pi.appendEntry("slate-handoff-purpose", { sessionId, purpose: selected });
 			await ctx.waitForIdle();
-			await performHandoff(ctx, focus, summaryVisible, selected, (fresh) => {
-				if (!(parentManager instanceof SessionManager)) return;
-				try {
-					parentManager.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: selected, consumed: true });
-				} catch (error) {
-					reportFailure(fresh, `slate: could not record the handoff purpose as consumed: ${sanitizeForNotify(String(error))}`);
-				}
-			});
+			const finishTransfer = store.recordAdmission.beginTransfer();
+			try {
+				await performHandoff(ctx, focus, summaryVisible, selected, (fresh) => {
+					if (!(parentManager instanceof SessionManager)) return;
+					try {
+						parentManager.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: selected, consumed: true });
+					} catch (error) {
+						reportFailure(fresh, `slate: could not record the handoff purpose as consumed: ${sanitizeForNotify(String(error))}`);
+					}
+				});
+			} finally { finishTransfer(); }
 		});
 	};
 

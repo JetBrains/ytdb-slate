@@ -172,15 +172,15 @@ export function changeGuidance(change: string | undefined, review: boolean): str
 		? `${REVIEW_WRITE_GUIDANCE}\nPut the diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`
 		: "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\n" +
 			"You may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\n" +
-			"Write only what the task assigns.\n" +
+			"Write only what the task assigns.\nWrite research logs or status.md only in a record repair task.\n" +
 			"You may include change-folder text that the quoted instruction requests.\n" +
 			"This permission allows no publication or ignore-file entry for slate-changes/.\n" +
 			"Put scratch files in the supplied action folder, except for required outside-checkout folders.\n" +
 			"A project rule or verification tool requiring an outside-checkout folder takes precedence.\n" +
 			"The tool keeps its own private folder under its own deletion and retention rules.\n" +
 			"This exception gives no alternate destination for start copies or payloads.\n" +
-			"For your record-write files:\nDelete your files after your record check passes.\n" +
-			"For scratch files without a record:\nDelete your scratch files before you finish.\n" +
+			"Delete your record-write files after your record check passes.\n" +
+			"Delete other scratch before exit.\n" +
 			"If no action folder is supplied, create no scratch file in the checkout and pause any record write.");
 }
 
