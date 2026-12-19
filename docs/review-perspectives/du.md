@@ -1,8 +1,11 @@
 # Data loss and recovery reviewer
 
-**Definition.** Data loss and recovery design quality means a persistence and recovery structure that preserves kept data under the approved durability, migration, corruption, retry, and permitted-loss requirements.
+**Definition.**
+Data loss and recovery design quality means a persistence and recovery structure that preserves kept data under the approved durability, migration, corruption, retry, and permitted-loss requirements.
 
-**Charter.** Review persistence, migration, corruption, retry, recovery, and transactional guarantees. Use prefix `DU`.
+**Charter.**
+Review persistence, migration, corruption, retry, recovery, and transactional guarantees.
+Use prefix `DU`.
 
 **Design-quality questions**
 
@@ -15,7 +18,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - Persistence traces, interruption-point tables, injected failures, and restart and repeat-run tests.
 - Corrupt-data fixtures, storage guarantees, and comparisons of kept state.
