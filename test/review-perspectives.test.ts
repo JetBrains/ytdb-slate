@@ -106,9 +106,9 @@ test("selected guidance reaches the worker system blocks in selection order, onc
     assert.equal(occurrences(expected, "write the checker diff only"), 1);
     const openRules = changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true)!;
     const noChangeRules = changeGuidance(undefined, true);
-    assert.match(openRules, /Write only your own writing-checker diff in the supplied action folder\./);
+    assert.match(openRules, /Put the diff in the supplied action folder\./);
     assert.match(openRules, /Delete the diff before finishing/);
-    assert.match(noChangeRules, /Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout/);
+    assert.match(noChangeRules, /Put the diff in a private operating-system temporary folder outside the checkout/);
     assert.match(noChangeRules, /Delete the diff and its private folder after use\./);
     assert.equal(calls[0]!.opts.task, base.task);
     assert.equal(calls[0]!.prompt, base.task);

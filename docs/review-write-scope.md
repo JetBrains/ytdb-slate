@@ -19,6 +19,7 @@ Before making any change, compare the commit checked out in the clone with the a
 If the authorized version is missing, unclear or available only as uncommitted files, report the limit and use no substitute.
 Never use the latest branch tip as the default.
 Make every fault-check edit and run in the clone.
+Use the clone for any other run that writes files.
 Create any temporary test source for a code variant only in the clone and use only authorized evidence.
 The clone grants no additional review input.
 Follow the [reviewer input contract](review-rules.md#reviewer-input-contract) inside the clone, including its limits on reading committed history.
@@ -37,6 +38,14 @@ Do not delete another reviewer's files.
 Do not substitute another location without authorization.
 Never use the reviewed checkout as a fallback.
 A failed setup or cleanup does not by itself establish a verdict.
+For a run that did not happen, follow `review-write-scope.md::gate-missing-run`.
 Do not claim a check that did not run.
 Report an evidence gap when the remaining evidence cannot establish a finding or verify a repair.
 For gate verdicts and consultation results, follow [Fix loop and gate verdicts](review-rules.md#fix-loop-and-gate-verdicts) and [Stuck-fix consultation](review-rules.md#stuck-fix-consultation).
+
+::gate-missing-run A run that did not happen supports no gate verdict by itself, including STILL OPEN.
+STILL OPEN requires evidence that the defect remains.
+When a needed run did not happen, check the remaining evidence against the five verdicts in [Fix loop and gate verdicts](review-rules.md#fix-loop-and-gate-verdicts).
+If that evidence supports none of the verdicts for a finding, report an evidence gap and return no verdict for that finding.
+This result is the only exception to the duty to return one verdict for each fixed finding at major severity or above.
+The orchestrator then dispatches a fresh gate thread.
