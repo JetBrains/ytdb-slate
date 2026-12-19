@@ -114,10 +114,10 @@ some problems but leaves others unresolved.
   plan as fixed. Update strategy after every episode. Failed episodes demand
   adaptation, not blind retry.
 - **P6 — Make desired behavior the natural behavior.** In orchestrator
-  mode, the parent keeps read-only tools for orientation. File edits and
-  commands require delegation to workers.
+  mode, the parent uses read-only tools for orientation. It delegates edits and
+  commands. It writes records only with `slate_log` or `slate_status`.
 - **P7 — Guard against over-decomposition.** Workers never receive Slate's
-  own tools: `thread`, `threads`, `episode`, and `slate_change`.
+  own tools. See the denylist in §5.
   A worker cannot spawn another Slate thread. This guarantee does not bound other forms of
   delegation. See the recursion-guard note in §5.
 - **P8 — Per-episode feedback beats blind N-step execution.** Each returned
@@ -130,8 +130,7 @@ some problems but leaves others unresolved.
 
   *(Repo-local note, not from the report.)* Slate's pause stops new user work.
   The pi input hook refuses a new user prompt while Slate is paused.
-  Worker dispatches remain available. The paused orchestrator can therefore
-  save project state in the research log before it writes the handoff brief.
+  Worker dispatch and the owner's `slate_log` remain available.
   See [context-budget.md](context-budget.md).
 
 - **P11 — Proportional process.** *(Repo-local note, not from the report.)*
@@ -374,11 +373,14 @@ limit which host extensions can load:
 2. Slate rejects units that its path or package-identity checks identify
    as Slate itself. Those checks run regardless of the selection patterns.
 3. Slate rejects the whole unit if any registered tool name collides with
-   `thread`, `threads`, `episode`, or `slate_change`, or with a pi built-in tool.
+   `thread`, `threads`, `episode`, `slate_change`, `slate_log`, `slate_status`,
+   or a Pi built-in tool.
    The built-ins are `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls`.
    Slate also reserves `codemode` for its internal component. A worker extension
    that registers this name is withheld. The built-in tool lists do not limit
    owned codemode. A worker extension can deactivate codemode without a warning.
+   Slate checks only tool names. Pi 1.10.0 reports duplicate registrations.
+   The first registration wins.
    Pi allows an extension tool to replace a same-named built-in.
 
 Exclusion happens before loading the unit. Loading an extension activates
@@ -404,7 +406,7 @@ Slate or pi built-in blocks the action.
 
 The exclusion of Slate's own tools does not depend on either scan.
 `createAgentSession` receives an `excludeTools` denylist of
-`thread`, `threads`, `episode`, and `slate_change`.
+`thread`, `threads`, `episode`, `slate_change`, `slate_log`, `slate_status`.
 Pi applies the denylist after the allowlist and on every tool-registry refresh.
 
 Slate owns the complete worker extension lifecycle. It waits for

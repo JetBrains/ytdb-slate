@@ -68,7 +68,7 @@ forecasts. Membership changes do not rescale them.
 
 | logical model | ordinary effort | capability | cost | preferred provider | exact initial permission | guidance | cautions |
 | --- | --- | ---: | ---: | --- | --- | --- | --- |
-| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
+| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
 | `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
 | `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
 | `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
@@ -102,7 +102,7 @@ Luna uses these cautions in order:
 2. `Do not use Luna to handle complex texts.`
 3. `May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call.`
 4. `May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task.`
-5. `For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail.`
+5. `For a permitted append other than an implementer report append, anchor one single-block edit on the exact current last line, then read back the tail.`
 6. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
 7. `May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count.`
 8. `For an append with cat, name exactly one source file in the command.`

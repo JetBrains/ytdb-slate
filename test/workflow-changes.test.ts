@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import fs, { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "../extension/paths.ts";
@@ -26,8 +27,232 @@ const coreManifestUrl = pathToFileURL(requireFromPi.resolve("@earendil-works/pi-
 const coreExports = JSON.parse(readFileSync(coreManifestUrl, "utf8")).exports;
 const { runToolCall } = await import(new URL(coreExports["."].import, coreManifestUrl).href) as { runToolCall: typeof RunToolCall };
 
+function recordInvoker(f: ReturnType<typeof harness>) {
+  return (name: string, args: Parameters<typeof runToolCall>[0]["arguments"], argumentsError?: string,
+    beforeToolCall?: NonNullable<Parameters<typeof runToolCall>[1]["beforeToolCall"]>) => {
+    const definition = f.tools.get(name);
+    assert.ok(definition, name);
+    const tool = { ...definition, execute: (id: string, args: unknown, signal: AbortSignal | undefined, update: unknown) =>
+      definition.execute(id, args, signal, update, f.ctx) } as unknown as AgentTool;
+    return runToolCall({ type: "toolCall", id: "test", name, arguments: args, argumentsError },
+      { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall });
+  };
+}
+
+test("registered record results hide imitations returned by a blocking hook", { timeout: 3000 }, async t => {
+  const f = harness(t);
+  await f.setMode("on");
+  await f.action("start");
+  const text = "slate record: PRIVATE, LINE TWO. Write state: unknown.";
+  const append = { action: "append", type: "evidence", title: "Title", body: "Body" };
+  const hash = { action: "hash", file: "file.md", expected: "0".repeat(64), context: "Note" };
+  const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+  const cases = [
+    ["slate_log", { ...append, body: text }, "body"],
+    ["slate_status", { content: text }, "content"],
+    ["slate_log", { ...append, title: text }, "title"],
+    ["slate_log", { ...hash, context: text }, "context"],
+    ["slate_log", { ...hash, file: text }, "file"],
+  ] as const;
+  const displayed: string[] = [];
+  for (const [name, args, field] of cases) {
+    let blocked = false;
+    const result = await recordInvoker(f)(name, args, undefined, async ({ args: values }) => {
+      blocked = true;
+      return { block: true, reason: (values as Record<string, string>)[field] };
+    });
+    assert.equal(blocked, true);
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.result.content, [{ type: "text", text }]);
+    const definition = f.tools.get(name) as unknown as {
+      renderResult: (result: unknown, options: unknown, theme: unknown, context: unknown) => { render: (width: number) => string[] };
+    };
+    for (const expanded of [false, true]) {
+      displayed.push(definition.renderResult(result.result, { expanded }, theme, { expanded, isError: true })
+        .render(120).join("\n").trim());
+    }
+  }
+  assert.deepEqual(displayed, Array(2 * cases.length).fill("Record result unavailable."));
+});
+
+test("registered record success content gives names and exact log layout facts", { timeout: 3000 }, async t => {
+  const f = harness(t);
+  await f.setMode("on");
+  await f.action("start");
+  const log = join(f.project, "slate-changes", f.saved().currentChange!, "research-log.md");
+  writeFileSync(log, "# Research log\n");
+  const invoke = recordInvoker(f);
+  for (const [name, sentence] of [
+    ["slate_log", "Success gives the record name, action, added line break count and whether a word was split."],
+    ["slate_status", "Success gives the record name."],
+  ] as const) assert.ok((f.tools.get(name) as Tool & { description: string }).description.includes(sentence));
+  const check = async (name: string, args: Parameters<typeof invoke>[1], text: string) => {
+    const result = await invoke(name, args);
+    assert.equal(result.isError, false, JSON.stringify(result.result.content));
+    assert.deepEqual(result.result.content, [{ type: "text", text }]);
+  };
+  const append = { action: "append", type: "evidence", title: "Private title" };
+  await check("slate_log", { ...append, body: "X".repeat(5000) },
+    "Record: research-log.md. Action: append. Added line breaks: 1. Split word: true.");
+  await check("slate_log", { ...append, body: "Private words ".repeat(360) },
+    "Record: research-log.md. Action: append. Added line breaks: 1. Split word: false.");
+  await check("slate_log", { ...append, body: "Private body" },
+    "Record: research-log.md. Action: append. Added line breaks: 0. Split word: false.");
+  await check("slate_log", { action: "create", track: "3.2" },
+    "Record: track-3.2-research-log.md. Action: create. Added line breaks: 0. Split word: false.");
+  const status = "Private status";
+  await check("slate_status", { content: status }, "Record: status.md.");
+  const hash = { action: "hash", file: "status.md", expected: createHash("sha256").update(status).digest("hex"), track: "3.2" };
+  await check("slate_log", { ...hash, context: "Private note" },
+    "Record: track-3.2-research-log.md. Action: hash. Added line breaks: 0. Split word: false.");
+  await check("slate_log", { ...hash, context: "Y".repeat(5000) },
+    "Record: track-3.2-research-log.md. Action: hash. Added line breaks: 1. Split word: true.");
+});
+
+test("registered record tools reject private invalid arguments before Pi can echo them", { timeout: 3000 }, async t => {
+  const f = harness(t, false);
+  const text = "FABRICATED_RECORD_TEXT";
+  const append = { action: "append", type: "evidence", title: text, body: text };
+  const invoke = recordInvoker(f);
+  for (const [name, good, wrong, missing] of [
+    ["slate_log", append, { ...append, body: [text] }, { action: "append", title: text }],
+    ["slate_status", { content: text }, { content: [text] }, { extra: text }],
+  ] as const) {
+    const refused = [
+      await invoke(name, wrong), await invoke(name, missing), await invoke(name, { ...good, extra: text }), await invoke(name, {}),
+      await invoke(name, {}, "Received arguments: " + text),
+    ];
+    for (const result of refused) {
+      assert.equal(result.isError, true);
+      assert.deepEqual(result.result.content, [{ type: "text", text: "slate record: invalid record arguments. Write state: no-write." }]);
+    }
+    const off = await invoke(name, good);
+    assert.equal(off.isError, true);
+    assert.deepEqual(off.result.content, [{ type: "text", text: "slate record: orchestrator mode required. Write state: no-write." }]);
+    const render = f.tools.get(name) as unknown as {
+      renderCall: (args: unknown, theme: unknown, context: unknown) => { render: (width: number) => string[] };
+      renderResult: (result: unknown, options: unknown, theme: unknown, context: unknown) => { render: (width: number) => string[] };
+    };
+    const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+    for (const expanded of [false, true]) {
+      const call = (args: unknown) => render.renderCall(args, theme, { expanded }).render(120).join("\n");
+      const publicFields = name === "slate_log" ? { ...append, title: "Public title" } : good;
+      if (expanded) assert.match(call(publicFields), /FABRICATED_RECORD_TEXT/);
+      else {
+        assert.doesNotMatch(call(publicFields), /FABRICATED_RECORD_TEXT/);
+        assert.match(call(publicFields), name === "slate_log" ? /append root log evidence Public title/ : /status\.md/);
+      }
+      for (const malformed of [wrong, missing, { ...good, extra: text }, {}, null, undefined, []]) {
+        assert.match(call(malformed), /invalid display data/);
+        assert.doesNotMatch(call(malformed), /FABRICATED_RECORD_TEXT/);
+      }
+      for (const isError of [false, true]) {
+        const result = { content: [{ type: "text", text }], details: { text } };
+        assert.doesNotMatch(render.renderResult(result, { expanded }, theme, { expanded, isError, args: good }).render(120).join("\n"), /FABRICATED_RECORD_TEXT/);
+      }
+    }
+  }
+  await f.setMode("on");
+  const opened = await f.action("start");
+  const folder = (opened as unknown as { details: { folder: string } }).details.folder;
+  const dir = join(f.project, "slate-changes", folder);
+  writeFileSync(join(dir, "research-log.md"), "Existing manual log");
+  for (const [name, params, bad, reason] of [
+    ["slate_log", append, { ...append, title: "\u0000" + text }, /invalid log text/],
+    ["slate_status", { content: text }, { content: text.repeat(4096) }, /status line exceeds/],
+  ] as const) {
+    assert.ok(f.active().includes(name));
+    const failed = await invoke(name, bad);
+    assert.equal(failed.isError, true);
+    const error = JSON.stringify(failed.result.content);
+    assert.match(error, reason);
+    assert.match(error, /Write state: no-write/);
+    assert.ok(!error.includes(text));
+    const succeeded = await invoke(name, params);
+    assert.equal(succeeded.isError, false);
+    const definition = f.tools.get(name) as unknown as {
+      renderResult: (result: unknown, options: unknown, theme: unknown, context: unknown) => { render: (width: number) => string[] };
+    };
+    const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+    for (const expanded of [false, true]) {
+      const view = (value: typeof succeeded) => definition.renderResult(
+        value.result, { expanded }, theme, { expanded, isError: value.isError },
+      ).render(120).join("\n");
+      assert.match(view(succeeded), name === "slate_log" ? /✓ research-log\.md/ : /✓ status\.md/);
+      assert.match(view(failed), /Write state: no-write/);
+      assert.doesNotMatch(view(succeeded) + view(failed), /FABRICATED_RECORD_TEXT/);
+      assert.doesNotMatch(JSON.stringify(succeeded.result), /FABRICATED_RECORD_TEXT/);
+    }
+    const path = join(dir, name === "slate_log" ? "research-log.md" : "status.md");
+    const alias = join(dir, "extra-name");
+    linkSync(path, alias);
+    try {
+      const blocked = await invoke(name, params);
+      const expected = "slate record: record has multiple names, possibly due to interrupted creation. Write state: no-write.";
+      assert.equal(blocked.isError, true);
+      assert.deepEqual(blocked.result.content, [{ type: "text", text: expected }]);
+      for (const expanded of [false, true]) {
+        assert.equal(definition.renderResult(blocked.result, { expanded }, theme, { expanded, isError: blocked.isError })
+          .render(120).join("\n").trim(), expected);
+      }
+    } finally { rmSync(alias); }
+  }
+  assert.equal((await invoke("slate_log", { action: "create", track: 1 })).isError, false);
+  assert.equal((await invoke("slate_log", { action: "hash", file: "status.md",
+    expected: createHash("sha256").update(text).digest("hex"), context: text, track: 1 })).isError, false);
+  const trackPath = join(dir, "track-1-research-log.md");
+  const beforeMismatch = readFileSync(trackPath);
+  const mismatch = await invoke("slate_log", {
+    action: "hash", file: "status.md", expected: "0".repeat(64), context: text, track: 1,
+  });
+  assert.equal(mismatch.isError, true);
+  const mismatchText = JSON.stringify(mismatch.result.content);
+  assert.match(mismatchText, /SHA-256 mismatch\. Write state: no-write\./);
+  assert.doesNotMatch(mismatchText, /FABRICATED_RECORD_TEXT/);
+  assert.deepEqual(readFileSync(trackPath), beforeMismatch);
+  assert.equal((await invoke("slate_log", { action: "create" })).isError, true);
+  assert.equal((await invoke("slate_log", { action: "hash", context: text })).isError, true);
+  assert.match(readFileSync(join(dir, "research-log.md"), "utf8"), /^Existing manual log\n## \[evidence\]/);
+  assert.equal(readFileSync(join(dir, "status.md"), "utf8"), text);
+  const rename = t.mock.method(fs, "renameSync", () => { throw new Error(text); });
+  syncBuiltinESMExports();
+  try {
+    const tool = f.tools.get("slate_status")!;
+    await assert.rejects(tool.execute("unknown", { content: text + " replacement" }, undefined, undefined, f.ctx),
+      { message: "slate record: replacement could not be verified. Write state: unknown." });
+  } finally { rename.mock.restore(); syncBuiltinESMExports(); }
+  const write = t.mock.method(fs, "writeSync", () => { throw new Error(text); });
+  syncBuiltinESMExports();
+  try {
+    const tool = f.tools.get("slate_log")!;
+    await assert.rejects(tool.execute("unknown", append, undefined, undefined, f.ctx),
+      (err: Error) => /append could not be verified.*Write state: unknown.*Earlier bytes:/.test(err.message) && !err.message.includes(text));
+  } finally { write.mock.restore(); syncBuiltinESMExports(); }
+});
+
+test("registered track log creation matches both byte forms in its description", { timeout: 3000 }, async t => {
+  const f = harness(t);
+  await f.setMode("on");
+  await f.action("start");
+  const source = f.saved().currentChange!;
+  const tool = f.tools.get("slate_log")!;
+  const description = (tool as Tool & { description: string }).description;
+  const forms = /Create writes `([^`]+)` followed by one line feed\. If the direct source folder has that track log, create writes `([^`]+)` followed by one line feed instead\./u.exec(description);
+  assert.ok(forms, "the create description gives both exact byte forms");
+  const create = async (track: number) => {
+    await tool.execute("create", { action: "create", track }, undefined, undefined, f.ctx);
+    return readFileSync(join(f.project, "slate-changes", f.saved().currentChange!, `track-${track}-research-log.md`));
+  };
+  assert.deepEqual(await create(1), Buffer.from(forms[1] + "\n"));
+  f.session("fork-owner");
+  await f.start("fork");
+  assert.equal(f.saved().sourceChange, source);
+  assert.deepEqual(await create(1), Buffer.from(forms[2]!.replace("<source>", source).replace("<track>", "1") + "\n"));
+  assert.deepEqual(await create(2), Buffer.from(forms[1] + "\n"));
+});
+
 type Tool = { execute: (...args: any[]) => Promise<{ content: Array<{ text: string }> }> };
-function harness(t: import("node:test").TestContext) {
+function harness(t: import("node:test").TestContext, trusted = true) {
   const root = mkdtempSync(join(tmpdir(), "slate-changes-"));
   const project = join(root, "project");
   mkdirSync(project);
@@ -49,7 +274,7 @@ function harness(t: import("node:test").TestContext) {
     registerTool(tool: Tool & { name: string }) { tools.set(tool.name, tool); },
     getActiveTools: () => active,
     setActiveTools(names: string[]) { active = names; },
-    getAllTools: () => [...tools.keys()].map((name) => ({ name })),
+    getAllTools: () => [...tools.values()],
     getThinkingLevel: () => undefined, sendMessage() {},
     appendEntry(name: string, data: SlateSnapshot) {
       if (failSave || failNextSave) { failNextSave = false; throw new Error("injected save failure"); }
@@ -59,7 +284,7 @@ function harness(t: import("node:test").TestContext) {
   };
   const ctx = {
     cwd: project, mode: "rpc", get hasUI() { return hasUI; }, model: undefined, modelRegistry: {},
-    isProjectTrusted: () => true,
+    isProjectTrusted: () => trusted,
     sessionManager: { getBranch: () => branch, getEntries: () => entries, getSessionId: () => sessionId, getSessionFile: () => undefined },
     ui: { notify: (message: string) => warnings.push(message), setWidget() {}, setStatus() {} },
   } as unknown as ExtensionContext;
@@ -79,6 +304,7 @@ function harness(t: import("node:test").TestContext) {
     },
     async action(action: "start" | "close") { return tools.get("slate_change")!.execute("id", { action }, undefined, undefined, ctx); },
     async resume() { await commands.get("slate")!.handler("resume", ctx); },
+    async setMode(value: "on" | "off") { await commands.get("slate")!.handler(value, ctx); },
     saved() { return entries.at(-1)!.data; },
     branchTo(snapshot: SlateSnapshot) { branch = [{ type: "custom", customType: "slate-state", data: snapshot }]; },
     session(id: string) { sessionId = id; },
@@ -325,21 +551,21 @@ const reportMethodGroups = [
   ["destination", ["Under `slate-changes/`, write only this report, assigned implementation maps and action scratch."]],
   ["start copy", ["Before each action’s first report write, copy the report to a temporary file.", "For a new report, use an empty copy."]],
   ["first append", ["Start reports with `>>`. Later appends use only `>>`."]],
-  ["append", ["Write each new text to its own temporary file.", "Create reports with the first `>>` append.", "Append each temporary file with `>>`."]],
-  ["final check", ["After its last write, the implementer checks the whole report once with `cat` and `cmp`.", "The report must equal the start copy followed by every appended temporary file in order."]],
+  ["append", ["Write each new text to its own temporary file.", "Create reports with the first `>>`.", "Append each temporary file with `>>`."]],
+  ["final check", ["After the last write, the implementer checks the whole report once with `cat` and `cmp`.", "The report must equal the start copy plus all appended temporary files in order."]],
   ["report", ["Report the path, comparison and result in the final response.", "Report a failed or unclear append or check and stop. Never retry that append."]],
 ] as const;
 
 const mapRules = [
   "Map duties apply in new or migrated changes.",
-  `For assigned maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing.`,
+  `For maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing.`,
   "Maps explain committed source at implementation end.",
   "For each delivered source commit, fixers update affected statements and the named commit, even if no statement changes.",
-  `Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash logging and successor checks: record-only.`,
+  `Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash and successor checks: record-only.`,
   "Keep interrupted edits as edits even when their destinations vanish.",
   "Pause map writes unless the task names the destination, creation or edit, write and check methods, read-only sources and, for edits, the eligible stored-bytes hash and verified preserved-copy path.",
   "Tasks name checked map-attempt entries.",
-  "Record-only: match stored bytes to the writer's same-attempt report before logging.",
+  "A record-only worker checks stored bytes against the writer's same-attempt report. The orchestrator logs the result.",
 ] as const;
 function assertMapMethod(task: string, rules: readonly string[] = mapRules) {
   for (const rule of rules) assert.equal(task.split(rule).length, 2, rule);
@@ -438,7 +664,7 @@ test("implementer receives its report path and approved method with and without 
   assert.doesNotThrow(() => resultAfterUnclearAppend(task!, 1));
   assert.throws(() => resultAfterUnclearAppend("The circle is red.", 1), /generated .* guidance must match the approved method/);
   assert.throws(() => resultAfterUnclearAppend(task!, 2), /an unclear append cannot be retried/);
-  assert.deepEqual(guidanceBytes, [1925, 2479], "portable production-rendered guidance bytes, source absent and present");
+  assert.deepEqual(guidanceBytes, [1926, 2480], "portable production-rendered guidance bytes, source absent and present");
   const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
   const format = (bytes: number) => bytes.toLocaleString("en-US");
   assert.ok(published.includes(`Its generated guidance is ${format(guidanceBytes[0]!)} UTF-8 bytes without a source folder.`));
@@ -451,37 +677,35 @@ test("implementer receives its report path and approved method with and without 
 
 test("all worker task identities retain literal totals and accepted growth", { timeout: 10000 }, async () => {
   const expected: Array<[string, number, number, number, number]> = [
-    ["append",14046,18468,4422,18473],
-    ["status creation",14046,18468,4422,18473],
-    ["status rewrite",14046,18468,4422,18473],
-    ["preservation retry",14046,18468,4422,18473],
-    ["map preservation retry",17812,22672,4860,22675],
-    ["draft creation",11775,13268,1493,13527],
-    ["activated plan edit",11775,18468,6693,18473],
-    ["design edit",14046,18468,4422,18473],
-    ["restoration and edit retry",14046,18468,4422,18473],
-    ["map edit",17812,22672,4860,22675],
-    ["map restoration and retry",17812,22672,4860,22675],
-    ["map command creation/hash/successor",26693,31952,5259,31975],
-    ["command creation",22927,27748,4821,27773],
-    ["hash logging",22927,27748,4821,27773],
-    ["successor checks",22927,27748,4821,27773],
-    ["Implementer report",1782,1925,143,1926],
-    ["Implementer report/map edit",19594,24597,5003,24601],
-    ["Implementer report/map retry",19594,24597,5003,24601],
-    ["Implementer report/map creation",28475,33877,5402,33901],
-    ["Fixer report",1782,1925,143,1926],
-    ["Fixer report/map edit",19594,24597,5003,24601],
-    ["Fixer report/map retry",19594,24597,5003,24601],
-    ["Fixer report/map creation",28475,33877,5402,33901],
-    ["Implementer report source",2336,2479,143,2480],
-    ["Implementer report/map edit source",20148,25151,5003,25155],
-    ["Implementer report/map retry source",20148,25151,5003,25155],
-    ["Implementer report/map creation source",29029,34431,5402,34455],
-    ["Fixer report source",2336,2479,143,2480],
-    ["Fixer report/map edit source",20148,25151,5003,25155],
-    ["Fixer report/map retry source",20148,25151,5003,25155],
-    ["Fixer report/map creation source",29029,34431,5402,34455],
+    ["record repair task",14547,14745,198,14745],
+    ["preservation retry",14046,19545,5499,19545],
+    ["map preservation retry",17812,23749,5937,23749],
+    ["draft creation",11775,14745,2970,14745],
+    ["activated plan edit",11775,19545,7770,19545],
+    ["design edit",14046,19545,5499,19545],
+    ["restoration and edit retry",14046,19545,5499,19545],
+    ["map edit",17812,23749,5937,23749],
+    ["map restoration and retry",17812,23749,5937,23749],
+    ["map command creation/hash/successor",26693,32939,6246,32939],
+    ["command creation",22927,28735,5808,28735],
+    ["worker hash check",22927,28735,5808,28735],
+    ["successor checks",22927,28735,5808,28735],
+    ["Implementer report",1782,1926,144,1926],
+    ["Implementer report/map edit",19594,25675,6081,25675],
+    ["Implementer report/map retry",19594,25675,6081,25675],
+    ["Implementer report/map creation",28475,34865,6390,34865],
+    ["Fixer report",1782,1926,144,1926],
+    ["Fixer report/map edit",19594,25675,6081,25675],
+    ["Fixer report/map retry",19594,25675,6081,25675],
+    ["Fixer report/map creation",28475,34865,6390,34865],
+    ["Implementer report source",2336,2480,144,2480],
+    ["Implementer report/map edit source",20148,26229,6081,26229],
+    ["Implementer report/map retry source",20148,26229,6081,26229],
+    ["Implementer report/map creation source",29029,35419,6390,35419],
+    ["Fixer report source",2336,2480,144,2480],
+    ["Fixer report/map edit source",20148,26229,6081,26229],
+    ["Fixer report/map retry source",20148,26229,6081,26229],
+    ["Fixer report/map creation source",29029,35419,6390,35419],
   ];
   const text = (path: string | URL) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const size = (value: string) => Buffer.byteLength(value);
@@ -492,12 +716,12 @@ test("all worker task identities retain literal totals and accepted growth", { t
   const m = size(text(new URL("../docs/maps.md", import.meta.url)))
     + size(text(new URL("../docs/diagram-rules.md", import.meta.url)));
   const actual: Array<[string, number]> = [
-    ["append", c+n], ["status creation", c+n], ["status rewrite", c+n],
+    ["record repair task", c],
     ["preservation retry", c+n], ["map preservation retry", c+n+m],
     ["draft creation", c], ["activated plan edit", c+n], ["design edit", c+n],
     ["restoration and edit retry", c+n], ["map edit", c+n+m], ["map restoration and retry", c+n+m],
     ["map command creation/hash/successor", c+size(worker)+m],
-    ["command creation", c+size(worker)], ["hash logging", c+size(worker)], ["successor checks", c+size(worker)],
+    ["command creation", c+size(worker)], ["worker hash check", c+size(worker)], ["successor checks", c+size(worker)],
   ];
   let thread: Tool | undefined, rendered = "";
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
@@ -529,11 +753,13 @@ test("all worker task identities retain literal totals and accepted growth", { t
       assert.ok(value <= limit, id);
     }
   };
+  assert.deepEqual(expected.map(([, , , , limit]) => limit), [14745, 19545, 23749, 14745, 19545, 19545, 19545, 23749, 23749, 32939, 28735, 28735, 28735, 1926, 25675, 25675, 34865, 1926, 25675, 25675, 34865, 2480, 26229, 26229, 35419, 2480, 26229, 26229, 35419], "exact task limits");
   check(actual);
   const publication = text(new URL("../verification/README.md", import.meta.url))
     .split("\n## Workflow-phase context maintenance\n")[1]?.split("\n## ")[0];
   assert.ok(publication, "workflow-phase maintenance section");
   const mapReads: Record<string, string> = {
+    "record repair task": "Record repair task",
     "map preservation retry": "Common plus narrow with maps",
     "map edit": "Common plus narrow with maps",
     "map restoration and retry": "Common plus narrow with maps",
@@ -550,8 +776,10 @@ test("all worker task identities retain literal totals and accepted growth", { t
     assert.deepEqual(rows, [`| ${label} | ${limit.toLocaleString("en-US")} |`], `published worker limit: ${id}`);
     compared++;
   }
-  assert.equal(compared, 16, "worker task rows compared with their published limits");
-  assert.equal(actual.length, 31);
+  assert.equal(compared, 17, "worker task rows compared with their published limits");
+  assert.equal(actual.length, 29);
+  assert.match(publication, /402 session continuation pairs and 29 worker task kinds/);
+  assert.throws(() => check([["append", 19545], ...actual]));
   assert.throws(() => check(actual.slice(1)));
   assert.throws(() => check([...actual, actual[0]!]));
   assert.throws(() => check([["unexpected task", actual[0]![1]], ...actual.slice(1)]));

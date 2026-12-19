@@ -19,9 +19,13 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getCapabilities, hyperlink } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
+import { Check } from "typebox/value";
+import { RecordWriteError } from "./record-admission.ts";
+import { createSlateLog, slateLogParameters, slateLogRequest } from "./slate-log.ts";
+import { createSlateStatus } from "./slate-status.ts";
 import { createChangeFolder } from "./artifact-names.ts";
-import { renderCompactCall, renderCompactResult } from "./render.ts";
+import { renderCompactCall, renderCompactResult, recordDisplay } from "./render.ts";
 import { createChangeDirectory } from "./slate-files.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SlateHandoffHooks } from "./handoff.ts";
@@ -76,7 +80,22 @@ import {
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
-const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", "slate_change"];
+const RECORD_TOOLS = ["slate_log", "slate_status"] as const;
+const isRecordTool = (name: string): name is typeof RECORD_TOOLS[number] => RECORD_TOOLS.some(tool => tool === name);
+const CHANGE_TOOLS = new Set(["slate_change", ...RECORD_TOOLS]);
+const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", ...CHANGE_TOOLS];
+const outsideMode = () => new RecordWriteError("orchestrator mode required");
+
+function prepareRecordArguments<S extends TSchema>(schema: S) {
+	return (args: unknown) => {
+		// Pi supplies an empty object when final argument parsing fails.
+		// Throw before Pi validates or reports the original arguments.
+		if (Check(schema, args)) return args;
+		throw new RecordWriteError("invalid record arguments");
+	};
+}
+
+const recordDescription = "No write path is accepted. Verify prerequisites before dependent calls. Slate errors give a reason and write state. Orchestrator mode only.";
 
 /**
  * Build the orchestrator doctrine. Rules 8–10 reference the package-shipped
@@ -303,28 +322,28 @@ function buildDoctrine(
 
 Plan. Workers execute.
 
-1. Do tactical work only through bounded \`thread\` actions. You cannot edit files or run commands.
+1. Do all tactical work via bounded \`thread\` actions. Never edit files or run commands. Write records only with \`slate_log\` or \`slate_status\`.
 2. Dispatch independent actions in parallel in one turn.
 3. Each \`thread\` starts one action. Follow-ups need new threads. No worker conversation crosses threads.
-4. Pass prior episode ids in \`context\`, not repeated content. Slate loads them in worker prompts.
+4. Pass episode ids in \`context\`, not text. Slate loads episodes in worker prompts.
 5. Orient with read-only tools. Delegate substantial work.
-6. Update strategy after episodes. Partial responses fail. No-response failures use fixed episodes. Adapt to STATUS: FAILED. Never retry blindly.
+6. Adapt strategy after episodes and on STATUS: FAILED. Partial responses fail. No response uses a fixed episode. Never retry blindly.
 7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.
-8. Keep separate change/track records. NAMED: defect, place,
-   consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work,
-   even documentation-only. Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
-   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later.
+8. Keep change/track records separate. NAMED: defect, place,
+   consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design,
+   even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
+   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.
    Late areas add only specialists if Reviewer I ran. Definitions: ${BLAST_RADIUS_DOC}.
    Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.
    Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.
    Apply evidence and prior answers first.
-   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area requires design, user
+   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user
    validation, focus reconfirmation, adversarial design review, and final approval.
    Lifecycle governs blocking code-track acceptance regardless of proved areas.
    Final acceptance always blocks.
    Lifecycle governs short plans, internal splits, packages and behavior summaries.
    ${rule8Tail}${routingRecommendationTail}
-9. Before review dispatch, follow ${REVIEW_RULES_DOC}. Read unless in context.
+9. Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.
    Implementation review: pass built-in perspectives and data.
    No-area model choice follows Lifecycle.${rule9Tail}${followUpTail}
 10. Design rationale: ${DESIGN_PRINCIPLES_DOC}. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.${changePaths}${earlierLogs}${legacyPath}${numberedTail([
@@ -363,14 +382,16 @@ const PAUSED_ADDENDUM = `
 
 # PAUSED
 
-Slate is paused for handoff. Orchestrator worker dispatches remain available.
-Save the project state in the research log through exactly one worker at a time.
-Wait for that worker result and verify that it reports success before writing the
-final handoff brief. If preparation fails or is incomplete, report that fact and
-do not claim that the state was saved. Do not start other user work. Reply with
-a concise handoff brief (overall goal, per-thread state with episode ids,
-immediate next actions) and direct the user to run /slate handoff [optional
-focus].`;
+Worker dispatch and the owner's slate_log stay open.
+Start no other user work. Follow Lifecycle's handoff block.
+Verify typed handoff entries before the brief.
+Save an existing subtree log first. On failure skip the root save.
+Name its required entry in the final root entry.
+Report failed or incomplete preparation.
+Say "not written" only for proved no-write.
+If unknown, say the write could not be verified. Pass the recovery stop in the brief.
+Give goal, thread states with episode ids, and next actions.
+Request /slate handoff [optional focus].`;
 
 /**
  * Report one refused prompt on exactly ONE channel, and never throw.
@@ -498,6 +519,7 @@ export function registerSlateMode(
 			if (params.action === "close") {
 				if (!store.currentChange) throw new Error("slate: no change is open");
 				store.assertNoActionTemporaryOwners();
+				store.recordAdmission.invalidate();
 				const old = store.currentChange;
 				const source = store.sourceChange;
 				const owner = store.changeOwnerSessionId;
@@ -527,10 +549,37 @@ export function registerSlateMode(
 		},
 	});
 
+	const runLog = createSlateLog(store);
+	const prepareLog = prepareRecordArguments(slateLogRequest);
+	// Pi exposes the original schema reference in its registered tool information.
+	const logParameters = { ...slateLogParameters };
+	const statusParameters = Type.Object({ content: Type.String() }, { additionalProperties: false });
+	const recordSchemas = { slate_log: logParameters, slate_status: statusParameters };
+	pi.registerTool({
+		name: "slate_log",
+		label: "Slate research log",
+		description: "Append needs type, title and body. Create needs track. Create writes `# Research log` followed by one line feed. If the direct source folder has that track log, create writes `Read-only earlier log: slate-changes/<source>/track-<track>-research-log.md` followed by one line feed instead. Use the direct source folder name for <source> and the canonical track identifier for <track>. Hash needs file (a name in the current change folder), expected (full SHA-256) and context. Omit track for root append or hash. The title limit is 300 bytes. The stored entry limit is 64 KiB (1 KiB is 1,024 bytes). Slate adds line breaks to body and context lines over 4 KiB. Success gives the record name, action, added line break count and whether a word was split. A hash mismatch can remove a temporary name but changes no record bytes. " + recordDescription,
+		parameters: logParameters,
+		prepareArguments: prepareLog,
+		execute: (id, args, signal, update, ctx) => runLog(id, prepareLog(args), signal, update, ctx),
+		...recordDisplay("slate_log", args => Check(slateLogRequest, args)),
+	});
+	pi.registerTool({
+		name: "slate_status",
+		label: "Slate status",
+		description: "Create or replace status.md in the current change. Supply the entire file as content. The limits are 256 KiB per file and 4 KiB per line (1 KiB is 1,024 bytes). Slate refuses long lines without adding breaks. Success gives the record name. " + recordDescription,
+		parameters: statusParameters,
+		prepareArguments: prepareRecordArguments(statusParameters),
+		execute: createSlateStatus(store),
+		...recordDisplay("slate_status", args => Check(statusParameters, args)),
+	});
+
 	const getOrchestratorTools = () => {
 		// Both settings select the same tools.
 		void getConfig().workflow?.asyncThreadScheduling;
-		return ORCHESTRATOR_TOOLS;
+		const registered = pi.getAllTools();
+		return ORCHESTRATOR_TOOLS.filter(name => !isRecordTool(name) ||
+			registered.find(tool => tool.name === name)?.parameters === recordSchemas[name]);
 	};
 
 	const enforceToolLimit = (allowedTools: string[]) => {
@@ -538,7 +587,7 @@ export function registerSlateMode(
 		if (savedTools) {
 			const seen = new Set(savedTools);
 			for (const name of active) {
-				if (name !== "slate_change" && !allowedTools.includes(name) && !seen.has(name)) {
+				if (!CHANGE_TOOLS.has(name) && !allowedTools.includes(name) && !seen.has(name)) {
 					savedTools.push(name);
 					seen.add(name);
 				}
@@ -551,13 +600,13 @@ export function registerSlateMode(
 
 	const setMode = (on: boolean, persist: boolean) => {
 		if (on && !store.orchestratorMode) {
-			savedTools = pi.getActiveTools().filter((name) => name !== "slate_change");
+			savedTools = pi.getActiveTools().filter((name) => !CHANGE_TOOLS.has(name));
 			enforceToolLimit(getOrchestratorTools());
 		} else if (!on && store.orchestratorMode) {
 			const baseline = savedTools ?? pi.getAllTools().map((tool) => tool.name);
 			const allowedTools = getOrchestratorTools();
 			const extras = pi.getActiveTools().filter((name) => !allowedTools.includes(name));
-			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => name !== "slate_change"));
+			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => !CHANGE_TOOLS.has(name)));
 			savedTools = undefined;
 		}
 		if (!on) { store.paused = false; store.pauseReason = undefined; } // a pause is meaningless outside orchestrator mode
@@ -765,6 +814,13 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
+		if (isRecordTool(event.toolName)) {
+			if (!store.orchestratorMode) return { block: true, reason: outsideMode().message };
+			if (!getOrchestratorTools().includes(event.toolName)) {
+				return { block: true, reason: new RecordWriteError("record tool registration unavailable").message };
+			}
+			return undefined;
+		}
 		if (store.orchestratorMode && !getOrchestratorTools().includes(event.toolName)) {
 			return { block: true, reason: "slate: orchestrator mode does not allow this tool." };
 		}
@@ -942,14 +998,14 @@ export function registerSlateMode(
 		}
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
-			if (active.includes("slate_change")) pi.setActiveTools(active.filter((name) => name !== "slate_change"));
+			if (active.some((name) => CHANGE_TOOLS.has(name))) pi.setActiveTools(active.filter((name) => !CHANGE_TOOLS.has(name)));
 		} else {
 			const allowedTools = getOrchestratorTools();
 			if (!savedTools) {
 				const active = pi.getActiveTools();
 				// A restricted restored set can include new tools. It is not a pre-mode baseline.
 				if (seededMode || allowedTools.some((name) => !active.includes(name))) {
-					savedTools = active.filter((name) => name !== "slate_change");
+					savedTools = active.filter((name) => !CHANGE_TOOLS.has(name));
 				}
 			}
 			enforceToolLimit(allowedTools);

@@ -1,9 +1,6 @@
 # Safe record-write command
 
-Appends, status creation/rewrite, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution.
-Command creation (including absent-record restoration), hash logging and successor checks read all.
-Drafts read only common rules.
-Reports use generated guidance plus map reads.
+See Manual records and safe writes for required reads and attempt entry duties.
 The task supplies record permissions and explicit methods under the common change-record rules.
 This reference grants no record permission.
 
@@ -66,8 +63,8 @@ Every success requires exit 0, code ok and stage complete.
 Every success also requires expected agreed when a hash was supplied, otherwise not-supplied.
 Creation requires operation create, writeState verified, equal true, equal full sourceHash and destinationHash, retainedVerified false and protections.exclusiveCreate applied.
 When supplied, the expected hash must equal both reported hashes.
-Report that hash to the record-only logging worker.
-The logging worker runs `node COMMAND hash --expected HASH -- DESTINATION` with the reported hash and logs only on agreement.
+Report that hash to the orchestrator.
+Follow the common rules for checking and logging.
 The logged identity must equal the supplied logged or approval identity when present.
 Comparison requires writeState not-created, equal true, equal full hashes, retainedVerified false and expected not-supplied.
 Hashing requires writeState not-created, a full sourceHash, equal null, destinationHash null and retainedVerified false.
@@ -149,10 +146,9 @@ Reports contain no paths or operating-system text.
 
 Before first write, copy current bytes to an action-folder start file (empty if new).
 Put payloads in separate files there.
-Append with `>>`.
-Copy the temporary file for status creation or rewrites.
+Append reports with `>>`.
 Use the assigned command for new designs, maps and plans.
-With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.
+Follow the common report check under Manual records and safe writes.
 
 ### Active preservation and attempt execution
 
@@ -177,7 +173,6 @@ First recovery retention omits --expected and logs sourceHash as recovery-only b
 Each allows first attempt + one next-name retry with first recorded identity as expected.
 Unreliable identity or unclear/exhausted history pauses.
 Entry = one attempt: record, operation (path, checked creation/edit entry), kind, number, method, destination, known expected hash.
-Only record-only workers append/check entries.
 No recursive entries.
 Missing results consume attempts.
 Requests/sessions reset none.
