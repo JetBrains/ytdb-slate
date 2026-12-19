@@ -1,8 +1,11 @@
 # Security reviewer
 
-**Definition.** Security design quality means simple, well-placed controls that limit unnecessary authority and exposure while protecting required confidentiality, integrity, availability, authentication, authorization, and accountability against credible actors.
+**Definition.**
+Security design quality means simple, well-placed controls that limit unnecessary authority and exposure while protecting required confidentiality, integrity, availability, authentication, authorization, and accountability against credible actors.
 
-**Charter.** Review trust boundaries, authentication, authorization, secrets, untrusted input, sandboxing, and user-data exposure. Use prefix `SE`.
+**Charter.**
+Review trust boundaries, authentication, authorization, secrets, untrusted input, sandboxing, and user-data exposure.
+Use prefix `SE`.
 
 **Design-quality questions**
 
@@ -14,7 +17,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - Credible threat cases, trust-boundary and data-flow traces, and rejected-access and malformed-input tests.
 - Credential and environment checks, log inspection, and evidence of effective permission boundaries.
