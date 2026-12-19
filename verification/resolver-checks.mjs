@@ -3451,7 +3451,7 @@ Use [track-workflow.md](track-workflow.md) § Migration for compatibility.
 Use its § Session handoff and the research log for ownership.`);
 			}
 			const protectedRepairOwners = Object.freeze({
-				"repair-rounds": "f32ddc094d57ac4977018b27af23e7b6babf78318bea8ad359abb1a98bb1d1a5",
+				"repair-rounds": "f9a9940779f3b317c90b68d3319f4c9561e9e510bfef7d78b783074d6787badb",
 				"repair-consultations": "782230608dd19a0d4c15b5c9914f257f8824a366e6b1dbda8aef3b8c0fba63e8",
 				"child-fix-title": "423264fe845a64f12e87dafc1740bf71ba8cbc23d8afd6344bc14bd6f98a1348",
 			});
@@ -5788,7 +5788,7 @@ Record each grant in the override log.`,
 				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
 				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
-				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "f8f793d82de25a67c1b86774c62dc196607507e0357c5c9ed5976a2205346dda", "complete owner source"],
+				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "19ad4e42347938088096c40184608d8dfc7a99cd5d7501eee70bcba270c77a40", "complete owner source"],
 				["the common policy states the boundary and links the clone method to the owner", commonReview.split("\nNever edit the reviewed checkout.\n").length === 2 && commonReview.split("\n[Fault checks](review-write-scope.md) use your outside clone.\n").length === 2, "both common policy statements"],
 				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 3).join("\n") === "Reviewers find.\nImplementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
 				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Put the diff in the supplied action folder.\nDelete the diff before finishing.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use."), "both change states"],

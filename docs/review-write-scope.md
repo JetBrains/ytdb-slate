@@ -47,4 +47,3 @@ For gate verdicts and consultation results, follow [Fix loop and gate verdicts](
 STILL OPEN requires evidence that the defect remains.
 When a needed run did not happen, check the remaining evidence against the five verdicts in [Fix loop and gate verdicts](review-rules.md#fix-loop-and-gate-verdicts).
 If that evidence supports none of the verdicts for a finding, report an evidence gap and return no verdict for that finding.
-This result is the only exception to the one-verdict duty in that section.
