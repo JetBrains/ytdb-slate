@@ -551,21 +551,21 @@ const reportMethodGroups = [
   ["destination", ["Under `slate-changes/`, write only this report, assigned implementation maps and action scratch."]],
   ["start copy", ["Before each action’s first report write, copy the report to a temporary file.", "For a new report, use an empty copy."]],
   ["first append", ["Start reports with `>>`. Later appends use only `>>`."]],
-  ["append", ["Write each new text to its own temporary file.", "Create reports with the first `>>` append.", "Append each temporary file with `>>`."]],
-  ["final check", ["After its last write, the implementer checks the whole report once with `cat` and `cmp`.", "The report must equal the start copy followed by every appended temporary file in order."]],
+  ["append", ["Write each new text to its own temporary file.", "Create reports with the first `>>`.", "Append each temporary file with `>>`."]],
+  ["final check", ["After the last write, the implementer checks the whole report once with `cat` and `cmp`.", "The report must equal the start copy plus all appended temporary files in order."]],
   ["report", ["Report the path, comparison and result in the final response.", "Report a failed or unclear append or check and stop. Never retry that append."]],
 ] as const;
 
 const mapRules = [
   "Map duties apply in new or migrated changes.",
-  `For assigned maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing.`,
+  `For maps, read <${CHANGE_RECORDS_DOC}> § Manual records and safe writes before writing.`,
   "Maps explain committed source at implementation end.",
   "For each delivered source commit, fixers update affected statements and the named commit, even if no statement changes.",
-  `Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash logging and successor checks: record-only.`,
+  `Create assigned new maps only with the installed safe-record-write command. Read <${SAFE_RECORD_WRITE_DOC}>: introduction and § Record preparation and recovery execution for edits, preservation and present-record repair, all for command creation (also absent-record restoration). Hash and successor checks: record-only.`,
   "Keep interrupted edits as edits even when their destinations vanish.",
   "Pause map writes unless the task names the destination, creation or edit, write and check methods, read-only sources and, for edits, the eligible stored-bytes hash and verified preserved-copy path.",
   "Tasks name checked map-attempt entries.",
-  "Record-only: match stored bytes to the writer's same-attempt report before logging.",
+  "A record-only worker checks stored bytes against the writer's same-attempt report. The orchestrator logs the result.",
 ] as const;
 function assertMapMethod(task: string, rules: readonly string[] = mapRules) {
   for (const rule of rules) assert.equal(task.split(rule).length, 2, rule);
@@ -664,7 +664,7 @@ test("implementer receives its report path and approved method with and without 
   assert.doesNotThrow(() => resultAfterUnclearAppend(task!, 1));
   assert.throws(() => resultAfterUnclearAppend("The circle is red.", 1), /generated .* guidance must match the approved method/);
   assert.throws(() => resultAfterUnclearAppend(task!, 2), /an unclear append cannot be retried/);
-  assert.deepEqual(guidanceBytes, [1925, 2479], "portable production-rendered guidance bytes, source absent and present");
+  assert.deepEqual(guidanceBytes, [1926, 2480], "portable production-rendered guidance bytes, source absent and present");
   const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
   const format = (bytes: number) => bytes.toLocaleString("en-US");
   assert.ok(published.includes(`Its generated guidance is ${format(guidanceBytes[0]!)} UTF-8 bytes without a source folder.`));
@@ -677,37 +677,35 @@ test("implementer receives its report path and approved method with and without 
 
 test("all worker task identities retain literal totals and accepted growth", { timeout: 10000 }, async () => {
   const expected: Array<[string, number, number, number, number]> = [
-    ["append",14046,19347,5301,19347],
-    ["status creation",14046,19347,5301,19347],
-    ["status rewrite",14046,19347,5301,19347],
-    ["preservation retry",14046,19347,5301,19347],
-    ["map preservation retry",17812,23551,5739,23551],
-    ["draft creation",11775,14547,2772,14547],
-    ["activated plan edit",11775,19347,7572,19347],
-    ["design edit",14046,19347,5301,19347],
-    ["restoration and edit retry",14046,19347,5301,19347],
-    ["map edit",17812,23551,5739,23551],
-    ["map restoration and retry",17812,23551,5739,23551],
-    ["map command creation/hash/successor",26693,32741,6048,32741],
-    ["command creation",22927,28537,5610,28537],
-    ["hash logging",22927,28537,5610,28537],
-    ["successor checks",22927,28537,5610,28537],
-    ["Implementer report",1782,1925,143,1926],
-    ["Implementer report/map edit",19594,25476,5882,25476],
-    ["Implementer report/map retry",19594,25476,5882,25476],
-    ["Implementer report/map creation",28475,34666,6191,34666],
-    ["Fixer report",1782,1925,143,1926],
-    ["Fixer report/map edit",19594,25476,5882,25476],
-    ["Fixer report/map retry",19594,25476,5882,25476],
-    ["Fixer report/map creation",28475,34666,6191,34666],
-    ["Implementer report source",2336,2479,143,2480],
-    ["Implementer report/map edit source",20148,26030,5882,26030],
-    ["Implementer report/map retry source",20148,26030,5882,26030],
-    ["Implementer report/map creation source",29029,35220,6191,35220],
-    ["Fixer report source",2336,2479,143,2480],
-    ["Fixer report/map edit source",20148,26030,5882,26030],
-    ["Fixer report/map retry source",20148,26030,5882,26030],
-    ["Fixer report/map creation source",29029,35220,6191,35220],
+    ["record repair task",14547,14745,198,14745],
+    ["preservation retry",14046,19545,5499,19545],
+    ["map preservation retry",17812,23749,5937,23749],
+    ["draft creation",11775,14745,2970,14745],
+    ["activated plan edit",11775,19545,7770,19545],
+    ["design edit",14046,19545,5499,19545],
+    ["restoration and edit retry",14046,19545,5499,19545],
+    ["map edit",17812,23749,5937,23749],
+    ["map restoration and retry",17812,23749,5937,23749],
+    ["map command creation/hash/successor",26693,32939,6246,32939],
+    ["command creation",22927,28735,5808,28735],
+    ["worker hash check",22927,28735,5808,28735],
+    ["successor checks",22927,28735,5808,28735],
+    ["Implementer report",1782,1926,144,1926],
+    ["Implementer report/map edit",19594,25675,6081,25675],
+    ["Implementer report/map retry",19594,25675,6081,25675],
+    ["Implementer report/map creation",28475,34865,6390,34865],
+    ["Fixer report",1782,1926,144,1926],
+    ["Fixer report/map edit",19594,25675,6081,25675],
+    ["Fixer report/map retry",19594,25675,6081,25675],
+    ["Fixer report/map creation",28475,34865,6390,34865],
+    ["Implementer report source",2336,2480,144,2480],
+    ["Implementer report/map edit source",20148,26229,6081,26229],
+    ["Implementer report/map retry source",20148,26229,6081,26229],
+    ["Implementer report/map creation source",29029,35419,6390,35419],
+    ["Fixer report source",2336,2480,144,2480],
+    ["Fixer report/map edit source",20148,26229,6081,26229],
+    ["Fixer report/map retry source",20148,26229,6081,26229],
+    ["Fixer report/map creation source",29029,35419,6390,35419],
   ];
   const text = (path: string | URL) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const size = (value: string) => Buffer.byteLength(value);
@@ -718,12 +716,12 @@ test("all worker task identities retain literal totals and accepted growth", { t
   const m = size(text(new URL("../docs/maps.md", import.meta.url)))
     + size(text(new URL("../docs/diagram-rules.md", import.meta.url)));
   const actual: Array<[string, number]> = [
-    ["append", c+n], ["status creation", c+n], ["status rewrite", c+n],
+    ["record repair task", c],
     ["preservation retry", c+n], ["map preservation retry", c+n+m],
     ["draft creation", c], ["activated plan edit", c+n], ["design edit", c+n],
     ["restoration and edit retry", c+n], ["map edit", c+n+m], ["map restoration and retry", c+n+m],
     ["map command creation/hash/successor", c+size(worker)+m],
-    ["command creation", c+size(worker)], ["hash logging", c+size(worker)], ["successor checks", c+size(worker)],
+    ["command creation", c+size(worker)], ["worker hash check", c+size(worker)], ["successor checks", c+size(worker)],
   ];
   let thread: Tool | undefined, rendered = "";
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
@@ -755,12 +753,13 @@ test("all worker task identities retain literal totals and accepted growth", { t
       assert.ok(value <= limit, id);
     }
   };
-  assert.deepEqual(expected.map(([, , , , limit]) => limit), [19347, 19347, 19347, 19347, 23551, 14547, 19347, 19347, 19347, 23551, 23551, 32741, 28537, 28537, 28537, 1926, 25476, 25476, 34666, 1926, 25476, 25476, 34666, 2480, 26030, 26030, 35220, 2480, 26030, 26030, 35220], "exact task limits");
+  assert.deepEqual(expected.map(([, , , , limit]) => limit), [14745, 19545, 23749, 14745, 19545, 19545, 19545, 23749, 23749, 32939, 28735, 28735, 28735, 1926, 25675, 25675, 34865, 1926, 25675, 25675, 34865, 2480, 26229, 26229, 35419, 2480, 26229, 26229, 35419], "exact task limits");
   check(actual);
   const publication = text(new URL("../verification/README.md", import.meta.url))
     .split("\n## Workflow-phase context maintenance\n")[1]?.split("\n## ")[0];
   assert.ok(publication, "workflow-phase maintenance section");
   const mapReads: Record<string, string> = {
+    "record repair task": "Record repair task",
     "map preservation retry": "Common plus narrow with maps",
     "map edit": "Common plus narrow with maps",
     "map restoration and retry": "Common plus narrow with maps",
@@ -777,8 +776,10 @@ test("all worker task identities retain literal totals and accepted growth", { t
     assert.deepEqual(rows, [`| ${label} | ${limit.toLocaleString("en-US")} |`], `published worker limit: ${id}`);
     compared++;
   }
-  assert.equal(compared, 16, "worker task rows compared with their published limits");
-  assert.equal(actual.length, 31);
+  assert.equal(compared, 17, "worker task rows compared with their published limits");
+  assert.equal(actual.length, 29);
+  assert.match(publication, /402 session continuation pairs and 29 worker task kinds/);
+  assert.throws(() => check([["append", 19545], ...actual]));
   assert.throws(() => check(actual.slice(1)));
   assert.throws(() => check([...actual, actual[0]!]));
   assert.throws(() => check([["unexpected task", actual[0]![1]], ...actual.slice(1)]));

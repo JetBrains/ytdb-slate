@@ -26,7 +26,7 @@ Approval identifies approved design bytes and binds replacement, but proves no s
 Verified-write, successor and adoption identities support evidence, restoration, classification and successors, not replacement.
 Verified copies exclude successor use.
 Recovery-only permits classification alone, never binding.
-Occupied creation matches only its interrupted attempt's checked expected hash.
+Occupied command creation matches only its interrupted attempt's checked expected hash.
 Without it, pause even on later approval/task agreement.
 It grants no other evidence use.
 Bound payloads prove only same-attempt authorized replacement arrival, not prior state or successors.
@@ -36,7 +36,7 @@ The orchestrator logs and checks the agreement.
 Exit 3 proves no write.
 The interrupted operation selects the writer.
 Baselines and successors stay record-only.
-Unknown bytes need checked retention and recovery-only logging before an edit decision acts.
+Unknown design, map or plan bytes need checked retention and recovery-only logging before an edit decision acts.
 A pre-activation logged verified-write identity counts as a result.
 Other pre-activation history needs a logged user decision without waiving stop evidence.
 Only disagreement between successive observations made after stop evidence was recorded pauses and voids it.
@@ -68,7 +68,7 @@ For unknown track log or status creation, inspect the final name after stop evid
 Retry if absent.
 Count arrival only if bytes match the `slate_log` description or saved status `content`.
 For an unproved occupant, pause and tell the user.
-Never overwrite a creation occupant.
+Never overwrite a creation occupant in tool recovery.
 
 Interrupted creation can leave `.slate-log-<basename>-<UUID>.tmp` beside the record.
 UUID means universally unique identifier.
@@ -98,4 +98,34 @@ Before replacement, restoration or edit retry, command-preserve present bytes in
 Refresh separate-file and restore-source proof immediately before repair, else pause.
 Classification grants no replacement.
 Read these decisions on every exception.
+
+## Record repair task
+
+Use only if the tool cannot write or restore the record. Follow tool rules for cut or unclear appends.
+Pause affected work. Tell the user the damage, exact operation and whether it keeps a copy.
+User approval in conversation authorizes dispatch. Do not wait for an unwritable log.
+On unknown, get stop evidence before inspection or repair.
+
+Name the record and exact operation in the task. Change nothing else. Change earlier bytes only as approved.
+Repair only in the current change folder. Earlier fork records and legacy root logs stay read-only.
+If required, first copy only readable record bytes unchanged into the current change folder. Follow no link to another file.
+User approval of loss is required to change without a copy.
+If the state differs from the approval, stop before any change and report.
+
+End on a checked worker result or, if missing or unclear, only on stop evidence.
+Until then, make no tool call and start no other writer for the record.
+Then inspect the record and any copy before writing to the record.
+The result states changes, copy path or absence, and remaining loss.
+The first entry logs approval, operation, changed part, result facts and unlogged stop evidence.
+If the result is missing or unclear, log that and the observed state. Claim no worker success.
+If writes still fail, pause and tell the user.
+
+Repair proves no entry. Approval confirms no earlier decision or check.
+Entries in the changed part are unproved recovery material. A hash entry there gives no identity until a new hash call agrees.
+Reserved line and hash guarantees exclude the changed part.
+
+Do not transfer sessions, close the change or fork while the task runs.
+State every open repair duty in the brief even if the handoff entry cannot be saved.
+
+Slate does not enforce these rules. Task text and approval set the limits. Common rules give no fixed steps. Kept-byte and complete-version guarantees cover tool writes.
 

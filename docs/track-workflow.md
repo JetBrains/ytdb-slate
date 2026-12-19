@@ -427,11 +427,12 @@ A design track plans a nested change before implementation.
 The design-track boundary precedes research, expansion, and design work.
 The code-track boundary follows all required planning and pre-implementation gates.
 These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation.
-Save subtree detail in the active subtree log first.
-Save the state summary in the root `research-log.md` last as a typed `handoff` entry.
-The summary names the subtree entry it relies on.
+Worker dispatch and `slate_log` stay enabled.
+Save and verify a typed `handoff` entry in the active subtree log if present.
+If that save fails, stop before writing the root summary.
 For a review-fix subtree, use the affected code track's existing records.
-When no subtree log exists, save the summary in the root log alone.
+Save the final typed `handoff` entry in the root log. Name any required subtree entry.
+Verify the root save before the brief.
 
 Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause.
 A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds.
@@ -640,7 +641,10 @@ Only the user deletes a delivered or abandoned change folder.
 
 ### Handoff summary
 
-Before a session handoff, use § Confirmation gate's handoff block for record order and the subtree-entry reference.
+Follow § Confirmation gate's handoff block.
+Report failed or incomplete preparation. Say "not written" only for proved no-write.
+For an unknown write state, say the write could not be verified.
+Pass the recovery stop in the brief. The successor follows [record-write-recovery.md](record-write-recovery.md).
 The root state summary names the proved focus areas and risk-record location, current track, current implementer report location, last boundary marker, live registers, open findings, checks run, next action, and the last shown or fallback approved comparison versions.
 A context-budget handoff, user-requested handoff, or session end with unfinished work triggers this summary.
 

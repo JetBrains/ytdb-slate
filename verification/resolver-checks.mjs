@@ -1507,14 +1507,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7241, lines: 9, paths: 0 }, trusted: { portable: 12671, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 12741, lines: 78, paths: 6 },
-			extensions: { portable: 14018, lines: 87, paths: 5 }, allTails: { portable: 14088, lines: 88, paths: 6 },
-			followUp: { portable: 14092, lines: 88, paths: 5 }, routing: { portable: 14071, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 14162, lines: 89, paths: 6 }, draftRouting: { portable: 14137, lines: 89, paths: 6 },
-			followUpRouting: { portable: 14145, lines: 89, paths: 5 }, maximal: { portable: 14211, lines: 90, paths: 6 },
-			maximalOpen: { portable: 14409, lines: 91, paths: 6 }, maximalLinked: { portable: 14639, lines: 93, paths: 6 },
-			dogfood: { portable: 14827, lines: 115, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 12645, lines: 77, paths: 5 },
+			untrusted: { portable: 2713, lines: 33, paths: 4 }, draft: { portable: 12715, lines: 78, paths: 6 },
+			extensions: { portable: 13992, lines: 87, paths: 5 }, allTails: { portable: 14062, lines: 88, paths: 6 },
+			followUp: { portable: 14066, lines: 88, paths: 5 }, routing: { portable: 14045, lines: 88, paths: 5 },
+			draftFollowUp: { portable: 14136, lines: 89, paths: 6 }, draftRouting: { portable: 14111, lines: 89, paths: 6 },
+			followUpRouting: { portable: 14119, lines: 89, paths: 5 }, maximal: { portable: 14185, lines: 90, paths: 6 },
+			maximalOpen: { portable: 14383, lines: 91, paths: 6 }, maximalLinked: { portable: 14613, lines: 93, paths: 6 },
+			dogfood: { portable: 14801, lines: 115, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1585,11 +1585,11 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 18 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 16 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26675 && portable(featureOffTight) === 26749 && portable(routingWithoutDrafts) === 26658 && portable(routingWithFollowUp) === 26732 && portable(routing) === 26724 && portable(deferred) === 26798 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26677 && portable(featureOffTight) === 26751 && portable(routingWithoutDrafts) === 26660 && portable(routingWithFollowUp) === 26734 && portable(routing) === 26726 && portable(deferred) === 26800 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32313 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32287 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1809,21 +1809,21 @@ try {
 			["Lifecycle directory", /Read change-records/, /Read change-records/],
 		];
 		const tacticalDuties = [
-			["worker-only bounded actions", /only through bounded `thread` actions/, /only through bounded/],
-			["no direct edits", /You cannot edit files/, /edit files/],
-			["no direct commands", /You cannot [^.]*run commands/, /run commands/],
+			["worker-only bounded actions", /Do all tactical work via bounded `thread` actions/, /via bounded/],
+			["no direct edits", /Never edit files/, /edit files/],
+			["no direct commands", /Never [^.]*run commands/, /run commands/],
 			["parallel independent dispatch", /Dispatch independent actions in parallel in one turn/, /in parallel/],
 			["one action per new thread", /Each `thread` starts one action/, /one action/],
 			["new follow-up threads", /Follow-ups need new threads/, /new threads/],
 			["no cross-thread conversation", /No worker conversation crosses (?:threads|that boundary)/, /(?<=crosses )threads/],
-			["episode references", /Pass prior episode ids in `context`, not repeated content/, /not repeated content/],
-			["Slate loads worker context", /Slate loads them in worker prompts/, /Slate loads them/],
+			["episode references", /Pass episode ids in `context`, not text/, /not text/],
+			["Slate loads worker context", /Slate loads episodes in worker prompts/, /Slate loads episodes/],
 			["read-only orientation", /Orient with read-only tools/, /read-only/],
 			["delegate substantial work", /Delegate substantial work/, /Delegate substantial work/],
-			["strategy after every episode", /Update strategy after episodes/, /after episodes/],
+			["strategy after every episode", /Adapt strategy after episodes/, /after episodes/],
 			["failed partial episodes", /Partial responses fail/, /Partial responses/],
-			["fixed no-response episodes", /No-response failures use fixed episodes/, /fixed episodes/],
-			["adapt to failure", /Adapt to STATUS: FAILED/, /Adapt to/],
+			["fixed no-response episodes", /No response uses a fixed episode/, /fixed episode/],
+			["adapt to failure", /Adapt strategy after episodes and on STATUS: FAILED/, /on STATUS: FAILED/],
 			["no blind retry", /Never retry blindly/, /Never retry blindly/],
 			["presentation comparisons", /Show content once, then changes from last shown, else approved/, /then changes from last shown/],
 		];
@@ -2108,7 +2108,7 @@ try {
 			const promptRows = [
 				"| logical model | capability rating | cost rating | guidelines | cautions |",
 				"| --- | ---: | ---: | --- | --- |",
-				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call. / May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task. / For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count. / For an append with cat, name exactly one source file in the command. / In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record. |",
+				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call. / May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task. / For a permitted append other than an implementer report append, anchor one single-block edit on the exact current last line, then read back the tail. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count. / For an append with cat, name exactly one source file in the command. / In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record. |",
 
 				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
@@ -2161,8 +2161,8 @@ try {
 			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
 			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "211e24d2e41145f99b108160ef2cfc486167a772b4165ef7d3f460be4fcb53fd"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "0eb66c2fe5d278db009c7aa13ca3480ee95887750973e84279cdaaa57f66c9db";
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "f638283a42aef15f5728e4df4eeb46255b0c0833420a2c9f515fe3fc0e8d5c7f"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "03ad180e62a632a77fa1c6d69d06ccf5678dd8ce47f2df8a33dbe2770239f241";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
@@ -2942,7 +2942,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 			const acceptsPhaseHandoff = ({ count, endCount, text }, expected) =>
 				count === 1 && endCount === 1 && text === expected;
 			const phaseHandoff = resolvePhaseHandoff(workflow);
-			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track. Handoff is mandatory before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Save subtree detail in the active subtree log first. Save the state summary in the root \`research-log.md\` last as a typed \`handoff\` entry. The summary names the subtree entry it relies on. For a review-fix subtree, use the affected code track's existing records. When no subtree log exists, save the summary in the root log alone. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. The successor performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. At a mandatory boundary request \`/slate handoff --track-boundary\`. After a post-check change use \`--post-check\`. Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry. Pause dispatch until actual transfer. Record each purpose and completion separately. Reuse completed boundary transfers on resume. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. There is no same-session substitute. The command grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
+			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track. Handoff is mandatory before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Worker dispatch and \`slate_log\` stay enabled. Save and verify a typed \`handoff\` entry in the active subtree log if present. If that save fails, stop before writing the root summary. For a review-fix subtree, use the affected code track's existing records. Save the final typed \`handoff\` entry in the root log. Name any required subtree entry. Verify the root save before the brief. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. The successor performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. At a mandatory boundary request \`/slate handoff --track-boundary\`. After a post-check change use \`--post-check\`. Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry. Pause dispatch until actual transfer. Record each purpose and completion separately. Reuse completed boundary transfers on resume. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. There is no same-session substitute. The command grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
 			const handoffBegin = "<!-- multi-track-handoff:begin -->";
 			const handoffEnd = "<!-- multi-track-handoff:end -->";
 			const sampleHandoff = (body) => `${handoffBegin}\n${body}\n${handoffEnd}`;
@@ -3252,14 +3252,14 @@ duplicate action for the same required perspective.`),
 				{
 					id: "rendered-rule-8",
 					source: await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}),
-					extract: regionUnit(/(Keep separate change\/track records\.[\s\S]*?)(?=Definitions: )/g),
-					expected: normalizeText(`Keep separate change/track records. NAMED: defect, place,
-consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks
-first. Multi-track work or estimates >100 counted lines need design before work, even
-documentation-only. Implementer reports approximate size in response and
+					extract: regionUnit(/(Keep change\/track records separate\.[\s\S]*?)(?=Definitions: )/g),
+					expected: normalizeText(`Keep change/track records separate. NAMED: defect, place,
+consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks
+first. Multi-track work or estimates >100 counted lines need prior design, even
+documentation-only. Implementer gives approximate size in response and
 report. Above 100 adds Reviewer I except documentation-only.
 Size adds no specialist, design adversary or track acceptance. If size crosses 100
-late, add Reviewer I unless documentation-only. No late design. Use larger size later.
+late, add Reviewer I except for docs only. No late design. Use larger size later.
 Late areas add only specialists if Reviewer I ran.`),
 				},
 			];
@@ -3465,7 +3465,7 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "status-trigger", summaryRules: ["A design track or review-fix child requires manual status."], rules: ["A design track or review-fix child track triggers the manual status file."], extract: headingUnit("## Manual records and safe writes") },
 				{ id: "canonical-grammar", owner: markedUnit("marker-identity-policy"), summaryRules: ["A **canonical path number** uses positive decimal components without leading zeros, separated by dots."], rules: ["Write positive decimal components without leading zeros, separated by dots."], extract: headingUnit("## Identifiers, code ranges, and design markers") },
 				{ id: "repair-records", owner: markedUnit("multi-track-handoff"), rules: ["For a review-fix subtree, use the affected code track's existing records."], summaryRules: ["Review-fix subtrees use the affected code track's existing records."], extract: headingUnit("## Manual records and safe writes") },
-				{ id: "append-only", owner: regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes[\s\S]*?)(?=^### Handoff summary\n)/gm), summaryRules: ["Logs and reports are append-only, including their first write.", "Append corrections as new entries."], rules: ["for append-only logs, reports", "corrections and checks"], extract: headingUnit("## Manual records and safe writes") },
+				{ id: "append-only", owner: regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes[\s\S]*?)(?=^### Handoff summary\n)/gm), summaryRules: ["Logs and reports are append-only, including their first write, except logs in a record repair task.", "Append corrections as new entries."], rules: ["for append-only logs, reports", "corrections and checks"], extract: headingUnit("## Manual records and safe writes") },
 				{ id: "resume-entry", owner: headingUnit("## Resume order and reconciliation"), rules: ["Before relying on a summary, check that its named subtree entry exists."], extract: headingUnit("## Resume and folder forks") },
 				{ id: "repair-rounds", document: "reviews", owner: headingUnit("## Fix loop and gate verdicts"), rules: ["Run at most two ordinary fix rounds."], extract: headingUnit("## Review-fix subtrees and repair limits") },
 				{ id: "repair-consultations", document: "reviews", owner: headingUnit("## Stuck-fix consultation"), rules: ["The ordinary budget permits one consultation."], extract: headingUnit("## Review-fix subtrees and repair limits") },
@@ -3556,12 +3556,12 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "418385fa788d2ed72c6618e5de30c80e29a2c366f244ebc031e94d3f8181aef2" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "55bda400135c9307ddf28e8d9ce3a53062720ec16fbc2face4fdbec9b71ad729" },
 				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "953d25a6c6cf11abdf8fc12aeea4db0223480331fb6c199e507c9e87ac0e5fc7" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
 				{ id: "resume-order", source: workflow, start: "## Resume order and reconciliation", extract: headingUnit("## Resume order and reconciliation"), expected: recordDigest(resumeOrderExpected) },
-				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "b3aaa6e40d75e2a2e311e8da00982a70b8fbe46e3921a578e01274f98fe171ee" },
+				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "352cca31e6600dbacc02e437c6ad949ab19d86b47423624ef52ba813fbe12cf6" },
 				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "b162898f9f10b91f3ed511220678f9ba534cdb886ce93bac72d7e07e3a416143" },
 			];
 			const acceptsRecordUnit = (unit, source) => {
@@ -3572,7 +3572,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "418385fa788d2ed72c6618e5de30c80e29a2c366f244ebc031e94d3f8181aef2" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "55bda400135c9307ddf28e8d9ce3a53062720ec16fbc2face4fdbec9b71ad729" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3620,7 +3620,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "70506aacf88f532a8f9cfdc78bd7bc5db557774db3a2b232cb38433bfc0602d1";
+			const completeCommonDigest = "28f3224789b96b5c2772318beefdb0401286b60a8150e8cd115a35804bd121ad";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3749,8 +3749,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["new-text-temporary-file-shared", { owner: "W", rule: "payloads in separate files" }],
 				["new-text-temporary-file-inside-records", { owner: "W", rule: "Put payloads in separate files there" }],
 				["new-text-temporary-file-after-write", { owner: "W", rule: "separate files there." }],
-				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
-				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
+				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write, except logs in a record repair task." }],
+				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write, except logs in a record repair task." }],
 				["append-temporary-file-removed", { owner: "W", rule: "Append reports with `>>`." }],
 				["append-temporary-file-operator-removed", { owner: "W", rule: "Append reports with `>>`." }],
 				["status-tool-writer-removed", { owner: "C", rule: "The orchestrator writes `status.md` only with `slate_status`." }],
@@ -3765,7 +3765,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["append-equality-cmp-removed", { owner: "C", rule: "With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order." }],
 				["status-success-verification-removed", { owner: "C", rule: "Success verifies bytes, not approval or durability." }],
 				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
-				["status-occupant-protection-removed", { owner: "E", rule: "Never overwrite a creation occupant." }],
+				["status-occupant-protection-removed", { owner: "E", rule: "Never overwrite a creation occupant in tool recovery." }],
 				["new-design-final-cmp-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
 				["changed-design-diff-removed", { owner: "C", rule: "`diff` against" }],
 				["changed-design-verified-copy-removed", { owner: "C", rule: "`diff` against the verified copy" }],
@@ -3784,7 +3784,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["failed-final-check-end-only-inspection", { owner: "E", rule: "After a failed final check, read the whole log." }],
 				["required-retry-reads-addition-removed", { owner: "C", rule: "and retry instructions." }],
 				["required-retry-reads-replacement-permitted", { owner: "C", rule: "and retry instructions." }],
-				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant." }],
+				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant in tool recovery." }],
 				["unequal-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["missing-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["invalid-versioned-copy-existing-file-protection-removed", { owner: "E", rule: "leave current unchanged." }],
@@ -4953,7 +4953,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "e54b6c864fe3673758bce4db85db31456f6f9ec3eff5cf0d3d6534492e841747";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "7e1073dfed6273be3636bfb110254e5cad30e3c37c01d96b0d9232a65231f253";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5004,7 +5004,7 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
  fact("blocking"), fact("boundaryWithAcceptance"), fact("boundaryWithoutAcceptance"), fact("noMandatory"), fact("finalBlocking")] },
  { id: "review-termination", where: "Review termination", rendering: "document", source: reviews, extract: markedUnit("track-acceptance"), segments: ["A track package can follow machine-review termination. Before the package, the owning research log accounts for every ignored finding.", fact("pointer")] },
  { id: "user-notes-packet", where: "Package acceptance and note timing", rendering: "document", source: userNotes, extract: regionUnit(/^(Code-track acceptance follows[\s\S]*?)(?=^## )/gm), segments: [fact("pointer"), "Design tracks follow [recursive-workflow.md](recursive-workflow.md) § Whole-subtree acceptance."] },
- { id: "session-instructions", where: "rule 8", rendering: "doctrine", source: sessionDoctrine, extract: regionUnit(/(Each proved\s+DESIGN-TRIGGERING area requires design,[\s\S]*?Final acceptance always blocks\.)/g), segments: ["Each proved DESIGN-TRIGGERING area requires design, user validation, focus reconfirmation, adversarial design review, and final approval.", fact("pointer"), fact("finalBlocking")] },
+ { id: "session-instructions", where: "rule 8", rendering: "doctrine", source: sessionDoctrine, extract: regionUnit(/(Each proved\s+DESIGN-TRIGGERING area needs design,[\s\S]*?Final acceptance always blocks\.)/g), segments: ["Each proved DESIGN-TRIGGERING area needs design, user validation, focus reconfirmation, adversarial design review, and final approval.", fact("pointer"), fact("finalBlocking")] },
 ];
 			const unitResults = acceptanceUnits.map((unit) => {
 				const resolved = unit.extract(unit.source);
@@ -7363,7 +7363,7 @@ The accounting covers:`),
 			]);
 
 			const canonicalChange = "change-20261008T000000Z-" + "0".repeat(32);
-			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
+			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nWrite research logs or status.md only in a record repair task.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nDelete your record-write files after your record check passes.\nDelete other scratch before exit.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
 			const expectedReviewPolicy = `Read \`${paths.REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
 			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nNever edit the reviewed checkout. A task cannot grant that permission.\nFor a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nWrite only your own writing-checker diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
@@ -7375,7 +7375,7 @@ The accounting covers:`),
 				[recordBlock, recordBlock.split("\n")[0]],
 				[recordBlock, "in the change folder under safe-write rules"],
 				[reviewBlock, "A task cannot grant that permission."],
-				[recordBlock, "Delete your files after your record check passes."],
+				[recordBlock, "Delete your record-write files after your record check passes."],
 				[recordBlock, "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
 				[recordBlock, "under its own deletion and retention rules"],
 				[recordBlock, "This exception gives no alternate destination for start copies or payloads."],

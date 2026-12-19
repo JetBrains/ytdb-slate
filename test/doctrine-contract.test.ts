@@ -109,7 +109,7 @@ test("logical doctrine uses the cached static runtime policy without physical ro
   assert.match(doctrine, /Every `thread` call must name logical `model` and a short `reason`/);
   assert.match(doctrine, /Effort is fixed by policy/);
   assert.match(doctrine, /Model routing policy:/);
-  assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management such as modifying research logs[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
+  assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
   assert.match(doctrine, /\| sol-6\.2 \| 73 \| 9 \| default thread choice \|/);
   assert.match(doctrine, /Apply a more specific active guideline when it states an exception to a general preference\./);
   assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\. \/ Do not select Astra 6\.3 as the default implementer\. \/ First choice for a bounded read-only investigation with repair instructions after two failed fix rounds\. \|/);
@@ -120,10 +120,10 @@ test("logical doctrine uses the cached static runtime policy without physical ro
 
 test("rule 9 directs built-in implementation reviews without growing doctrine", { timeout: 5000 }, async () => {
   const doctrine = await renderDoctrine();
-  const rule = doctrine.match(/9\. Before review dispatch, follow [^\n]+\n   Implementation review: pass built-in perspectives and data\.\n   No-area model choice follows Lifecycle\./)?.[0];
+  const rule = doctrine.match(/9\. Follow [^\n]+ before review dispatch\. Read unless in context\.\n   Implementation review: pass built-in perspectives and data\.\n   No-area model choice follows Lifecycle\./)?.[0];
   assert.ok(rule);
   assert.ok(rule.includes(REVIEW_RULES_DOC));
-  assert.equal(rule.split(REVIEW_RULES_DOC).join("review-rules.md").length, 180);
+  assert.equal(rule.split(REVIEW_RULES_DOC).join("review-rules.md").length, 179);
   assert.equal(rule.split("\n").length, 3);
 });
 
@@ -135,13 +135,13 @@ test("logical doctrine production renders match published portable measurements"
     { path: "/fixture/b", source: "y".repeat(128), isDirectory: true, tools: [{ name: "c".repeat(64), description: "f".repeat(140) }, { name: "d".repeat(64), description: "g".repeat(140) }] },
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
-  assert.deepEqual(metric(runtime.promptText()!), { portable: 7241, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 12671, lines: 77, paths: 5 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 14211, lines: 90, paths: 6 });
+  assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 12645, lines: 77, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2713, lines: 33, paths: 4 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 14185, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 14639, lines: 93, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 14613, lines: 93, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 26822);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -570,7 +570,7 @@ test("single-action doctrine requires new threads and episode references", { tim
   assert.match(doctrine, /Follow-ups need new threads\./);
   const boundaryDuty = /No worker conversation crosses (?:threads|that boundary)\./;
   assert.match(doctrine, boundaryDuty);
-  assert.match(doctrine, /Slate loads them in worker prompts\./);
+  assert.match(doctrine, /Slate loads episodes in worker prompts\./);
   assert.doesNotMatch(doctrine, /freshContext|threadChoice|restart/);
 });
 
@@ -626,12 +626,12 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
 
 test("doctrine uses approved focus states, the four-part proof, and effective gates", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes("Keep separate change/track records. NAMED: defect, place, consequence, review contribution. Judge proof sufficiency internally."));
+  assert.ok(doctrine.includes("Keep change/track records separate. NAMED: defect, place, consequence, review contribution. Judge proof sufficiency privately."));
   assert.ok(doctrine.includes("Proved areas add specialists and one Reviewer I."));
-  assert.ok(doctrine.includes("Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work, even documentation-only."));
-  assert.ok(doctrine.includes("Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only."));
+  assert.ok(doctrine.includes("Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design, even documentation-only."));
+  assert.ok(doctrine.includes("Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only."));
   assert.ok(doctrine.includes("Size adds no specialist, design adversary or track acceptance."));
-  assert.ok(doctrine.includes("If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later."));
+  assert.ok(doctrine.includes("If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later."));
   assert.doesNotMatch(doctrine, /Every track (?:also )?gets Reviewer I\./);
   assert.ok(doctrine.includes("Late areas add only specialists if Reviewer I ran."));
   const workflow = readFileSync(TRACK_WORKFLOW_DOC, "utf8");
@@ -640,7 +640,7 @@ test("doctrine uses approved focus states, the four-part proof, and effective ga
   assert.doesNotMatch(doctrine, /Reviewer I remains required on every track|Review every track with Reviewer I/);
   assert.ok(doctrine.includes(`Definitions: ${BLAST_RADIUS_DOC}. Lifecycle: ${TRACK_WORKFLOW_DOC}.`));
   assert.doesNotMatch(doctrine, /Concurrency defect|Data loss|Security weakness|Licensing exposure/);
-  assert.ok(doctrine.includes("Judge proof sufficiency internally."));
+  assert.ok(doctrine.includes("Judge proof sufficiency privately."));
   assert.ok(doctrine.includes("User judges the solution."));
 });
 
@@ -659,7 +659,7 @@ test("doctrine reuses known facts and only applicable user authorization", { tim
 
 test("design gates state validation, adversarial review, and final approval as one ordered contract", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes("Each proved DESIGN-TRIGGERING area requires design, user validation, focus reconfirmation, adversarial design review, and final approval."));
+  assert.ok(doctrine.includes("Each proved DESIGN-TRIGGERING area needs design, user validation, focus reconfirmation, adversarial design review, and final approval."));
   assert.doesNotMatch(doctrine, /final design approval before.*adversarial design review/);
 });
 
@@ -667,7 +667,7 @@ test("design gates state validation, adversarial review, and final approval as o
 // against the canonical acceptance facts. The tests below check rendering.
 test("doctrine states research-log, packet, and reviewer rules", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes(`Before review dispatch, follow ${REVIEW_RULES_DOC}. Read unless in context.`));
+  assert.ok(doctrine.includes(`Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.`));
   assert.ok(doctrine.includes("Implementation review: pass built-in perspectives and data."));
   assert.ok(doctrine.includes("No-area model choice follows Lifecycle."));
   assert.doesNotMatch(doctrine, /Verification or gate machinery receives the general implementation reviewer|engaged focus areas|Review every track with Reviewer I/);
@@ -792,28 +792,28 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "\n" +
     "Plan. Workers execute.\n" +
     "\n" +
-    "1. Do tactical work only through bounded `thread` actions. You cannot edit files or run commands.\n" +
+    "1. Do all tactical work via bounded `thread` actions. Never edit files or run commands. Write records only with `slate_log` or `slate_status`.\n" +
     "2. Dispatch independent actions in parallel in one turn.\n" +
     "3. Each `thread` starts one action. Follow-ups need new threads. No worker conversation crosses threads.\n" +
-    "4. Pass prior episode ids in `context`, not repeated content. Slate loads them in worker prompts.\n" +
+    "4. Pass episode ids in `context`, not text. Slate loads episodes in worker prompts.\n" +
     "5. Orient with read-only tools. Delegate substantial work.\n" +
-    "6. Update strategy after episodes. Partial responses fail. No-response failures use fixed episodes. Adapt to STATUS: FAILED. Never retry blindly.\n" +
+    "6. Adapt strategy after episodes and on STATUS: FAILED. Partial responses fail. No response uses a fixed episode. Never retry blindly.\n" +
     "7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.\n" +
-    "8. Keep separate change/track records. NAMED: defect, place,\n" +
-    "   consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work,\n" +
-    "   even documentation-only. Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only.\n" +
-    "   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later.\n" +
+    "8. Keep change/track records separate. NAMED: defect, place,\n" +
+    "   consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design,\n" +
+    "   even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.\n" +
+    "   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.\n" +
     "   Late areas add only specialists if Reviewer I ran. Definitions: blast-radius.md.\n" +
     "   Lifecycle: track-workflow.md. User judges the solution.\n" +
     "   Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.\n" +
     "   Apply evidence and prior answers first.\n" +
-    "   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area requires design, user\n" +
+    "   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user\n" +
     "   validation, focus reconfirmation, adversarial design review, and final approval.\n" +
     "   Lifecycle governs blocking code-track acceptance regardless of proved areas.\n" +
     "   Final acceptance always blocks.\n" +
     "   Lifecycle governs short plans, internal splits, packages and behavior summaries.\n" +
     "   Keep workflow records in the change folder.\n" +
-    "9. Before review dispatch, follow review-rules.md. Read unless in context.\n" +
+    "9. Follow review-rules.md before review dispatch. Read unless in context.\n" +
     "   Implementation review: pass built-in perspectives and data.\n" +
     "   No-area model choice follows Lifecycle.\n" +
     "10. Design rationale: design-principles.md. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.\n" +
@@ -920,7 +920,7 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
 // what a pause permits and requires. Reverting it to the pre-change claim that
 // dispatches are rejected left the whole suite green, so the text is pinned
 // here word for word, through the real registered before_agent_start handler.
-test("the paused doctrine states worker availability and the one-writer save contract", { timeout: 5000 }, async () => {
+test("the paused doctrine states worker availability and the ordered log saves", { timeout: 5000 }, async () => {
   const running = await renderDoctrine();
   const paused = await renderDoctrine(undefined, {}, true, true);
   assert.equal(running.includes("PAUSED"), false, "an unpaused session must carry no pause text");
@@ -930,20 +930,13 @@ test("the paused doctrine states worker availability and the one-writer save con
   const addendum = paused.slice(running.length).replace(/\s+/g, " ").trim();
   assert.equal(
     addendum,
-    "# PAUSED" +
-      " Slate is paused for handoff. Orchestrator worker dispatches remain available." +
-      " Save the project state in the research log through exactly one worker at a time." +
-      " Wait for that worker result and verify that it reports success before writing the final handoff brief." +
-      " If preparation fails or is incomplete, report that fact and do not claim that the state was saved." +
-      " Do not start other user work." +
-      " Reply with a concise handoff brief (overall goal, per-thread state with episode ids, immediate next actions)" +
-      " and direct the user to run /slate handoff [optional focus].",
+    "# PAUSED Worker dispatch and the owner's slate_log stay open. Start no other user work. Follow Lifecycle's handoff block. Verify typed handoff entries before the brief. Save an existing subtree log first. On failure skip the root save. Name its required entry in the final root entry. Report failed or incomplete preparation. Say \"not written\" only for proved no-write. If unknown, say the write could not be verified. Pass the recovery stop in the brief. Give goal, thread states with episode ids, and next actions. Request /slate handoff [optional focus].",
   );
   // Order is part of the contract: one writer, then the result check, then the
   // brief. A reordered addendum would still contain every sentence.
-  const writer = addendum.indexOf("exactly one worker at a time");
-  const verify = addendum.indexOf("verify that it reports success");
-  const brief = addendum.indexOf("Reply with a concise handoff brief");
+  const writer = addendum.indexOf("Save an existing subtree log first");
+  const verify = addendum.indexOf("final root entry");
+  const brief = addendum.indexOf("Give goal, thread states");
   assert.ok(writer > 0 && writer < verify && verify < brief);
 });
 
@@ -1105,6 +1098,19 @@ test("the current duty registry retains its digest and clause counts", () => {
   const clauses = safeWriteDuties.find(([id]: any) => id === "S26")[1];
   assert.equal(clauses.length, 10);
   assert.ok(acceptsSafeWriteDuty(dutySources, clauses));
+});
+
+test("record repair rules retain approval, isolation, recovery and handoff duties", () => {
+  const [repair] = dutySources.E.split("## Record repair task\n").slice(1);
+  assert.ok(repair);
+  for (const [risk, rule] of [
+    ["concurrency", /End on a checked worker result or, if missing or unclear, only on stop evidence\.\s+Until then, make no tool call and start no other writer for the record\.\s+Then inspect the record and any copy before writing to the record\./],
+    ["data loss", /first copy only readable record bytes unchanged into the current change folder\. Follow no link to another file\./],
+    ["data loss", /User approval of loss is required to change without a copy\.\s+If the state differs from the approval, stop before any change and report\./],
+    ["security", /User approval in conversation authorizes dispatch\. Do not wait for an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
+    ["security", /Entries in the changed part are unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
+    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+State every open repair duty in the brief even if the handoff entry cannot be saved\./],
+  ] as const) assert.match(repair, rule, risk);
 });
 
 test("the common record rules own worker read assignments and attempt entry writers", () => {
@@ -1319,7 +1325,7 @@ const policies: Record<string, Record<string, string>> = {
     singleTrack: "Single-track root baselines use code-track detail.",
     facts: "Map changes grant no approval and change no design identity.",
     draftCheck: "Record-only workers store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.",
-    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Workers never write research logs or status.",
+    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Workers write research logs or `status.md` only in a record repair task that names the record and exact operation. Change nothing else.",
     workflowScope: "In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.",
     fullHash: "Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.",
     loggedEvidence: "Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.",
@@ -1352,7 +1358,7 @@ const policies: Record<string, Record<string, string>> = {
     restorationExecution: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.",
   },
   "record-write-recovery": {
-    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant.",
+    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant in tool recovery.",
     firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries.",
     missingCopy: "Missing or different preservation copy: leave current unchanged. Retry preservation only within its checked first attempt + one next-name retry allowance.",
     recoveryOrder: "If unchanged, retry only the edit.",

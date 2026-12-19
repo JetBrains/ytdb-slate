@@ -862,7 +862,7 @@ export class SlateStore {
 	runtimeFolder = createRuntimeStorageFolder();
 	startRuntime(): void { this.runtimeFolder = createRuntimeStorageFolder(); }
 	orchestratorMode = false;
-	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatches stay open for the state save. */
+	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatch and the owner's slate_log stay open for handoff preparation. */
 	paused = false;
 	pauseReason: "context-budget" | "adoption" | undefined;
 	/**

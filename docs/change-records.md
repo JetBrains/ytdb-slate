@@ -90,7 +90,8 @@ Classification grants no replacement and lifts no edit barrier.
 Record-only workers have no track number.
 Implementers write only their own reports and assigned implementation maps.
 Fixers append their reports and edit assigned maps.
-Workers never write research logs or status.
+Workers write research logs or `status.md` only in a record repair task that names the record and exact operation.
+Change nothing else.
 Under `slate-changes/`, write only assigned records and action scratch.
 Follow preamble placement, no-change and missing-path rules.
 
@@ -110,11 +111,11 @@ Write records with built-in tools.
 Never write in read-only fork sources, `slate-changes/<source>/`.
 Start successor logs: `Read-only earlier log: ...`.
 
-Logs and reports are append-only, including their first write.
+Logs and reports are append-only, including their first write, except logs in a record repair task.
 The orchestrator writes logs only with `slate_log`.
 Workers append reports with `cat temporary-file >> report`.
 Never use `>`, write or edit tools, or `sed -i` on an existing report.
-Never change or delete earlier text.
+Never change or delete earlier text except in a record repair task.
 Append corrections as new entries.
 
 The orchestrator writes `status.md` only with `slate_status`.
@@ -207,7 +208,7 @@ Before change start/closure, fork, session switch/tree navigation or ownership t
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
 Slate creates the root log at start and fork.
-Keep existing logs.
+Keep existing logs at start and fork.
 Success verifies bytes, not approval or durability.
 
 Read raw bytes.
@@ -240,7 +241,7 @@ Creation uses any available logged/approval source hash as expected.
 Identity failure pauses.
 New designs, maps and plans allow no non-exclusive creation.
 Unavailable exclusive creation or unrun commands pause.
-Never delete, move, rename, truncate or overwrite a creation occupant as repair.
+Never delete, move, rename, truncate or overwrite a creation occupant except in a record repair task.
 Command proof grants no authority.
 Keep explicit edit methods.
 

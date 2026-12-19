@@ -322,28 +322,28 @@ function buildDoctrine(
 
 Plan. Workers execute.
 
-1. Do tactical work only through bounded \`thread\` actions. You cannot edit files or run commands.
+1. Do all tactical work via bounded \`thread\` actions. Never edit files or run commands. Write records only with \`slate_log\` or \`slate_status\`.
 2. Dispatch independent actions in parallel in one turn.
 3. Each \`thread\` starts one action. Follow-ups need new threads. No worker conversation crosses threads.
-4. Pass prior episode ids in \`context\`, not repeated content. Slate loads them in worker prompts.
+4. Pass episode ids in \`context\`, not text. Slate loads episodes in worker prompts.
 5. Orient with read-only tools. Delegate substantial work.
-6. Update strategy after episodes. Partial responses fail. No-response failures use fixed episodes. Adapt to STATUS: FAILED. Never retry blindly.
+6. Adapt strategy after episodes and on STATUS: FAILED. Partial responses fail. No response uses a fixed episode. Never retry blindly.
 7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.
-8. Keep separate change/track records. NAMED: defect, place,
-   consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work,
-   even documentation-only. Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
-   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later.
+8. Keep change/track records separate. NAMED: defect, place,
+   consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design,
+   even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
+   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.
    Late areas add only specialists if Reviewer I ran. Definitions: ${BLAST_RADIUS_DOC}.
    Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.
    Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.
    Apply evidence and prior answers first.
-   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area requires design, user
+   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user
    validation, focus reconfirmation, adversarial design review, and final approval.
    Lifecycle governs blocking code-track acceptance regardless of proved areas.
    Final acceptance always blocks.
    Lifecycle governs short plans, internal splits, packages and behavior summaries.
    ${rule8Tail}${routingRecommendationTail}
-9. Before review dispatch, follow ${REVIEW_RULES_DOC}. Read unless in context.
+9. Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.
    Implementation review: pass built-in perspectives and data.
    No-area model choice follows Lifecycle.${rule9Tail}${followUpTail}
 10. Design rationale: ${DESIGN_PRINCIPLES_DOC}. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.${changePaths}${earlierLogs}${legacyPath}${numberedTail([
@@ -382,14 +382,16 @@ const PAUSED_ADDENDUM = `
 
 # PAUSED
 
-Slate is paused for handoff. Orchestrator worker dispatches remain available.
-Save the project state in the research log through exactly one worker at a time.
-Wait for that worker result and verify that it reports success before writing the
-final handoff brief. If preparation fails or is incomplete, report that fact and
-do not claim that the state was saved. Do not start other user work. Reply with
-a concise handoff brief (overall goal, per-thread state with episode ids,
-immediate next actions) and direct the user to run /slate handoff [optional
-focus].`;
+Worker dispatch and the owner's slate_log stay open.
+Start no other user work. Follow Lifecycle's handoff block.
+Verify typed handoff entries before the brief.
+Save an existing subtree log first. On failure skip the root save.
+Name its required entry in the final root entry.
+Report failed or incomplete preparation.
+Say "not written" only for proved no-write.
+If unknown, say the write could not be verified. Pass the recovery stop in the brief.
+Give goal, thread states with episode ids, and next actions.
+Request /slate handoff [optional focus].`;
 
 /**
  * Report one refused prompt on exactly ONE channel, and never throw.
