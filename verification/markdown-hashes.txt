@@ -18,11 +18,11 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-radius.md
 
-dcaf42199340e667aa2f7d4d4fb4572ac35630f527de9aa31d1152039dcb0916  docs/change-records.md
+70506aacf88f532a8f9cfdc78bd7bc5db557774db3a2b232cb38433bfc0602d1  docs/change-records.md
 
 bca72f6c29aaa6065f17db0be8bff61f865d7eb4ae6a5d0d556b236f03a6c643  docs/configuration.md
 
-9a20a27d8e79fd42abd118d4103183bfa9170e825971be704758ef6e7e406f39  docs/context-budget.md
+9fcf099571b382df5f10419c8eeee395436756f56497d6384353cae356e9f3c6  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
@@ -38,7 +38,7 @@ cccd0c1d1df59dc3ca280f1bf4a60699320566e8246d058679d93b8b670b43ad  docs/model-rou
 
 cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
 
-85b4b52aa348acea4d7be5012e2bf3fde2411f83afa360aa94e9f2a6faf43139  docs/record-write-recovery.md
+9eda365dc84a735698e2648086e7e29a1834d113528ff7e432f2bd9c98c0ef72  docs/record-write-recovery.md
 
 befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive-workflow.md
 
@@ -74,7 +74,7 @@ e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-ru
 
 0b2cc4672063783bc918b0321ccefe3710176068b55115c84e4910acb74f2109  docs/roadmap.md
 
-16293081e61853e2262eda08468c9a8ca0a93521b63201001bf66cb7c52831af  docs/safe-record-write.md
+41dcff2d297ad97da5ebe7bb4e6dcf41549c74297ea02e908a99b837115cb3b5  docs/safe-record-write.md
 
 c091feca89c0ba4ff6cf2cee41df231e0fa8ec9ebb3df430b51640d6c2365318  docs/safety-and-trust.md
 
@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-4d55552ec53c0865a627899e80aa936ff88e3cb2b479505860534124fb7715c5  verification/README.md
+50d279d9390704ecd2a3b78b5acadf55cc5d8d08d941628b62c90be9cd4ea2c7  verification/README.md

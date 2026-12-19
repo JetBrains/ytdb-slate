@@ -112,7 +112,7 @@ Start successor logs: `Read-only earlier log: ...`.
 
 Logs and reports are append-only, including their first write.
 The orchestrator writes logs only with `slate_log`.
-Append each temporary file with `>>`, as in `cat temporary-file >> file`.
+Workers append reports with `cat temporary-file >> report`.
 Never use `>`, write or edit tools, or `sed -i` on an existing report.
 Never change or delete earlier text.
 Append corrections as new entries.
@@ -178,7 +178,7 @@ Delete record-write files only on a pass, else keep evidence and report failure.
 Delete scratch files without a record before finishing.
 At shutdown, Slate removes only empty action folders and reports retained paths.
 
-A report must equal the start copy followed by every appended temporary file in order.
+With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order.
 Check a new design, map or plan against its last temporary file with `cmp`.
 For design/map/plan edits, `diff` against the verified copy and confirm every difference is intended.
 After checked design/map/plan edits, report the full hash.
@@ -206,22 +206,24 @@ Tasks take the folder only from the orchestrator's "Current research log" line, 
 Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder.
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
-Slate creates the root log at start and fork. Keep existing logs.
-Tool schemas define arguments. Neither tool takes a write path.
-A hash mismatch can remove a temporary name but changes no record bytes.
+Slate creates the root log at start and fork.
+Keep existing logs.
 Success verifies bytes, not approval or durability.
-Log results give the name, action and wrapping details. Status results give the name.
-Verify prerequisites before dependent calls.
 
-Read raw bytes. Find `## [type] timestamp — title` at a line start.
+Read raw bytes.
+Find `## [type] timestamp — title` at a line start.
 Use `Body bytes:` or `Note bytes:` to count stored text after the count line.
 Hash fields are `File:`, `Checked SHA-256:` and `Context:`.
 Require `\nEnd of entry.` at the counted position.
+The counted bytes and whole end mark must end before the next complete header or at file end.
 Only a separator or cut entry may follow before the next complete header.
-A cut header leaves the preceding entry complete. Continue at the next complete header.
+A cut header leaves the preceding entry complete.
+Continue at the next complete header.
 A later separator cannot complete a cut entry.
-Completeness proves no success. Older entries need not use this form.
-Pi read can omit lines over 51,200 bytes. Pi search can miss lines with Unicode U+2028 or U+2029.
+Completeness proves no success.
+Older entries need not use this form.
+Pi read can omit lines over 51,200 bytes.
+Pi search can miss lines with Unicode U+2028 or U+2029.
 Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.
 Use [track-workflow.md](track-workflow.md) for retention and [review-rules.md](review-rules.md) § Reviewer input contract for reviewer access.
 These duties provide no extension access boundary, hash-checked publication, durable sync, automatic status backups or interprocess single-writer enforcement.
@@ -231,7 +233,7 @@ Orchestrator mode has no shell.
 Report one: accept, retry creation, pause occupied, pause identity, pause unknown, retry preservation.
 Creation retries are uncapped.
 Preservation retries need checked bounded next-name permission.
-Use the research log and status tool rules for those writes.
+For record tool results, use the recovery rules, not command reports.
 Missing/multiple classes or unproved creation/restoration mean pause unknown.
 Creation needs operation create, code ok, writeState verified, equal true, equal full hashes and any expected hash agreed, not exit 0 alone.
 Creation uses any available logged/approval source hash as expected.
@@ -250,7 +252,8 @@ New operations/attempts need checked same-record results, or stop evidence for m
 Pre-activation logged verified writes count as results.
 Other pre-activation history needs a logged user decision.
 Recovery observation, copying, classification and writes need stop evidence, including for an in-process writer.
-Stop evidence: logged user confirmation that the earlier session and all its commands ended, e.g. after restart.
+Stop evidence is user confirmation that the earlier session and all its commands ended, for example after a restart.
+Log it first except as the recovery rules allow for record tools.
 Termination requests, tool/command returns, worker claims and missing thread results are not stop evidence.
 Only overlapping exclusive command creations are exempt until occupied.
 Only successive observations after stop evidence that disagree void it.

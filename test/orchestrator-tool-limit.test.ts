@@ -16,17 +16,19 @@ function harness(initial: string[], options: { seedDefault?: boolean; registered
 	const commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
 	let active = [...initial];
 	let sets = 0;
+	const registrations = new Map<string, unknown>();
 	const api = {
 		on(name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
 			events.set(name, [...(events.get(name) ?? []), handler]);
 		},
-		registerTool() {},
+		registerTool(tool: { name: string; parameters: unknown }) { registrations.set(tool.name, tool.parameters); },
 		registerCommand(name: string, command: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }) {
 			commands.set(name, command.handler);
 		},
 		getActiveTools: () => [...active],
 		setActiveTools(names: string[]) { active = [...names]; sets++; },
-		getAllTools: () => (options.registered ?? ["read", "bash", "mcp", "edit", "slate_change"]).map((name) => ({ name })),
+		getAllTools: () => (options.registered ?? ["read", "bash", "mcp", "edit", "slate_change", "slate_log", "slate_status"])
+			.map((name) => ({ name, parameters: registrations.get(name) })),
 		appendEntry() {},
 	};
 	const ctx = {
@@ -120,7 +122,21 @@ test("record tool collisions report a diagnostic and keep the first registration
 			for (const name of ["slate_log", "slate_status"]) {
 				assert.ok(loaded.errors.some(error => error.error.includes(`Tool "${name}" conflicts`)));
 				assert.equal(session.getAllTools().find(tool => tool.name === name)?.sourceInfo.path, `<inline:${factories[0]!.name}>`);
-				assert.ok(session.getActiveToolNames().includes(name));
+				assert.equal(session.getActiveToolNames().includes(name), factories[0] === slate, name);
+				const blocked = await session.extensionRunner.emitToolCall({
+					type: "tool_call", toolCallId: "record", toolName: name, input: { content: "private test text" },
+				});
+				assert.deepEqual(blocked, factories[0] === slate ? undefined : {
+					block: true, reason: "slate record: record tool registration unavailable. Write state: no-write.",
+				});
+				if (factories[0] !== slate) {
+					session.setActiveToolsByName([...session.getActiveToolNames(), name]);
+					const tool = session.agent.state.tools.find(tool => tool.name === name);
+					assert.ok(tool);
+					assert.equal((await session.extensionRunner.emitToolCall({
+						type: "tool_call", toolCallId: "reactivated", toolName: name, input: {},
+					}))?.block, true);
+				}
 			}
 		} finally { session.dispose(); }
 	}
@@ -152,6 +168,12 @@ for (const asyncThreadScheduling of [undefined, true] as const) test(
 	for (const name of ["slate_log", "slate_status"]) assert.deepEqual(await f.call(name), [
 		{ block: true, reason: "slate record: orchestrator mode required. Write state: no-write." },
 	]);
+});
+
+test("mode-off startup removes both record tools", async () => {
+	const f = harness(["read", "slate_log", "slate_status"]);
+	await f.emit("session_start", { reason: "startup" });
+	assert.deepEqual(f.active(), ["read"]);
 });
 
 test("off keeps an extra activated without another run start", { timeout: 1000 }, async () => {

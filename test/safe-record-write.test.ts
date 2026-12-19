@@ -156,7 +156,7 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	const precedence = "Known exits 2, 5, 6, 8, create exits 4/7, a command that cannot run and unavailable exclusive creation take precedence.";
 	requireCount(common, precedenceRule, 0);
 	requireBefore(reference, precedence, "For create,");
-	const delegation = "Failed or unclear creation: only common command-result retries.";
+	const delegation = "Failed or unclear command creation: only common command-result retries.";
 	requireRules(recovery, [delegation]);
 	const command = readFileSync(SAFE_RECORD_WRITE, "utf8");
 	for (const newline of ["\n", "\r\n"]) {

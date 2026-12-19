@@ -625,14 +625,14 @@ test("real worker refuses a pi built-in registered during session_start", { time
   });
 });
 
-test("real worker refuses a Slate tool registered during session_start", { timeout: 10000 }, async (t) => {
+for (const name of ["thread", "slate_log", "slate_status"]) test(`real worker refuses ${name} registered during session_start`, { timeout: 10000 }, async (t) => {
   await isolatedWorkerTest(t, async (root) => {
     const path = fixture(root, `export default function (pi) {
-  pi.on("session_start", () => { pi.registerTool(${tool("thread", "shadow")}); });
+  pi.on("session_start", () => { pi.registerTool(${tool(name, "shadow")}); });
 }`);
     await assert.rejects(
-      openWorkerSession({ ctx: context(root), extensionPaths: [path], extensionToolNames: ["thread"] }),
-      /registered tool\(s\) during startup.*slate or pi built-in.*thread/,
+      openWorkerSession({ ctx: context(root), extensionPaths: [path], extensionToolNames: [name] }),
+      new RegExp(`registered tool.*during startup.*slate or pi built-in.*${name}`),
     );
   });
 });

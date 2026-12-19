@@ -1338,8 +1338,8 @@ const policies: Record<string, Record<string, string>> = {
     restorationExecution: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.",
   },
   "record-write-recovery": {
-    statusRecovery: "Inspect a failed or unclear `status.md` result. If repair is needed, use a checked whole replacement. A failed creation never permits overwriting an occupant.",
-    firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.",
+    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only on exact agreement with intended bytes. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant.",
+    firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries.",
     missingCopy: "Missing or different preservation copy: leave current unchanged. Retry preservation only within its checked first attempt + one next-name retry allowance.",
     recoveryOrder: "If unchanged, retry only the edit.",
     recoveryPause: "Unclear or failed edit: compare with its intended logged copy. Unverifiable copy pauses replacement. Never guess a copy.",
@@ -1395,7 +1395,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry."],
     ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use"],
     ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps."],
-    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries."],
+    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries."],
     ["change-records", "successor logs before checking", "The orchestrator logs it before dispatch."],
     ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance."],
     ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record"],
@@ -1445,9 +1445,12 @@ test("the three edit recovery clauses each occur once", () => {
 });
 
 test("the whole-record append comparison clause occurs once", () => {
+  const owner = normalize(read("change-records"));
   const worker = normalize(read("safe-record-write"));
-  const clause = "With `cat` and `cmp`, check the report equals start copy plus appended payloads in order.";
-  assert.equal(worker.split(clause).length, 2);
+  const clause = "With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order.";
+  assert.equal(owner.split(clause).length, 2);
+  assert.equal(worker.split(clause).length, 1);
+  assert.match(worker, /Follow the common report check under Manual records and safe writes\./);
 });
 
 const recordBody = (text: string, start: string, end: string) => normalize(text.slice(text.indexOf(start) + start.length,

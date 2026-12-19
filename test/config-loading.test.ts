@@ -191,7 +191,7 @@ class Api {
   registerTool(_tool: ToolDefinition) {}
   getActiveTools(): string[] { return []; }
   setActiveTools(_names: string[]) {}
-  getAllTools(): { name: string }[] { return []; }
+  getAllTools(): { name: string; parameters?: unknown }[] { return []; }
   getThinkingLevel() { return undefined; }
   appendEntry() {}
   sendMessage(message: any) { this.messages.push(message); }
@@ -225,7 +225,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   api.registerTool = (tool) => { registrations.push(tool); };
   api.getActiveTools = () => active;
   api.setActiveTools = (names) => { active = [...names]; };
-  api.getAllTools = () => restricted.map((name) => ({ name }));
+  api.getAllTools = () => restricted.map((name) => ({ name, parameters: registrations.find(tool => tool.name === name)?.parameters }));
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
     isIdle: () => true,
     sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,

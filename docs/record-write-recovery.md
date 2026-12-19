@@ -9,9 +9,9 @@ Unclear or exhausted history pauses.
 Ordinary exhaustion leaves recovery retention available.
 Appends and status keep their rules.
 Ordinary sequence requires checked earlier results, or stop evidence for missing results.
-Stop evidence is logged user confirmation that the earlier session and all its commands ended, including for an in-process writer, for example after a restart.
+Stop evidence is user confirmation that the earlier session and all its commands ended, even for in-process writers.
 Termination requests, tool/command returns, worker claims and missing thread results do not qualify.
-No recovery observation, copy, classification or write precedes stop evidence.
+Before recovery observation, copy, classification or write, log stop evidence unless the tool exception below applies.
 It covers writers started before it.
 Later writers follow the ordinary result rule.
 Only overlapping exclusive command creations may use the creation exemption.
@@ -43,38 +43,43 @@ Only disagreement between successive observations made after stop evidence was r
 A logged/current mismatch prompting recovery does not.
 Create and preserve exits 4/7 pause without retry and void it.
 
-A tool error reports `no-write` when no record bytes changed, else `unknown` when Slate cannot prove the result.
-Verified removal of a temporary name does not change a later result class.
-Failure of removal or its check is unknown.
-Before linking or renaming to the final name, other creation or replacement failures are no-write.
-At or after that call they are unknown, except exclusive linking refused for an occupant.
+Tool errors give `no-write` for unchanged bytes or `unknown` for unproved results.
+Checked temporary name removal leaves later result classes unchanged.
+Failed removal or check is unknown.
+Other create or replace errors are no-write before final link or rename, then unknown except a link refused for occupancy.
 
 On unknown, stop affected work.
-Obtain user stop confirmation before inspection or another affected write.
+Get stop evidence before inspection or another affected write.
 Log it first in an unaffected log if allowed.
-Otherwise use the user's answer in the conversation and log it as the first entry after recovery.
-For an unclear append, inspect the log end.
-Inspect the whole record after a failed final check.
-A separator alone means the entry is absent.
+If only the affected log qualifies, use the conversation and log it first after recovery.
+For an unclear or failed append or hash entry, read the log end.
+After a failed final check, read the whole log.
+Locate the entry by saved `Earlier bytes`, `Separator bytes` and `Entry bytes` if present.
+Use the common raw entry rules.
+Only earlier bytes and any separator means absent.
 Retry only an absent entry.
 For partial text, append a correction naming the cut entry.
-Never duplicate an entry or change prior bytes.
-If classification fails, leave the bytes unchanged and report unknown to the user.
+Never duplicate entries or change prior bytes.
+If unsure, keep the bytes and report unknown to the user.
 
-Inspect a failed or unclear `status.md` result.
-If repair is needed, use a checked whole replacement.
-A failed creation never permits overwriting an occupant.
+Inspect unclear or failed `status.md` writes.
+Repair a replacement with a checked full write.
+For unknown track log or status creation, inspect the final name after stop evidence.
+Retry if absent.
+Count arrival only on exact agreement with intended bytes.
+For an unproved occupant, pause and tell the user.
+Never overwrite a creation occupant.
 
-Interrupted creation can leave `.slate-log-<basename>-<UUID>.tmp` beside the final file.
+Interrupted creation can leave `.slate-log-<basename>-<UUID>.tmp` beside the record.
 UUID means universally unique identifier.
-The next call for that record removes the temporary name only if it has this form, is in the current change folder, names the same file and the file has exactly two names.
-Removal preserves every byte.
-A stopped call's file with one name is not evidence.
+The next call for the record removes that name only in the current change folder, for the same file with exactly two names.
+Removal preserves all bytes.
+A stopped call's temporary file with one name is not evidence.
 Only the user may delete it.
 An active call can clean up its own temporary file.
 A logged interrupted edit stays an edit even when the destination vanishes.
 Absent destination: command-creation restoration from a verified eligible source.
-Failed or unclear creation: only common command-result retries.
+Failed or unclear command creation: only common command-result retries.
 Missing or different preservation copy: leave current unchanged.
 Retry preservation only within its checked first attempt + one next-name retry allowance.
 Unclear or failed edit: compare with its intended logged copy.

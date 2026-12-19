@@ -131,16 +131,40 @@ function readEntries(file: Buffer) {
 	});
 }
 
-test("a cut header does not hide a preceding complete entry", () => {
-	const first = Buffer.from(render("First", "é"));
+test("a cut header does not hide a preceding complete entry", async t => {
+	const f = fixture(t);
+	writeFileSync(f.path, "");
+	await f.call({ ...request, title: "First", body: "é" });
+	const first = fromLog(f);
+	const original = fs.writeSync;
+	let headerStarted = false;
+	const cut = Buffer.from("\n## [evidence] 1970-01-01T00:");
+	const mock = t.mock.method(fs, "writeSync", (fd: number, bytes: Buffer, offset: number, length: number) => {
+		if (bytes.length === 1) return original(fd, bytes, offset, length);
+		if (headerStarted) throw new Error("interrupted append");
+		headerStarted = true;
+		return original(fd, bytes, offset, cut.length - 1);
+	});
+	syncBuiltinESMExports();
+	try {
+		await assert.rejects(f.call(), /append could not be verified/);
+	} finally { mock.mock.restore(); syncBuiltinESMExports(); }
+	assert.deepEqual(fromLog(f), Buffer.concat([first, cut]));
+	await f.call({ ...request, title: "Last", body: "Evidence" });
 	const last = Buffer.from(render("Last", "Evidence"));
-	const cut = Buffer.from("\n## [evidence] 2026-12-18T07:");
 	const startLast = first.length + cut.length + 1;
-	assert.deepEqual(readEntries(Buffer.concat([first, cut, Buffer.from("\n"), last])), [
+	assert.deepEqual(readEntries(fromLog(f)), [
 		{ start: 0, end: first.length, text: "é" },
 		{ start: startLast, end: startLast + last.length, text: "Evidence" },
 	]);
 });
+test("a cut entry cannot borrow the end mark of a later entry", () => {
+	const earlier = "## [evidence] 2026-12-18T00:00:00.000Z — Cut\nBody bytes: 63\n";
+	const later = "## [evidence] 2026-12-18T00:00:01.000Z — New\nBody bytes: 1\nB";
+	assert.equal(Buffer.byteLength("\n" + later), 63);
+	assert.deepEqual(readEntries(Buffer.from(earlier + "\n" + later + endMark)).map(entry => entry.text), [undefined, "B"]);
+});
+
 const hex = "a".repeat(64);
 const stamp = "2026-12-18T07:00:00.000Z";
 const sourceBytes = Buffer.from("Map");

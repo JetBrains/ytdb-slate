@@ -18,14 +18,14 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { getCapabilities, hyperlink, Text } from "@earendil-works/pi-tui";
+import { getCapabilities, hyperlink } from "@earendil-works/pi-tui";
 import { Type, type TSchema } from "typebox";
 import { Check } from "typebox/value";
 import { RecordWriteError } from "./record-admission.ts";
 import { createSlateLog, slateLogParameters, slateLogRequest } from "./slate-log.ts";
 import { createSlateStatus } from "./slate-status.ts";
 import { createChangeFolder } from "./artifact-names.ts";
-import { renderCompactCall, renderCompactResult } from "./render.ts";
+import { renderCompactCall, renderCompactResult, recordDisplay } from "./render.ts";
 import { createChangeDirectory } from "./slate-files.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SlateHandoffHooks } from "./handoff.ts";
@@ -80,7 +80,9 @@ import {
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
-const CHANGE_TOOLS = new Set(["slate_change", "slate_log", "slate_status"]);
+const RECORD_TOOLS = ["slate_log", "slate_status"] as const;
+const isRecordTool = (name: string): name is typeof RECORD_TOOLS[number] => RECORD_TOOLS.some(tool => tool === name);
+const CHANGE_TOOLS = new Set(["slate_change", ...RECORD_TOOLS]);
 const ORCHESTRATOR_TOOLS = ["read", "grep", "find", "ls", "thread", "threads", "episode", ...CHANGE_TOOLS];
 const outsideMode = () => new RecordWriteError("orchestrator mode required");
 
@@ -93,11 +95,7 @@ function prepareRecordArguments<S extends TSchema>(schema: S) {
 	};
 }
 
-const recordDisplay = (label: string) => ({
-	renderCall: () => new Text(label, 0, 0),
-	renderResult: (_result: unknown, _options: unknown, _theme: unknown, context: { isError: boolean }) =>
-		new Text(context.isError ? "Record operation failed." : "Slate verified the stored bytes.", 0, 0),
-});
+const recordDescription = "No write path is accepted. Verify prerequisites before dependent calls. A failure without a write state means the tool did not run. Orchestrator mode only.";
 
 /**
  * Build the orchestrator doctrine. Rules 8–10 reference the package-shipped
@@ -551,30 +549,35 @@ export function registerSlateMode(
 
 	const runLog = createSlateLog(store);
 	const prepareLog = prepareRecordArguments(slateLogRequest);
+	// Pi exposes the original schema reference in its registered tool information.
+	const logParameters = { ...slateLogParameters };
+	const statusParameters = Type.Object({ content: Type.String() }, { additionalProperties: false });
+	const recordSchemas = { slate_log: logParameters, slate_status: statusParameters };
 	pi.registerTool({
 		name: "slate_log",
 		label: "Slate research log",
-		description: "Append an entry, create a track log, or check a local record hash and log the match. Omit track to append or hash in the root log. Orchestrator mode only.",
-		parameters: slateLogParameters,
+		description: "Append needs type, title and body. Create needs track. Hash needs file (a name in the current change folder), expected (full SHA-256) and context. Omit track for root append or hash. The title limit is 300 bytes. The stored entry limit is 64 KiB (1 KiB is 1,024 bytes). Slate adds line breaks to body and context lines over 4 KiB. Results give name, action and wrapping details. A hash mismatch can remove a temporary name but changes no record bytes. " + recordDescription,
+		parameters: logParameters,
 		prepareArguments: prepareLog,
 		execute: (id, args, signal, update, ctx) => runLog(id, prepareLog(args), signal, update, ctx),
-		...recordDisplay("Slate research log"),
+		...recordDisplay("slate_log", args => Check(slateLogRequest, args)),
 	});
-	const statusParameters = Type.Object({ content: Type.String() }, { additionalProperties: false });
 	pi.registerTool({
 		name: "slate_status",
 		label: "Slate status",
-		description: "Create or replace the entire status file in the current change. Orchestrator mode only.",
+		description: "Create or replace status.md in the current change. Supply the entire file as content. The limits are 256 KiB per file and 4 KiB per line (1 KiB is 1,024 bytes). Slate refuses long lines without adding breaks. Results give the record name. " + recordDescription,
 		parameters: statusParameters,
 		prepareArguments: prepareRecordArguments(statusParameters),
 		execute: createSlateStatus(store),
-		...recordDisplay("Slate status"),
+		...recordDisplay("slate_status", args => Check(statusParameters, args)),
 	});
 
 	const getOrchestratorTools = () => {
 		// Both settings select the same tools.
 		void getConfig().workflow?.asyncThreadScheduling;
-		return ORCHESTRATOR_TOOLS;
+		const registered = pi.getAllTools();
+		return ORCHESTRATOR_TOOLS.filter(name => !isRecordTool(name) ||
+			registered.find(tool => tool.name === name)?.parameters === recordSchemas[name]);
 	};
 
 	const enforceToolLimit = (allowedTools: string[]) => {
@@ -809,8 +812,12 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
-		if (!store.orchestratorMode && (event.toolName === "slate_log" || event.toolName === "slate_status")) {
-			return { block: true, reason: outsideMode().message };
+		if (isRecordTool(event.toolName)) {
+			if (!store.orchestratorMode) return { block: true, reason: outsideMode().message };
+			if (!getOrchestratorTools().includes(event.toolName)) {
+				return { block: true, reason: new RecordWriteError("record tool registration unavailable").message };
+			}
+			return undefined;
 		}
 		if (store.orchestratorMode && !getOrchestratorTools().includes(event.toolName)) {
 			return { block: true, reason: "slate: orchestrator mode does not allow this tool." };

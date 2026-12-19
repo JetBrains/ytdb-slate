@@ -1,7 +1,6 @@
 # Safe record-write command
 
-Report appends, design/map/plan edits, preservation and present-record restoration/edit retry read this introduction and § Record preparation and recovery execution.
-Command creation (including absent-record restoration), command hash and successor checks read all.
+Use the common rules under Manual records and safe writes for required reads.
 Drafts read only common rules.
 Reports use generated guidance plus map reads.
 The task supplies record permissions and explicit methods under the common change-record rules.
@@ -66,8 +65,8 @@ Every success requires exit 0, code ok and stage complete.
 Every success also requires expected agreed when a hash was supplied, otherwise not-supplied.
 Creation requires operation create, writeState verified, equal true, equal full sourceHash and destinationHash, retainedVerified false and protections.exclusiveCreate applied.
 When supplied, the expected hash must equal both reported hashes.
-Report that hash to the record-only logging worker.
-The logging worker runs `node COMMAND hash --expected HASH -- DESTINATION` with the reported hash and logs only on agreement.
+Report that hash to the orchestrator.
+Follow the common rules for checking and logging.
 The logged identity must equal the supplied logged or approval identity when present.
 Comparison requires writeState not-created, equal true, equal full hashes, retainedVerified false and expected not-supplied.
 Hashing requires writeState not-created, a full sourceHash, equal null, destinationHash null and retainedVerified false.
@@ -151,7 +150,7 @@ Before first write, copy current bytes to an action-folder start file (empty if 
 Put payloads in separate files there.
 Append reports with `>>`.
 Use the assigned command for new designs, maps and plans.
-With `cat` and `cmp`, check the report equals start copy plus appended payloads in order.
+Follow the common report check under Manual records and safe writes.
 
 ### Active preservation and attempt execution
 

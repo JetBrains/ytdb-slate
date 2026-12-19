@@ -9,7 +9,7 @@ import { registerSlateMode } from "../extension/mode.ts";
 import { sanitizeThreadDevMode, SlateStore } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
-import { ActionDisplayProgress, protectDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
+import { ActionDisplayProgress, protectDisplay, recordDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
@@ -72,6 +72,21 @@ for (const tool of tools) {
   });
 }
 
+
+test("record display limits the label and handles invalid display inputs", () => {
+  const display = recordDisplay("slate_log", () => true);
+  const title = "T".repeat(60) + "FULL TITLE TAIL";
+  const append = { action: "append", type: "evidence", track: "3.2", title, body: "PRIVATE BODY" };
+  assert.equal(output(display.renderCall(append, theme)), `slate_log append track 3.2 evidence ${"T".repeat(60)}`);
+  assert.match(output(display.renderCall(append, theme, { expanded: true })), /FULL TITLE TAIL[\s\S]*PRIVATE BODY/);
+  assert.equal(output(display.renderCall({ action: "create", track: 3 }, theme)), "slate_log create track 3");
+  assert.equal(output(display.renderCall({ action: "hash", context: "PRIVATE NOTE" }, theme)), "slate_log hash root log");
+  assert.match(output(display.renderCall({ ...append, track: "03" }, theme)), /invalid display data/);
+  assert.match(output(display.renderResult({ isError: true }, { expanded: false }, theme)), /tool did not run/);
+  assert.match(output(display.renderResult({ details: { name: "track-3.2-research-log.md" } }, { expanded: false }, theme)), /✓ track-3.2-research-log\.md/);
+  const malformed = { get details(): never { throw new Error("PRIVATE DETAIL"); } };
+  assert.match(output(display.renderResult(malformed, { expanded: true }, theme)), /invalid display data/);
+});
 
 test("threadDevMode accepts only booleans and defaults to false", () => {
   for (const value of [undefined, false, true, null, 0, 1, "true", [], {}]) {
