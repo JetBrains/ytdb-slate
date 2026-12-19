@@ -270,7 +270,7 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	assert.equal(workerRoute(["accept"], "create", proof), "accept");
 	for (const key of Object.keys(proof)) assert.equal(workerRoute(["accept"], "create", { ...proof, [key]: null }), "pause unknown", key);
 	for (const op of ["hash", "compare"]) assert.equal(route(op, 0, [{ operation: op, code: "ok" }]), "pause unknown");
-	const ban = "Never delete, move, rename, truncate or overwrite a creation occupant except in a record repair task.";
+	const ban = "Never delete, move, rename, truncate or overwrite a command creation occupant.";
 	requirePresence(common, ban);
 	for (const [source, rule] of [
 		[common, "Creation uses any available logged/approval source hash as expected."],

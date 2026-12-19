@@ -50,10 +50,10 @@ async function isolated<T>(run: () => Promise<T>): Promise<T> {
 // on purpose (TQ1/TQ5).
 const SAVE_CONTRACT = [
   "Start no other user work. The owning orchestrator can use slate_log.",
-  "If the active subtree has a log, save and verify its typed handoff entry first. If that save fails, write no root summary.",
-  "Save the final typed handoff entry in the root log. Name the required subtree entry. Verify the root save before giving the brief.",
-  "Report failed or incomplete preparation. Say 'not written' only for proved no-write. If the write state is unknown, say the write could not be verified and pass the recovery stop to the successor in the brief.",
-  "Give a concise handoff brief with the goal, thread states with episode ids, and next actions.",
+  "Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+  "Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+  "Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+  "Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
 ];
 
 function assertPauseContract(content: string, headline: string): string[] {

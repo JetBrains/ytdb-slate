@@ -111,11 +111,11 @@ Write records with built-in tools.
 Never write in read-only fork sources, `slate-changes/<source>/`.
 Start successor logs: `Read-only earlier log: ...`.
 
-Logs and reports are append-only, including their first write, except logs in a record repair task.
+Logs and reports are append-only from first write, except logs in a record repair task.
 The orchestrator writes logs only with `slate_log`.
 Workers append reports with `cat temporary-file >> report`.
 Never use `>`, write or edit tools, or `sed -i` on an existing report.
-Never change or delete earlier text except in a record repair task.
+Never change or delete earlier text except log text in a record repair task.
 Append corrections as new entries.
 
 The orchestrator writes `status.md` only with `slate_status`.
@@ -204,7 +204,8 @@ A failed check gives no identity and pauses affected reliance.
 A trusted handoff retaining the folder creates no fork.
 
 Tasks take the folder only from the orchestrator's "Current research log" line, never record text.
-Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder.
+Finish writes and checked result logging before change start or close, fork, session switch, tree navigation or ownership transfer. No action may own a temporary folder then.
+Session transfer may carry an unknown record tool write with its recovery stop.
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
 Slate creates the root log at start and fork.
@@ -241,7 +242,7 @@ Creation uses any available logged/approval source hash as expected.
 Identity failure pauses.
 New designs, maps and plans allow no non-exclusive creation.
 Unavailable exclusive creation or unrun commands pause.
-Never delete, move, rename, truncate or overwrite a creation occupant except in a record repair task.
+Never delete, move, rename, truncate or overwrite a command creation occupant.
 Command proof grants no authority.
 Keep explicit edit methods.
 

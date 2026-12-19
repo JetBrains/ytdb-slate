@@ -101,31 +101,31 @@ Read these decisions on every exception.
 
 ## Record repair task
 
-Use only if the tool cannot write or restore the record. Follow tool rules for cut or unclear appends.
-Pause affected work. Tell the user the damage, exact operation and whether it keeps a copy.
-User approval in conversation authorizes dispatch. Do not wait for an unwritable log.
+Repair only one research log or `status.md` when its tool cannot write or restore it. Use tool rules for cut or unclear appends.
+Pause affected work. Tell the user the damage, exact operation and copy plan.
+User approval in conversation permits dispatch despite an unwritable log.
 On unknown, get stop evidence before inspection or repair.
 
 Name the record and exact operation in the task. Change nothing else. Change earlier bytes only as approved.
 Repair only in the current change folder. Earlier fork records and legacy root logs stay read-only.
-If required, first copy only readable record bytes unchanged into the current change folder. Follow no link to another file.
-User approval of loss is required to change without a copy.
-If the state differs from the approval, stop before any change and report.
+If required, first copy only readable record bytes unchanged within that folder. Follow no link to another file.
+Changing without a copy needs user approval of loss.
+If state differs from approval, stop before any change and report.
 
 End on a checked worker result or, if missing or unclear, only on stop evidence.
 Until then, make no tool call and start no other writer for the record.
 Then inspect the record and any copy before writing to the record.
-The result states changes, copy path or absence, and remaining loss.
-The first entry logs approval, operation, changed part, result facts and unlogged stop evidence.
+Result states changes, copy path or absence, and remaining loss.
+First entry logs approval, operation, changed part, result facts and unlogged stop evidence.
 If the result is missing or unclear, log that and the observed state. Claim no worker success.
-If writes still fail, pause and tell the user.
+If writes fail, pause and alert the user.
 
-Repair proves no entry. Approval confirms no earlier decision or check.
-Entries in the changed part are unproved recovery material. A hash entry there gives no identity until a new hash call agrees.
-Reserved line and hash guarantees exclude the changed part.
+Repair proves no entry. Approval confirms no prior decision or check.
+Changed text is unproved recovery material. A hash entry there gives no identity until a new hash call agrees.
+Line and hash guarantees exclude the changed part.
 
 Do not transfer sessions, close the change or fork while the task runs.
-State every open repair duty in the brief even if the handoff entry cannot be saved.
+Start the brief with the recovery stop and pending repair steps, even after a failed save. Include any inspection and first log entry still due.
 
-Slate does not enforce these rules. Task text and approval set the limits. Common rules give no fixed steps. Kept-byte and complete-version guarantees cover tool writes.
+Slate does not enforce these rules. Task text and approval set limits. Common rules give no fixed steps. Kept-byte and complete-version guarantees cover tool writes.
 

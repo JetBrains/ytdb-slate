@@ -136,12 +136,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 12645, lines: 77, paths: 5 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2713, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 14185, lines: 90, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 12639, lines: 77, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 14179, lines: 90, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 14613, lines: 93, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 14607, lines: 93, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 26822);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -795,9 +795,9 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "1. Do all tactical work via bounded `thread` actions. Never edit files or run commands. Write records only with `slate_log` or `slate_status`.\n" +
     "2. Dispatch independent actions in parallel in one turn.\n" +
     "3. Each `thread` starts one action. Follow-ups need new threads. No worker conversation crosses threads.\n" +
-    "4. Pass episode ids in `context`, not text. Slate loads episodes in worker prompts.\n" +
+    "4. Use episode ids in `context`, not text. Slate loads episodes in worker prompts.\n" +
     "5. Orient with read-only tools. Delegate substantial work.\n" +
-    "6. Adapt strategy after episodes and on STATUS: FAILED. Partial responses fail. No response uses a fixed episode. Never retry blindly.\n" +
+    "6. Adapt after episodes and on STATUS: FAILED. Partial responses fail. No-response failures use fixed episodes. No blind retries.\n" +
     "7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.\n" +
     "8. Keep change/track records separate. NAMED: defect, place,\n" +
     "   consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design,\n" +
@@ -927,15 +927,17 @@ test("the paused doctrine states worker availability and the ordered log saves",
   assert.ok(paused.startsWith(running), "the addendum must be appended after the ordinary doctrine");
 
   assert.doesNotMatch(paused.slice(running.length), /context budget exceeded|reached.*budget/);
-  const addendum = paused.slice(running.length).replace(/\s+/g, " ").trim();
+  const rawAddendum = paused.slice(running.length);
+  assert.deepEqual([rawAddendum.length, rawAddendum.split("\n").length], [574, 13]);
+  const addendum = rawAddendum.replace(/\s+/g, " ").trim();
   assert.equal(
     addendum,
-    "# PAUSED Worker dispatch and the owner's slate_log stay open. Start no other user work. Follow Lifecycle's handoff block. Verify typed handoff entries before the brief. Save an existing subtree log first. On failure skip the root save. Name its required entry in the final root entry. Report failed or incomplete preparation. Say \"not written\" only for proved no-write. If unknown, say the write could not be verified. Pass the recovery stop in the brief. Give goal, thread states with episode ids, and next actions. Request /slate handoff [optional focus].",
+    "# PAUSED Worker dispatch and owner slate_log stay open. No other user work. Use Lifecycle's save rules. Verify typed saves: subtree if present, then root. Root names any required subtree entry. Brief after verified saves. If failed or unverified, stop saves and give a failure brief. Report failed or incomplete preparation. Say \"not written\" only for proved no-write. Unknown: report an unverified write. Start the brief with the recovery stop and pending repair steps. Give goal, thread states with episode ids and next actions. Request /slate handoff [optional focus].",
   );
   // Order is part of the contract: one writer, then the result check, then the
   // brief. A reordered addendum would still contain every sentence.
-  const writer = addendum.indexOf("Save an existing subtree log first");
-  const verify = addendum.indexOf("final root entry");
+  const writer = addendum.indexOf("Verify typed saves: subtree if present, then root");
+  const verify = addendum.indexOf("Brief after verified saves");
   const brief = addendum.indexOf("Give goal, thread states");
   assert.ok(writer > 0 && writer < verify && verify < brief);
 });
@@ -1105,11 +1107,11 @@ test("record repair rules retain approval, isolation, recovery and handoff dutie
   assert.ok(repair);
   for (const [risk, rule] of [
     ["concurrency", /End on a checked worker result or, if missing or unclear, only on stop evidence\.\s+Until then, make no tool call and start no other writer for the record\.\s+Then inspect the record and any copy before writing to the record\./],
-    ["data loss", /first copy only readable record bytes unchanged into the current change folder\. Follow no link to another file\./],
-    ["data loss", /User approval of loss is required to change without a copy\.\s+If the state differs from the approval, stop before any change and report\./],
-    ["security", /User approval in conversation authorizes dispatch\. Do not wait for an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
-    ["security", /Entries in the changed part are unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
-    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+State every open repair duty in the brief even if the handoff entry cannot be saved\./],
+    ["data loss", /first copy only readable record bytes unchanged within that folder\. Follow no link to another file\./],
+    ["data loss", /Changing without a copy needs user approval of loss\.\s+If state differs from approval, stop before any change and report\./],
+    ["security", /User approval in conversation permits dispatch despite an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
+    ["security", /Changed text is unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
+    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
   ] as const) assert.match(repair, rule, risk);
 });
 

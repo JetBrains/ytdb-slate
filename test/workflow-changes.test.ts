@@ -677,35 +677,35 @@ test("implementer receives its report path and approved method with and without 
 
 test("all worker task identities retain literal totals and accepted growth", { timeout: 10000 }, async () => {
   const expected: Array<[string, number, number, number, number]> = [
-    ["record repair task",14547,14745,198,14745],
-    ["preservation retry",14046,19545,5499,19545],
-    ["map preservation retry",17812,23749,5937,23749],
-    ["draft creation",11775,14745,2970,14745],
-    ["activated plan edit",11775,19545,7770,19545],
-    ["design edit",14046,19545,5499,19545],
-    ["restoration and edit retry",14046,19545,5499,19545],
-    ["map edit",17812,23749,5937,23749],
-    ["map restoration and retry",17812,23749,5937,23749],
-    ["map command creation/hash/successor",26693,32939,6246,32939],
-    ["command creation",22927,28735,5808,28735],
-    ["worker hash check",22927,28735,5808,28735],
-    ["successor checks",22927,28735,5808,28735],
+    ["record repair task",14547,14794,247,14794],
+    ["preservation retry",14046,19594,5548,19594],
+    ["map preservation retry",17812,23798,5986,23798],
+    ["draft creation",11775,14794,3019,14794],
+    ["activated plan edit",11775,19594,7819,19594],
+    ["design edit",14046,19594,5548,19594],
+    ["restoration and edit retry",14046,19594,5548,19594],
+    ["map edit",17812,23798,5986,23798],
+    ["map restoration and retry",17812,23798,5986,23798],
+    ["map command creation/hash/successor",26693,32988,6295,32988],
+    ["command creation",22927,28784,5857,28784],
+    ["worker hash check",22927,28784,5857,28784],
+    ["successor checks",22927,28784,5857,28784],
     ["Implementer report",1782,1926,144,1926],
-    ["Implementer report/map edit",19594,25675,6081,25675],
-    ["Implementer report/map retry",19594,25675,6081,25675],
-    ["Implementer report/map creation",28475,34865,6390,34865],
+    ["Implementer report/map edit",19594,25724,6130,25724],
+    ["Implementer report/map retry",19594,25724,6130,25724],
+    ["Implementer report/map creation",28475,34914,6439,34914],
     ["Fixer report",1782,1926,144,1926],
-    ["Fixer report/map edit",19594,25675,6081,25675],
-    ["Fixer report/map retry",19594,25675,6081,25675],
-    ["Fixer report/map creation",28475,34865,6390,34865],
+    ["Fixer report/map edit",19594,25724,6130,25724],
+    ["Fixer report/map retry",19594,25724,6130,25724],
+    ["Fixer report/map creation",28475,34914,6439,34914],
     ["Implementer report source",2336,2480,144,2480],
-    ["Implementer report/map edit source",20148,26229,6081,26229],
-    ["Implementer report/map retry source",20148,26229,6081,26229],
-    ["Implementer report/map creation source",29029,35419,6390,35419],
+    ["Implementer report/map edit source",20148,26278,6130,26278],
+    ["Implementer report/map retry source",20148,26278,6130,26278],
+    ["Implementer report/map creation source",29029,35468,6439,35468],
     ["Fixer report source",2336,2480,144,2480],
-    ["Fixer report/map edit source",20148,26229,6081,26229],
-    ["Fixer report/map retry source",20148,26229,6081,26229],
-    ["Fixer report/map creation source",29029,35419,6390,35419],
+    ["Fixer report/map edit source",20148,26278,6130,26278],
+    ["Fixer report/map retry source",20148,26278,6130,26278],
+    ["Fixer report/map creation source",29029,35468,6439,35468],
   ];
   const text = (path: string | URL) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const size = (value: string) => Buffer.byteLength(value);
@@ -753,7 +753,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
       assert.ok(value <= limit, id);
     }
   };
-  assert.deepEqual(expected.map(([, , , , limit]) => limit), [14745, 19545, 23749, 14745, 19545, 19545, 19545, 23749, 23749, 32939, 28735, 28735, 28735, 1926, 25675, 25675, 34865, 1926, 25675, 25675, 34865, 2480, 26229, 26229, 35419, 2480, 26229, 26229, 35419], "exact task limits");
+  assert.deepEqual(expected.map(([, , , , limit]) => limit), [14794, 19594, 23798, 14794, 19594, 19594, 19594, 23798, 23798, 32988, 28784, 28784, 28784, 1926, 25724, 25724, 34914, 1926, 25724, 25724, 34914, 2480, 26278, 26278, 35468, 2480, 26278, 26278, 35468], "exact task limits");
   check(actual);
   const publication = text(new URL("../verification/README.md", import.meta.url))
     .split("\n## Workflow-phase context maintenance\n")[1]?.split("\n## ")[0];
@@ -779,7 +779,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
   assert.equal(compared, 17, "worker task rows compared with their published limits");
   assert.equal(actual.length, 29);
   assert.match(publication, /402 session continuation pairs and 29 worker task kinds/);
-  assert.throws(() => check([["append", 19545], ...actual]));
+  assert.throws(() => check([["append", 19594], ...actual]));
   assert.throws(() => check(actual.slice(1)));
   assert.throws(() => check([...actual, actual[0]!]));
   assert.throws(() => check([["unexpected task", actual[0]![1]], ...actual.slice(1)]));

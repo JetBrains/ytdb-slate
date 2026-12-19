@@ -18,17 +18,17 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-radius.md
 
-28f3224789b96b5c2772318beefdb0401286b60a8150e8cd115a35804bd121ad  docs/change-records.md
+118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
 bca72f6c29aaa6065f17db0be8bff61f865d7eb4ae6a5d0d556b236f03a6c643  docs/configuration.md
 
-10cd43731b990197a08fe1841a34b2862f4e56a802fbdf12206f0908b65b168f  docs/context-budget.md
+5edb1caa5bb5d343850a3d78c1f40381c9a6c0420a6d717b3d6475f9dc7182c8  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
 178beb339a965954ba7be36806c650cbe868a24f62fe3621177fcdf6edf07517  docs/design-format.md
 
-5f86ece4c972bd66fcc6e640a33ed1c91550cd10a618c860b035625716315169  docs/design-principles.md
+da242432261ac62d450641dfbd6c7376ea600985dab337bee4edf6b8cacaf794  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
@@ -38,7 +38,7 @@ f3cc0c0855d62313f53572658d79555a2c12f2a8e9f498922150e67699ece3ad  docs/model-rou
 
 cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
 
-3649e5b5b6fc0cc38c9b622e1e1f483c94daa26fd7f8a1abc58fe7604b4a332a  docs/record-write-recovery.md
+69dd2f92d755c2312c4ef2b16c9cd99f4ffafae6a3b70e33f8950f422d086ed8  docs/record-write-recovery.md
 
 befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive-workflow.md
 
@@ -80,7 +80,7 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 
 6640a7ca491b6c37e29f6151d3ec269de08430ca017ec797e4214a601bace803  docs/safety-and-trust.md
 
-a051e42fad7d887c76a47dd773413400f2278914449c44e8ee98d03d14f6b00d  docs/track-workflow.md
+fbbe02c09d69d3124126ca942903e99202969273d8cc739402f5cabc2014e5b3  docs/track-workflow.md
 
 00b84438b6910d96cb5da9dde8980eac1bb61ff499232afed3976ed08d471da2  docs/user-notes.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-7d644050d0857513074abed7322ec3454a7e9a6ced86a656d3228c83f076075f  verification/README.md
+d8d90ae2626dea06c45dbd9a3bafecb2b69d2f80046bfe769f01247902561996  verification/README.md

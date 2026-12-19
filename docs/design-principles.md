@@ -130,7 +130,7 @@ some problems but leaves others unresolved.
 
   *(Repo-local note, not from the report.)* Slate's pause stops new user work.
   The pi input hook refuses a new user prompt while Slate is paused.
-  Worker dispatch and the owner's `slate_log` remain available.
+  Worker dispatch remains available.
   See [context-budget.md](context-budget.md).
 
 - **P11 — Proportional process.** *(Repo-local note, not from the report.)*
@@ -379,8 +379,7 @@ limit which host extensions can load:
    Slate also reserves `codemode` for its internal component. A worker extension
    that registers this name is withheld. The built-in tool lists do not limit
    owned codemode. A worker extension can deactivate codemode without a warning.
-   Slate checks only tool names. Pi 1.10.0 reports duplicate registrations.
-   The first registration wins.
+   Slate checks only tool names. Pi 1.10.0 reports duplicates and keeps the first across extensions. Within one extension it silently replaces the first.
    Pi allows an extension tool to replace a same-named built-in.
 
 Exclusion happens before loading the unit. Loading an extension activates
