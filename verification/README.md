@@ -1512,20 +1512,20 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-The user approved the current read limit increases and growth ceilings on 2026-12-17.
+The user approvals of 2026-12-17 and 2026-12-18 set the current read limits and growth ceilings.
 A separate user approval on 2026-12-17 adds ten bytes to each of the six required limits for ordinary work in phases 7 to 9.
 The same approval covers the 24 growth ceilings in phases 7 to 9.
 The separate approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 168,249 bytes with publishing off and 179,761 with publishing on.
-Publishing-off ordinary maximum limits are 204,286 bytes in phases 2–4 and 256,342 in phases 5–6.
-The nested research resume maxima are 213,332 bytes with publishing off and 224,844 with publishing on.
+Ordinary research maximum limits are 168,279 bytes with publishing off and 179,791 with publishing on.
+Publishing-off ordinary maximum limits are 204,316 bytes in phases 2–4 and 256,372 in phases 5–6.
+The nested research resume maxima are 213,362 bytes with publishing off and 224,874 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 87,751 bytes in phase 1, 123,788 in phases 2–4 and 147,968 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 215,798 bytes.
-Publishing-off ordinary research measures 87,751 required and 168,249 maximum bytes.
-The separate child research reservation limits are 87,751 required and 168,249 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 215,828 bytes.
+Publishing-off ordinary research measures 87,751 required and 168,279 maximum bytes.
+The separate child research reservation limits are 87,751 required and 168,279 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1534,8 +1534,8 @@ Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs.
 Each saving applies only to its own read.
 Worker ceilings are 14,547 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow without maps is limited to 19,491 bytes.
-Common plus full without maps is limited to 28,681 bytes.
+Common plus narrow without maps is limited to 19,347 bytes.
+Common plus full without maps is limited to 28,537 bytes.
 The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
@@ -1543,13 +1543,13 @@ Design authors count 4,455 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
-| Common plus narrow with maps | 23,695 |
-| Common plus full with maps | 32,885 |
+| Common plus narrow with maps | 23,551 |
+| Common plus full with maps | 32,741 |
 | Design with shared diagram rules | 4,455 |
-| Report and map edit or retry without a source folder | 25,620 |
-| Report and map creation without a source folder | 34,810 |
-| Report and map edit or retry with a source folder | 26,174 |
-| Report and map creation with a source folder | 35,364 |
+| Report and map edit or retry without a source folder | 25,476 |
+| Report and map creation without a source folder | 34,666 |
+| Report and map edit or retry with a source folder | 26,030 |
+| Report and map creation with a source folder | 35,220 |
 
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.

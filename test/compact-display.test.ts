@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import ts from "typescript";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,6 +87,52 @@ test("record display limits the label and handles invalid display inputs", () =>
   assert.match(output(display.renderResult({ details: { name: "track-3.2-research-log.md" } }, { expanded: false }, theme)), /✓ track-3.2-research-log\.md/);
   const malformed = { get details(): never { throw new Error("PRIVATE DETAIL"); } };
   assert.match(output(display.renderResult(malformed, { expanded: true }, theme)), /invalid display data/);
+});
+
+test("both record displays show every fixed reason and suppress extra text", () => {
+  const sources = ["mode", "record-admission", "record-files", "slate-log", "slate-status"].map(name => {
+    const path = new URL(`../extension/${name}.ts`, import.meta.url);
+    return ts.createSourceFile(path.pathname, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  });
+  const visit = (node: ts.Node, check: (node: ts.Node) => void) => {
+    check(node);
+    node.forEachChild(child => visit(child, check));
+  };
+  const reasons = new Set<string>();
+  for (const source of sources) {
+    const collect = (expr: ts.Expression | undefined): void => {
+      assert.ok(expr);
+      if (ts.isStringLiteral(expr)) reasons.add(expr.text);
+      else if (ts.isConditionalExpression(expr)) {
+        collect(expr.whenTrue);
+        collect(expr.whenFalse);
+      } else if (ts.isIdentifier(expr) && expr.text === "multipleNames") {
+        const declaration = source.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
+          .find(node => node.name.getText(source) === expr.text);
+        collect(declaration?.initializer);
+      } else assert.fail(`Unresolved record reason: ${expr.getText(source)}`);
+    };
+    visit(source, node => {
+      if (ts.isNewExpression(node) && node.expression.getText(source) === "RecordWriteError") {
+        const reason = node.arguments?.[0];
+        // The wrappers get their reasons from the calls below. The class copies its existing reason.
+        if (!["this.reason", "failure", "reason"].includes(reason?.getText(source) ?? "")) collect(reason);
+      }
+      if (ts.isCallExpression(node)) {
+        if (node.expression.getText(source) === "refuse") collect(node.arguments[0]);
+        if (node.expression.getText(source) === "recoverRecord") collect(node.arguments[2]);
+      }
+    });
+  }
+  assert.ok(reasons.size > 0);
+  for (const tool of ["slate_log", "slate_status"] as const) {
+    const display = recordDisplay(tool, () => true);
+    for (const reason of reasons) for (const state of ["no-write", "unknown"]) for (const expanded of [false, true]) {
+      const expected = `slate record: ${reason}. Write state: ${state}.`;
+      const result = { content: [{ type: "text", text: expected + " PRIVATE BODY" }], details: { content: "PRIVATE CONTENT" } };
+      assert.equal(output(display.renderResult(result, { expanded }, theme, { expanded, isError: true })), expected);
+    }
+  }
 });
 
 test("threadDevMode accepts only booleans and defaults to false", () => {

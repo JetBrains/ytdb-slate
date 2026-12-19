@@ -163,8 +163,9 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 			try {
 				const name = object(object(result).details).name;
 				if (context?.isError || object(result).isError === true) {
-					const error = /^slate record: [\w -]+\. Write state: (?:no-write|unknown)\./u.exec(contentText(result));
-					return new Text(theme.fg("error", error?.[0] ?? `${tool}: tool did not run`), 0, 0);
+					// Pi converts thrown errors and blocked calls to text without details.
+					const error = /^slate record: .*?\. Write state: (?:no-write|unknown)\./su.exec(contentText(result));
+					return new Text(theme.fg("error", error ? protectDisplay(error[0], true) : `${tool}: tool did not run`), 0, 0);
 				}
 				const namePattern = tool === "slate_status" ? /^status\.md$/u : /^(?:track-[1-9]\d*(?:\.[1-9]\d*)*-)?research-log\.md$/u;
 				if (typeof name !== "string" || !namePattern.test(name)) return failedDisplay(tool, theme);

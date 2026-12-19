@@ -166,25 +166,25 @@ const preservationStart: Record<string, number[]> = {
  ]
 };
 const approvedGrowthCeilings: Record<string, [number, number]> = {
-  "1 off ordinary": [87751, 168249], "1 off nested": [103072, 183570],
-  "1 on ordinary": [99263, 179761], "1 on nested": [114584, 195082],
-  "2 off ordinary": [123788, 204286], "2 off nested": [139109, 219607],
-  "2 on ordinary": [135300, 215798], "2 on nested": [150621, 231119],
-  "3 off ordinary": [123788, 204286], "3 off nested": [139109, 219607],
-  "3 on ordinary": [135300, 215798], "3 on nested": [150621, 231119],
-  "4 off ordinary": [123788, 204286], "4 off nested": [139109, 219607],
-  "4 on ordinary": [135300, 215798], "4 on nested": [150621, 231119],
-  "5 off ordinary": [147968, 256342], "5 off nested": [163289, 271663],
-  "5 on ordinary": [159480, 267854], "5 on nested": [174801, 283175],
-  "6 off ordinary": [147968, 256342], "6 off nested": [163289, 271663],
-  "6 on ordinary": [159480, 267854], "6 on nested": [174801, 283175],
-  "7 off ordinary": [171269, 284240], "7 off nested": [186590, 284240],
-  "7 on ordinary": [182781, 295752], "7 on nested": [198102, 295752],
-  "8 off ordinary": [171269, 284240], "8 off nested": [186590, 284240],
-  "8 on ordinary": [182781, 295752], "8 on nested": [198102, 295752],
-  "9 off ordinary": [171269, 284240], "9 off nested": [186590, 284240],
-  "9 on ordinary": [182781, 295752], "9 on nested": [198102, 295752],
-  "1 off nested resume": [103072, 213332], "1 on nested resume": [114584, 224844],
+  "1 off ordinary": [87751, 168279], "1 off nested": [103072, 183600],
+  "1 on ordinary": [99263, 179791], "1 on nested": [114584, 195112],
+  "2 off ordinary": [123788, 204316], "2 off nested": [139109, 219637],
+  "2 on ordinary": [135300, 215828], "2 on nested": [150621, 231149],
+  "3 off ordinary": [123788, 204316], "3 off nested": [139109, 219637],
+  "3 on ordinary": [135300, 215828], "3 on nested": [150621, 231149],
+  "4 off ordinary": [123788, 204316], "4 off nested": [139109, 219637],
+  "4 on ordinary": [135300, 215828], "4 on nested": [150621, 231149],
+  "5 off ordinary": [147968, 256372], "5 off nested": [163289, 271693],
+  "5 on ordinary": [159480, 267884], "5 on nested": [174801, 283205],
+  "6 off ordinary": [147968, 256372], "6 off nested": [163289, 271693],
+  "6 on ordinary": [159480, 267884], "6 on nested": [174801, 283205],
+  "7 off ordinary": [171269, 284270], "7 off nested": [186590, 284270],
+  "7 on ordinary": [182781, 295782], "7 on nested": [198102, 295782],
+  "8 off ordinary": [171269, 284270], "8 off nested": [186590, 284270],
+  "8 on ordinary": [182781, 295782], "8 on nested": [198102, 295782],
+  "9 off ordinary": [171269, 284270], "9 off nested": [186590, 284270],
+  "9 on ordinary": [182781, 295782], "9 on nested": [198102, 295782],
+  "1 off nested resume": [103072, 213362], "1 on nested resume": [114584, 224874],
 };
 
 test("preservation share controls every phase and session coordinate", async () => {
@@ -453,7 +453,7 @@ const shippedGuidanceGrowth = 2323;
 const lastingWriteReadGrowth = 1186;
 const reflowDelta = (key: string, side: number) => Number(key.split(" ")[0]) >= 7 ? 10 : side === 1 ? -2 : 0;
 const phaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + (side === 0 ? 1279 : 2841))]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + (side === 0 ? 1279 : 2871))]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -496,21 +496,21 @@ test("placement keeps exception membership, phase shares and literal worker ceil
   const worker = source("SAFE_RECORD_WRITE_DOC"), introEnd = worker.indexOf("## Command contract");
   const narrow = bytes(worker.slice(0, introEnd)) + total([["SAFE_RECORD_WRITE_DOC", 1, "worker", "worker", ["Record preparation and recovery execution"]]]);
   assert.equal(common, 14547);
-  assert.equal(bytes(worker), 14134);
-  assert.equal(narrow, 4944);
-  assert.equal(bytes(source("RECORD_WRITE_RECOVERY_DOC")), 5753);
+  assert.equal(bytes(worker), 13990);
+  assert.equal(narrow, 4800);
+  assert.equal(bytes(source("RECORD_WRITE_RECOVERY_DOC")), 5783);
   const ceiling = (value: number, limit: number) => assert.ok(value <= limit);
   const shared = bytes(source("DIAGRAM_RULES_DOC"));
   const map = bytes(source("MAPS_DOC")) + shared, design = bytes(source("DESIGN_FORMAT_DOC")) + shared;
   const combined = [common + narrow + map, common + bytes(worker) + map];
   assert.equal(design, 4455);
   assert.equal(map, 4204);
-  assert.deepEqual(combined, [23695, 32885]);
-  const cases = [[common, 14547], [narrow, 5200], [bytes(worker), 14500], [common + narrow, 19491],
-    [combined[0], 23695], [common + bytes(worker), 28681], [combined[1], 32885], [design, 4455],
-    [combined[0]! + 1925, 25620], [combined[1]! + 1925, 34810],
-    [combined[0]! + 2479, 26174], [combined[1]! + 2479, 35364]];
-  assert.deepEqual(cases.map(([, limit]) => limit), [14547, 5200, 14500, 19491, 23695, 28681, 32885, 4455, 25620, 34810, 26174, 35364], "exact worker limits");
+  assert.deepEqual(combined, [23551, 32741]);
+  const cases = [[common, 14547], [narrow, 5200], [bytes(worker), 14500], [common + narrow, 19347],
+    [combined[0], 23551], [common + bytes(worker), 28537], [combined[1], 32741], [design, 4455],
+    [combined[0]! + 1925, 25476], [combined[1]! + 1925, 34666],
+    [combined[0]! + 2479, 26030], [combined[1]! + 2479, 35220]];
+  assert.deepEqual(cases.map(([, limit]) => limit), [14547, 5200, 14500, 19347, 23551, 28537, 32741, 4455, 25476, 34666, 26030, 35220], "exact worker limits");
   for (const [value, limit] of cases) {
     ceiling(value!, limit!);
     ceiling(limit! - 1, limit!);
@@ -540,7 +540,7 @@ function maintenanceText(): string {
 
 const checkChildCeiling = (required: number, maximum: number) => {
   checkLimit(required, 87751, "child required reservation");
-  checkLimit(maximum, 168249, "child maximum reservation");
+  checkLimit(maximum, 168279, "child maximum reservation");
 };
 
 test("the child guard enforces the published research reservation", () => {
@@ -593,7 +593,7 @@ function exactLimits(key: string, pair: number[]): [number, number] {
   const expected: [number, number] = [prior[0]! - compactReadSavings[0] + requiredIncrease + approvedReflowIncrease + lastingWriteReadGrowth,
     prior[1]! + workflowStructureMaximum - compactReadSavings[1] + maximumIncrease + lastingWriteReadGrowth];
   if (key.endsWith(" ordinary")) expected[0] += 1267;
-  if (/^[1-6] (off|on) ordinary$/.test(key)) expected[1] += 2827;
+  if (/^[1-6] (off|on) ordinary$/.test(key)) expected[1] += 2857;
   assert.deepEqual(pair, expected, `exact approved limit ${key}`);
   return expected;
 }
@@ -866,14 +866,14 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   }
   for (const [key, [, approved]] of Object.entries(interactionLimits)) {
     const current = approved + workflowStructureMaximum - compactReadSavings[1] + approvedGuidanceLimitIncrease(key)[1] + lastingWriteReadGrowth;
-    assert.equal(limits[key][1], current + (/^[1-6] (off|on) ordinary$/.test(key) ? 2827 : 0), key);
+    assert.equal(limits[key][1], current + (/^[1-6] (off|on) ordinary$/.test(key) ? 2857 : 0), key);
     checkLimit(current - 1, limits[key][1], key);
     checkLimit(current, limits[key][1], key);
     assert.throws(() => checkLimit(limits[key][1] + 1, limits[key][1], key));
   }
-  assert.deepEqual(limits["1 off ordinary"], [87751, 168249]);
+  assert.deepEqual(limits["1 off ordinary"], [87751, 168279]);
   assert.deepEqual([limits["1 off ordinary"][0] - 78844, limits["1 off ordinary"][1] - 149283],
-    [4638 - compactReadSavings[0] + shippedGuidanceGrowth + lastingWriteReadGrowth + 1267, 7582 + workflowStructureMaximum - compactReadSavings[1] + shippedGuidanceGrowth + lastingWriteReadGrowth + 2827]);
+    [4638 - compactReadSavings[0] + shippedGuidanceGrowth + lastingWriteReadGrowth + 1267, 7582 + workflowStructureMaximum - compactReadSavings[1] + shippedGuidanceGrowth + lastingWriteReadGrowth + 2857]);
   for (const delta of [-1, 1]) for (const side of [0, 1]) {
     const pair = [...limits["1 off ordinary"]];
     pair[side] += delta;
@@ -889,8 +889,11 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.equal(prose.length, 1, "published ordinary research prose pair count");
   assert.equal(prose[0]![1], publishedPair(...ordinaryMeasures), "published ordinary research measures");
   assert.equal(prose[0]![2], publishedPair(...ordinaryLimits), "published ordinary research limits");
-  assert.ok(maintenanceText().split("\n").includes(
+  const maintenance = maintenanceText().split("\n");
+  assert.ok(maintenance.includes(
     `Publishing-off ordinary research measures ${publishedPair(...ordinaryMeasures)}`), "verification reference ordinary research measures");
+  assert.ok(maintenance.includes("The user approvals of 2026-12-17 and 2026-12-18 set the current read limits and growth ceilings."),
+    "verification reference attributes current limits to both approvals");
 
   const rows: string[] = [], measured: any[] = [], emittedKeys: string[] = [];
   for (let phase = 1; phase <= 9; phase++) for (const scenario of scenarios) {
@@ -941,12 +944,12 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 87751, maximumBytes: 168249, withFivePercentReserve: [92139, 176662] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 87751, maximumBytes: 168279, withFivePercentReserve: [92139, 176693] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
   checkChildCeiling(87750, 168248);
-  checkChildCeiling(87751, 168249);
+  checkChildCeiling(87751, 168279);
   assert.ok(source("CONTEXT_BUDGET_DOC").includes(
     "For ordinary research with publishing off, the limit formula uses the classification and recovery base values of 81,243 required and 154,549 maximum bytes.\n" +
     "See [Workflow context by phase](#workflow-context-by-phase) for the current limits."), "published classification and recovery base values");
@@ -957,11 +960,11 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.match(budget, /reserved for later workflow documentation\.\nThe protected pool owns/);
   assert.doesNotMatch(budget, /retains 187 bytes|allocates 15 of 202 bytes/);
   assert.throws(() => checkChildCeiling(87752, 144496), /child required reservation/);
-  assert.throws(() => checkChildCeiling(75532, 168250), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(75532, 168280), /child maximum reservation/);
   checkLimit(75856, limits["1 off ordinary"][0], "wider required control");
   checkLimit(144492, limits["1 off ordinary"][1], "wider maximum control");
-  assert.throws(() => checkChildCeiling(87752, 168249), /child required reservation/);
-  assert.throws(() => checkChildCeiling(87751, 168250), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(87752, 168279), /child required reservation/);
+  assert.throws(() => checkChildCeiling(87751, 168280), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
   assert.equal(bytes(publication), 13224, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
@@ -1300,11 +1303,11 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
 });
 
 test("approved research limits reject further growth", () => {
-  assert.deepEqual(limits["1 off ordinary"], [87751, 168249]);
+  assert.deepEqual(limits["1 off ordinary"], [87751, 168279]);
   assert.doesNotThrow(() => checkLimit(87751, 87751, "required boundary"));
-  assert.doesNotThrow(() => checkLimit(168249, 168249, "maximum boundary"));
+  assert.doesNotThrow(() => checkLimit(168279, 168279, "maximum boundary"));
   assert.throws(() => checkLimit(87752, 87751, "required overflow"), /excess 1/);
-  assert.throws(() => checkLimit(168250, 168249, "maximum overflow"), /excess 1/);
+  assert.throws(() => checkLimit(168280, 168279, "maximum overflow"), /excess 1/);
 });
 
 test("both original-base Git helpers isolate German parent settings", { timeout: 10000 }, () => {

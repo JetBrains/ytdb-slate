@@ -1,8 +1,6 @@
 # Safe record-write command
 
-Use the common rules under Manual records and safe writes for required reads.
-Drafts read only common rules.
-Reports use generated guidance plus map reads.
+See Manual records and safe writes for required reads and attempt entry duties.
 The task supplies record permissions and explicit methods under the common change-record rules.
 This reference grants no record permission.
 
@@ -175,7 +173,6 @@ First recovery retention omits --expected and logs sourceHash as recovery-only b
 Each allows first attempt + one next-name retry with first recorded identity as expected.
 Unreliable identity or unclear/exhausted history pauses.
 Entry = one attempt: record, operation (path, checked creation/edit entry), kind, number, method, destination, known expected hash.
-The orchestrator appends and checks these entries with `slate_log`.
 No recursive entries.
 Missing results consume attempts.
 Requests/sessions reset none.

@@ -66,7 +66,7 @@ Inspect unclear or failed `status.md` writes.
 Repair a replacement with a checked full write.
 For unknown track log or status creation, inspect the final name after stop evidence.
 Retry if absent.
-Count arrival only on exact agreement with intended bytes.
+Count arrival only if bytes match the `slate_log` description or saved status `content`.
 For an unproved occupant, pause and tell the user.
 Never overwrite a creation occupant.
 

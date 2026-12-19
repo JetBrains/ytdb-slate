@@ -22,7 +22,7 @@ c3ec46232ae59a874141e6528bebf5a079f492e72048f86474166fde53d58d20  docs/blast-rad
 
 bca72f6c29aaa6065f17db0be8bff61f865d7eb4ae6a5d0d556b236f03a6c643  docs/configuration.md
 
-9fcf099571b382df5f10419c8eeee395436756f56497d6384353cae356e9f3c6  docs/context-budget.md
+5f8429ccf4a876834a9c8c4cf84f72989a5828e1895bb89330cd67926669ad49  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
@@ -38,7 +38,7 @@ cccd0c1d1df59dc3ca280f1bf4a60699320566e8246d058679d93b8b670b43ad  docs/model-rou
 
 cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
 
-9eda365dc84a735698e2648086e7e29a1834d113528ff7e432f2bd9c98c0ef72  docs/record-write-recovery.md
+78c570adc71bcd1bc0e26f709e999aae6db6148e49fcbfdafecfefbc071997c9  docs/record-write-recovery.md
 
 befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive-workflow.md
 
@@ -74,7 +74,7 @@ e77019cac879c9fb6049d4fdea2418721add6e082af66291074fd6c75194c0ce  docs/review-ru
 
 0b2cc4672063783bc918b0321ccefe3710176068b55115c84e4910acb74f2109  docs/roadmap.md
 
-41dcff2d297ad97da5ebe7bb4e6dcf41549c74297ea02e908a99b837115cb3b5  docs/safe-record-write.md
+fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
 c091feca89c0ba4ff6cf2cee41df231e0fa8ec9ebb3df430b51640d6c2365318  docs/safety-and-trust.md
 
@@ -98,4 +98,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-50d279d9390704ecd2a3b78b5acadf55cc5d8d08d941628b62c90be9cd4ea2c7  verification/README.md
+d9e718fb7f976da54245861468aabc3ad199de119138fc8a32869fae38ac64f4  verification/README.md

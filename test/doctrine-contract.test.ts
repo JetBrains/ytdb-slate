@@ -1107,6 +1107,20 @@ test("the current duty registry retains its digest and clause counts", () => {
   assert.ok(acceptsSafeWriteDuty(dutySources, clauses));
 });
 
+test("the common record rules own worker read assignments and attempt entry writers", () => {
+  for (const duty of [
+    "Drafts read common rules only.",
+    "Reports use generated guidance plus common/worker map rules.",
+    "Before design/map/plan dispatch, use `slate_log` for checked operation and attempt entries.",
+  ]) assert.equal(dutySources.C.split(duty).length, 2);
+  for (const duplicate of [
+    "Drafts read only common rules.",
+    "Reports use generated guidance plus map reads.",
+    "The orchestrator appends and checks these entries with `slate_log`.",
+  ]) assert.ok(!dutySources.W.includes(duplicate));
+  assert.equal(dutySources.W.split("See Manual records and safe writes for required reads and attempt entry duties.").length, 2);
+});
+
 test("current duties allow unrelated text at the end of each document", () => {
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(dutySources, clauses)));
   for (const key of ["C", "W", "E"]) {
@@ -1338,7 +1352,7 @@ const policies: Record<string, Record<string, string>> = {
     restorationExecution: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.",
   },
   "record-write-recovery": {
-    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only on exact agreement with intended bytes. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant.",
+    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant.",
     firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries.",
     missingCopy: "Missing or different preservation copy: leave current unchanged. Retry preservation only within its checked first attempt + one next-name retry allowance.",
     recoveryOrder: "If unchanged, retry only the edit.",
