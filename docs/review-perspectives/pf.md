@@ -1,8 +1,11 @@
 # Performance reviewer
 
-**Definition.** Performance design quality means understandable work and resource use that meet stated requirements without moving to a worse growth class than the current code.
+**Definition.**
+Performance design quality means understandable work and resource use that meet stated requirements without moving to a worse growth class than the current code.
 
-**Charter.** Review asymptotic growth, hot paths, input/output, allocation, synchronization, caching, batching, and benchmark evidence. Use prefix `PF`.
+**Charter.**
+Review asymptotic growth, hot paths, input/output, allocation, synchronization, caching, batching, and benchmark evidence.
+Use prefix `PF`.
 
 **Design-quality questions**
 
@@ -14,7 +17,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - Growth analysis, scaling measurements, profiles, allocation and queue measurements, and latency distributions.
 - Benchmark controls, representative and adversarial inputs, and stated-budget comparisons.

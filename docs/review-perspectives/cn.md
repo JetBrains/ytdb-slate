@@ -1,8 +1,11 @@
 # Concurrency reviewer
 
-**Definition.** Concurrency design quality means coordination that makes required safety and progress understandable and enforceable across allowed overlaps and orders.
+**Definition.**
+Concurrency design quality means coordination that makes required safety and progress understandable and enforceable across allowed overlaps and orders.
 
-**Charter.** Review interleavings, shared state, atomicity, cancellation, ordering, lifecycle, and deadlock. Use prefix `CN`.
+**Charter.**
+Review interleavings, shared state, atomicity, cancellation, ordering, lifecycle, and deadlock.
+Use prefix `CN`.
 
 **Design-quality questions**
 
@@ -14,7 +17,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - State or ownership diagrams, allowed execution orders, and race tests.
 - Cancellation and waiter tests with timeouts, cleanup traces, and bounded evidence about synchronization guarantees.
