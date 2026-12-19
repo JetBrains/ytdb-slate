@@ -166,25 +166,25 @@ const preservationStart: Record<string, number[]> = {
  ]
 };
 const approvedGrowthCeilings: Record<string, [number, number]> = {
-  "1 off ordinary": [86484, 165420], "1 off nested": [101805, 180741],
-  "1 on ordinary": [97996, 176932], "1 on nested": [113317, 192253],
-  "2 off ordinary": [122521, 201457], "2 off nested": [137842, 216778],
-  "2 on ordinary": [134033, 212969], "2 on nested": [149354, 228290],
-  "3 off ordinary": [122521, 201457], "3 off nested": [137842, 216778],
-  "3 on ordinary": [134033, 212969], "3 on nested": [149354, 228290],
-  "4 off ordinary": [122521, 201457], "4 off nested": [137842, 216778],
-  "4 on ordinary": [134033, 212969], "4 on nested": [149354, 228290],
-  "5 off ordinary": [146701, 253513], "5 off nested": [162022, 268834],
-  "5 on ordinary": [158213, 265025], "5 on nested": [173534, 280346],
-  "6 off ordinary": [146701, 253513], "6 off nested": [162022, 268834],
-  "6 on ordinary": [158213, 265025], "6 on nested": [173534, 280346],
-  "7 off ordinary": [170002, 281411], "7 off nested": [185323, 281411],
-  "7 on ordinary": [181514, 292923], "7 on nested": [196835, 292923],
-  "8 off ordinary": [170002, 281411], "8 off nested": [185323, 281411],
-  "8 on ordinary": [181514, 292923], "8 on nested": [196835, 292923],
-  "9 off ordinary": [170002, 281411], "9 off nested": [185323, 281411],
-  "9 on ordinary": [181514, 292923], "9 on nested": [196835, 292923],
-  "1 off nested resume": [101805, 210503], "1 on nested resume": [113317, 222015],
+  "1 off ordinary": [86472, 165408], "1 off nested": [101793, 180729],
+  "1 on ordinary": [97984, 176920], "1 on nested": [113305, 192241],
+  "2 off ordinary": [122509, 201445], "2 off nested": [137830, 216766],
+  "2 on ordinary": [134021, 212957], "2 on nested": [149342, 228278],
+  "3 off ordinary": [122509, 201445], "3 off nested": [137830, 216766],
+  "3 on ordinary": [134021, 212957], "3 on nested": [149342, 228278],
+  "4 off ordinary": [122509, 201445], "4 off nested": [137830, 216766],
+  "4 on ordinary": [134021, 212957], "4 on nested": [149342, 228278],
+  "5 off ordinary": [146689, 253501], "5 off nested": [162010, 268822],
+  "5 on ordinary": [158201, 265013], "5 on nested": [173522, 280334],
+  "6 off ordinary": [146689, 253501], "6 off nested": [162010, 268822],
+  "6 on ordinary": [158201, 265013], "6 on nested": [173522, 280334],
+  "7 off ordinary": [169990, 281399], "7 off nested": [185311, 281399],
+  "7 on ordinary": [181502, 292911], "7 on nested": [196823, 292911],
+  "8 off ordinary": [169990, 281399], "8 off nested": [185311, 281399],
+  "8 on ordinary": [181502, 292911], "8 on nested": [196823, 292911],
+  "9 off ordinary": [169990, 281399], "9 off nested": [185311, 281399],
+  "9 on ordinary": [181502, 292911], "9 on nested": [196823, 292911],
+  "1 off nested resume": [101793, 210491], "1 on nested resume": [113305, 222003],
 };
 
 test("preservation share controls every phase and session coordinate", async () => {
@@ -458,7 +458,7 @@ const reviewPhaseDelta = (key: string, side: number) =>
 const beforeReviewDelta = (key: string, measured: readonly number[]) =>
   measured.map((value, side) => value - reviewPhaseDelta(key, side));
 const phaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) + reviewPhaseDelta(key, side))]));
+  .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + reviewPhaseDelta(key, side))]));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -943,7 +943,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 86464, maximumBytes: 165400, withFivePercentReserve: [90788, 173670] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 86452, maximumBytes: 165388, withFivePercentReserve: [90775, 173658] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1141,7 +1141,7 @@ function noDesignRead(...sets: Read[][]): void {
 }
 
 test("design-reference permissions do not follow occurrence registration", () => {
-  const assignment = "Give design authors the summary, action type, decision inputs and task read limits.\nName [design-format.md](design-format.md) for design writing, [maps.md](maps.md)\nfor map writing or composition. Never read either, even on worker failure.";
+  const assignment = "Give design authors the summary, action type, decision inputs and task read limits.\nName [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.\nNever read either, even on worker failure.";
   const publication = "Maps and designs have soft guidelines of about 1,500 and 2,500 words.\nDiagrams do not count. The map reference is 3,682 bytes per full read.\nSee [maps.md](maps.md) for its worker readers.\nThe design reference is 3,933 bytes per full read.\nDiagram authors also read the 522-byte shared rules.\nCount 4,204 bytes for map authors and 4,455 bytes for design authors. Name\n[design-format.md](design-format.md) in design-writing tasks without reading it.\nThe orchestrator never reads it, including on worker failure. Count worker\nreads again on each repeat. Worker reads, record text and composed drafts\nare separate costs outside the fixed orchestrator rows.";
   const onlyDesign = (inputs: Record<string, string>, roster = occurrences,
     instructions: Record<string, string | string[]> = {
@@ -1302,7 +1302,7 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
   assert.match(workflow, /second handoff before implementation/);
   assert.match(workflow, /Single-track changes are exempt/);
   assert.match(workflow, /Cancellation, failure, and .*resume.* do not satisfy the boundary/);
-  assert.match(workflow, /coverage register, proved\n   focus areas, risk record, and live diff/);
+  assert.match(workflow, /coverage register, proved focus areas, risk record, and live diff/);
   assert.match(source("RECURSIVE_WORKFLOW_DOC"), /Reconcile the tree, reports, ranges, review coverage, focus records, and live difference/);
 });
 

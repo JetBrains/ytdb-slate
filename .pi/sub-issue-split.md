@@ -111,9 +111,10 @@ Replace the current request with the first sub-issue in dependency order.
 The first sub-issue keeps the current worktree, which is the local Git checkout for the change.
 Keep its draft pull request if one already exists.
 If no draft exists, create it at the point specified in [Creation](../docs/pr-publishing.md#creation).
-Start each later sub-issue in its own worktree.
+Start each later sub-issue on a new branch, which is a branch that no other change has used.
+A later sub-issue may reuse the current worktree.
 A sub-issue proposed by a goal check always starts as a separate later change.
-Do not reuse the current request, worktree, branch or pull request for it.
+Do not reuse the current request, branch or pull request for it.
 
 ## Feature flags
 

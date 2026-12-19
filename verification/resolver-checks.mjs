@@ -1439,7 +1439,7 @@ try {
 	const tailNumbers = (text) => [...text.matchAll(/\n(\d+)\. /g)].map((match) => Number(match[1])).filter((value) => value > 10);
 	await section("doctrine-logical", async () => {
 		const text = await doctrineFor();
-		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.2 | 80 | 19 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
+		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.3 | 84 | 17 |") && !text.includes("| astra-6.2 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
 	});
 	await section("doctrine-untrusted", async () => {
 		const trusted = await doctrineFor();
@@ -1643,9 +1643,10 @@ try {
 			return [create(), undefined, create({ router: { compressor: { models: [] } } }), create(replace(19401 - create(replace(1)).promptText().length)), create(projectRoster)];
 		};
 		const samePolicy = { router: { models: {
-			include: ["luna-6", "sol-6.2", "astra-6.2", "fable-5-2"],
-			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
-			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+			include: ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"],
+			exclude: ["astra-6.2"],
+			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
 		} } };
 		const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(logicalRuntime.createLogicalRuntime, prefix);
 		oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
@@ -2084,7 +2085,7 @@ try {
 	} else {
 		await section("logical-policy", async () => {
 			const defaults = logicalResolver.resolveLogicalModelPolicy({ trusted: true });
-			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.2", 80, 19], ["fable-5-2", 84, 75]];
+			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["fable-5-2", 84, 75]];
 			check("logical-defaults", JSON.stringify(defaults.policy?.ordinary.map((row) => [row.model, row.capabilityRating, row.costRating])) === JSON.stringify(exactRatings) && defaults.policy?.compressor.length === 1 && defaults.policy.compressor[0]?.model === "sol-6.2" && defaults.policy.compressor[0]?.effort === "low", "the pure resolver exposes four fixed-rating defaults and the sole Sol-low compressor", defaults);
 			const configured = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1"], add: [{ model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }], exclude: ["sol-6.1"] } } } });
 			const repeatedEffort = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "sol-6.1", effort: "high" }] } } } });
@@ -2111,20 +2112,64 @@ try {
 
 				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-				"| astra-6.2 | 80 | 19 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
-				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.2. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
+				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
 			];
-			const replacementConfig = { router: { models: { include: [...logicalDefinitions.DEFAULT_LOGICAL_MODEL_NAMES, "gemini-3.8-flash"], replace: ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.2"].map((model) => ({ model, guidelines: [`custom guidance for ${model}`] })) } } };
-			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: replacementConfig });
+			const shippedPhrases = [
+				["luna-6", "never primary research, implementation, design, or review"],
+				["sol-6.2", "default thread choice"],
+				["gemini-3.8-flash", "generally prefer over Luna when available"],
+				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
+			];
+			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2", "gemini-3.8-flash"];
+			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: makeInclude() } } } });
+			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
+			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
+			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: {
+				include: makeInclude(),
+				replace: shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] })),
+			} } } });
 			const replacementPrompt = logicalRender.renderLogicalModelPrompt(replacementResolution.policy).text;
 			const replacementEffective = logicalRender.renderEffectiveLogicalModelPolicy(replacementResolution);
+			const promptGuidance = (text, model) => {
+				const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
+				if (rows.length !== 1) return undefined;
+				const columns = rows[0].split("|");
+				const guidance = columns[4];
+				return columns.length === 7 && /^ .* $/.test(guidance) ? guidance.slice(1, -1) : undefined;
+			};
+			const effectiveGuidance = (text, model) => {
+				const blocks = text.split(/^- /m).slice(1).filter((block) => block.startsWith(`${model}:`));
+				if (blocks.length !== 1) return undefined;
+				const fields = blocks[0].split("\n").filter((line) => line.startsWith("  guidelines:"));
+				const prefix = "  guidelines: ";
+				return fields.length === 1 && fields[0].startsWith(prefix) ? fields[0].slice(prefix.length) : undefined;
+			};
+			const shippedGuidanceChecks = shippedPhrases.map(([model, phrase]) => ({
+				model, phrase,
+				unreplacedPromptHasPhrase: promptGuidance(unreplacedPrompt, model)?.includes(phrase) === true,
+				unreplacedEffectiveHasPhrase: effectiveGuidance(unreplacedEffective, model)?.includes(phrase) === true,
+				replacedPromptOmitsPhrase: promptGuidance(replacementPrompt, model)?.includes(phrase) === false,
+				replacedEffectiveOmitsPhrase: effectiveGuidance(replacementEffective, model)?.includes(phrase) === false,
+			}));
+			const shippedGuidanceRemoved = shippedGuidanceChecks.every((row) => row.unreplacedPromptHasPhrase && row.unreplacedEffectiveHasPhrase && row.replacedPromptOmitsPhrase && row.replacedEffectiveOmitsPhrase);
+			const guidanceComparisons = shippedPhrases.map(([model]) => ({
+				model, expected: `custom guidance for ${model}`,
+				prompt: promptGuidance(replacementPrompt, model) ?? null,
+				effective: effectiveGuidance(replacementEffective, model) ?? null,
+			}));
+			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
+			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
+			const completeReplacement = typeof replacementPrompt === "string"
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "211e24d2e41145f99b108160ef2cfc486167a772b4165ef7d3f460be4fcb53fd"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "0eb66c2fe5d278db009c7aa13ca3480ee95887750973e84279cdaaa57f66c9db";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
-			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.2"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
+			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
 			const exclusionPrompt = logicalRender.renderLogicalModelPrompt(exclusionResolution.policy).text;
 			const exclusionEffective = logicalRender.renderEffectiveLogicalModelPolicy(exclusionResolution);
 			const exclusionReferencesStayConditional = exclusionPrompt !== undefined && [exclusionPrompt, exclusionEffective].every((text) => text.includes("Prefer Sol 6.1 over Astra.")) && !exclusionPrompt.includes("| sol-6.1 |") && !exclusionEffective.includes("- sol-6.1:");
-			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
+			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && shippedGuidanceRemoved && exactCustomGuidance && completeReplacement && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { guidanceComparisons, shippedGuidanceChecks, completeReplacement, rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
 			const recoveryPolicy = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1", "gemini-3.8-flash", "luna-6", "claude-opus-5.5"] }, compressor: { models: [{ model: "sol-6.1", effort: "medium" }, { model: "gemini-3.8-flash", effort: "low" }] } } } }).policy;
 			const preferences = new logicalRecovery.RecoveryPreferences(recoveryPolicy);
 			const admission = preferences.admit();
@@ -2860,7 +2905,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				["judged proof section is exact", proofSection === expectedProofSection, proofSection],
 				["first late proved area requires Reviewer I and its specialist", /If Reviewer I has not covered the range,\s+dispatch Reviewer I and the new area specialist/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle), riskLifecycle],
 				["late area after size-triggered Reviewer I adds only its specialist", /If Reviewer I already ran\s+because of size or another proved area, dispatch only the new area specialist\.\s+Do not dispatch Reviewer I again/.test(riskLifecycle), riskLifecycle],
-				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent\norchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
+				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent orchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
 				["implementer reports size followed by one unplanned-risk line", /names any map statements its fix relies on and ends with approximate counted lines, then\s+`unplanned risk: none` or one line/.test(workflow), workflow.match(/.{0,100}unplanned risk.{0,140}/s)?.[0]],
 			]);
 
@@ -3064,8 +3109,8 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			 * anchor cannot silently turn a protected unit into no check at all.
 			 */
 			}
-			const regionUnit = (pattern) => (source) => {
-				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(match[1] ?? "")).filter((text) => text !== "");
+			const regionUnit = (pattern, prepare = (text) => text) => (source) => {
+				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(prepare(match[1] ?? ""))).filter((text) => text !== "");
 				return { count: matches.length, text: matches.length === 1 ? matches[0] : "" };
 			};
 			// Owned headings occur at line start outside fenced examples.
@@ -4907,7 +4952,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "7b8c1eddda7103ca43361ff0787e161a4887969e740f3dfbf07ea5047adb6f1c";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "e54b6c864fe3673758bce4db85db31456f6f9ec3eff5cf0d3d6534492e841747";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5010,7 +5055,7 @@ Disclose relevant concerns in the user package.`),
 				},
 				{
 					id: "scope-outcome", source: workflow,
-					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?= A scope exception from an)/gm),
+					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?=(?: |\r?\n)A scope exception from an)/gm),
 					expected: normalizeText(`The fourth outcome appears as a tracked issue.
 When the project has no issue tracker, record the deferral in the owning research log.`),
 				},
@@ -5469,8 +5514,8 @@ verbatim retention of every tool result.`);
 			});
 			const keptAnchors = [
 				["notes-accounting", "- every finding and its disposition."],
-				["workflow-accounting", "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."]
+				["workflow-accounting", "Accepted history is delivery.\nAcceptance adds no commit or rewrite."],
+				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses `Bootstrap: <intent title>`."]
 			].map(([id, rule]) => {
 				const unit = headingOwnedUnits.find((unit) => unit.id === id);
 				return { id, rule, present: unit.extract(unit.source).rawText.includes(rule) };
@@ -5565,16 +5610,21 @@ verbatim retention of every tool result.`);
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
-			const readImplementationRegion = (opening, closing) =>
-				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
+			const readImplementationRegion = (opening, closing, prepare) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"), prepare);
+			const readImplementationReference = readImplementationRegion(
+				/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
+				/Each implementation dispatch carries/,
+				(region) => region.replace(
+					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/,
+					(_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
+				),
+			);
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: readImplementationRegion(
-						/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
-						/Each implementation dispatch carries/,
-					),
+					extract: readImplementationReference,
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5801,6 +5851,19 @@ Record each grant in the override log.`,
 				const { count, text } = dispatchPolicyUnits[0].extract(source);
 				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
 			}
+			const dispatchIntro = "Every implementation dispatch carries this focused current-context block:";
+			const dispatchOwner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${dispatchIntro}`;
+			const dispatchLookalike = `\`\`\`text\n${dispatchIntro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+			const dispatchWithLookalike = `${dispatchLookalike}\n\n${dispatchOwner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\nEach implementation dispatch carries`;
+			for (const [id, source] of [
+				["current-ignores-earlier-quote", dispatchWithLookalike],
+				["current-accepts-space-after-quote", dispatchWithLookalike.replace("long.\n\n", "long.\n \n")],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 1 && text ===
+					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`,
+				});
+			}
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
@@ -5840,7 +5903,7 @@ Record each grant in the override log.`,
 				dispatchSamples.push({ id: `${index}-${id}`, ...result, pass: body !== dispatchBodies[index] && result.pass });
 			}
 			// Exact pins include the report and ownership rules after the trigger list.
-			const reportRule = regionUnit(/^For each code track, the implementer creates\n([\s\S]*?)(?=^Tracks are contiguous)/gm);
+			const reportRule = regionUnit(/^For each code track, the implementer creates(?: |\r?\n)([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
 			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);

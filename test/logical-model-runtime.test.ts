@@ -59,7 +59,8 @@ test("runtime freezes one usable policy and keeps prompt, effective view, and de
 	assert.equal(runtime.policy?.ordinary.length, 4);
 	assert.equal(runtime.definition("sol-6.1")?.capabilityRating, 66);
 	assert.equal(runtime.effortFor("claude-sonnet-5.5"), "high");
-	assert.match(runtime.promptText() ?? "", /astra-6.2/);
+	assert.match(runtime.promptText() ?? "", /\| astra-6\.3 \|/);
+	assert.doesNotMatch(runtime.promptText() ?? "", /\| astra-6\.2 \|/);
 	assert.match(runtime.effectiveText(), /fixedEffort=max/);
 	assert.equal(warnings.length, 1);
 	assert.match(warnings[0]!, /Legacy key modelFailover is ignored/);

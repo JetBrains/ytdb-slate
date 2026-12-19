@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,8 +34,8 @@ const EXPECTED_DEFAULT_PROMPT_LINES = [
 
   "| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-  "| astra-6.2 | 80 | 19 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
-  "| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.2. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
+  "| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+  "| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
 ] as const;
 
 function plain<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
@@ -46,11 +47,12 @@ const COMPLETE_DEFINITIONS = [
   {"model":"gemini-3.8-flash","capabilityRating":43,"effort":"medium","costRating":14,"preferredProvider":"google-vertex","providers":{"google-vertex":"gemini-3.8-flash"},"guidelines":["default thread choice","generally prefer over Luna when available","a more specific active guideline overrides this general Flash preference"],"cautions":["Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior."], "source": SOURCE },
   {"model":"claude-opus-5.5","capabilityRating":70,"effort":"high","costRating":30,"preferredProvider":"anthropic","providers":{"anthropic":"claude-opus-5-5"},"guidelines":["Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review.","Do not select Opus 5.5 as the default implementer."],"cautions":["May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."], "source": SOURCE },
   {"model":"gpt-6-astra","capabilityRating":67,"effort":"medium","costRating":28,"preferredProvider":"openai","providers":{"openai":"gpt-6-astra"},"guidelines":["Do not select Astra as the default implementer.","Prefer Sol 6.1 over Astra."],"cautions":[], "source": SOURCE },
-  {"model":"fable-5-2","capabilityRating":84,"effort":"high","costRating":75,"preferredProvider":"anthropic","providers":{"anthropic":"claude-fable-5-2"},"guidelines":["Do not select Fable 5.2 for routine work.", "If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.2. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply."],"cautions":[], "source": PROJECT_SOURCE },
+  {"model":"fable-5-2","capabilityRating":84,"effort":"high","costRating":75,"preferredProvider":"anthropic","providers":{"anthropic":"claude-fable-5-2"},"guidelines":["Do not select Fable 5.2 for routine work.", "If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply."],"cautions":[], "source": PROJECT_SOURCE },
   {"model":"sol-6.2","capabilityRating":73,"effort":"high","costRating":9,"preferredProvider":"openai","providers":{"openai":"gpt-6.2-sol"},"guidelines":["default thread choice"],"cautions":["When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.", "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.", "When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit.", "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code.", "As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task.", "Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task."], "source": { capabilityRating: { publisher: "Slate project", decided: "2026-11-18", basis: "Project judgment scaled from Sol 6.1 without a benchmark source" }, costRating: { publisher: "Slate project", decided: "2026-11-18", basis: "Project judgment copied from Sol 6.1 without a benchmark source" }, guidelines: EARLIER_GUIDANCE_SOURCE } },
   {"model":"astra-6.2","capabilityRating":80,"effort":"high","costRating":19,"preferredProvider":"openai","providers":{"openai":"gpt-6.2-astra"},"guidelines":["Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review.", "Do not select Astra 6.2 as the default implementer.", "First choice for a bounded read-only investigation with repair instructions after two failed fix rounds."],"cautions":["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."], "source": { capabilityRating: { publisher: "Slate project", decided: "2026-11-18", basis: "Direct project decision without a benchmark source" }, costRating: { publisher: "Slate project", decided: "2026-11-18", basis: "Project judgment scaled from gpt-6-astra without a benchmark source" }, guidelines: { publisher: "Slate project", decided: "2026-11-18", basis: "Direct project decision without a benchmark source" } } },
+  {"model":"astra-6.3","capabilityRating":84,"effort":"high","costRating":17,"preferredProvider":"openai","providers":{"openai":"gpt-6.3-astra"},"guidelines":["Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review.", "Do not select Astra 6.3 as the default implementer.", "First choice for a bounded read-only investigation with repair instructions after two failed fix rounds."],"cautions":["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."], "source": { capabilityRating: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment copied from Fable 5.2 without a benchmark source" }, costRating: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment scaled from Fable 5.2 without a benchmark source" }, guidelines: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment copied from Astra 6.2 without a benchmark source" } } },
 ];
-const DEFAULT_NAMES = ["luna-6", "sol-6.2", "astra-6.2", "fable-5-2"];
+const DEFAULT_NAMES = ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"];
 const COMPLETE_DEFAULTS = DEFAULT_NAMES.map((name) => COMPLETE_DEFINITIONS.find((row) => row.model === name)!);
 
 test("project configuration selects the exact approved logical defaults", () => {
@@ -98,6 +100,7 @@ test("the published Sol and Astra clone cautions match the routed text", () => {
   const policy = resolve({}).policy!;
   assert.equal(policy.definitions["sol-6.2"]!.cautions[4], caution);
   assert.equal(policy.definitions["astra-6.2"]!.cautions[0], caution);
+  assert.equal(policy.definitions["astra-6.3"]!.cautions[0], caution);
   const published = document.split("\n").filter((line) => /^(?:5|1)\. .*disposable Git clone/.test(line));
   assert.deepEqual(published, [`5. \`${caution}\``, `1. \`${caution}\``]);
 });
@@ -139,7 +142,7 @@ test("shipped definitions match the complete approved literal", () => {
   assert.deepEqual(DEFAULT_LOGICAL_MODEL_NAMES, DEFAULT_NAMES);
   assert.deepEqual(plain(SHIPPED_LOGICAL_MODELS), COMPLETE_DEFINITIONS);
   assert.deepEqual(SHIPPED_COMPRESSOR_MODELS, [{ model: "sol-6.2", effort: "low" }]);
-  assert.equal(SHIPPED_LOGICAL_MODELS.length, 9);
+  assert.equal(SHIPPED_LOGICAL_MODELS.length, 10);
   assert.deepEqual(plain(SHIPPED_LOGICAL_MODELS[6]), COMPLETE_DEFINITIONS[6]);
   assert.equal(SHIPPED_LOGICAL_MODELS.every((row) => Object.isFrozen(row) && Object.isFrozen(row.providers) && Object.isFrozen(row.guidelines) && Object.isFrozen(row.cautions) && Object.isFrozen(row.source) && Object.isFrozen(row.source?.capabilityRating)), true);
 });
@@ -162,7 +165,7 @@ test("shipped policy section enforces its approved character and line limits", (
 
 test("older definitions remain exact and explicit membership restores their rows", () => {
   const ordinary = resolve().policy!;
-  for (const name of ["sol-6.1", "gpt-6-astra", "claude-opus-5.5", "claude-sonnet-5.5", "gemini-3.8-flash"]) {
+  for (const name of ["sol-6.1", "gpt-6-astra", "claude-opus-5.5", "claude-sonnet-5.5", "gemini-3.8-flash", "astra-6.2"]) {
     const expected = COMPLETE_DEFINITIONS.find((row) => row.model === name)!;
     assert.deepEqual(plain(ordinary.definitions[name]), expected);
     assert.equal(ordinary.ordinary.some((row) => row.model === name), false);
@@ -175,7 +178,7 @@ test("older definitions remain exact and explicit membership restores their rows
     assert.deepEqual(replaced.ordinary, ordinary.ordinary);
   }
   assert.deepEqual(resolve({ router: { models: { add: [validCustom], exclude: ["sol-6.2"] } } }).policy!.ordinary.map((row) => row.model),
-    ["luna-6", "astra-6.2", "fable-5-2", "custom-model"]);
+    ["luna-6", "astra-6.3", "fable-5-2", "custom-model"]);
 });
 
 test("Fable has a distinct shipped name and exact permitted route", () => {
@@ -376,15 +379,59 @@ test("prompt rendering pins exact instructions, columns, sanitation, and determi
 });
 
 test("trusted replacements remove shipped model rules from prompt and effective output", () => {
-  const replacements = ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.2"].map((model) => ({ model, guidelines: [`custom guidance for ${model}`] }));
-  const resolution = resolve({ router: { models: { include: [...DEFAULT_NAMES, "gemini-3.8-flash"], replace: replacements } } });
+  const shippedPhrases = [
+    ["luna-6", "never primary research, implementation, design, or review"],
+    ["sol-6.2", "default thread choice"],
+    ["gemini-3.8-flash", "generally prefer over Luna when available"],
+    ["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
+  ] as const;
+  const makeInclude = () => [...DEFAULT_NAMES, "gemini-3.8-flash"];
+  const unreplaced = resolve({ router: { models: { include: makeInclude() } } });
+  assert.ok(unreplaced.policy);
+  const unreplacedPrompt = renderLogicalModelPrompt(unreplaced.policy).text;
+  const unreplacedEffective = renderEffectiveLogicalModelPolicy(unreplaced);
+  const resolution = resolve({ router: { models: {
+    include: makeInclude(),
+    replace: shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] })),
+  } } });
   assert.ok(resolution.policy);
   const prompt = renderLogicalModelPrompt(resolution.policy).text;
   const effective = renderEffectiveLogicalModelPolicy(resolution);
   assert.ok(prompt);
-  for (const replacement of replacements) {
-    assert.match(prompt, new RegExp(`custom guidance for ${replacement.model}`));
-    assert.match(effective, new RegExp(`custom guidance for ${replacement.model}`));
+  for (const [model] of shippedPhrases) {
+    const literalModel = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const guidance = new RegExp(`custom guidance for ${literalModel}`);
+    assert.match(prompt, guidance);
+    assert.match(effective, guidance);
+  }
+  const promptGuidance = (text: string | undefined, model: string) => {
+    const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
+    assert.equal(rows.length, 1, `${model}: expected one prompt row`);
+    const columns = rows[0]!.split("|");
+    assert.equal(columns.length, 7, `${model}: expected five prompt cells`);
+    const guidance = columns[4]!;
+    assert.match(guidance, /^ .* $/, `${model}: expected prompt cell padding`);
+    return guidance.slice(1, -1);
+  };
+  const effectiveGuidance = (text: string, model: string) => {
+    const blocks = text.split(/^- /m).slice(1).filter((block) => block.startsWith(`${model}:`));
+    assert.equal(blocks.length, 1, `${model}: expected one effective output entry`);
+    const fields = blocks[0]!.split("\n").filter((line) => line.startsWith("  guidelines:"));
+    assert.equal(fields.length, 1, `${model}: expected one effective output guidelines line`);
+    const prefix = "  guidelines: ";
+    assert.ok(fields[0]!.startsWith(prefix), `${model}: expected effective output guidelines prefix`);
+    return fields[0]!.slice(prefix.length);
+  };
+  for (const [model, phrase] of shippedPhrases) {
+    assert.equal(promptGuidance(unreplacedPrompt, model)?.includes(phrase), true, `${model}: unreplaced prompt must contain ${phrase}`);
+    assert.equal(effectiveGuidance(unreplacedEffective, model)?.includes(phrase), true, `${model}: unreplaced effective output must contain ${phrase}`);
+    assert.equal(promptGuidance(prompt, model)?.includes(phrase), false, `${model}: replaced prompt must omit ${phrase}`);
+    assert.equal(effectiveGuidance(effective, model)?.includes(phrase), false, `${model}: replaced effective output must omit ${phrase}`);
+  }
+  for (const [model] of shippedPhrases) {
+    const expected = `custom guidance for ${model}`;
+    assert.equal(promptGuidance(prompt, model), expected, `${model}: replaced prompt must equal custom guidance`);
+    assert.equal(effectiveGuidance(effective, model), expected, `${model}: replaced effective output must equal custom guidance`);
   }
   for (const staleRule of [
     "The Sol governing-rule preference for changes that amend governing rules expressed in prose overrides the general Flash preference.",
@@ -396,6 +443,9 @@ test("trusted replacements remove shipped model rules from prompt and effective 
   }
   assert.ok(prompt.includes(EXPECTED_GUIDANCE_MEANING));
   assert.ok(effective.includes(EXPECTED_GUIDANCE_MEANING));
+  // These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
+  assert.equal(createHash("sha256").update(prompt).digest("hex"), "211e24d2e41145f99b108160ef2cfc486167a772b4165ef7d3f460be4fcb53fd", "complete replacement prompt");
+  assert.equal(createHash("sha256").update(effective).digest("hex"), "0eb66c2fe5d278db009c7aa13ca3480ee95887750973e84279cdaaa57f66c9db", "complete replacement effective output");
 });
 
 test("remaining active guidance may refer to an excluded model without selecting it", () => {
