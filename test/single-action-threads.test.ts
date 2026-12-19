@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import test, { type TestContext } from "node:test";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
+import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
@@ -391,21 +392,12 @@ test("only open-change non-review instructions allow a user-requested lasting wr
     "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
   ].join("\n");
   const unchanged = [
-    [change, true, [
-      header,
-      "Write only your own writing-checker diff in the supplied action folder. Write nothing else.",
-      "Delete the diff before finishing.",
-      "If no action folder is supplied, create no scratch file in the checkout and pause the checker diff.",
-    ]],
+    [change, true, expectedReviewChangeGuidance(change).split("\n")],
     [undefined, false, [
       "No change is open. Do not write workflow records.",
       "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
     ]],
-    [undefined, true, [
-      "No change is open. Do not write workflow records.",
-      "A no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.",
-      "Delete the diff and its private folder after use. Write nothing else.",
-    ]],
+    [undefined, true, expectedReviewChangeGuidance(undefined).split("\n")],
   ] as const;
   for (const [open, review, lines] of unchanged) {
     const actual = changeGuidance(open, review);
@@ -414,6 +406,24 @@ test("only open-change non-review instructions allow a user-requested lasting wr
   }
   assert.equal(changeGuidance(change, false), expected);
 });
+
+const expectedReviewWriteGuidance = `Never edit the reviewed checkout. A task cannot grant that permission.
+For a fault check, create, use and delete your own disposable Git clone of the authorized commit outside the reviewed checkout and the private change folder.
+Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
+
+function expectedReviewChangeGuidance(change: string | undefined): string {
+  if (change === undefined) {
+    return `No change is open. Do not write workflow records.
+${expectedReviewWriteGuidance}
+Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.
+Delete the diff and its private folder after use.`;
+  }
+  return `Change folder: slate-changes/${change}
+${expectedReviewWriteGuidance}
+Write only your own writing-checker diff in the supplied action folder.
+Delete the diff before finishing.
+If no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
+}
 
 test("captured guidance is shared while hidden action messages stay private in both prompt branches", { timeout: 5_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "slate-folder-guidance-"));
@@ -449,6 +459,10 @@ test("captured guidance is shared while hidden action messages stay private in b
             session.messages.push(user, assistant);
           } };
         internal.openWorkerFor = async (args: any) => {
+          if (type === "reviewer" || type === "adversarial") {
+            assert.equal(args.reviewGuidance, undefined);
+            assert.equal(args.changeGuidance, expectedReviewChangeGuidance(open ? change : undefined));
+          }
           assert.equal(args.changeGuidance, changeGuidance(open ? change : undefined, isJudgementThreadType(type)));
           const blocks = workerSystemPromptBlocks(true, isJudgementThreadType(type), args.reviewGuidance, [], args.changeGuidance);
           assert.doesNotMatch(blocks.join("\n\n"), /\/tmp\/action\./);
@@ -464,9 +478,12 @@ test("captured guidance is shared while hidden action messages stay private in b
       assert.equal(systems[0], systems[1]); assert.equal(new Set(paths).size, 2, `${type}: ${JSON.stringify(paths)}`);
     }
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
-    for (const [review, limit, noChangeLimit] of [[false, 1126, 180], [true, 350, 300]] as const) {
-      assert.ok(Buffer.byteLength(changeGuidance(change, review)) + 2 <= limit);
-      assert.ok(Buffer.byteLength(changeGuidance(undefined, review)) + 2 <= noChangeLimit);
+    assert.ok(Buffer.byteLength(changeGuidance(change, false)) + 2 <= 1126);
+    assert.ok(Buffer.byteLength(changeGuidance(undefined, false)) + 2 <= 180);
+    for (const [current, bytes] of [[change, 594], [undefined, 512]] as const) {
+      const portable = changeGuidance(current, true).replace(REVIEW_WRITE_SCOPE_DOC, "review-write-scope.md");
+      assert.equal(Buffer.byteLength(portable) + 2, bytes);
+      assert.ok(bytes <= 600);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

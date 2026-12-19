@@ -123,7 +123,7 @@ Sol 6.2 uses these cautions in order:
 2. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
 3. `For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.`
 4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit.`
-5. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
+5. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
 6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code.`
 7. `As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task.`
 8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt.`
@@ -132,7 +132,7 @@ Sol 6.2 uses these cautions in order:
 
 Astra 6.2 and Astra 6.3 use these cautions in order:
 
-1. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
+1. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
 2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 4. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`

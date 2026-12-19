@@ -2,7 +2,8 @@
 
 **Definition.** Consumer-contract design quality means clear consumer boundaries and proportionate mechanisms for preserving permitted base use across declared review endpoints and stating reliance on new surfaces.
 
-**Charter.** The code reviewer is read-only and reports inside this area only. Prefix `CB`.
+**Charter.** The code reviewer reports only within this area.
+Use prefix `CB`.
 
 1. List every consumer-reachable surface the change touches: an exported name, a command argument or option, an exit status, a machine-readable output shape, a configuration key together with the value used when that key is absent, a written or read record, and a shipped statement about accepted input or produced output.
 2. For each listed surface, state what an unchanged consumer gets from the review base and what it gets from the candidate. Name the concrete invocation, configuration file or stored record that you used as the example.
