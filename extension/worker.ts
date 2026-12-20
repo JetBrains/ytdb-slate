@@ -181,7 +181,7 @@ export function changeGuidance(change: string | undefined, review: boolean): str
 			"This exception gives no alternate destination for start copies or payloads.\n" +
 			"After your record check passes, delete only your start copies and payload files in the action folder.\n" +
 			"Delete other scratch before exit.\n" +
-			"Never delete a preserved copy or another destination that the task assigns. Each is a record.\n" +
+			"Never delete a preserved copy or another destination that the task assigns outside the action folder. Each is a record.\n" +
 			"If no action folder is supplied, create no scratch file in the checkout and pause any record write.");
 }
 

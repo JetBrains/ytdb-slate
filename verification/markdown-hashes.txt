@@ -22,7 +22,7 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 a2cc2ae493ce77f9fe9cf99446cf96647cfbd9291e45b59b8c2a1fc249c81bc4  docs/configuration.md
 
-3c256b0a1b264d1626fedaca3c41ee71e32202e252ab0276fd78f16176b33f33  docs/context-budget.md
+4912df9a3e50ed14c5e2b09379401d5c3dd6f2b225935d554025aee36fbbf8c0  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-df3c7903408ba2dacb9c068434cdd5e4a1c032fded2f0e249398c2b8a3b1f1ad  verification/README.md
+bdf16cfb98f6a96369580cf634343cd9de3115ce28cd341effd67c59a3feb767  verification/README.md
