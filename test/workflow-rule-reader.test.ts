@@ -94,7 +94,7 @@ test("rejects two index entries for one workflow document path", t => {
 });
 
 test("reads fenced marks and preserves body bytes and line breaks", t => {
-  const body = Buffer.from("Use a blue label.\rKeep it. \n\xff\xc3\n", "latin1");
+  const body = Buffer.from("Use a blue label.\rKeep it. \n\xff\xc3\x80\n", "latin1");
   const lf = Buffer.concat([Buffer.from("```text\n::r-fenced "), body, Buffer.from("\n```\n")]);
   const { root, write } = fixture(t, { [A]: lf });
   const expected = { id: "r-fenced", body, path: A, line: 2 };

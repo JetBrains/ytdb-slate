@@ -583,7 +583,7 @@ A missing, all-zero, absent or HEAD-equal base exits 2. `workflow_dispatch` has 
 
 Before updating a changed document's hash, run `git log --follow -p -- <path>` and `git log --merges --follow -- <path>`. Find the commits and merges that changed the document. Inspect each merge against both parents with `git diff <merge>^1 <merge> -- <path>` and `git diff <merge>^2 <merge> -- <path>`. Check that each merge kept the document logically consistent. Fix merge errors before updating its hash. A hash update without this investigation is forbidden. A matching hash does not prove semantic consistency.
 
-For a Slate workflow document, the orchestrator first verifies that the workflow rules remain consistent under `docs/design-principles.md::dp-workflow-consistency`. A worker updates the stored hash only after that confirmation.
+For a Slate workflow document, the orchestrator first verifies that the workflow rules remain consistent and records the confirmation under `docs/design-principles.md::dp-workflow-consistency`. A worker updates the stored hash only after that record exists.
 
 After investigation and repairs, run `node verification/update-markdown-hashes.ts <path> [<path> ...]`. Name each document explicitly. There is no update-all option. For a new document, investigate its available history, review its content, run `git add -- <path>`, then run the update command for that path. Commit the document and hash entry together. For a deleted document, remove it from the Git index and disk, then name its path explicitly to remove its stored entry.
 

@@ -258,12 +258,15 @@ Mutation tests of inputs other than workflow rules remain allowed.
 
 ::dp-exact-tests For Slate workflow documents, keep exact-match tests, which compare actual rules with expected text without changing the input.
 
-::dp-workflow-consistency When the Markdown document hash check in `npm test` fails because a Slate workflow document changed, the orchestrator verifies that the workflow rules remain consistent.
+::dp-workflow-consistency Before a worker updates the stored hash of a changed Slate workflow document, the orchestrator verifies that the workflow rules remain consistent.
 The workflow rules are consistent when no rule contradicts another and each rule can be applied.
-A worker updates the stored hash of that document only after the orchestrator confirms consistency.
-Without that confirmation, the worker reports the failed check and changes no stored hash.
-The duty adds to the project rule for document hash updates and replaces no step of it.
+The orchestrator records the confirmation in the [research log](track-workflow.md#session-handoff-and-the-research-log) of the change and names each confirmed document.
+A later edit to a confirmed document needs a new confirmation.
+A worker updates the stored hash of that document only after the orchestrator records the confirmation.
+Without that record, the worker reports the failed Markdown document hash check and changes no stored hash.
+The duty adds to the [project rule for document hash updates](https://github.com/JetBrains/ytdb-slate/blob/main/AGENTS.md#markdown-document-hashes) and replaces no step of it.
 
+The Markdown document hash check in `npm test` fails after every change to a tracked Markdown document.
 No automated check can decide whether workflow rules agree.
 A matching document hash and a passing rule reference check do not prove consistency.
 
