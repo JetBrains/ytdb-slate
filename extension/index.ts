@@ -225,7 +225,7 @@ export default function (pi: ExtensionAPI) {
 		// operation that acquired it reaches its own completion path.
 		lifecycleRecoveryOwnership.retireLifecycle();
 		lookupTools.setEnabled(false);
-		await manager.disposeAll();
+		await manager.disposeAll(event.reason);
 	});
 
 	// session_start ordering: restore → adopt successor → reconcile change owner
