@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -2917,7 +2918,106 @@ export default (pi: any) => {
   });
 }
 
-for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error"] as const) {
+test("real Pi hard handoff: terminal queues input until the reset is stored", { timeout: 15_000 }, t => {
+	const root = mkdtempSync(join(tmpdir(), "slate-reset-terminal-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const agent = join(root, "agent");
+	mkdirSync(agent);
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 8 } }));
+	writeFileSync(join(agent, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: true }, orchestratorModeDefault: true }));
+	const sm = SessionManager.create(root, join(root, "sessions"));
+	const usage = { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	for (let i = 0; i < 3; i++) {
+		sm.appendMessage({ role: "user", content: `EARLIER_TERMINAL_${i}`, timestamp: Date.now() });
+		sm.appendMessage({ role: "assistant", api: "queue-api", provider: "queue-test", model: "fixture",
+			content: [{ type: "text", text: "Earlier reply" }], stopReason: "stop", timestamp: Date.now(), usage });
+	}
+	sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true, pauseReason: "context-budget" });
+	const fixture = join(root, "queue.ts");
+	writeFileSync(fixture, `
+import { watch, appendFileSync } from "node:fs";
+import { createAssistantMessageEventStream } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
+export default (pi) => {
+  pi.registerProvider("queue-test", { baseUrl: "http://127.0.0.1:9", api: "queue-api", apiKey: "fixture",
+    models: [{ id: "fixture", name: "Queue fixture", reasoning: false, input: ["text"], contextWindow: 100000,
+      maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    streamSimple(model, ctx) {
+      appendFileSync("requests.jsonl", JSON.stringify(ctx.messages.filter(m => m.role !== "system").map(m => m.content)) + "\\n");
+      const stream = createAssistantMessageEventStream();
+      const reply = { role: "assistant", provider: model.provider, model: model.id, api: model.api,
+        content: [{ type: "text", text: "Terminal reply" }], stopReason: "stop", timestamp: Date.now(), usage: ${JSON.stringify(usage)} };
+      queueMicrotask(() => { stream.push({ type: "done", reason: "stop", message: reply }); stream.end(); });
+      return stream;
+    }
+  });
+  pi.on("session_before_compact", async event => {
+    if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+    await new Promise(resolve => {
+      const watcher = watch(".", (_kind, file) => {
+        if (file === "release") { watcher.close(); resolve(); }
+      });
+      process.stderr.write("HOLD_FOR_QUEUE\\n");
+    });
+  });
+};`);
+	const controller = String.raw`
+import errno, fcntl, os, pathlib, pty, select, signal, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 160, 0, 0))
+    os.execv(sys.argv[1], sys.argv[1:])
+received = b""
+deadline = time.monotonic() + 9
+def await_output(marker):
+    global received
+    while marker not in received:
+        left = deadline - time.monotonic()
+        assert left > 0 and select.select([fd], [], [], left)[0], marker
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            chunk = b""
+        assert chunk, marker
+        received += chunk
+        if b"\x1b[>q" in chunk:
+            os.write(fd, b"\x1bP>|xterm\x1b\\")
+try:
+    await_output(b"PAUSED")
+    os.write(fd, b"/slate handoff --hard\r")
+    await_output(b"HOLD_FOR_QUEUE")
+    os.write(fd, b"TERMINAL_QUEUE_INPUT\r")
+    await_output(b"Queued message for after compaction")
+    assert not pathlib.Path("requests.jsonl").exists()
+    pathlib.Path("release").touch()
+    await_output(b"Terminal reply")
+except BaseException:
+    sys.stderr.buffer.write(received[-16000:])
+    raise
+finally:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    os.waitpid(pid, 0)
+    os.close(fd)
+`;
+	const result = spawnSync("python3", ["-c", controller, process.execPath,
+		resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"), "-e", fixture,
+		"--model", "queue-test/fixture", "--session", sm.getSessionFile()!], {
+		cwd: root, encoding: "utf8", timeout: 12_000,
+		env: { ...process.env, HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
+	});
+	assert.equal(result.status, 0, `${result.error ?? ""} ${result.stderr}`);
+	const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+	assert.match(JSON.stringify(requests[0][0]), /The conversation history before this point was compacted.*A hard handoff reset/);
+	assert.doesNotMatch(JSON.stringify(requests[0]), /EARLIER_TERMINAL_/);
+	assert.match(JSON.stringify(requests[0].slice(1)), /TERMINAL_QUEUE_INPUT/);
+});
+
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary stores first", "reset stores first", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
 	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
 		const agentDir = join(root, "agent");
@@ -2929,20 +3029,41 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previous;
 		});
-		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction";
+		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "plain waiting";
+		const retry = { enabled: scenario === "recovery", maxRetries: 0, baseDelayMs: 0 };
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { inSessionHandoff: scenario !== "disabled" }, orchestratorModeDefault: true, contextBudget: { tokens: 800000 },
+			workflow: { inSessionHandoff: scenario !== "disabled" }, orchestratorModeDefault: true,
+			contextBudget: { tokens: scenario === "budget again" ? 50_000 : 800_000 },
+			...(scenario === "reminder" ? { writing: { remindTurns: 1, remindOnFinding: false } } : {}),
+			...(scenario === "recovery" ? { router: { models: { include: [], add: [{
+				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				preferredProvider: "reset-test", providers: { "reset-test": "fixture", "reset-fallback": "alternate" },
+			}] } } } : {}),
 		}));
 		const entered = deferred();
 		const allow = deferred();
 		const notices: string[] = [];
 		const statuses: string[] = [];
+		const overlap = scenario === "ordinary stores first" || scenario === "reset stores first";
+		const otherEntered = deferred();
+		const allowOther = deferred();
+		const firstStored = deferred();
+		const bothStored = deferred();
+		const overlapOrder: string[] = [];
+		const plainIdleWait = deferred();
+		const providerEntered = deferred();
+		const fallbackEntered = deferred();
+		const reply = deferred();
+		const runDenied = deferred();
+		const abortGate = deferred();
 		const model = {
 			provider: "reset-test", api: "reset-test-api", id: "fixture", name: "fixture", baseUrl: "http://127.0.0.1:9",
 			reasoning: true, input: ["text"], contextWindow: 1_000_000, maxTokens: 1024,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		} satisfies Model<string>;
-		const requests: { messages: string[]; system: string }[] = [];
+		const fallback = { ...model, provider: "reset-fallback", api: "reset-fallback-api", id: "alternate" };
+		const requests: { messages: string[]; system: string; provider: string }[] = [];
 		function answer(text: string): AssistantMessage {
 			return {
 				role: "assistant", api: model.api, provider: model.provider, model: model.id,
@@ -2951,19 +3072,38 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 					cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } },
 			};
 		}
-		const stream: ProviderStreams["stream"] = (_selected, context) => {
+		const stream: ProviderStreams["stream"] = (selected, context) => {
 			const text = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content)
 				? content.map(block => block.text ?? "").join("\n") : "";
 			requests.push({
 				messages: context.messages.filter(m => m.role !== "system").map(m => text(m.content)),
 				system: context.messages.filter(m => m.role === "system").map(m => text(m.content)).join("\n"),
+				provider: selected.provider,
 			});
+			if (selected.provider === fallback.provider) fallbackEntered.resolve();
 			const output = createAssistantMessageEventStream();
-			queueMicrotask(() => { output.push({ type: "done", reason: "stop", message: answer("Provider response") }); output.end(); });
+			const complete = () => {
+				const message = { ...answer("Provider response"), provider: selected.provider, api: selected.api, model: selected.id };
+				if (scenario === "budget again") {
+					const input = requests.length === 1 ? 0 : 60_000;
+					message.usage = { ...message.usage, input, output: 0, totalTokens: input };
+				}
+				if (scenario === "recovery" && requests.length === 1) {
+					message.content = [];
+					message.stopReason = "error";
+					message.errorMessage = "503 service unavailable";
+					output.push({ type: "error", reason: "error", error: message });
+				} else output.push({ type: "done", reason: "stop", message });
+				output.end();
+			};
+			if (armed && (scenario === "save error" || scenario === "plain waiting")) {
+				providerEntered.resolve();
+				void reply.promise.then(complete);
+			} else queueMicrotask(complete);
 			return output;
 		};
 		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
-		modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+		for (const route of [model, fallback]) modelRuntime.registerNativeProvider(createProvider({ id: route.provider, models: [route], api: { stream, streamSimple: stream }, auth: { apiKey: {
 			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
 		} } }));
@@ -2971,13 +3111,14 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		let shutdowns = 0;
 		let armed = true;
 		let kickoffRequests = 0;
+		let admissionBeforeStorage: string | undefined;
 		const fixture = join(root, "slate.ts");
 		writeFileSync(fixture, `import slate from ${JSON.stringify(resolve("extension/index.ts"))};
 export default (pi: any) => slate(pi);`);
-		const open = async (sm: SessionManager) => {
+		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const services = await createAgentSessionServices({
-				cwd: root, agentDir, modelRuntime,
-				settingsManager: SettingsManager.inMemory({ compaction: {
+				cwd, agentDir, modelRuntime,
+				settingsManager: SettingsManager.inMemory({ retry, compaction: {
 					enabled: false, keepRecentTokens: scenario === "small" ? 20_000 : 8,
 				} }, { projectTrusted: true }),
 				resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture], extensionFactories: [{
@@ -2987,10 +3128,31 @@ export default (pi: any) => slate(pi);`);
 						pi.on("message_start", event => {
 							if (event.message.role === "custom" && event.message.customType === "slate-hard-handoff") kickoffRequests++;
 						});
+						pi.on("session_compact", async event => {
+							if (!armed || !overlap) return;
+							overlapOrder.push(event.compactionEntry.summary.startsWith("A hard handoff") ? "reset" : "ordinary");
+							if (overlapOrder.length === 1) {
+								firstStored.resolve();
+								await bothStored.promise;
+							} else bothStored.resolve();
+						});
 						pi.on("session_before_compact", async (event, ctx) => {
-							if (!armed || !event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+							if (!armed) return;
+							if (overlap && event.customInstructions === "Ordinary overlap") {
+								otherEntered.resolve();
+								await allowOther.promise;
+								return { compaction: { summary: "Ordinary overlap", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
+							}
+							if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+							if (overlap) { entered.resolve(); await allow.promise; return; }
 							switch (scenario) {
-								case "context-budget": entered.resolve(); await allow.promise; return;
+								case "context-budget": {
+									const input = await session.extensionRunner.emitInput("Probe prompt admission before storage", undefined, "interactive");
+									admissionBeforeStorage = input.action;
+									entered.resolve();
+									await allow.promise;
+									return;
+								}
 								case "cancel": return { cancel: true };
 								case "abort": assert.equal(ctx.isIdle(), false); session.abortCompaction(); return;
 								case "plain result": return {};
@@ -3007,16 +3169,25 @@ export default (pi: any) => slate(pi);`);
 					},
 				}] },
 			});
-			const { session } = await createAgentSessionFromServices({ services, model, sessionManager: sm, thinkingLevel: "high" });
-			assert.ok(session.extensionRunner);
+			const created = await createAgentSessionFromServices({ services, model, sessionManager, sessionStartEvent, thinkingLevel: "high" });
+			return { ...created, services, diagnostics: services.diagnostics };
+		};
+		const open = async (sm: SessionManager) => {
+			const host = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager: sm });
 			const unsupported = async (): Promise<never> => { throw new Error("unexpected session replacement"); };
-			await session.bindExtensions({ mode: "tui", uiContext: {
-				hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus: (_key: string, value?: string) => statuses.push(value ?? ""),
-			} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"], commandContextActions: {
-				waitForIdle: () => session.waitForIdle(),
-				newSession: unsupported, fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
-			} });
-			return session;
+			const bind = async (active: typeof host.session) => {
+				assert.ok(active.extensionRunner);
+				await active.bindExtensions({ mode: "tui", uiContext: {
+					hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus: (_key: string, value?: string) => statuses.push(value ?? ""),
+				} as unknown as Parameters<typeof active.bindExtensions>[0]["uiContext"], commandContextActions: {
+					waitForIdle: () => { plainIdleWait.resolve(); return active.waitForIdle(); },
+					newSession: scenario === "plain waiting" || scenario === "commands released" ? options => host.newSession(options) : unsupported,
+					fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
+				} });
+			};
+			host.setRebindSession(bind);
+			await bind(host.session);
+			return host;
 		};
 		const sm = SessionManager.create(root, join(root, "sessions"));
 		const seed = () => {
@@ -3030,16 +3201,27 @@ export default (pi: any) => slate(pi);`);
 		const episodeFile = join(episodeDir, "t1.e1.md");
 		writeFileSync(episodeFile, "record contents\n");
 		const sessionId = sm.getSessionId();
-		if (usePause) {
-			seed();
+		const currentChange = `change-20261220T122632Z-${"0".repeat(32)}`;
+		if (scenario === "post-check") mkdirSync(join(root, "slate-changes", currentChange), { recursive: true });
+		if (usePause) seed();
+		if (usePause && scenario !== "adoption pause") {
 			sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true,
 				pauseReason: "context-budget", threadSeq: 1, workerCostUsd: 22, carriedCostUsd: 11,
+				...(scenario === "post-check" ? { currentChange, changeOwnerSessionId: sessionId } : {}),
 				threads: [{ id: "t1", type: "general", status: "successful", name: "Retained thread", episodeId: "t1.e1", createdAt: 1, updatedAt: 1 }],
-				episodes: [{ id: "t1.e1", threadId: "t1", file: episodeFile, task: "Retained episode", status: "ok" }] });
+				episodes: [{ id: "t1.e1", threadId: "t1", file: episodeFile, task: "Retained episode", status: "ok", createdAt: 1 }] });
 			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: "track-boundary" });
 		}
-		const session = await open(sm);
+		if (scenario === "adoption pause") {
+			sm.appendCustomEntry("slate-handoff", {
+				sessionId, kickoff: "Pending start message", snapshot: { format: "single-action-v1", orchestratorMode: true },
+			});
+		}
+		const host = await open(sm);
+		const session = host.session;
 		if (!usePause) seed();
+		const beforeResetSnapshot = sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+		if (scenario === "user-request") assert.equal(beforeResetSnapshot, undefined);
 		if (scenario === "post-check") {
 			const selected = sm.getBranch().filter(e => e.type === "message").at(-2)!;
 			assert.equal((await session.navigateTree(selected.id)).cancelled, false);
@@ -3056,11 +3238,29 @@ export default (pi: any) => slate(pi);`);
 		const before = readFileSync(file, "utf8");
 		const state = () => sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
 		const detailedState = () => (state() as { data?: import("../extension/state.ts").SlateSnapshot } | undefined)?.data;
+		if (scenario === "context-budget") {
+			const append = sm.appendCompaction.bind(sm);
+			t.mock.method(sm, "appendCompaction", (...args: Parameters<typeof append>) => {
+				assert.match(statuses.at(-1)!, /PAUSED/, "pause remains until pi stores the reset");
+				return append(...args);
+			});
+		}
 		if (scenario === "write error") t.mock.method(sm, "appendCompaction", () => { throw new Error("compaction write denied"); });
-		if (scenario === "save error") {
+		if (scenario === "writes and run fail") {
+			const send = session.sendCustomMessage.bind(session);
+			t.mock.method(session, "sendCustomMessage", async (...args: Parameters<typeof send>) => {
+				if (args[0].customType === "slate-hard-handoff") {
+					runDenied.resolve();
+					throw new Error("run setup denied");
+				}
+				return send(...args);
+			});
+		}
+		if (scenario === "save error" || scenario === "writes and run fail") {
 			const append = sm.appendCustomEntry.bind(sm);
 			t.mock.method(sm, "appendCustomEntry", (type: string, data: unknown) => {
 				if (type === "slate-state") throw new Error("state write denied");
+				if (scenario === "writes and run fail" && type === "slate-handoff-purpose") throw new Error("purpose write denied");
 				return append(type, data);
 			});
 		}
@@ -3074,9 +3274,86 @@ export default (pi: any) => slate(pi);`);
 			scenario === "context-budget" || scenario === "track-boundary" ? scenario : "post-check";
 		const purposeFlag = scenario === "track-boundary" || !usePause ? "" : ` --${purpose}`;
 		try {
+			if (scenario === "adoption pause") {
+				assert.equal(detailedState()?.pauseReason, "adoption");
+				await session.prompt("/slate handoff --hard");
+				assert.match(notices.join("\n"), /adoption pause.*\/slate resume/);
+				assert.equal(readFileSync(file, "utf8"), before, "the adoption pause and pending start message stay intact");
+				assert.equal(detailedState()?.pauseReason, "adoption");
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				return;
+			}
+			if (scenario === "plain waiting") {
+				const running = session.prompt("Hold this run", { streamingBehavior: "followUp" });
+				await within(providerEntered.promise, "provider holds the run");
+				const plain = session.prompt("/slate handoff");
+				await within(plainIdleWait.promise, "plain handoff waits for idle");
+				const hard = session.prompt("/slate handoff --hard");
+				try {
+					assert.equal(await Promise.race([hard.then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
+					assert.match(notices.join("\n"), /a handoff is in progress/);
+				} finally {
+					reply.resolve();
+					await within(Promise.all([running, plain, hard]), "waiting commands finish");
+				}
+				assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+				assert.ok(host.session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "slate-handoff"));
+				assert.doesNotMatch(readFileSync(file, "utf8"), /"type":"compaction"/);
+				return;
+			}
+			const abortEntered = deferred();
+			if (overlap) {
+				const abort = session.abort.bind(session);
+				let count = 0;
+				t.mock.method(session, "abort", async () => {
+					if (++count <= 2) {
+						await abort();
+						if (count === 1) abortEntered.resolve();
+						await abortGate.promise;
+					} else await abort();
+				});
+			}
 			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
+			if (overlap) {
+				await within(abortEntered.promise, "reset enters host compaction");
+				const ordinary = session.compact("Ordinary overlap");
+				abortGate.resolve();
+				await within(Promise.all([entered.promise, otherEntered.promise]), "both compaction hooks entered");
+				if (scenario === "ordinary stores first") allowOther.resolve();
+				else allow.resolve();
+				await within(firstStored.promise, "first entry stored");
+				allow.resolve();
+				allowOther.resolve();
+				await within(Promise.all([ordinary, reset]), "both compactions complete");
+				await within(session.waitForIdle(), "overlap settles");
+				assert.deepEqual(overlapOrder, scenario === "ordinary stores first" ? ["ordinary", "reset"] : ["reset", "ordinary"]);
+				assert.equal(detailedState()?.paused, false);
+				assert.equal(kickoffRequests, 1);
+				assert.doesNotMatch(notices.join("\n"), /replacement compaction/);
+				return;
+			}
+			if (scenario === "save error") {
+				try {
+					await within(providerEntered.promise, "first provider request after reset");
+					assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				} finally { reply.resolve(); await within(reset, "hard handoff command"); }
+			}
+			if (scenario === "writes and run fail") {
+				await within(Promise.all([reset, runDenied.promise]), "pi refuses run setup");
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.match(notices.join("\n"), /could not save its state.*state write denied/);
+				assert.match(notices.join("\n"), /could not mark the purpose.*purpose write denied/);
+				assert.equal(requests.length, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.ok(sm.getBranch().some(entry => entry.type === "compaction"));
+				await session.prompt("Live prompt after denied run");
+				assert.equal(requests.length, 1);
+				return;
+			}
 			if (scenario === "context-budget") {
 				await within(entered.promise, "hard compaction hook");
+				assert.equal(admissionBeforeStorage, "handled", "the context budget still blocks input before storage");
 				for (const command of ["handoff --hard", "handoff", "resume", "off"]) await session.prompt(`/slate ${command}`);
 				assert.equal(notices.filter(note => note.includes("in progress")).length, 4);
 				allow.resolve();
@@ -3084,6 +3361,33 @@ export default (pi: any) => slate(pi);`);
 			await within(reset, "hard handoff command");
 			if (queued) await within(queued, "queued prompt");
 			await within(session.waitForIdle(), "hard handoff settles");
+			if (scenario === "reminder") {
+				await session.prompt("Read the writing reminder");
+				assert.ok(requests.at(-1)!.messages.some(message => message.includes("Writing and conversation requirements")));
+				assert.ok(sm.getBranch().some(entry => entry.type === "custom_message" && entry.customType === "slate-writing-reminder" && !entry.display));
+				return;
+			}
+			if (scenario === "recovery") {
+				await within(fallbackEntered.promise, "post-reset fallback request");
+				await within(session.waitForIdle(), "post-reset recovery settles");
+				assert.deepEqual(requests.map(request => request.provider), ["reset-test", "reset-fallback"]);
+				assert.match(requests[1]!.messages[0]!, /A hard handoff reset the conversation/);
+				assert.doesNotMatch(requests[1]!.messages.join("\n"), /EARLIER_/);
+				return;
+			}
+			if (scenario === "budget again") {
+				assert.equal(session.getContextUsage()?.tokens, null);
+				assert.equal(detailedState()?.paused, false, "unknown usage does not pause Slate");
+				await session.prompt("Cross the new context budget");
+				await within(session.waitForIdle(), "new pause settles");
+				assert.ok(requests[1]?.messages.includes("Cross the new context budget"));
+				assert.equal(detailedState()?.paused, true);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				const count = requests.length;
+				await session.prompt("Slate blocks this prompt");
+				assert.equal(requests.length, count);
+				return;
+			}
 			const compaction = sm.getBranch().findLast(e => e.type === "compaction");
 			assert.equal(sm.getSessionId(), sessionId);
 			assert.equal(sm.getSessionFile(), file);
@@ -3127,6 +3431,42 @@ export default (pi: any) => slate(pi);`);
 				assert.ok(readFileSync(file, "utf8").startsWith(before), "reset appends without deleting history");
 				if (scenario === "context-budget") assert.ok(requests.some(value => value.messages.includes("Queued terminal text")));
 				if (scenario === "save error") assert.match(notices.join("\n"), /reset is in effect.*state write denied/);
+				if (scenario === "post-check") {
+					assert.ok(beforeResetSnapshot?.type === "custom");
+					const liveBefore = beforeResetSnapshot.data as import("../extension/state.ts").SlateSnapshot;
+					assert.deepEqual(JSON.parse(JSON.stringify(detailedState())),
+						JSON.parse(JSON.stringify({ ...liveBefore, paused: false, pauseReason: undefined })),
+						"the reset persists the complete live snapshot after tree navigation");
+				}
+				if (scenario === "commands released") {
+					await session.prompt("/slate resume");
+					assert.match(notices.join("\n"), /pause cleared.*user prompts/);
+					await session.prompt("/slate off");
+					assert.equal(detailedState()?.orchestratorMode, false);
+					await session.prompt("/slate on");
+					seed();
+					await session.prompt("/slate handoff --hard");
+					await session.waitForIdle();
+					assert.equal(kickoffRequests, 2);
+					await session.prompt("/slate handoff");
+					assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+					assert.doesNotMatch(notices.join("\n"), /in progress/);
+					return;
+				}
+				if (scenario === "tree return and fork") {
+					const old = sm.getEntries().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
+					assert.equal((await session.navigateTree(old.id)).cancelled, false);
+					await session.prompt("Continue before the reset");
+					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
+					assert.ok(requests.at(-1)!.messages.includes("Continue before the reset"));
+					assert.equal((await host.fork(old.id, { position: "at" })).cancelled, false);
+					assert.notEqual(host.session.sessionManager.getSessionFile(), file);
+					await host.session.prompt("Continue in the fork");
+					assert.ok(requests.at(-1)!.messages.includes("Continue in the fork"));
+					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
+					assert.ok(!requests.at(-1)!.messages.some(message => message.includes("A hard handoff reset")));
+					return;
+				}
 			}
 			if (!notices.some(text => text.includes("reset complete"))) {
 				assert.equal(kickoffRequests, 0);
@@ -3135,14 +3475,21 @@ export default (pi: any) => slate(pi);`);
 			}
 		} finally {
 			allow.resolve();
+			allowOther.resolve();
+			bothStored.resolve();
+			abortGate.resolve();
+			reply.resolve();
 			unsub();
-			await session.dispose();
+			await host.dispose();
 		}
 		armed = false;
 		const lastRequestCount = requests.length;
 		const reopenedManager = SessionManager.open(file);
-		const reopened = await open(reopenedManager);
+		if (scenario === "user-request") writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ orchestratorModeDefault: false }));
+		const restarted = await open(reopenedManager);
+		const reopened = restarted.session;
 		try {
+			if (scenario === "user-request" || scenario === "post-check") assert.match(statuses.at(-1)!, /slate: orchestrator/);
 			if (scenario === "save error") {
 				await reopened.prompt("Blocked before resume");
 				assert.equal(requests.length, lastRequestCount);
@@ -3162,6 +3509,7 @@ export default (pi: any) => slate(pi);`);
 				assert.equal(data.carriedCostUsd, usePause ? 11 : 0);
 				if (scenario === "track-boundary") assert.match(statuses.at(-1)!, /total \$33\.1000/);
 				assert.equal(data.episodes[0]?.file, usePause ? episodeFile : undefined);
+				if (scenario === "post-check" || scenario === "user-request") assert.deepEqual(data, detailedState());
 				if (scenario === "ordinary compaction") {
 					await reopened.prompt("New text ".repeat(20));
 					const ordinary = await reopened.compact("Ordinary compaction after reset");
@@ -3170,7 +3518,7 @@ export default (pi: any) => slate(pi);`);
 				}
 			} else assert.equal(requests.length, lastRequestCount, "reopen keeps the old pause");
 		} finally {
-			await reopened.dispose();
+			await restarted.dispose();
 		}
 	});
 }

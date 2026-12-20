@@ -917,8 +917,12 @@ export class SlateStore {
 		};
 	}
 
-	save(): void {
+	appendSnapshot(): void {
 		this.pi.appendEntry("slate-state", this.snapshot() as unknown as Record<string, unknown>);
+	}
+
+	save(): void {
+		this.appendSnapshot();
 		this.onDidChange?.();
 	}
 
