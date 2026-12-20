@@ -1311,8 +1311,10 @@ directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
 and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
 paths. The reader uses the working copy of each selected file. The `.md`
 filename extension is case-insensitive. The reader requires the checkout root.
-It rejects duplicate or unmerged entries for a selected path and fails if it
-cannot read a selected file.
+It rejects a selected path that the Git index lists more than once. An unmerged
+path with entries for several stages is such a path. The reader accepts an
+unmerged path that the index lists once. The reader fails if it cannot read a
+selected file.
 
 ### Rule marks and body bytes
 
