@@ -388,8 +388,9 @@ test("only open-change non-review instructions allow a user-requested lasting wr
     "A project rule or verification tool requiring an outside-checkout folder takes precedence.",
     "The tool keeps its own private folder under its own deletion and retention rules.",
     "This exception gives no alternate destination for start copies or payloads.",
-    "Delete your record-write files after your record check passes.",
+    "After your record check passes, delete only your start copies and payload files in the action folder.",
     "Delete other scratch before exit.",
+    "Never delete a preserved copy or another destination that the task assigns. Each is a record.",
     "If no action folder is supplied, create no scratch file in the checkout and pause any record write.",
   ].join("\n");
   const unchanged = [
@@ -480,7 +481,7 @@ test("captured guidance is shared while hidden action messages stay private in b
       assert.equal(systems[0], systems[1]); assert.equal(new Set(paths).size, 2, `${type}: ${JSON.stringify(paths)}`);
     }
     assert.equal(Buffer.byteLength(actionTemporaryMessage(`slate-changes/${change}/tmp/action.aaaaaa`).content), 162);
-    assert.ok(Buffer.byteLength(changeGuidance(change, false)) + 2 <= 1126);
+    assert.ok(Buffer.byteLength(changeGuidance(change, false)) + 2 <= 1259);
     assert.ok(Buffer.byteLength(changeGuidance(undefined, false)) + 2 <= 180);
     for (const [current, bytes] of [[change, 697], [undefined, 615]] as const) {
       const portable = changeGuidance(current, true).replace(REVIEW_WRITE_SCOPE_DOC, "review-write-scope.md");

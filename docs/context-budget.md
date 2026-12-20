@@ -333,7 +333,7 @@ Portable review sizes omit the installed documentation directory prefix and keep
 
 | Canonical addition | Block bytes | Separator bytes | Complete bytes | Limit |
 | --- | ---: | ---: | ---: | ---: |
-| Open-change record-writing system | 1123 | 2 | 1125 | 1126 |
+| Open-change record-writing system | 1256 | 2 | 1258 | 1259 |
 | Open-change review system | 695 | 2 | 697 | 700 |
 | No-change record-writing system | 149 | 2 | 151 | 180 |
 | No-change review system | 613 | 2 | 615 | 700 |
@@ -341,7 +341,7 @@ Portable review sizes omit the installed documentation directory prefix and keep
 | No-change hidden action message | 0 | 0 | 0 | 0 |
 
 The message includes both final line feeds. System blocks have no final line feed.
-Open-change record-writing system totals are 2,442 or 3,604 bytes without or with writing guidance.
+Open-change record-writing system totals are 2,575 or 3,737 bytes without or with writing guidance.
 Open-change review system totals (portable) are 4,169 or 4,713 bytes without or with writing guidance.
 These totals exclude selected review guidance, prompt documents, base Pi text, and provider framing.
 
@@ -358,7 +358,7 @@ Compaction preserves the change-level system block but can lose the hidden actio
 A worker without that path pauses destination-dependent writes.
 
 Scratch placement excepts required outside-checkout tool folders under their own rules.
-The record-writing block includes that exception within its 1,126-byte limit.
+The record-writing block includes that exception within its 1,259-byte limit.
 
 ### Implementer task guidance
 

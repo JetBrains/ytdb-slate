@@ -179,8 +179,9 @@ export function changeGuidance(change: string | undefined, review: boolean): str
 			"A project rule or verification tool requiring an outside-checkout folder takes precedence.\n" +
 			"The tool keeps its own private folder under its own deletion and retention rules.\n" +
 			"This exception gives no alternate destination for start copies or payloads.\n" +
-			"Delete your record-write files after your record check passes.\n" +
+			"After your record check passes, delete only your start copies and payload files in the action folder.\n" +
 			"Delete other scratch before exit.\n" +
+			"Never delete a preserved copy or another destination that the task assigns. Each is a record.\n" +
 			"If no action folder is supplied, create no scratch file in the checkout and pause any record write.");
 }
 
