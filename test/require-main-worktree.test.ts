@@ -351,7 +351,9 @@ async function groupFixture(directory: string) {
   writeFileSync(descendant, 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);');
   writeFileSync(leader, `const {spawn}=require('node:child_process'); const fs=require('node:fs');
 const child=spawn(process.execPath,[${JSON.stringify(descendant)}],{stdio:'ignore'});
-fs.writeFileSync(${JSON.stringify(pids)},JSON.stringify([process.pid,child.pid]));
+const pidsPath=${JSON.stringify(pids)};
+fs.writeFileSync(pidsPath+'.tmp',JSON.stringify([process.pid,child.pid]));
+fs.renameSync(pidsPath+'.tmp',pidsPath);
 process.on('SIGTERM',()=>{}); setInterval(()=>{},1000);`);
   return { pids, leader };
 }
