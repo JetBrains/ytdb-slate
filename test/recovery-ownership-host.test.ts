@@ -2660,8 +2660,9 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 });
 
-for (const transition of ["quit", "reload", "new", "resume", "fork"] as const) {
-  test(`real Pi retires independent running and waiting actions on ${transition}`, { timeout: 12_000 }, async (t) => {
+for (const scenario of ["quit", "reload", "new", "resume", "fork", "partial reply", "double persistence failure"] as const) {
+  const transition = scenario === "partial reply" || scenario === "double persistence failure" ? "quit" : scenario;
+  test(`real Pi retires independent running and waiting actions on ${scenario}`, { timeout: 12_000 }, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "slate-independent-host-"));
     const cwd = join(root, "project"), agentDir = join(root, "agent"), fixture = join(root, "fixture.ts");
     mkdirSync(join(cwd, ".pi"), { recursive: true });
@@ -2672,10 +2673,12 @@ for (const transition of ["quit", "reload", "new", "resume", "fork"] as const) {
     scope[Symbol.for(slot)] = state;
     const signals: AbortSignal[] = [], warnings: string[] = [], notices: string[] = [];
     const requested = deferred(), stopped = deferred(), workerExit = deferred();
+    const closeEntered = deferred(), closeExit = deferred();
+    const partial = scenario === "partial reply" || scenario === "double persistence failure";
     const previousAgent = process.env.PI_CODING_AGENT_DIR, previousOffline = process.env.PI_OFFLINE;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     process.env.PI_OFFLINE = "1";
-    t.mock.method(console, "warn", (...parts: unknown[]) => { warnings.push(parts.map(String).join(" ")); });
+    t.mock.method(process.stderr, "write", (chunk: string | Uint8Array) => { warnings.push(String(chunk)); return true; });
     t.after(() => {
       if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
       if (previousOffline === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = previousOffline;
@@ -2705,14 +2708,25 @@ export default (pi: any) => {
       signals.push(options.signal);
       options.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
       const stream = createAssistantMessageEventStream();
+      const output: AssistantMessage = {
+        role: "assistant", content: [], api: selected.api, provider: selected.provider, model: selected.id,
+        stopReason: "stop", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      };
+      stream.push({ type: "start", partial: output });
+      if (partial) {
+        const text = "unfinished reply retained";
+        output.content = [{ type: "text", text: "" }];
+        stream.push({ type: "text_start", contentIndex: 0, partial: output });
+        output.content[0] = { type: "text", text };
+        stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: output });
+      }
       requested.resolve();
       void workerExit.promise.then(() => {
-        const output: AssistantMessage = {
-          role: "assistant", content: [], api: selected.api, provider: selected.provider, model: selected.id,
-          stopReason: "stop", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        };
-        stream.push({ type: "done", reason: "stop", message: output });
+        if (partial) {
+          output.stopReason = "aborted";
+          stream.push({ type: "error", reason: "aborted", error: output });
+        } else stream.push({ type: "done", reason: "stop", message: output });
         stream.end();
       });
       return stream;
@@ -2740,7 +2754,15 @@ export default (pi: any) => {
       const records = owner as unknown as { live: Map<string, unknown>; store: SlateStore; closeWorker(id: string, session: unknown): Promise<void> };
       const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
-      if (transition === "quit") {
+      if (scenario === "double persistence failure") {
+        mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+        const save = records.store.save.bind(records.store);
+        records.store.save = () => {
+          if (records.store.threads.get("t1")?.status === "failed") throw new Error("quit terminal save fault");
+          save();
+        };
+      }
+      if (scenario === "quit") {
         const save = records.store.save.bind(records.store), close = records.closeWorker.bind(owner);
         records.store.save = () => {
           if (records.store.threads.get("t1")?.status === "cancelled") throw new Error("quit fixture save");
@@ -2750,8 +2772,19 @@ export default (pi: any) => {
       }
       const running = await owner.dispatchIndependent(opts, ctx);
       await within(requested.promise, "independent provider handover");
+      const worker = records.live.get(running.id) as typeof runtime.session;
+      const dispose = t.mock.method(worker, "dispose");
+      const emit = worker.extensionRunner.emit.bind(worker.extensionRunner);
+      t.mock.method(worker.extensionRunner, "emit", async (event: Parameters<typeof emit>[0]) => {
+        if (event.type === "session_shutdown") {
+          if (scenario === "quit") throw new Error("worker shutdown callback fault");
+          if (scenario === "new") { closeEntered.resolve(); await closeExit.promise; }
+        }
+        return emit(event);
+      });
       const waiting = await owner.dispatchIndependent(opts, ctx);
       const path = outgoing.getSessionFile()!, leaf = outgoing.getLeafId()!;
+      const parentStates = SessionManager.open(path).getBranch().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
       const operations = {
         quit: () => runtime.dispose(), reload: () => runtime.session.reload(), new: () => runtime.newSession(),
         resume: () => runtime.switchSession(path), fork: () => runtime.fork(leaf, { position: "at" }),
@@ -2765,7 +2798,30 @@ export default (pi: any) => {
       assert.equal(finished, false);
       assert.equal(state.manager, owner);
       workerExit.resolve();
+      if (scenario === "new") {
+        await within(closeEntered.promise, "real worker shutdown");
+        assert.equal(finished, false);
+        assert.equal(dispose.mock.callCount(), 0);
+        closeExit.resolve();
+      }
       await within(change, "retirement and replacement");
+      assert.equal(dispose.mock.callCount(), 1, "retirement disposes the real worker");
+      if (scenario === "double persistence failure") {
+        const disk = SessionManager.open(path).getBranch().filter((e) => e.type === "custom" && e.customType === "slate-state").at(-1);
+        assert.ok(disk?.type === "custom");
+        assert.equal((disk.data as { threads: { status: string }[] }).threads[0]?.status, "running");
+        assert.match(records.store.threads.get(running.id)?.outcomeReason ?? "", /failure episode persistence failed/);
+        assert.equal(notices.length, 0);
+        assert.match(warnings.join("\n"), /thread t1: save terminal state failed: quit terminal save fault.*Unsaved state: failed.*failure episode persistence failed/);
+        return;
+      }
+      if (scenario === "partial reply") {
+        const result = await running.terminal;
+        assert.equal(result.thread.status, "failed");
+        assert.ok(result.thread.episodeId);
+        assert.match(readFileSync(result.episode.file, "utf8"), /final assistant text, stop reason=aborted[\s\S]*unfinished reply retained/);
+        return;
+      }
       await assert.rejects(running.terminal, transition === "quit" ? /quit fixture close/ : /cancelled during session teardown/);
       await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
       assert.equal(records.live.size, 0);
@@ -2779,6 +2835,7 @@ export default (pi: any) => {
         assert.equal(notices.length, 0);
         assert.ok(warnings.some((text) => /thread t1: save cancelled state failed: quit fixture save/.test(text)));
         assert.ok(warnings.some((text) => /thread t1: close worker failed: quit fixture close/.test(text)));
+        assert.match(warnings.join("\n"), /thread t1: close worker failed: .*worker extension shutdown failed.*worker shutdown callback fault/);
       } else {
         assert.notEqual(state.manager, owner);
         const successor = state.manager as unknown as typeof records;
@@ -2786,10 +2843,17 @@ export default (pi: any) => {
         const restored = [...successor.store.threads.values()];
         assert.deepEqual(restored.map((thread) => thread.status), transition === "new" ? [] : transition === "reload" ? ["cancelled", "cancelled"] : ["failed", "failed"]);
         if (transition === "fork" || transition === "resume") assert.ok(restored.every((thread) => thread.outcomeReason === "the session ended before the action finished"));
+        if (transition === "fork") {
+          const forkFile = runtime.session.sessionManager.getSessionFile()!;
+          assert.notEqual(forkFile, path);
+          const copied = SessionManager.open(forkFile).getEntries().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
+          assert.deepEqual(copied, parentStates, "the successor file contains only the copied Slate states");
+        }
         await runtime.dispose();
       }
     } finally {
       workerExit.resolve();
+      closeExit.resolve();
       if (!finished) await within(runtime.dispose(), "fixture disposal");
     }
   });

@@ -11,7 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 import * as episodeModule from "../extension/episodes.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import test, { type TestContext } from "node:test";
-import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
@@ -20,6 +20,8 @@ import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, typ
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchResult } from "../extension/threads.ts";
 import { openWorkerSession, type WorkerSession, changeGuidance, isJudgementThreadType, workerSystemPromptBlocks, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract } from "../extension/worker.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
+import { registerSlateHandoff } from "../extension/handoff.ts";
+import { createBaseModelTracker } from "../extension/base-model.ts";
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -2429,6 +2431,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   let validations = 0;
   const hooks = {
     opening: async () => {},
+    readReviewFile: (file: string) => readFileSync(file, "utf8"),
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
     closing: async () => {},
     route: async (_candidate: { provider: string }) => {},
@@ -2444,7 +2447,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
       await hooks.route(candidate);
       return base.validateRoute(ctx, candidate);
     },
-  }, { enabled: true, maxRetries: 0, baseDelayMs: 0 });
+  }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file));
   const listeners = new Set<(event: Record<string, unknown>) => void>();
   const messages: unknown[] = [];
   const answer = (text: string, errorMessage?: string) => {
@@ -2467,7 +2470,8 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     live: Map<string, typeof session>;
     requestContracts: Map<string, WorkerRequestContract>;
     openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void; report(message: string): void }): Promise<{ session: typeof session }>;
-    semaphore: { waiters: unknown[]; release(): void };
+    semaphore: { active: number; waiters: unknown[]; release(): void };
+    actionFinalizers: Map<string, Promise<void>>;
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
   const prompt = { run: async () => { answer("worker output"); } };
@@ -2510,7 +2514,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     try { await settlesWithin(Promise.all([manager.disposeAll(), ...dispatches]), "start fixture cleanup"); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
-  const independent = async (options = opts) => {
+  const independent = async (options: DispatchOptions = opts) => {
     const action = await manager.dispatchIndependent(options, ctx);
     joinOnCleanup(action.terminal);
     return action;
@@ -2958,9 +2962,9 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.deepEqual(reports, [result.thread.id]);
 });
 
-for (const scenario of ["success", "success with async scheduling", "success with scheduling off", "abort before", "abort after", "abort after with scheduling off", "failed episode", "failed episode with retained work"] as const) {
+for (const scenario of ["success", "success with async scheduling", "success with scheduling off", "abort before", "abort after", "abort after with scheduling off", "abort after with async scheduling", "failed episode", "failed episode with retained work"] as const) {
   test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${scenario}`, { timeout: 3_000 }, async (t) => {
-    const setting = scenario.endsWith("scheduling off") ? false : scenario === "success with async scheduling" ? true : undefined;
+    const setting = scenario.endsWith("scheduling off") ? false : scenario.endsWith("with async scheduling") ? true : undefined;
     const mode = scenario.startsWith("success") ? "success" : scenario.startsWith("abort after") ? "abort after" : scenario;
     const f = startFixture(t, false, setting);
     const task = f.gate(), closing = f.gate();
@@ -3064,6 +3068,8 @@ for (const status of ["successful", "failed", "cancelled"] as const) {
     assert.equal(f.entries(), 1);
     const saved = f.store.episodes.get(`${first.id}.e1`);
     const bytes = saved && readFileSync(saved.file);
+    const originalReason = f.store.threads.get(first.id)?.outcomeReason;
+    if (status === "failed") assert.match(originalReason ?? "", /first error/);
     f.manager.stopIndependent(first.id);
     f.answer("late result after outcome");
     close.release();
@@ -3073,9 +3079,14 @@ for (const status of ["successful", "failed", "cancelled"] as const) {
     assert.equal(f.store.threads.get(first.id)?.status, status);
     assert.equal(f.store.episodes.get(`${first.id}.e1`), saved);
     if (saved) assert.deepEqual(readFileSync(saved.file), bytes);
+    assert.equal(f.store.threads.get(first.id)?.outcomeReason, originalReason);
     assert.equal((await second.terminal).thread.status, "successful");
     assert.equal(f.entries(), 2);
     assert.equal(f.internals.semaphore.waiters.length, 0);
+    assert.equal(f.internals.semaphore.active, 0);
+    const next = await f.independent();
+    assert.equal(await next.start, next.id);
+    assert.equal((await next.terminal).thread.status, "successful");
   });
 }
 
@@ -3095,6 +3106,88 @@ test("independent stop keeps startup work before the start report", { timeout: 3
   assert.equal(result.thread.status, "failed");
   assert.match(result.episodeText, /Compression was cancelled/);
   assert.match(result.episodeText, /finished during startup/);
+  assert.equal(result.thread.outcomeReason, "cancelled by the session owner");
+  assert.match(readFileSync(result.episode.file, "utf8"), /^> failure: cancelled by the session owner$/m);
+});
+
+test("independent retirement names only the owner stop in the startup outcome", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), opening = f.gate();
+  f.hooks.opening = async () => { f.answer("completed before retirement"); await opening.hold(); };
+  const action = await f.independent();
+  await opening.entered;
+  const retiring = f.manager.disposeAll();
+  opening.release();
+  const result = await action.terminal;
+  await retiring;
+  assert.equal(await action.start, undefined);
+  assert.equal(result.thread.status, "failed");
+  assert.equal(result.thread.outcomeReason, "cancelled during session teardown");
+  assert.match(readFileSync(result.episode.file, "utf8"), /^> failure: cancelled during session teardown$/m);
+  assert.match(result.episodeText, /completed before retirement/);
+});
+
+for (const boundary of ["route validation", "review reader", "session identity", "tool selection"] as const) {
+  test(`independent admission refuses retirement at ${boundary}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, true), validation = f.gate();
+    const change = createChangeFolder();
+    f.store.currentChange = change;
+    const folder = join(f.ctx.cwd, "slate-changes", change);
+    mkdirSync(folder, { recursive: true });
+    let retiring: Promise<void> | undefined, reads = 0;
+    const retire = () => { retiring ??= f.manager.disposeAll(); };
+    if (boundary === "route validation") f.hooks.route = validation.hold;
+    f.hooks.readReviewFile = (file) => {
+      reads++;
+      if (boundary === "review reader") retire();
+      return readFileSync(file, "utf8");
+    };
+    if (boundary === "session identity") {
+      const sessionId = f.ctx.sessionManager.getSessionId();
+      t.mock.method(f.ctx.sessionManager, "getSessionId", () => { retire(); return sessionId; });
+    }
+    const tools = ["read"];
+    if (boundary === "tool selection") {
+      tools[Symbol.iterator] = function () { retire(); return Array.prototype[Symbol.iterator].call(this); };
+    }
+    const admission = f.independent({ ...f.opts, type: "reviewer", reviewPerspectives: ["Reviewer I"], tools });
+    if (boundary === "route validation") {
+      await validation.entered;
+      retire();
+      await retiring;
+      validation.release();
+    }
+    await assert.rejects(admission, /teardown.*No action was admitted/);
+    assert.ok(retiring);
+    await retiring;
+    if (boundary === "route validation") assert.equal(reads, 0, "retirement after validation stops review preparation");
+    assert.equal(f.store.nextThreadId(), "t1");
+    assert.equal(f.store.threads.size, 0);
+    assert.equal(f.store.actionTemporaryOwners.size, 0);
+    assert.deepEqual(readdirSync(folder), []);
+    assert.equal(f.internals.actionFinalizers.size, 0);
+    assert.equal(f.internals.semaphore.waiters.length, 0);
+    assert.equal(f.internals.semaphore.active, 0);
+    assert.equal(f.entries(), 0);
+  });
+}
+
+test("initiating context abort does not stop admitted independent work", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), work = f.gate();
+  const controller = new AbortController();
+  Object.assign(f.ctx, { signal: controller.signal });
+  let signal: AbortSignal | undefined;
+  f.prompt.run = async () => {
+    signal = f.internals.requestContracts.get("t1")?.invalidationSignal;
+    await work.hold();
+    f.answer("independent result");
+  };
+  const action = await f.independent();
+  await work.entered;
+  assert.ok(signal);
+  controller.abort("initiating context ended");
+  assert.equal(signal.aborted, false);
+  work.release();
+  assert.equal((await action.terminal).thread.status, "successful");
 });
 
 for (const stop of [false, true]) {
@@ -3143,8 +3236,73 @@ for (const phase of ["waiting", "running", "terminal"] as const) {
     assert.equal(f.entries(), phase === "terminal" ? 1 : 0);
     assert.equal(notices.length, 1);
     assert.match(notices[0]!, new RegExp(`thread ${action.id}: save ${phase} state failed`));
+    if (phase === "terminal") assert.match(notices[0]!, /Unsaved state: successful\.$/);
   });
 }
+
+test("independent terminal save warning reports cancelled state and reason", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), active = f.gate(), notices: string[] = [];
+  Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+  f.prompt.run = active.hold;
+  f.store.save = () => {
+    if (f.store.threads.get("t1")?.status === "cancelled") throw new Error("cancel save fault");
+  };
+  const action = await f.independent();
+  await active.entered;
+  f.manager.stopIndependent(action.id);
+  active.release();
+  await assert.rejects(action.terminal, /cancel save fault/);
+  assert.deepEqual(notices, ["slate: thread t1: save cancelled state failed: cancel save fault. Unsaved state: cancelled. Reason: cancelled by the session owner."]);
+});
+
+test("independent terminal save warning bounds and sanitizes a failed outcome", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), notices: string[] = [];
+  Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+  const reason = "worker failure " + "\u202e" + "x".repeat(2_000) + "\u001b failure tail";
+  f.prompt.run = async () => { f.answer("retained work"); f.answer("", reason); };
+  f.store.save = () => {
+    if (f.store.threads.get("t1")?.status === "failed") throw new Error("terminal save fault");
+  };
+  const action = await f.independent();
+  await assert.rejects(action.terminal, /terminal save fault/);
+  assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /thread t1: save terminal state failed: terminal save fault.*Unsaved state: failed. Reason: worker failure .*….*failure tail\.$/);
+  assert.doesNotMatch(notices[0]!, /[\u001b\u202e]/u);
+  assert.ok(notices[0]!.length < 650);
+});
+
+test("handoff takes its snapshot after blocking worker cleanup", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t), closing = f.gate();
+  f.hooks.closing = closing.hold;
+  let tool!: ToolDefinition;
+  const pi = { on() {}, appendEntry() {}, registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as unknown as ExtensionAPI;
+  registerSlateTools(pi, f.store, () => f.manager);
+  const handoff = registerSlateHandoff(pi, f.store, () => f.manager.getConfig(), () => createBaseModelTracker({ warn() {} }));
+  const parent = SessionManager.inMemory(f.ctx.cwd), successor = SessionManager.inMemory(f.ctx.cwd);
+  const running = f.joinOnCleanup(Promise.resolve(tool.execute("blocking", f.opts, undefined, undefined, f.ctx as ExtensionToolContext)));
+  await closing.entered;
+  let idle = false, idleChecks = 0;
+  void running.then(() => { idle = true; }, () => {});
+  const ctx = {
+    ...f.ctx, sessionManager: parent, isProjectTrusted: () => false, isIdle: () => idle,
+    async waitForIdle() { idleChecks++; await running; },
+    async newSession(options: { setup(session: SessionManager): Promise<void> }) {
+      assert.equal(f.internals.semaphore.active, 0, "handoff reached the snapshot before blocking cleanup ended");
+      await options.setup(successor);
+      return { cancelled: false };
+    },
+  } as unknown as ExtensionCommandContext;
+  const transfer = f.joinOnCleanup(handoff.startHandoff(ctx));
+  await nextTurn();
+  assert.equal(idleChecks, 1);
+  assert.deepEqual(successor.getEntries(), []);
+  closing.release();
+  await transfer;
+  const entry = successor.getEntries().find((item) => item.type === "custom" && item.customType === "slate-handoff");
+  assert.ok(entry?.type === "custom");
+  assert.partialDeepStrictEqual(entry.data, { snapshot: { threads: [{ id: "t1", status: "successful" }] } });
+});
 
 test("independent retirement while worker availability is checked keeps the cancelled record", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t, false, true), lookup = f.gate();

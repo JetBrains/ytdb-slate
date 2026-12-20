@@ -286,6 +286,9 @@ const FAILOVER_NUDGE =
 	"The previous attempt was interrupted by a model API failure. The conversation context is intact " +
 	"and partial changes may exist — verify the current state, then complete the original action.";
 
+const OWNER_STOP_REASON = "cancelled by the session owner";
+const TEARDOWN_STOP_REASON = "cancelled during session teardown";
+
 class Semaphore {
 	private waiters: Array<() => void> = [];
 	private active = 0;
@@ -307,7 +310,7 @@ class Semaphore {
 			};
 			const stop = () => {
 				this.waiters.splice(this.waiters.indexOf(transfer), 1);
-				reject(new Error(String(signal?.reason)));
+				reject(new Error(String(signal?.reason ?? OWNER_STOP_REASON)));
 				onStop?.();
 			};
 			this.waiters.push(transfer);
@@ -452,16 +455,16 @@ export class ThreadManager {
 	}
 
 	stopIndependent(id: string): void {
-		this.independentStops.get(id)?.abort("cancelled by the session owner");
+		this.independentStops.get(id)?.abort(OWNER_STOP_REASON);
 	}
 
 	stopAllIndependent(): void {
 		for (const id of [...this.independentStops.keys()]) this.stopIndependent(id);
 	}
 
-	private warnIndependent(thread: ThreadRecord, ctx: ExtensionContext, operation: string, error: unknown): void {
+	private warnIndependent(thread: ThreadRecord, ctx: ExtensionContext, operation: string, error: unknown, outcome = ""): void {
 		const detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200);
-		const message = `slate: thread ${thread.id}: ${operation} failed: ${detail}.`;
+		const message = `slate: thread ${thread.id}: ${operation} failed: ${detail}.${outcome}`;
 		if (!this.quitting && ctx.hasUI) {
 			try { ctx.ui.notify(message, "warning"); return; } catch { /* Use standard error when the notice fails. */ }
 		}
@@ -470,7 +473,21 @@ export class ThreadManager {
 
 	private saveAction(thread: ThreadRecord, ctx: ExtensionContext, independent: boolean, operation: string): void {
 		try { this.store.save(); } catch (error) {
-			if (independent) this.warnIndependent(thread, ctx, operation, error);
+			if (independent) {
+				let outcome = "";
+				if (thread.status !== "queued" && thread.status !== "running") {
+					outcome = ` Unsaved state: ${thread.status}.`;
+					if (thread.outcomeReason !== undefined) {
+						// Keep the start of the diagnosis and any storage failure at its end.
+						const reason = thread.outcomeReason;
+						const detail = reason.length > 500
+							? `${sanitizeForNotify(reason, 250)} ${sanitizeForNotify(reason.slice(-250), 250)}`
+							: sanitizeForNotify(reason, 500);
+						outcome += ` Reason: ${detail}.`;
+					}
+				}
+				this.warnIndependent(thread, ctx, operation, error, outcome);
+			}
 			throw error;
 		}
 	}
@@ -518,7 +535,6 @@ export class ThreadManager {
 		const prompt = this.buildPrompt(accepted, ctx.cwd);
 		const reviewGuidance = selected === undefined ? undefined : loadImplementationReviewGuidance(selected, this.readReviewFile);
 		const folderGuidance = changeGuidance(capturedChange, isJudgementThreadType(type));
-		// Keep recheck, allocation, owner registration, thread creation and enrollment synchronous.
 		if (this.store.currentChange !== capturedChange || this.store.changeOwnerSessionId !== capturedOwner) {
 			throw new Error("The current change or its session owner changed during action validation. No action was admitted.");
 		}
@@ -531,13 +547,19 @@ export class ThreadManager {
 		if (typeof sessionId !== "string" || sessionId.length === 0) {
 			throw new Error("Cannot create a thread without a nonempty session ID.");
 		}
-		const temporary = capturedChange === undefined ? undefined : allocateActionTemporary(ctx.cwd, capturedChange);
+		const cwd = capturedChange === undefined ? undefined : ctx.cwd;
+		const fields = independent ? { ...this.threadFields(accepted), name: accepted.name?.trim() } : undefined;
+		// Finish callbacks before the final retirement check and synchronous enrollment.
+		if (independent && this.teardownStarted) {
+			throw new Error("Slate worker manager teardown started while preparing the action. No action was admitted.");
+		}
+		const temporary = capturedChange === undefined ? undefined : allocateActionTemporary(cwd!, capturedChange);
 		if (temporary) this.store.actionTemporaryOwners.add(temporary);
 		let thread: ThreadRecord;
 		let actionMessage: ReturnType<typeof actionTemporaryMessage> | undefined;
 		try {
 			if (temporary) actionMessage = actionTemporaryMessage(`slate-changes/${capturedChange}/tmp/${basename(temporary.path)}`);
-			thread = this.createThread(accepted, sessionId, independent !== undefined);
+			thread = this.createThread(accepted, sessionId, fields);
 		} catch (error) {
 			if (temporary) {
 				const message = retainedActionTemporary(temporary.path, error);
@@ -553,16 +575,21 @@ export class ThreadManager {
 		return await this.runDispatch(thread, accepted, prompt, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, temporary, folderGuidance, actionMessage, publishStart, independent !== undefined);
 	}
 
-	private createThread(opts: DispatchOptions, sessionId: string, independent: boolean): ThreadRecord {
-		const id = this.store.claimNextThreadId();
+	private threadFields(opts: DispatchOptions) {
 		const type = parseThreadType(opts.type, true)!
 		const configuredTools = opts.tools ?? this.config.workerTools;
 		const tools = [...new Set(configuredTools && configuredTools.length > 0 ? configuredTools : DEFAULT_WORKER_TOOLS)];
+		return { type, tools };
+	}
+
+	private createThread(opts: DispatchOptions, sessionId: string, prepared?: ReturnType<ThreadManager["threadFields"]> & { name: string | undefined }): ThreadRecord {
+		const id = this.store.claimNextThreadId();
+		const { type, tools } = prepared ?? this.threadFields(opts);
 		const now = Date.now();
 		const record: ThreadRecord = {
 			id,
 			sessionId,
-			name: opts.name?.trim() || id,
+			name: (prepared ? prepared.name : opts.name?.trim()) || id,
 			status: "queued",
 			type,
 			tools,
@@ -570,7 +597,7 @@ export class ThreadManager {
 			updatedAt: now,
 		};
 		this.store.threads.set(id, record);
-		if (independent) return record;
+		if (prepared) return record;
 		try {
 			this.store.save();
 		} catch (error) {
@@ -818,12 +845,12 @@ export class ThreadManager {
 		const checkStop = () => {
 			if (!this.teardownStarted && !signal?.aborted) return;
 			if (!independent) this.cancelBeforeStart(thread);
-			throw new Error(String(signal?.reason));
+			throw new Error(String(signal?.reason ?? TEARDOWN_STOP_REASON));
 		};
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			await this.semaphore.acquire(independent ? signal : undefined, () => retainEarlyOutcome(String(signal?.reason)));
+			await this.semaphore.acquire(independent ? signal : undefined, () => retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON)));
 			acquired = true;
 			checkStop();
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
@@ -835,7 +862,7 @@ export class ThreadManager {
 			}
 		} catch (error) {
 			failure = { error };
-			if (independent) retainEarlyOutcome(signal?.aborted ? String(signal.reason) : sanitizeForNotify(error instanceof Error ? error.message : String(error), 200));
+			if (independent) retainEarlyOutcome(signal?.aborted ? String(signal.reason ?? OWNER_STOP_REASON) : sanitizeForNotify(error instanceof Error ? error.message : String(error), 200));
 		} finally {
 			try {
 				let retention: string | undefined;
@@ -950,13 +977,13 @@ export class ThreadManager {
 		let reportedRefusal: string | undefined;
 		let workerCallStarted = false;
 		let observationOrder = 0;
-		let cancellationObservation: { kind: "caller" | "session teardown"; order: number } | undefined;
+		let cancellationObservation: { kind: "caller" | "session owner" | "session teardown"; order: number } | undefined;
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
 		const reportedStartupDetails: string[] = [];
 		const startupWarningPrefix = "slate: worker extension startup failed — ";
 		const lifecycleWarnings: string[] = [];
-		const observeCancellation = (kind: "caller" | "session teardown") => {
+		const observeCancellation = (kind: NonNullable<typeof cancellationObservation>["kind"]) => {
 			if (cancellationObservation !== undefined) return;
 			cancellationObservation = { kind, order: ++observationOrder };
 		};
@@ -972,7 +999,7 @@ export class ThreadManager {
 			return reports.length === 0 ? message : `${message} ${reports.join(" ")}`;
 		};
 		const cancellationReason = (): string =>
-			independent ? String(signal?.reason) :
+			independent ? String(signal?.reason ?? (this.teardownStarted ? TEARDOWN_STOP_REASON : OWNER_STOP_REASON)) :
 			cancellationObservation?.kind === "caller"
 				? "cancelled by the caller"
 				: cancellationObservation?.kind === "session teardown"
@@ -1186,7 +1213,7 @@ export class ThreadManager {
 			const open = planSessionOpen(logicalRoute);
 			requestContract.expect(logicalRoute);
 			onAbort = () => {
-				observeCancellation("caller");
+				observeCancellation(independent ? "session owner" : "caller");
 				requestContract.invalidate();
 				const ownedSession = session ?? startupSession;
 				ownedSession?.closeManagedOperations?.();
@@ -1227,7 +1254,7 @@ export class ThreadManager {
 				throw error;
 			}
 			if (actionMessageFailure !== undefined) throw new Error("Worker action-folder message could not be delivered.", { cause: actionMessageFailure });
-			if (signal?.aborted === true) throw new DispatchAbort("Logical worker startup was cancelled by the caller.");
+			if (signal?.aborted === true) throw new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.");
 			if (this.live.get(thread.id) !== session) throw new DispatchAbort("Logical worker startup was cancelled during session teardown.");
 			// Worker startup crosses this same request owner. A refusal recorded there
 			// ends the action HERE, so no ordinary request follows the refused one.
@@ -1402,7 +1429,7 @@ export class ThreadManager {
 			if (this.teardownStarted) observeCancellation("session teardown");
 			if (error instanceof DispatchAbort) {
 				aborted = signal?.aborted === true
-					? new DispatchAbort("Logical worker startup was cancelled by the caller.")
+					? new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.")
 					: error;
 			} else {
 				status = "failed";
@@ -1841,7 +1868,7 @@ export class ThreadManager {
 				...alreadyClosing,
 			]);
 		})();
-		for (const stop of [...this.independentStops.values()]) stop.abort("cancelled during session teardown");
+		for (const stop of [...this.independentStops.values()]) stop.abort(TEARDOWN_STOP_REASON);
 		return this.teardownPromise;
 	}
 }

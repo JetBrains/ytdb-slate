@@ -1261,7 +1261,9 @@ test("an omitted bounded fallback persists exact bytes and reaches every durable
   });
 });
 
-test("overlapping terminal callers convert one fact once, compress once, save once, and dispose once", { timeout: 2000 }, async (t) => {
+for (const enabled of [false, true]) test(
+  `overlapping terminal callers convert one fact once, compress once, save once, and dispose once${enabled ? " with scheduling on" : ""}`,
+  { timeout: 2000 }, async (t) => {
   const cwd = temporaryProject(t);
   const ran = model("test", "worker");
   const compressor = model("test", "compressor");
@@ -1323,7 +1325,8 @@ test("overlapping terminal callers convert one fact once, compress once, save on
       isError: false,
     });
   };
-  manager = managerWithSessions([session], {}, fixtureRuntime(), sharedStore);
+  const config = enabled ? { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } } : {};
+  manager = managerWithSessions([session], config, fixtureRuntime(), sharedStore);
   const result = await manager.dispatch(
     { ...TEST_ROUTE, task: "overlap terminal callers", type: "general" },
     ctx,
@@ -3032,6 +3035,67 @@ test("stopping one independent action leaves another running", { timeout: 3_000 
   await assert.rejects(first.terminal, /session owner/);
   assert.equal((await second.terminal).thread.status, "successful");
 });
+
+test("stopping all independent actions stops both running workers", { timeout: 3_000 }, async (t) => {
+  const ctx = context(temporaryProject(t));
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const manager = managerWithSessions([fakeSession(() => gate), fakeSession(() => gate)], {
+    maxConcurrent: 2, workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true },
+  });
+  t.after(async () => { finish(); await manager.disposeAll(); });
+  const opts = { ...TEST_ROUTE, task: "stop both workers", type: "general" as const };
+  const first = await manager.dispatchIndependent(opts, ctx), second = await manager.dispatchIndependent(opts, ctx);
+  assert.equal(await first.start, first.id);
+  assert.equal(await second.start, second.id);
+  const terminals = Promise.allSettled([first.terminal, second.terminal]);
+  manager.stopAllIndependent();
+  finish();
+  const outcomes = await terminals;
+  assert.deepEqual(outcomes.map((result) => result.status), ["rejected", "rejected"]);
+  for (const outcome of outcomes) {
+    assert.ok(outcome.status === "rejected");
+    assert.match(String(outcome.reason), /cancelled by the session owner/);
+  }
+});
+
+for (const boundary of ["primary credentials", "same-route retry"] as const) {
+  test(`independent compressor does not hand over a request after stop at ${boundary}`, { timeout: 3_000 }, async (t) => {
+    const compressor = { ...model("test", "compressor"), thinkingLevelMap: { medium: "medium" } };
+    const ctx = context(temporaryProject(t), [compressor]);
+    const manager = managerWithSessions([fakeSession(successfulPrompt([{}]))], {
+      workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true },
+    });
+    t.after(() => manager.disposeAll());
+    let checks = 0, calls = 0, stopped = false;
+    const stop = () => { stopped = true; manager.stopIndependent("t1"); };
+    const auth = ctx.modelRegistry.getApiKeyAndHeaders.bind(ctx.modelRegistry);
+    ctx.modelRegistry.getApiKeyAndHeaders = async (selected) => {
+      if (selected.id === "compressor" && ++checks === 2 && boundary === "primary credentials") stop();
+      return auth(selected);
+    };
+    compressorStub.complete = async (...args: unknown[]) => {
+      if (++calls === 1 && boundary === "same-route retry") {
+        const { signal } = args[2] as { signal: AbortSignal };
+        const aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")!.get!;
+        // The retry fixture reads aborted after backoff, then awaits the retry-start callback.
+        Object.defineProperty(signal, "aborted", { configurable: true, get() {
+          Reflect.deleteProperty(signal, "aborted");
+          queueMicrotask(stop);
+          return aborted.call(signal);
+        } });
+      }
+      return completeResponse({ input: 1 }, "error");
+    };
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "keep completed work", type: "general" }, ctx);
+    const result = await action.terminal;
+    assert.equal(stopped, true);
+    assert.equal(calls, boundary === "primary credentials" ? 0 : 1);
+    assert.equal(result.thread.status, "successful");
+    assert.match(result.episodeText, /Compression was cancelled/);
+    assert.match(result.episodeText, /turn 1/);
+  });
+}
 
 test("independent episode write failure records failure even when compression stops", { timeout: 3_000 }, async (t) => {
   const cwd = temporaryProject(t), sharedStore = store(), ctx = context(cwd);
