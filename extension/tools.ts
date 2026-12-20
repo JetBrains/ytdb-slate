@@ -3,7 +3,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ContextWithSystemEvent, ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
 import {
@@ -36,20 +36,25 @@ const THREAD_TYPE_PARAMETER_DESCRIPTION =
 	`Slate adds its reviewer evidence charter to ${judgementThreadTypes} threads.`;
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+const LOOKUP_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
+	["thread_status", "Read one thread state by generated thread ID. The state can be terminal before the result is complete. This tool does not wait."],
+	["thread_result", "Read one finished result by generated thread ID. An episode is the stored report of the work. This tool returns the episode and recorded final facts, or reports the current state if the result is not ready. This tool does not wait."],
+]);
 
 export interface ThreadLookupTools {
 	setEnabled(enabled: boolean): void;
 	allowedNames(): readonly string[];
 	withheld(name: string): boolean;
+	hideDeclarations(messages: ContextWithSystemEvent["messages"]): ContextWithSystemEvent["messages"] | undefined;
 	callRefusal(name: string): string | undefined;
 }
 
 export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager): ThreadLookupTools {
-	const schemas = new Map<string, ReturnType<typeof parameters>>();
 	let enabled = false;
 	const parameters = () => Type.Object({ id: Type.String({ description: "Generated thread ID, such as t1." }) });
+	const definitions = new Map<string, ToolDefinition<ReturnType<typeof parameters>>>();
 	const permission = (name: string) => {
-		const schema = schemas.get(name);
+		const schema = definitions.get(name)?.parameters;
 		if (!schema || pi.getAllTools().find(tool => tool.name === name)?.parameters !== schema) return "unowned";
 		return enabled ? "allowed" : "off";
 	};
@@ -61,27 +66,22 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 		setEnabled(value) {
 			if (enabled === value) return;
 			enabled = value;
-			if (!enabled) {
-				const active = pi.getActiveTools();
-				const next = active.filter(name => !withheld(name));
-				if (next.length !== active.length) pi.setActiveTools(next);
+			if (definitions.size > 0) {
+				// Pi keeps the names registered. Hidden exposure prevents activation on
+				// refresh, explicit selection and transcript restore.
+				for (const definition of definitions.values()) {
+					pi.registerTool({ ...definition, exposure: enabled ? "direct" : "hidden" });
+				}
 				return;
 			}
-			if (schemas.size > 0) {
-				pi.setActiveTools([...new Set([...pi.getActiveTools(), ...allowedNames()])]);
-				return;
-			}
+			if (!enabled) return;
 			for (const name of THREAD_LOOKUP_NAMES) {
-				const schema = parameters();
-				schemas.set(name, schema);
-				pi.registerTool({
+				const definition: ToolDefinition<ReturnType<typeof parameters>> = {
 					name,
 					label: name === "thread_status" ? "Thread status" : "Thread result",
 					exposure: "direct",
-					description: name === "thread_status"
-						? "Read one thread state by generated thread ID. The state can be terminal before the result is complete. This tool does not wait."
-						: "Read one finished result by generated thread ID. An episode is the stored report of the work. This tool returns the episode and recorded final facts, or reports the current state if the result is not ready. This tool does not wait.",
-					parameters: schema,
+					description: LOOKUP_DESCRIPTIONS.get(name)!,
+					parameters: parameters(),
 					async execute(_callId, { id }, _signal, _update, ctx) {
 						if (!enabled) throw new Error(off);
 						if (permission(name) !== "allowed") throw new Error("Slate thread lookup is not available in this tool selection.");
@@ -123,11 +123,34 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 							details: { id, status: thread.status, complete, episodeId, outcomeReason: thread.outcomeReason },
 						};
 					},
-				});
+				};
+				definitions.set(name, definition);
+				pi.registerTool(definition);
 			}
 		},
 		allowedNames,
 		withheld,
+		hideDeclarations(messages) {
+			if (enabled) return;
+			// Pi can send historical system messages to a provider. Keep the recorded
+			// removals and omit Slate additions from the request, not the transcript.
+			const registered = pi.getAllTools();
+			const hide = new Map(LOOKUP_DESCRIPTIONS);
+			for (const tool of registered) {
+				if (tool.description === hide.get(tool.name) && tool.parameters !== definitions.get(tool.name)?.parameters) {
+					hide.delete(tool.name);
+				}
+			}
+			let changed = false;
+			const filtered = messages.map(message => {
+				if (message.role !== "system" || !message.toolsAdded) return message;
+				const toolsAdded = message.toolsAdded.filter(tool => tool.description !== hide.get(tool.name));
+				if (toolsAdded.length === message.toolsAdded.length) return message;
+				changed = true;
+				return { ...message, toolsAdded };
+			});
+			return changed ? filtered : undefined;
+		},
 		callRefusal(name) {
 			const decision = permission(name);
 			if (decision === "off") return off;

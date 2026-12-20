@@ -101,22 +101,27 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
 	} satisfies Model<string>;
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
-	const requests: { names: string[]; declaration: string }[] = [];
+	const requests: { names: string[]; added: string[]; declaration: string }[] = [];
+	let callLateTool = false;
 	const stream: ProviderStreams["stream"] = (selected, context) => {
 		const tools = new Map<string, Tool>();
+		const added: string[] = [];
 		for (const message of context.messages) {
 			if (message.role !== "system") continue;
 			for (const { name } of message.toolsRemoved ?? []) tools.delete(name);
-			for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
+			for (const tool of message.toolsAdded ?? []) { tools.set(tool.name, tool); added.push(tool.name); }
 		}
-		requests.push({ names: [...tools.keys()], declaration: JSON.stringify(tools.get("thread")) });
+		requests.push({ names: [...tools.keys()], added, declaration: JSON.stringify(tools.get("thread")) });
 		const events = createAssistantMessageEventStream();
+		const useTool = callLateTool;
+		callLateTool = false;
 		const message: AssistantMessage = {
-			role: "assistant", content: [{ type: "text", text: "done" }], api: selected.api, provider: selected.provider, model: selected.id,
+			role: "assistant", api: selected.api, provider: selected.provider, model: selected.id,
+			content: useTool ? [{ type: "toolCall", id: "late-call", name: "late_note", arguments: {} }] : [{ type: "text", text: "done" }],
 			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-			stopReason: "stop", timestamp: Date.now(),
+			stopReason: useTool ? "toolUse" : "stop", timestamp: Date.now(),
 		};
-		queueMicrotask(() => { events.push({ type: "done", reason: "stop", message }); events.end(); });
+		queueMicrotask(() => { events.push({ type: "done", reason: useTool ? "toolUse" : "stop", message }); events.end(); });
 		return events;
 	};
 	modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
@@ -188,6 +193,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 				await session.reload({});
 				await session.prompt("Capture the request after reload.");
 				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+				assert.ok(requests.at(-1)!.added.every(name => !lookupNames.includes(name)), "reload does not send saved Slate lookup declarations");
 				for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
 			}
 		} finally { await session.dispose(); }
@@ -213,6 +219,62 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		}
 	}
 	if (scenario === "print") {
+		const late = join(root, "late-tool.ts");
+		writeFileSync(late, `
+export default (pi: any) => {
+  const add = (name: string) => pi.registerTool({
+    name, label: name, description: "Late tool", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "late" }] }; }
+  });
+  pi.on("before_agent_start", () => { add("late_note"); });
+  pi.on("tool_result", () => { add("between_note"); });
+};
+`);
+		setKey(true);
+		const rebound = await open({ tools: [...legacy, ...lookupNames, "late_note", "between_note"] }, [fixture, late]);
+		try {
+			await rebound.bindExtensions({ mode: "print" });
+			assert.ok(lookupNames.every(name => rebound.getToolDefinition(name)));
+			await rebound.prompt("Save the branch with both lookup tools enabled.");
+			assert.deepEqual(requests.at(-1)?.names, [...legacy, ...lookupNames, "late_note"]);
+			const enabledLeaf = rebound.sessionManager.getLeafId()!;
+			const descriptions = lookupNames.map(name => [name, rebound.getToolDefinition(name)!.description]);
+			setKey(false);
+			await rebound.bindExtensions({ mode: "print" });
+			await rebound.prompt("Capture tools after a later extension registers a tool.");
+			assert.deepEqual(requests.at(-1)?.names, [...legacy, "late_note"], "late registration must not offer disabled Slate lookups");
+			assert.ok(requests.at(-1)!.added.every(name => !lookupNames.includes(name)), "the request does not replay lookup additions");
+			await rebound.navigateTree(enabledLeaf);
+			assert.deepEqual(rebound.getActiveToolNames(), [...legacy, "late_note"], "tree restore rejects the saved lookup names");
+			const mode = rebound.extensionRunner.getCommand("slate")!;
+			const commandCtx = rebound.extensionRunner.createCommandContext();
+			await mode.handler("on", commandCtx);
+			await rebound.prompt("Capture tools in orchestrator mode.");
+			assert.ok(requests.at(-1)!.names.every(name => !lookupNames.includes(name)), "mode entry keeps lookups out of requests");
+			await mode.handler("off", commandCtx);
+			callLateTool = true;
+			const start = requests.length;
+			await rebound.prompt("Register a new tool after the first response in this run.");
+			assert.deepEqual(requests.slice(start).map(request => request.names),
+				[[...legacy, "late_note"], [...legacy, "late_note", "between_note"]], "mode exit and the between-turn refresh keep lookups out");
+			assert.ok(requests.slice(start).every(request => request.added.every(name => !lookupNames.includes(name))));
+			const matchingForeign = join(root, "matching-foreign.ts");
+			writeFileSync(matchingForeign, `
+export default (pi: any) => {
+  for (const [name, description] of ${JSON.stringify(descriptions)}) pi.registerTool({
+    name, label: name, description, parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
+			const foreignSession = await open({ tools: lookupNames }, [fixture, matchingForeign]);
+			try {
+				await foreignSession.bindExtensions({ mode: "print" });
+				await foreignSession.prompt("Capture foreign tools with the same names and descriptions.");
+				assert.deepEqual(requests.at(-1)?.names, lookupNames, "Slate cannot withdraw a foreign tool with matching text");
+			} finally { await foreignSession.dispose(); }
+		} finally { await rebound.dispose(); }
+
 		setKey(false);
 		for (const paths of [[foreign], [fixture, foreign]]) {
 			const session = await open({}, paths);

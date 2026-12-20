@@ -2464,7 +2464,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   const internals = manager as unknown as {
     live: Map<string, typeof session>;
     requestContracts: Map<string, WorkerRequestContract>;
-    openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void }): Promise<{ session: typeof session }>;
+    openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void; report(message: string): void }): Promise<{ session: typeof session }>;
     semaphore: { waiters: unknown[]; release(): void };
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
@@ -2804,7 +2804,7 @@ function lookupDispatch(f: ReturnType<typeof startFixture>) {
       details: details as Partial<{ status: string; episodeId: string; complete: boolean }> };
   };
   return { status: (id = "t1") => invoke("thread_status", { id }), result: (id = "t1") => invoke("thread_result", { id }),
-    list: () => invoke("threads", {}) };
+    list: () => invoke("threads", {}), dispatch: () => invoke("thread", f.opts) };
 }
 
 test("lookup returns running and terminal states without waiting for cleanup", { timeout: 3_000 }, async (t) => {
@@ -2825,6 +2825,7 @@ test("lookup returns running and terminal states without waiting for cleanup", {
   const abort = new AbortController(), waiting = f.start(abort.signal);
   await queued.promise;
   assert.equal((await lookup.result("t2")).content[0]?.text, "No result is ready yet. State: queued.");
+  assert.partialDeepStrictEqual((await lookup.status("t2")).details, { status: "queued", complete: false });
   abort.abort();
   prompt.release();
   await close.entered;
@@ -2844,6 +2845,35 @@ test("lookup returns running and terminal states without waiting for cleanup", {
   await assert.rejects(waiting.terminal, /cancelled before/);
   await assert.rejects(async () => lookup.result("t2"), /^Error: Unknown thread ID in this session\.$/);
 });
+
+for (const phase of ["action", "shutdown"] as const) {
+  test(`lookup retains an ordinary worker report from ${phase}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t), lookup = lookupDispatch(f);
+    const gate = f.gate();
+    let report!: (message: string) => void;
+    const open = f.internals.openWorkerFor;
+    f.internals.openWorkerFor = (args) => { report = args.report; return open(args); };
+    const warning = `Ordinary worker warning during ${phase}`;
+    const publish = async () => { await gate.hold(); report(warning); };
+    if (phase === "action") {
+      f.prompt.run = async () => { await publish(); f.answer("worker output"); };
+    } else f.hooks.closing = publish;
+
+    const dispatch = f.joinOnCleanup(lookup.dispatch());
+    await gate.entered;
+    assert.partialDeepStrictEqual((await lookup.status()).details, {
+      status: phase === "action" ? "running" : "successful", complete: false,
+    });
+    gate.release();
+    const original = await dispatch;
+    assert.partialDeepStrictEqual(original.details, { threadId: "t1", status: "ok", warnings: [warning] });
+    assert.ok(original.content[0]?.text.includes(warning));
+    const finished = await lookup.result();
+    assert.equal(finished.details.complete, true);
+    assert.ok(finished.content[0]?.text.includes(`Worker warnings:\n${warning}`), "finished result preserves the ordinary warning");
+    assert.deepEqual(await lookup.result(), finished);
+  });
+}
 
 test("lookup completes a retained terminal record when worker shutdown rejects", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t), lookup = lookupDispatch(f);

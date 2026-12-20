@@ -225,7 +225,9 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   const lookups = ["thread_status", "thread_result"];
   api.registerTool = (tool) => {
     registrations.push(tool);
-    if (lookups.includes(tool.name)) active.push(tool.name);
+    if (!lookups.includes(tool.name)) return;
+    if (tool.exposure === "hidden") active = active.filter(name => name !== tool.name);
+    else active.push(tool.name);
   };
   api.getActiveTools = () => active;
   api.setActiveTools = (names) => { active = [...names]; };
@@ -289,7 +291,9 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
         await assert.rejects(async () => tool.execute("inactive", { id: "t1" }, undefined, undefined, ctx as ExtensionToolContext), /not active/);
       }
     }
-    assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...lookups]);
+    assert.deepEqual(registrations.slice(0, -lookups.length).map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...lookups]);
+    assert.deepEqual(registrations.slice(-lookups.length).map(tool => [tool.name, tool.exposure]),
+      lookups.map(name => [name, "hidden"]), "off replaces both registered definitions with hidden definitions");
     assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));
   } finally { await api.emit("session_shutdown", {}, ctx); }
 });
@@ -298,6 +302,12 @@ test("configuration documents the lookup removal modifier limit", () => {
   const markdown = readFileSync("docs/configuration.md", "utf8");
   assert.match(markdown, /Use the hard exclusion `--exclude-tools thread_status,thread_result`/);
   assert.match(markdown, /The removal modifier `--tools -thread_result` does not remove a lookup tool\./);
+});
+
+test("configuration states the temporary lookup answer format and name retention", () => {
+  const markdown = readFileSync("docs/configuration.md", "utf8");
+  assert.match(markdown, /Both tools depend on this temporary setting\.\nTheir answer format can change, including the text layout, fields in `details` and error messages\./);
+  assert.match(markdown, /If the setting turns off in a running Pi session, Pi keeps both names registered until it reloads its extensions or restarts\.\nSlate offers neither tool and refuses calls while the setting is off\.\nA reload or restart with the setting off leaves both names free for other extensions\./);
 });
 
 test("worker selection rejects each lookup name with either setting value", { timeout: 3_000 }, async (t) => {

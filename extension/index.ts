@@ -115,6 +115,10 @@ export default function (pi: ExtensionAPI) {
 
 	registerSlateTools(pi, store, () => manager);
 	const lookupTools = createThreadLookupTools(pi, store, () => manager);
+	pi.on("context_with_system", (event) => {
+		const messages = lookupTools.hideDeclarations(event.messages);
+		return messages ? { messages } : undefined;
+	});
 
 	// The base-model tracker's only event ingest. Registered once, reads the LIVE
 	// tracker, and pairs each event with the thinking level pi has already clamped

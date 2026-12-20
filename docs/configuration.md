@@ -249,6 +249,12 @@ Use `thread_result` to read its finished result.
 Pass the generated thread identifier, such as `t1`.
 A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
 The result becomes complete after that work ends.
+Both tools depend on this temporary setting.
+Their answer format can change, including the text layout, fields in `details` and error messages.
+
+If the setting turns off in a running Pi session, Pi keeps both names registered until it reloads its extensions or restarts.
+Slate offers neither tool and refuses calls while the setting is off.
+A reload or restart with the setting off leaves both names free for other extensions.
 
 Pi respects an allowed list set with `--tools`.
 Use the hard exclusion `--exclude-tools thread_status,thread_result` to block both lookup tools.
