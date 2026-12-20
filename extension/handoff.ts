@@ -93,6 +93,8 @@ interface SessionHandoff {
 
 export interface SlateHandoffHooks {
 	startHandoff(ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void>;
+	startHardHandoff?(ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void>;
+	refuseDuringReset?(ctx: ExtensionCommandContext): boolean;
 	resume?(ctx: ExtensionCommandContext): Promise<boolean>;
 	takeSummaryVisibility?(): boolean | undefined;
 	effectiveContextBudget(contextWindow: number, ctx: ExtensionContext): number | undefined;
@@ -363,7 +365,7 @@ export function registerSlateHandoff(
 	getBaseModel: () => BaseModelTracker,
 	getRuntime: () => Readonly<LogicalRuntime> | undefined = () => undefined,
 	replacement: <T>(ctx: ExtensionCommandContext, request: () => Promise<T>) => Promise<T> = (_ctx, request) => request(),
-): SlateHandoffHooks {
+): SlateHandoffHooks & { endReset(): void } {
 	// Snapshot settings once: creation takes a disk lock on this per-turn path.
 	// Resolve the reserve against the LIVE model on every calculation instead
 	// of caching one model's value. Mid-session file edits remain unobserved.
@@ -480,6 +482,133 @@ export function registerSlateHandoff(
 		);
 	};
 
+	const selectedPurpose = (ctx: ExtensionCommandContext, sessionId: string, explicit?: HandoffPurpose): HandoffPurpose => {
+		if (explicit) return explicit;
+		const intent = ctx.sessionManager.getBranch().findLast((entry) => entry.type === "custom" && entry.customType === "slate-handoff-purpose" && (entry.data as { sessionId?: unknown })?.sessionId === sessionId);
+		const saved = intent?.type === "custom" ? (intent.data as { purpose?: unknown; consumed?: boolean }) : undefined;
+		const value = saved?.consumed ? undefined : saved?.purpose;
+		return value === "track-boundary" || value === "post-check" || value === "context-budget" ? value : "user-request";
+	};
+
+	type ResetRequest = {
+		marker: string;
+		text: string;
+		purpose: HandoffPurpose;
+		hasBrief: boolean;
+		firstNewEntry?: number;
+		result?: "verified" | "replaced";
+	};
+	let reset: { sessionId: string; stop(): void; request?: ResetRequest } | undefined;
+	const refuseDuringReset = (ctx: ExtensionCommandContext): boolean => {
+		if (!reset) return false;
+		reportFailure(ctx, "slate: a hard handoff reset is in progress.");
+		return true;
+	};
+	const endReset = () => {
+		reset?.stop();
+		reset = undefined;
+	};
+
+	const verifyStoredReset = (ctx: ExtensionContext, sessionId: string, request: ResetRequest) => {
+		if (request.result || request.firstNewEntry === undefined) return;
+		const sm = ctx.sessionManager;
+		const stored = sm.getEntries().slice(request.firstNewEntry).find(entry => entry.type === "compaction");
+		if (!stored) return;
+		if (stored.summary !== request.text || stored.firstKeptEntryId !== stored.id ||
+			!sm.getBranch().some(entry => entry.id === stored.id)) {
+			request.result = "replaced";
+			reportFailure(ctx, "slate: pi stored a replacement compaction. Slate did not change the pause or saved purpose. Slate did not request a run.");
+			return;
+		}
+		request.result = "verified";
+		store.paused = false;
+		store.pauseReason = undefined;
+		try {
+			store.save();
+		} catch (error) {
+			reportFailure(ctx, `slate: the reset is in effect, but Slate could not save its state: ${sanitizeForNotify(String(error))}`);
+		}
+		try {
+			pi.appendEntry("slate-handoff-purpose", { sessionId, purpose: request.purpose, consumed: true });
+		} catch (error) {
+			reportFailure(ctx, `slate: the reset is in effect, but Slate could not mark the purpose as used: ${sanitizeForNotify(String(error))}`);
+		}
+		const notice = `slate: hard handoff reset complete. Purpose: ${request.purpose}.${request.hasBrief ? "" : " No brief exists."}`;
+		try {
+			if (ctx.hasUI) ctx.ui.notify(notice, "info");
+			else console.log(notice);
+		} catch (error) {
+			reportFailure(ctx, `slate: the reset is in effect, but Slate could not show the notice: ${sanitizeForNotify(String(error))}`);
+		}
+	};
+
+	// Pi stores the entry before this hook and forwards queued input before the callback.
+	// Read the new entry because Pi can report an older entry with the same summary.
+	pi.on("session_compact", (event, ctx) => {
+		if (event.reason === "manual" && reset?.request && reset.sessionId === ctx.sessionManager.getSessionId()) {
+			verifyStoredReset(ctx, reset.sessionId, reset.request);
+		}
+	});
+
+	const startHardHandoff = async (ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void> => {
+		if (refuseDuringReset(ctx)) return;
+		if (store.paused && store.pauseReason === "adoption") {
+			reportFailure(ctx, "slate: hard handoff is not available during a model adoption pause. Run /slate resume.");
+			return;
+		}
+		let stop!: () => void;
+		const stopped = new Promise<void>(resolve => { stop = resolve; });
+		const owner: NonNullable<typeof reset> = { sessionId: ctx.sessionManager.getSessionId(), stop };
+		reset = owner;
+		try {
+			await Promise.race([ctx.waitForIdle(), stopped]);
+			if (reset !== owner) return;
+			const selected = selectedPurpose(ctx, owner.sessionId, purpose);
+			const brief = lastAssistantText(ctx);
+			const request: ResetRequest = {
+				marker: `slate-hard-handoff:${randomUUID()}`,
+				text: [
+					"A hard handoff reset the conversation in this session. This is an abnormal situation.",
+					`Handoff purpose: ${selected}.`,
+					...(focus ? [`Focus: ${focus}`] : []),
+					"Check your Slate records before continuing. The records may be incomplete.",
+					brief ? `Handoff brief:\n${brief}` : "No brief exists.",
+				].join("\n\n"),
+				purpose: selected,
+				hasBrief: Boolean(brief),
+			};
+			owner.request = request;
+			const outcome = await Promise.race([
+				new Promise<{ error?: unknown }>(resolve => {
+					try {
+						ctx.compact({ customInstructions: request.marker, onComplete: () => resolve({}), onError: error => resolve({ error }) });
+					} catch (error) {
+						resolve({ error });
+					}
+				}),
+				stopped,
+			]);
+			if (reset !== owner) return;
+			verifyStoredReset(ctx, owner.sessionId, request);
+			if (outcome?.error !== undefined) {
+				reportFailure(ctx, `slate: pi reported a hard handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
+			} else if (!request.result) {
+				reportFailure(ctx, "slate: pi completed compaction, but Slate could not verify a stored reset.");
+			}
+			if (request.result === "verified") {
+				try {
+					pi.sendMessage({ customType: "slate-hard-handoff", content: "Continue from the hard handoff message above.", display: false }, { triggerTurn: true });
+				} catch (error) {
+					reportFailure(ctx, `slate: the reset is in effect, but Slate could not request the next run: ${sanitizeForNotify(String(error))}`);
+				}
+			}
+		} catch (error) {
+			reportFailure(ctx, `slate: hard handoff could not finish: ${sanitizeForNotify(String(error))}`);
+		} finally {
+			if (reset === owner) reset = undefined;
+		}
+	};
+
 	pi.on("turn_end", async (_event, ctx) => checkBudget(ctx));
 	pi.on("agent_end", async (_event, ctx) => checkBudget(ctx));
 
@@ -491,6 +620,13 @@ export function registerSlateHandoff(
 	// end-to-end, compaction included. Manual /compact and overflow recovery
 	// always pass through (the user asked / pi is un-wedging a stuck turn).
 	pi.on("session_before_compact", async (event, ctx) => {
+		const request = reset?.request;
+		if (request && event.reason === "manual" && event.customInstructions === request.marker &&
+			reset?.sessionId === ctx.sessionManager.getSessionId() && request.firstNewEntry === undefined) {
+			request.firstNewEntry = ctx.sessionManager.getEntries().length;
+			// Pi 1.10.0 stores its new entry as the boundary for null, despite its string type.
+			return { compaction: { summary: request.text, firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore } };
+		}
 		// !paused is the escape valve: once paused, later threshold compactions
 		// run normally — context that keeps growing must not wedge the session.
 		if (!store.orchestratorMode || store.paused) return;
@@ -809,14 +945,11 @@ export function registerSlateHandoff(
 	};
 
 	const startHandoff = async (ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void> => {
+		if (refuseDuringReset(ctx)) return;
 		await replacement(ctx, async () => {
 			const parentManager = ctx.sessionManager;
 			const sessionId = parentManager.getSessionId();
-			const intent = [...ctx.sessionManager.getBranch()].reverse().find((entry) => entry.type === "custom" && entry.customType === "slate-handoff-purpose" && (entry.data as { sessionId?: unknown })?.sessionId === sessionId);
-			const saved = intent?.type === "custom" ? (intent.data as { purpose?: unknown; consumed?: boolean }) : undefined;
-			const value = saved?.consumed ? undefined : saved?.purpose;
-			const retained = value === "track-boundary" || value === "post-check" || value === "context-budget" || value === "user-request" ? value : undefined;
-			const selected = purpose ?? retained ?? "user-request";
+			const selected = selectedPurpose(ctx, sessionId, purpose);
 			pi.appendEntry("slate-handoff-purpose", { sessionId, purpose: selected });
 			await ctx.waitForIdle();
 			const finishTransfer = store.recordAdmission.beginTransfer();
@@ -834,6 +967,7 @@ export function registerSlateHandoff(
 	};
 
 	const resume = async (ctx: ExtensionCommandContext): Promise<boolean> => {
+		if (refuseDuringReset(ctx)) return false;
 		if (store.paused && store.pauseReason === "adoption") {
 			const runtime = getRuntime();
 			const route = ctx.model && { provider: ctx.model.provider, model: ctx.model.id };
@@ -856,5 +990,5 @@ export function registerSlateHandoff(
 		await deliverKickoff(ctx, (message, options) => { pi.sendMessage(message, options); });
 		return true;
 	};
-	return { startHandoff, resume, takeSummaryVisibility, effectiveContextBudget };
+	return { startHandoff, startHardHandoff, endReset, refuseDuringReset, resume, takeSummaryVisibility, effectiveContextBudget };
 }

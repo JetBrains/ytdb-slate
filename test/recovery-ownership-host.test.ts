@@ -573,7 +573,7 @@ export default function (pi: ExtensionAPI) {
 	}
 });
 
-for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}`, { timeout: 12_000 }, async () => {
+for (const inSessionHandoff of [false, true]) for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}, hard setting ${inSessionHandoff}`, { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-handoff-host-"));
 	const project = join(root, "project");
 	const agent = join(root, "agent");
@@ -594,7 +594,7 @@ const evidence = (globalThis as any)[Symbol.for(${JSON.stringify(key)})];
 export default function(pi: any) {
   const store = new SlateStore(pi);
   const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "matrix-primary", providers: { "matrix-primary": "primary" } }] } } } });
-  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
+  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false, workflow: { inSessionHandoff: ${inSessionHandoff} } }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
   pi.on("message_start", (event: any) => { if (event.message?.customType === "slate-kickoff") evidence.kickoffStarts++; });
   pi.on("session_start", (event: any, ctx: any) => {
     if (event.reason === "new") {
@@ -2915,4 +2915,262 @@ export default (pi: any) => {
       }
     }
   });
+}
+
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error"] as const) {
+	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
+		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
+		const agentDir = join(root, "agent");
+		mkdirSync(agentDir);
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		t.after(() => {
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previous;
+		});
+		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction";
+		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+			workflow: { inSessionHandoff: scenario !== "disabled" }, orchestratorModeDefault: true, contextBudget: { tokens: 800000 },
+		}));
+		const entered = deferred();
+		const allow = deferred();
+		const notices: string[] = [];
+		const statuses: string[] = [];
+		const model = {
+			provider: "reset-test", api: "reset-test-api", id: "fixture", name: "fixture", baseUrl: "http://127.0.0.1:9",
+			reasoning: true, input: ["text"], contextWindow: 1_000_000, maxTokens: 1024,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		} satisfies Model<string>;
+		const requests: { messages: string[]; system: string }[] = [];
+		function answer(text: string): AssistantMessage {
+			return {
+				role: "assistant", api: model.api, provider: model.provider, model: model.id,
+				content: text ? [{ type: "text", text }] : [], stopReason: "stop", timestamp: Date.now(),
+				usage: { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
+					cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } },
+			};
+		}
+		const stream: ProviderStreams["stream"] = (_selected, context) => {
+			const text = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content)
+				? content.map(block => block.text ?? "").join("\n") : "";
+			requests.push({
+				messages: context.messages.filter(m => m.role !== "system").map(m => text(m.content)),
+				system: context.messages.filter(m => m.role === "system").map(m => text(m.content)).join("\n"),
+			});
+			const output = createAssistantMessageEventStream();
+			queueMicrotask(() => { output.push({ type: "done", reason: "stop", message: answer("Provider response") }); output.end(); });
+			return output;
+		};
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+		modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+		} } }));
+		let starts = 0;
+		let shutdowns = 0;
+		let armed = true;
+		let kickoffRequests = 0;
+		const fixture = join(root, "slate.ts");
+		writeFileSync(fixture, `import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+export default (pi: any) => slate(pi);`);
+		const open = async (sm: SessionManager) => {
+			const services = await createAgentSessionServices({
+				cwd: root, agentDir, modelRuntime,
+				settingsManager: SettingsManager.inMemory({ compaction: {
+					enabled: false, keepRecentTokens: scenario === "small" ? 20_000 : 8,
+				} }, { projectTrusted: true }),
+				resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture], extensionFactories: [{
+					name: "observe-reset", factory(pi) {
+						pi.on("session_start", () => { starts++; });
+						pi.on("session_shutdown", () => { shutdowns++; });
+						pi.on("message_start", event => {
+							if (event.message.role === "custom" && event.message.customType === "slate-hard-handoff") kickoffRequests++;
+						});
+						pi.on("session_before_compact", async (event, ctx) => {
+							if (!armed || !event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+							switch (scenario) {
+								case "context-budget": entered.resolve(); await allow.promise; return;
+								case "cancel": return { cancel: true };
+								case "abort": assert.equal(ctx.isIdle(), false); session.abortCompaction(); return;
+								case "plain result": return {};
+								case "other summary":
+								case "kept message": {
+									const { preparation } = event;
+									const summary = scenario === "other summary" ? "Other summary" :
+										"A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: post-check.\n\nFocus: Inspect records\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief";
+									return { compaction: { summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } };
+								}
+							}
+							return undefined;
+						});
+					},
+				}] },
+			});
+			const { session } = await createAgentSessionFromServices({ services, model, sessionManager: sm, thinkingLevel: "high" });
+			assert.ok(session.extensionRunner);
+			const unsupported = async (): Promise<never> => { throw new Error("unexpected session replacement"); };
+			await session.bindExtensions({ mode: "tui", uiContext: {
+				hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus: (_key: string, value?: string) => statuses.push(value ?? ""),
+			} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"], commandContextActions: {
+				waitForIdle: () => session.waitForIdle(),
+				newSession: unsupported, fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
+			} });
+			return session;
+		};
+		const sm = SessionManager.create(root, join(root, "sessions"));
+		const seed = () => {
+			for (const [i, reply] of ["Old answer", "Latest usable brief", ""].entries()) {
+				sm.appendMessage({ role: "user", content: "EARLIER_" + i + (scenario === "empty brief" ? " word".repeat(32) : ""), timestamp: Date.now() });
+				sm.appendMessage(answer(scenario === "empty brief" ? "" : reply));
+			}
+		};
+		const episodeDir = join(root, ".pi", "slate", "episodes");
+		mkdirSync(episodeDir, { recursive: true });
+		const episodeFile = join(episodeDir, "t1.e1.md");
+		writeFileSync(episodeFile, "record contents\n");
+		const sessionId = sm.getSessionId();
+		if (usePause) {
+			seed();
+			sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true,
+				pauseReason: "context-budget", threadSeq: 1, workerCostUsd: 22, carriedCostUsd: 11,
+				threads: [{ id: "t1", type: "general", status: "successful", name: "Retained thread", episodeId: "t1.e1", createdAt: 1, updatedAt: 1 }],
+				episodes: [{ id: "t1.e1", threadId: "t1", file: episodeFile, task: "Retained episode", status: "ok" }] });
+			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: "track-boundary" });
+		}
+		const session = await open(sm);
+		if (!usePause) seed();
+		if (scenario === "post-check") {
+			const selected = sm.getBranch().filter(e => e.type === "message").at(-2)!;
+			assert.equal((await session.navigateTree(selected.id)).cancelled, false);
+			assert.ok(!sm.getBranch().some(e => e.type === "custom" && e.customType === "slate-state"));
+		}
+		if (scenario === "ordinary compaction") {
+			const ordinary = await session.compact("Ordinary compaction before reset");
+			assert.match(ordinary.summary, /Provider response/);
+			assert.ok(!ordinary.summary.includes("hard handoff"));
+			seed();
+			requests.length = 0;
+		}
+		const file = sm.getSessionFile()!;
+		const before = readFileSync(file, "utf8");
+		const state = () => sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+		const detailedState = () => (state() as { data?: import("../extension/state.ts").SlateSnapshot } | undefined)?.data;
+		if (scenario === "write error") t.mock.method(sm, "appendCompaction", () => { throw new Error("compaction write denied"); });
+		if (scenario === "save error") {
+			const append = sm.appendCustomEntry.bind(sm);
+			t.mock.method(sm, "appendCustomEntry", (type: string, data: unknown) => {
+				if (type === "slate-state") throw new Error("state write denied");
+				return append(type, data);
+			});
+		}
+		let queued: Promise<void> | undefined;
+		const unsub = session.subscribe(event => {
+			if (scenario === "context-budget" && event.type === "compaction_end") {
+				queued = session.prompt("Queued terminal text", { streamingBehavior: "followUp" });
+			}
+		});
+		const purpose = !usePause ? "user-request" :
+			scenario === "context-budget" || scenario === "track-boundary" ? scenario : "post-check";
+		const purposeFlag = scenario === "track-boundary" || !usePause ? "" : ` --${purpose}`;
+		try {
+			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
+			if (scenario === "context-budget") {
+				await within(entered.promise, "hard compaction hook");
+				for (const command of ["handoff --hard", "handoff", "resume", "off"]) await session.prompt(`/slate ${command}`);
+				assert.equal(notices.filter(note => note.includes("in progress")).length, 4);
+				allow.resolve();
+			}
+			await within(reset, "hard handoff command");
+			if (queued) await within(queued, "queued prompt");
+			await within(session.waitForIdle(), "hard handoff settles");
+			const compaction = sm.getBranch().findLast(e => e.type === "compaction");
+			assert.equal(sm.getSessionId(), sessionId);
+			assert.equal(sm.getSessionFile(), file);
+			assert.equal(starts, 1);
+			assert.equal(shutdowns, 0);
+			assert.equal(session.model?.id, model.id);
+			assert.equal(session.thinkingLevel, "high");
+			if (scenario === "disabled" || scenario === "small" || scenario === "cancel" || scenario === "abort" || scenario === "write error") {
+				assert.equal(readFileSync(file, "utf8"), before);
+				assert.equal(compaction, undefined);
+				assert.match(notices.join("\n"), /workflow.inSessionHandoff|Nothing to compact|Compaction cancelled|compaction write denied/);
+			} else if (scenario === "plain result" || scenario === "other summary" || scenario === "kept message") {
+				assert.ok(compaction);
+				if (scenario === "kept message") assert.match(compaction.summary, /A hard handoff reset the conversation/);
+				assert.notEqual(compaction.firstKeptEntryId, compaction.id);
+				assert.match(notices.join("\n"), /stored a replacement compaction/);
+				assert.equal(requests.length, scenario === "plain result" ? 2 : 0);
+			} else {
+				assert.ok(compaction);
+				assert.equal(compaction.id, compaction.firstKeptEntryId);
+				assert.match(notices.join("\n"), new RegExp(`reset complete.*Purpose: ${purpose}`));
+				assert.equal(kickoffRequests, 1);
+				if (scenario !== "context-budget") assert.equal(requests.length, 1, "the reset itself does not call the provider");
+				const request = requests[0]!;
+				assert.ok(request.messages[0]?.startsWith("The conversation history before this point was compacted"));
+				assert.ok(request.messages[0]?.includes(compaction.summary));
+				assert.match(compaction.summary, /abnormal situation[\s\S]*records may be incomplete/);
+				assert.match(compaction.summary, scenario === "empty brief" ? /No brief exists/ : /Latest usable brief/);
+				if (scenario === "empty brief") assert.match(notices.join("\n"), /reset complete.*No brief exists/);
+				assert.ok(!request.messages.join("\n").includes("EARLIER_"));
+				assert.ok(!request.system.includes("# PAUSED"));
+				assert.ok(!statuses.at(-1)?.includes("PAUSED"));
+				if (scenario === "track-boundary") assert.match(statuses.at(-1)!, /total \$33\.0800/);
+				assert.equal(detailedState()?.paused, scenario === "save error");
+				assert.equal(detailedState()?.workerCostUsd, usePause ? 22 : 0);
+				assert.equal(detailedState()?.carriedCostUsd, usePause ? 11 : 0);
+				if (usePause) {
+					assert.equal(detailedState()?.threads[0]?.episodeId, "t1.e1");
+					assert.equal(detailedState()?.episodes[0]?.file, episodeFile);
+				}
+				assert.ok(readFileSync(file, "utf8").startsWith(before), "reset appends without deleting history");
+				if (scenario === "context-budget") assert.ok(requests.some(value => value.messages.includes("Queued terminal text")));
+				if (scenario === "save error") assert.match(notices.join("\n"), /reset is in effect.*state write denied/);
+			}
+			if (!notices.some(text => text.includes("reset complete"))) {
+				assert.equal(kickoffRequests, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.deepEqual((sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-handoff-purpose") as any)?.data, { sessionId, purpose: "track-boundary" });
+			}
+		} finally {
+			allow.resolve();
+			unsub();
+			await session.dispose();
+		}
+		armed = false;
+		const lastRequestCount = requests.length;
+		const reopenedManager = SessionManager.open(file);
+		const reopened = await open(reopenedManager);
+		try {
+			if (scenario === "save error") {
+				await reopened.prompt("Blocked before resume");
+				assert.equal(requests.length, lastRequestCount);
+				await reopened.prompt("/slate resume");
+			}
+			await reopened.prompt("After reopening");
+			if (notices.some(text => text.includes("reset complete"))) {
+				assert.equal(requests.length, lastRequestCount + 1);
+				assert.match(requests.at(-1)!.messages[0]!, /A hard handoff reset the conversation/);
+				assert.ok(!requests.at(-1)!.messages.join("\n").includes("EARLIER_"));
+				await reopened.prompt("/slate on");
+				const snapshot = reopenedManager.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+				const data = (snapshot as { data: import("../extension/state.ts").SlateSnapshot }).data;
+				assert.equal(data.orchestratorMode, true);
+				assert.equal(data.paused, false);
+				assert.equal(data.workerCostUsd, usePause ? 22 : 0);
+				assert.equal(data.carriedCostUsd, usePause ? 11 : 0);
+				if (scenario === "track-boundary") assert.match(statuses.at(-1)!, /total \$33\.1000/);
+				assert.equal(data.episodes[0]?.file, usePause ? episodeFile : undefined);
+				if (scenario === "ordinary compaction") {
+					await reopened.prompt("New text ".repeat(20));
+					const ordinary = await reopened.compact("Ordinary compaction after reset");
+					assert.match(ordinary.summary, /Provider response/);
+					assert.ok(!ordinary.summary.includes("hard handoff"));
+				}
+			} else assert.equal(requests.length, lastRequestCount, "reopen keeps the old pause");
+		} finally {
+			await reopened.dispose();
+		}
+	});
 }

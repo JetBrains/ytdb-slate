@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { registerSlateHandoff } from "../extension/handoff.ts";
+import { registerSlateMode } from "../extension/mode.ts";
+import { SlateStore } from "../extension/state.ts";
+
+function fixture(t: TestContext, enabled = true) {
+	const cwd = mkdtempSync(join(tmpdir(), "slate-hard-reset-"));
+	const agent = join(cwd, "agent");
+	mkdirSync(agent);
+	const old = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = old;
+		rmSync(cwd, { recursive: true, force: true });
+	});
+	t.mock.method(console, "warn", () => {});
+	type Row = { type: string; id?: string; [key: string]: unknown };
+	const entries: Row[] = [];
+	const notices: string[] = [];
+	const operations: string[] = [];
+	const handlers = new Map<string, Array<(event: any, ctx: ExtensionCommandContext) => any>>();
+	let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
+	let compaction: Parameters<ExtensionCommandContext["compact"]>[0];
+	let idle = () => Promise.resolve();
+	let broke: string[] = [];
+	let sessionId = "main";
+	let activeBranch = () => entries;
+	const pi = {
+		on(name: string, hook: (...args: any[]) => any) {
+			const list = handlers.get(name) ?? [];
+			list.push(hook);
+			handlers.set(name, list);
+		},
+		registerTool() {},
+		registerCommand(_name: string, options: { handler: typeof command }) { command = options.handler; },
+		getAllTools: () => [],
+		getActiveTools: () => [],
+		setActiveTools() {},
+		appendEntry(customType: string, data: unknown) {
+			operations.push(customType);
+			if (broke.includes(customType)) throw new Error("write denied");
+			entries.push({ type: "custom", customType, data });
+		},
+		sendMessage(message: { customType: string }, options: { triggerTurn?: boolean }) {
+			operations.push("send:" + message.customType);
+			if (message.customType === "slate-hard-handoff") {
+				assert.equal(store.paused, false);
+				assert.equal(options.triggerTurn, true);
+			}
+			if (broke.includes("send")) throw new Error("send denied");
+		},
+	} as unknown as ExtensionAPI;
+	const store = new SlateStore(pi);
+	store.orchestratorMode = true;
+	store.paused = true;
+	store.pauseReason = "context-budget";
+	const config = { workflow: { inSessionHandoff: enabled } };
+	const handoff = registerSlateHandoff(pi, store, () => config, assert.fail, undefined, async () => { operations.push("replace"); throw new Error("test replacement boundary"); });
+	registerSlateMode(pi, store, handoff, () => config, assert.fail);
+	const ctx = {
+		cwd, hasUI: true,
+		isProjectTrusted: () => true,
+		sessionManager: { getEntries: () => entries, getBranch: () => activeBranch(), getSessionId: () => sessionId },
+		ui: { notify: (message: string) => notices.push(message), setStatus() {} },
+		waitForIdle: () => { operations.push("wait"); return idle(); },
+		compact: (options: typeof compaction) => {
+			operations.push("compact");
+			if (broke.includes("compact")) throw new Error("compact denied");
+			compaction = options;
+		},
+	} as unknown as ExtensionCommandContext;
+	async function event(name: string, data: unknown = {}) {
+		let result;
+		for (const hook of handlers.get(name) ?? []) result = await hook(data, ctx);
+		return result;
+	}
+	const compact = (reason: string, customInstructions?: string) => event("session_before_compact", { reason, customInstructions, preparation: { tokensBefore: 70 } });
+	async function start(args = "handoff --hard") {
+		const pending = command(args, ctx);
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.ok(compaction);
+		return { options: compaction, done: () => pending };
+	}
+	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary, inEvent = true) {
+		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id: "fresh" });
+		if (inEvent) await event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
+		compaction!.onComplete!({ summary, firstKeptEntryId: kept, tokensBefore: 70 });
+	}
+	return {
+		store, entries, notices, operations, event, compact, start, finish,
+		pending: () => compaction,
+		endReset: handoff.endReset,
+		command: (args: string) => command(args, ctx),
+		broken: (...names: string[]) => { broke = names; },
+		wait: (fn: typeof idle) => { idle = fn; },
+		session: (id: string) => { sessionId = id; },
+		branch: (fn: typeof activeBranch) => { activeBranch = fn; },
+		purpose(purpose: string, consumed = false, id = "main") {
+			entries.push({ type: "custom", customType: "slate-handoff-purpose", data: { sessionId: id, purpose, consumed } });
+		},
+	};
+}
+
+test("hard handoff refuses disabled and adoption cases before side effects", { timeout: 2000 }, async t => {
+	const disabled = fixture(t, false);
+	disabled.store.orchestratorMode = false;
+	await disabled.command("handoff --hard --post-check");
+	assert.match(disabled.notices[0]!, /workflow.inSessionHandoff.*true/);
+	assert.deepEqual(disabled.operations, []);
+	await disabled.command("handoff");
+	assert.match(disabled.notices[1]!, /not active/);
+	const enabled = fixture(t);
+	enabled.store.pauseReason = "adoption";
+	await enabled.command("handoff --hard");
+	assert.deepEqual(enabled.operations, []);
+	assert.equal(enabled.store.pauseReason, "adoption");
+	assert.match(enabled.notices[0]!, /adoption pause.*slate resume/);
+});
+
+test("plain handoff enters session replacement with the hard setting off and on", { timeout: 2000 }, async t => {
+	for (const enabled of [false, true]) {
+		const f = fixture(t, enabled);
+		await assert.rejects(f.command("handoff --context-budget Focus"), /test replacement boundary/);
+		assert.deepEqual(f.operations, ["replace"]);
+	}
+});
+
+test("hard handoff chooses only its own manual compaction and keeps threshold rules", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	assert.equal(await f.compact("manual"), undefined);
+	assert.equal(await f.compact("overflow"), undefined);
+	f.store.paused = false;
+	assert.deepEqual(await f.compact("threshold"), { cancel: true });
+	const { options, done } = await f.start();
+	assert.equal(await f.compact("manual", "other operation"), undefined);
+	f.session("other");
+	assert.equal(await f.compact("manual", options.customInstructions), undefined);
+	f.session("main");
+	assert.equal(await f.compact("threshold"), undefined);
+	const result = await f.compact("manual", options.customInstructions);
+	assert.equal(result.compaction.firstKeptEntryId, null);
+	assert.equal(await f.compact("manual", options.customInstructions), undefined);
+	await f.finish(result);
+	await done();
+	assert.equal(await f.compact("manual", options.customInstructions), undefined);
+	assert.equal(f.store.paused, false);
+});
+
+for (const scenario of ["verified", "both saves fail", "send fails", "kept", "other text", "moved", "no entry", "cancel", "sync error", "idle error", "shutdown idle", "shutdown compact"] as const) {
+	test(`hard handoff releases ownership: ${scenario}`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		const verify = scenario === "verified" || scenario === "both saves fail" || scenario === "send fails";
+		if (scenario === "sync error") f.broken("compact");
+		if (scenario === "idle error") f.wait(() => Promise.reject(new Error("idle denied")));
+		if (scenario === "shutdown idle") f.wait(() => new Promise(() => {}));
+		if (scenario === "both saves fail") f.broken("slate-state", "slate-handoff-purpose");
+		if (scenario === "send fails") f.broken("send");
+		const run = f.command("handoff --hard --track-boundary Inspect records");
+		if (scenario !== "sync error" && scenario !== "idle error") {
+			for (const c of ["handoff --hard", "handoff", "resume", "off", ""]) await f.command(c);
+			assert.equal(f.notices.filter(note => note.includes("in progress")).length, 5);
+		}
+		assert.ok(!f.operations.includes("replace"));
+		assert.equal(f.store.orchestratorMode, true);
+		assert.equal(f.store.paused, true);
+		if (scenario.startsWith("shutdown")) f.endReset();
+		else if (scenario !== "sync error" && scenario !== "idle error") {
+			// Capture the options from the first command without starting a second reset.
+			const result = await f.compact("manual", undefined);
+			assert.equal(result, undefined);
+			const options = f.pending()!;
+			const own = await f.compact("manual", options.customInstructions);
+			assert.match(own.compaction.summary, /abnormal situation[\s\S]*track-boundary[\s\S]*Inspect records[\s\S]*No brief exists/);
+			if (scenario === "cancel") options.onError!(new Error("Compaction cancelled"));
+			else if (scenario === "no entry") options.onComplete!(own.compaction);
+			else {
+				if (scenario === "moved") f.branch(() => []);
+				await f.finish(own, scenario === "kept" ? "old" : "fresh", scenario === "other text" ? "Other" : undefined, scenario !== "send fails");
+			}
+		}
+		await run;
+		if (scenario === "shutdown compact") {
+			f.pending()?.onError?.(new Error("late cancellation"));
+			assert.ok(!f.notices.some(note => note.includes("late cancellation")));
+		}
+		assert.equal(f.store.paused, !verify);
+		assert.equal(f.operations.includes("send:slate-hard-handoff"), verify);
+		assert.equal(f.notices.some(text => text.includes("reset complete")), verify);
+		if (verify) assert.deepEqual(f.operations.slice(-3), ["slate-state", "slate-handoff-purpose", "send:slate-hard-handoff"]);
+		else assert.ok(!f.operations.includes("slate-state"));
+		const expected: Partial<Record<typeof scenario, RegExp>> = {
+			"both saves fail": /could not save its state.*write denied[\s\S]*could not mark the purpose.*write denied/,
+			"send fails": /could not request the next run.*send denied/,
+			kept: /replacement compaction/, "other text": /replacement compaction/, moved: /replacement compaction/,
+			"no entry": /could not verify/, cancel: /Compaction cancelled/, "sync error": /compact denied/, "idle error": /idle denied/,
+		};
+		if (expected[scenario]) assert.match(f.notices.join("\n"), expected[scenario]!);
+		f.broken();
+		await assert.rejects(f.command("handoff"), /test replacement boundary/);
+		assert.equal(f.operations.at(-1), "replace");
+		await f.command("resume");
+		assert.equal(f.store.paused, false);
+		await f.command("off");
+		assert.equal(f.store.orchestratorMode, false);
+	});
+}
+
+test("hard handoff reads the newest saved purpose and the latest nonempty brief", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	f.purpose("context-budget");
+	f.purpose("post-check", false, "another");
+	const brief = "z".repeat(6000);
+	for (const text of ["older", brief + "too long", " "]) {
+		f.entries.push({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } });
+	}
+	const first = await f.start();
+	const result = await f.compact("manual", first.options.customInstructions);
+	assert.match(result.compaction.summary, /Handoff purpose: context-budget/);
+	assert.ok(result.compaction.summary.endsWith(brief + "\n[... brief truncated]"));
+	await f.finish(result);
+	await first.done();
+	const second = await f.start();
+	const next = await f.compact("manual", second.options.customInstructions);
+	assert.match(next.compaction.summary, /Handoff purpose: user-request/);
+	second.options.onError!(new Error("end test"));
+	await second.done();
+});
