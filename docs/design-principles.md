@@ -263,10 +263,10 @@ The workflow rules are consistent when no rule contradicts another and each rule
 The orchestrator records the confirmation in the [research log](track-workflow.md#session-handoff-and-the-research-log) of the change and names each confirmed document.
 A later edit to a confirmed document needs a new confirmation.
 A worker updates the stored hash of that document only after the orchestrator records the confirmation.
-Without that record, the worker reports the failed Markdown document hash check and changes no stored hash.
+Without that record, the worker reports the missing record and changes no stored hash.
 The duty adds to the [project rule for document hash updates](https://github.com/JetBrains/ytdb-slate/blob/main/AGENTS.md#markdown-document-hashes) and replaces no step of it.
 
-The Markdown document hash check in `npm test` fails after every change to a tracked Markdown document.
+The Markdown document hash check in `npm test` fails when a tracked Markdown document differs from its stored hash.
 No automated check can decide whether workflow rules agree.
 A matching document hash and a passing rule reference check do not prove consistency.
 

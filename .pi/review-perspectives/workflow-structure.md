@@ -16,7 +16,7 @@ The record must cover all workflow changes in the current difference.
 
 ::ws-review-scope Review only the changed text and the structural effects of its deletion or move.
 Read unchanged text only as evidence for a finding about the change.
-Judge only whether the changed text follows the [P17 rules](../../docs/design-principles.md#p17--structure-workflow-text).
+Judge the changed text only by `workflow-structure.md::ws-review-criteria`.
 
 See the [reviewer input contract](../../docs/review-rules.md#reviewer-input-contract) for the policy that applies to this review.
 
