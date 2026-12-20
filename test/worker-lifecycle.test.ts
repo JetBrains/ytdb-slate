@@ -671,7 +671,10 @@ export default function (pi) {
   pi.on("session_shutdown", () => { appendFileSync(${JSON.stringify(marker)}, "shutdown\\n"); throw new Error("shutdown exploded"); });
 }`);
     let shutdown: Promise<void> | undefined;
+    const cleanup: unknown[] = [];
+    const cleanupOptions = { reportCleanup: (operation: string, error: unknown) => cleanup.push([operation, error]) };
     const session = await openWorkerSession({
+      ...cleanupOptions,
       ctx: context(root),
       extensionPaths: [path],
       report: (message) => reports.push(message),
@@ -681,6 +684,7 @@ export default function (pi) {
     await session.shutdownWorker();
     assert.equal(readFileSync(marker, "utf8"), "start\nstarted\nshutdown\n");
     assert.equal(reports.filter((message) => /shutdown failed.*shutdown exploded/.test(message)).length, 1);
+    assert.deepEqual(cleanup, [["worker extension shutdown", "shutdown exploded"]]);
   });
 });
 
@@ -702,14 +706,18 @@ test("shutdown emission failure is reported and disposal still completes", { tim
   await isolatedWorkerTest(t, async (root, reports) => {
     const path = fixture(root, "export default function () {}\n");
     let disposed = 0;
+    const cleanup: unknown[] = [];
+    const fault = new Error("emit exploded");
+    const cleanupOptions = { reportCleanup: (operation: string, error: unknown) => cleanup.push([operation, error]) };
     const session = await openWorkerSession({
+      ...cleanupOptions,
       ctx: context(root),
       extensionPaths: [path],
       report: (message) => reports.push(message),
       onCreated: (created) => {
         const emit = created.extensionRunner.emit.bind(created.extensionRunner);
         created.extensionRunner.emit = async (event) => {
-          if (event.type === "session_shutdown") throw new Error("emit exploded");
+          if (event.type === "session_shutdown") throw fault;
           return emit(event);
         };
         created.dispose = () => { disposed++; };
@@ -718,24 +726,54 @@ test("shutdown emission failure is reported and disposal still completes", { tim
     await session.shutdownWorker();
     assert.equal(disposed, 1);
     assert.equal(reports.filter((message) => /shutdown failed.*emit exploded/.test(message)).length, 1);
+    assert.deepEqual(cleanup, [["worker extension shutdown", fault]]);
   });
 });
 
 test("disposal failure is reported after shutdown without rejecting cleanup", { timeout: 10000 }, async (t) => {
   await isolatedWorkerTest(t, async (root, reports) => {
     const path = fixture(root, "export default function () {}\n");
+    const cleanup: unknown[] = [];
+    const fault = new Error("dispose exploded");
+    const cleanupOptions = { reportCleanup: (operation: string, error: unknown) => cleanup.push([operation, error]) };
     const session = await openWorkerSession({
+      ...cleanupOptions,
       ctx: context(root),
       extensionPaths: [path],
       report: (message) => reports.push(message),
       onCreated: (created) => {
-        created.dispose = () => { throw new Error("dispose exploded"); };
+        const dispose = created.dispose.bind(created);
+        created.dispose = () => { dispose(); throw fault; };
       },
     });
     await session.shutdownWorker();
     assert.equal(reports.filter((message) => /disposal failed.*dispose exploded/.test(message)).length, 1);
+    assert.deepEqual(cleanup, [["worker session disposal", fault]]);
   });
 });
+
+for (const phase of ["provider inheritance", "startup handler"] as const) {
+  test(`early cleanup reports only shutdown errors after ${phase} fails`, { timeout: 10_000 }, async (t) => {
+    await isolatedWorkerTest(t, async (root, reports) => {
+      const path = fixture(root, `export default (pi) => {
+  pi.on("session_start", () => { throw new Error("STARTUP_ONLY"); });
+  pi.on("session_shutdown", () => { throw new Error("EARLY_SHUTDOWN"); });
+};`);
+      const ctx = context(root);
+      if (phase === "provider inheritance") {
+        ctx.modelRegistry.getRegisteredProviderIds = () => { throw new Error("provider fixture"); };
+      }
+      const cleanup: unknown[] = [];
+      const cleanupOptions = { reportCleanup: (operation: string, error: unknown) => cleanup.push([operation, error]) };
+      await assert.rejects(
+        openWorkerSession({ ...cleanupOptions, ctx, extensionPaths: [path], report: (message) => reports.push(message) }),
+        phase === "provider inheritance" ? /worker provider inheritance failed/ : /startup did not complete.*STARTUP_ONLY/,
+      );
+      assert.equal(reports.filter((message) => message.includes("EARLY_SHUTDOWN")).length, 1);
+      assert.deepEqual(cleanup, [["worker extension shutdown", "EARLY_SHUTDOWN"]]);
+    });
+  });
+}
 
 test("a throwing lifecycle report sink falls back without changing startup failure", { timeout: 10000 }, async (t) => {
   await isolatedWorkerTest(t, async (root) => {

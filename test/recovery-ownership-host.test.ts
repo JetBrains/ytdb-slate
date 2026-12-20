@@ -2660,8 +2660,14 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 });
 
-for (const scenario of ["quit", "reload", "new", "resume", "fork", "partial reply", "double persistence failure"] as const) {
-  const transition = scenario === "partial reply" || scenario === "double persistence failure" ? "quit" : scenario;
+for (const scenario of [
+  "quit", "reload", "new", "resume", "fork", "partial reply", "double persistence failure",
+  "provider name on quit", "provider name on reload", "shutdown handler on reload",
+] as const) {
+  const providerName = scenario.startsWith("provider name");
+  const handlerFailure = scenario === "shutdown handler on reload";
+  const transition = scenario === "partial reply" || scenario === "double persistence failure" || scenario === "provider name on quit"
+    ? "quit" : scenario === "provider name on reload" || scenario === "shutdown handler on reload" ? "reload" : scenario;
   test(`real Pi retires independent running and waiting actions on ${scenario}`, { timeout: 12_000 }, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "slate-independent-host-"));
     const cwd = join(root, "project"), agentDir = join(root, "agent"), fixture = join(root, "fixture.ts");
@@ -2672,6 +2678,7 @@ for (const scenario of ["quit", "reload", "new", "resume", "fork", "partial repl
     const slot = `slate-independent-host:${process.pid}:${transition}`;
     scope[Symbol.for(slot)] = state;
     const signals: AbortSignal[] = [], warnings: string[] = [], notices: string[] = [];
+    const failedTool = "worker session disposal failed PROVIDER_MARK";
     const requested = deferred(), stopped = deferred(), workerExit = deferred();
     const closeEntered = deferred(), closeExit = deferred();
     const partial = scenario === "partial reply" || scenario === "double persistence failure";
@@ -2714,6 +2721,13 @@ export default (pi: any) => {
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       };
       stream.push({ type: "start", partial: output });
+      if (providerName && signals.length === 1) {
+        output.stopReason = "toolUse";
+        output.content = [{ type: "toolCall", id: "missing-tool", name: failedTool, arguments: {} }];
+        stream.push({ type: "done", reason: "toolUse", message: output });
+        stream.end();
+        return stream;
+      }
       if (partial) {
         const text = "unfinished reply retained";
         output.content = [{ type: "text", text: "" }];
@@ -2752,6 +2766,13 @@ export default (pi: any) => {
       assert.ok(state.manager && state.ctx, JSON.stringify(runtime.diagnostics));
       const owner = state.manager;
       const records = owner as unknown as { live: Map<string, unknown>; store: SlateStore; closeWorker(id: string, session: unknown): Promise<void> };
+      if (handlerFailure) {
+        const ext = join(root, "shutdown.mjs");
+        writeFileSync(ext, `export default (pi) => {
+  pi.on("session_shutdown", () => { throw new Error("WORKER_DIAG_01"); });
+};`);
+        Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
+      }
       const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
       if (scenario === "double persistence failure") {
@@ -2818,6 +2839,9 @@ export default (pi: any) => {
         assert.match(records.store.threads.get(running.id)?.outcomeReason ?? "", /failure episode persistence failed/);
         assert.equal(notices.length, 0);
         assert.match(warnings.join("\n"), /thread t1: save terminal state failed: quit terminal save fault.*Unsaved state: failed.*failure episode persistence failed/);
+        assert.deepEqual(warnings, [
+          "slate: thread t1: save terminal state failed: quit terminal save fault. Unsaved state: failed. failure episode persistence failed: slate refused an artifact file because that path is not a regular file.\n",
+        ]);
         return;
       }
       if (scenario === "partial reply") {
@@ -2825,6 +2849,18 @@ export default (pi: any) => {
         assert.equal(result.thread.status, "failed");
         assert.ok(result.thread.episodeId);
         assert.match(readFileSync(result.episode.file, "utf8"), /final assistant text, stop reason=aborted[\s\S]*unfinished reply retained/);
+        return;
+      }
+      if (providerName) {
+        const result = await running.terminal;
+        assert.equal(signals.length, 2);
+        assert.equal(result.thread.status, "failed");
+        assert.deepEqual(result.warnings.filter((text) => text.includes("PROVIDER_MARK")), [
+          `slate: completed tool calls failed: ${failedTool} (1).`,
+        ]);
+        assert.deepEqual(warnings, []);
+        assert.deepEqual(notices, []);
+        if (transition === "reload") await runtime.dispose();
         return;
       }
       await assert.rejects(running.terminal, transition === "quit" ? /quit fixture close/ : /cancelled during session teardown/);
@@ -2840,9 +2876,19 @@ export default (pi: any) => {
         assert.equal(notices.length, 0);
         assert.ok(warnings.some((text) => /thread t1: save cancelled state failed: quit fixture save/.test(text)));
         assert.ok(warnings.some((text) => /thread t1: close worker failed: quit fixture close/.test(text)));
-        assert.match(warnings.join("\n"), /thread t1: close worker failed: .*worker extension shutdown failed.*worker shutdown callback fault/);
-        assert.match(warnings.join("\n"), /thread t1: close worker failed: .*worker session disposal failed.*worker disposal fault/);
+        assert.equal(warnings.filter((text) => text === "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n").length, 1);
+        assert.equal(warnings.filter((text) => text === "slate: thread t1: worker session disposal failed: worker disposal fault.\n").length, 1);
+        assert.deepEqual(warnings, [
+          "slate: thread t1: save cancelled state failed: quit fixture save. Unsaved state: cancelled.\n",
+          "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n",
+          "slate: thread t1: worker session disposal failed: worker disposal fault.\n",
+          "slate: thread t1: close worker failed: quit fixture close.\n",
+        ]);
       } else {
+        if (handlerFailure) {
+          assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01."]);
+          assert.deepEqual(warnings, []);
+        }
         assert.notEqual(state.manager, owner);
         const successor = state.manager as unknown as typeof records;
         assert.equal(successor.live.size, 0);

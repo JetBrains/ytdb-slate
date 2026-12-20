@@ -2433,7 +2433,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     opening: async () => {},
     readReviewFile: (file: string) => readFileSync(file, "utf8"),
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
-    closing: async () => {},
+    closing: async (_report?: (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void) => {},
     route: async (_candidate: { provider: string }) => {},
   };
   const workflow = asyncThreadScheduling === undefined ? undefined : { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling };
@@ -2456,20 +2456,28 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     for (const listener of listeners) listener({ type: "message_end", message });
   };
   let contract!: WorkerRequestContract;
+  let reportCleanup: Parameters<typeof hooks.closing>[0];
+  let workerReport!: (message: string) => void;
   let entries = 0;
   const session = {
     messages, model: { provider: "test", id: "worker", contextWindow: 10_000 }, thinkingLevel: "off",
     subscribe(listener: (event: Record<string, unknown>) => void) { listeners.add(listener); return () => listeners.delete(listener); },
     async setModel(model: { provider: string; id: string; contextWindow: number }) { session.model = model; },
     setThinkingLevel(level: string) { session.thinkingLevel = level; },
-    async abort() {}, shutdownWorker: () => hooks.closing(),
+    async abort() {}, shutdownWorker: () => hooks.closing(reportCleanup),
     async sendCustomMessage() {},
     prompt(): Promise<void> { return Promise.resolve(); },
   };
   const internals = manager as unknown as {
     live: Map<string, typeof session>;
     requestContracts: Map<string, WorkerRequestContract>;
-    openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void; report(message: string): void }): Promise<{ session: typeof session }>;
+    openWorkerFor(args: {
+      thread: ThreadRecord;
+      requestContract: WorkerRequestContract;
+      observeSession(session: unknown): void;
+      report(message: string): void;
+      reportCleanup?: Parameters<typeof hooks.closing>[0];
+    }): Promise<{ session: typeof session }>;
     semaphore: { active: number; waiters: unknown[]; release(): void };
     actionFinalizers: Map<string, Promise<void>>;
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
@@ -2481,6 +2489,8 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   };
   internals.openWorkerFor = async (args) => {
     contract = args.requestContract;
+    reportCleanup = args.reportCleanup;
+    workerReport = args.report;
     internals.requestContracts.set(args.thread.id, contract);
     internals.live.set(args.thread.id, session);
     args.observeSession(session);
@@ -2520,7 +2530,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     return action;
   };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate,
-    joinOnCleanup, countStartPublications, entries: () => entries };
+    joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message) };
 }
 
 function startGate() {
@@ -3259,6 +3269,119 @@ for (const stop of [false, true]) {
   });
 }
 
+const retainedCleanup = [
+  "slate: worker extension shutdown failed — fixture.mjs (session_shutdown): HANDLER_ERROR",
+  "slate: worker session disposal failed — DISPOSAL_ERROR",
+];
+for (const scheduling of [undefined, false, true]) {
+  test(`blocking cleanup retains its warnings and progress with scheduling ${scheduling}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, scheduling), notices: string[] = [], stderr: string[] = [], lines: string[] = [];
+    Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+    t.mock.method(console, "warn", (text: string) => { stderr.push(text); });
+    f.hooks.closing = async (report) => {
+      f.report(retainedCleanup[0]!);
+      report?.("worker extension shutdown", "HANDLER_ERROR");
+      f.report(retainedCleanup[1]!);
+      report?.("worker session disposal", new Error("DISPOSAL_ERROR"));
+      assert.equal(report, undefined);
+    };
+    const result = await f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, undefined, (progress) => {
+      if (progress.done) lines.push(...progress.lines);
+    }));
+    assert.deepEqual(result.warnings, retainedCleanup);
+    assert.deepEqual(lines.filter((text) => text.startsWith("⚠ ")), retainedCleanup.map((text) => `⚠ ${text}`));
+    f.store.save = () => {
+      if (f.store.threads.get("t2")?.status === "successful") throw new Error("save failed");
+    };
+    await assert.rejects(f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, undefined)), {
+      message: `Slate stored episode t2.e1, but could not save its thread record: save failed. Lifecycle failures: ${retainedCleanup.join(" ")}`,
+    });
+    assert.deepEqual(notices, []);
+    assert.deepEqual(stderr, []);
+  });
+}
+
+test("independent typed cleanup warnings do not copy the worker outcome", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), notices: string[] = [];
+  Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+  f.prompt.run = async () => { f.answer("retained work"); f.answer("", "WORKER_OUTCOME_ONLY"); };
+  f.hooks.closing = async (report) => {
+    f.report(retainedCleanup[0]!);
+    report?.("worker extension shutdown", "HANDLER_ERROR");
+    f.report(retainedCleanup[1]!);
+    report?.("worker session disposal", new Error("DISPOSAL_ERROR"));
+  };
+  const result = await (await f.independent()).terminal;
+  assert.equal(result.thread.outcomeReason, "WORKER_OUTCOME_ONLY");
+  assert.deepEqual(result.warnings, retainedCleanup);
+  assert.deepEqual(notices, [
+    "slate: thread t1: worker extension shutdown failed: HANDLER_ERROR.",
+    "slate: thread t1: worker session disposal failed: DISPOSAL_ERROR.",
+  ]);
+});
+
+for (const quitting of [false, true]) {
+  test(`independent close and folder warnings name separate failures on ${quitting ? "quit" : "normal work"}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, true), notices: string[] = [], stderr: string[] = [];
+    Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+    t.mock.method(console, "warn", (text: string) => { stderr.push(text); });
+    f.store.currentChange = createChangeFolder();
+    mkdirSync(join(f.ctx.cwd, "slate-changes", f.store.currentChange), { recursive: true });
+    const entered = f.gate();
+    const reason = "WORKER_OUTCOME_ONLY";
+    f.prompt.run = async () => { f.answer("retained work"); f.answer("", reason); };
+    f.hooks.closing = async () => {
+      await entered.hold();
+      throw new Error("CLOSE_ONLY\u001b\u202e" + "x".repeat(1_000));
+    };
+    const action = await f.independent();
+    await entered.entered;
+    const [temporary] = f.store.actionTemporaryOwners;
+    assert.ok(temporary);
+    const retirement = quitting ? f.manager.disposeAll("quit") : undefined;
+    entered.release();
+    await assert.rejects(action.terminal, /CLOSE_ONLY.*Slate kept action temporary folder/);
+    await retirement;
+    const warnings = quitting ? stderr : notices;
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+    assert.equal(warnings[0], "slate: thread t1: close worker failed: CLOSE_ONLY" + "x".repeat(190) + "….");
+    assert.deepEqual(warnings.slice(1), [
+      `slate: thread t1: clean up action folder failed: Slate kept action temporary folder ${temporary.path}. Reason: worker close did not complete.`,
+    ]);
+    assert.deepEqual(quitting ? notices : stderr, []);
+    assert.ok(existsSync(temporary.path));
+  });
+}
+
+test("independent folder removal reports its own error and preserves the worker outcome", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), notices: string[] = [];
+  Object.assign(f.ctx, {
+    cwd: join(f.ctx.cwd, "p".repeat(110)),
+    hasUI: true,
+    ui: { notify(text: string) { notices.push(text); } },
+  });
+  f.store.currentChange = createChangeFolder();
+  mkdirSync(join(f.ctx.cwd, "slate-changes", f.store.currentChange), { recursive: true });
+  const reason = "WORKER_OUTCOME_ONLY";
+  f.prompt.run = async () => { f.answer("retained work"); f.answer("", reason); };
+  const active = f.gate();
+  f.hooks.closing = active.hold;
+  const action = await f.independent();
+  await active.entered;
+  const [temporary] = f.store.actionTemporaryOwners;
+  assert.ok(temporary);
+  writeFileSync(join(temporary.path, "keep"), "owned contents");
+  active.release();
+  const result = await action.terminal;
+  assert.equal(result.thread.status, "failed");
+  assert.equal(result.thread.outcomeReason, reason);
+  assert.equal(notices.length, 1);
+  assert.ok(temporary.path.length > 200);
+  const path = temporary.path.slice(0, 200) + "…";
+  assert.ok(notices[0]?.startsWith(`slate: thread t1: clean up action folder failed: Slate kept action temporary folder ${path}. Reason: ENOTEMPTY:`));
+  assert.doesNotMatch(notices[0]!, /WORKER_OUTCOME_ONLY/);
+});
+
 for (const phase of ["waiting", "running", "terminal"] as const) {
   test(`independent save failure retains its outcome and reports ${phase} state`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t, false, true), notices: string[] = [];
@@ -3277,9 +3400,28 @@ for (const phase of ["waiting", "running", "terminal"] as const) {
     if (phase === "terminal") {
       assert.match(notices[0]!, /Unsaved state: successful\.$/);
       assert.equal(notices[0], "slate: thread t1: save terminal state failed: save fixture error. Unsaved state: successful.");
+    } else {
+      assert.equal(notices[0], `slate: thread t1: save ${phase} state failed: save fixture error.`);
     }
   });
 }
+
+test("independent early terminal save does not repeat the admission error", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), notices: string[] = [];
+  Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+  f.store.save = () => {
+    const state = f.store.threads.get("t1")?.status;
+    if (state === "queued") throw new Error("WAITING_ERROR");
+    if (state === "failed") throw new Error("EARLY_TERMINAL_ERROR");
+  };
+  const action = await f.independent();
+  await assert.rejects(action.terminal, /WAITING_ERROR/);
+  assert.equal(f.store.threads.get(action.id)?.outcomeReason, "WAITING_ERROR");
+  assert.deepEqual(notices, [
+    "slate: thread t1: save waiting state failed: WAITING_ERROR.",
+    "slate: thread t1: save terminal state failed: EARLY_TERMINAL_ERROR. Unsaved state: failed.",
+  ]);
+});
 
 test("independent terminal save warning reports cancelled state without its reason", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t, false, true), active = f.gate(), notices: string[] = [];

@@ -49,6 +49,7 @@ import {
 	isJudgementThreadType,
 	openWorkerSession,
 	resolveModel,
+	type WorkerCleanupReport,
 	type WorkerRequestContract,
 	type WorkerSession,
 } from "./worker.ts";
@@ -462,9 +463,10 @@ export class ThreadManager {
 		for (const id of [...this.independentStops.keys()]) this.stopIndependent(id);
 	}
 
-	private warnIndependent(thread: ThreadRecord, ctx: ExtensionContext, operation: string, error: unknown, outcome = ""): void {
+	private warnIndependent(thread: ThreadRecord, ctx: ExtensionContext, operation: string, error: unknown, outcome = "", folder?: string): void {
 		const detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200);
-		const message = `slate: thread ${thread.id}: ${operation} failed: ${detail}.${outcome}`;
+		const warningDetail = folder === undefined ? detail : retainedActionTemporary(sanitizeForNotify(folder, 200), detail);
+		const message = `slate: thread ${thread.id}: ${operation} failed: ${warningDetail}.${outcome}`;
 		if (!this.quitting && ctx.hasUI) {
 			try { ctx.ui.notify(message, "warning"); return; } catch { /* Use standard error when the notice fails. */ }
 		}
@@ -639,6 +641,7 @@ export class ThreadManager {
 		open: SessionOpenDecision;
 		tools: string[] | undefined;
 		report: (message: string) => void;
+		reportCleanup?: WorkerCleanupReport;
 		requestContract: WorkerRequestContract;
 		reviewGuidance?: string;
 		changeGuidance?: string;
@@ -687,6 +690,7 @@ export class ThreadManager {
 					reviewGuidance: args.reviewGuidance,
 					changeGuidance: args.changeGuidance,
 					report: args.report,
+					reportCleanup: args.reportCleanup,
 					onCreated: (created) => {
 						opening = created;
 						args.observeSession?.(created);
@@ -863,16 +867,24 @@ export class ThreadManager {
 		} finally {
 			try {
 				let retention: string | undefined;
+				let folderReason: string | undefined;
 				try { await shutdown(); } catch (error) {
 					failure ??= { error };
 					if (independent) this.warnIndependent(thread, ctx, "close worker", error);
 					cleanupWarnings.push(`Worker cleanup failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`);
-					if (temporary) retention = retainedActionTemporary(temporary.path, error);
+					if (temporary) {
+						retention = retainedActionTemporary(temporary.path, error);
+						folderReason = "worker close did not complete";
+					}
 				}
 				if (temporary && retention === undefined) retention = await finishActionTemporary(temporary);
-				if (retention !== undefined) {
+				if (temporary && retention !== undefined) {
 					cleanupWarnings.push(retention);
-					if (independent) this.warnIndependent(thread, ctx, "clean up action folder", retention);
+					if (independent) {
+						// Keep the path separate so it does not use the error message limit.
+						const reason = folderReason ?? retention.slice(retainedActionTemporary(temporary.path, "").length);
+						this.warnIndependent(thread, ctx, "clean up action folder", reason, "", temporary.path);
+					}
 					if (failure) failure.error = new Error(`${failure.error instanceof Error ? failure.error.message : String(failure.error)} ${retention}`, { cause: failure.error });
 					else if (result) {
 						display.warn(retention);
@@ -1045,9 +1057,6 @@ export class ThreadManager {
 				observeStartupFailure();
 			}
 			if (!nestedSettlement && !missingCodemode && isLifecycleWarning(message)) lifecycleWarnings.push(message);
-			if (independent && /worker (?:extension shutdown|session disposal) failed/u.test(message)) {
-				this.warnIndependent(thread, ctx, "close worker", message);
-			}
 			display.warn(summary, priority);
 			warnings.push(message);
 			lines.push(`⚠ ${message}`);
@@ -1225,6 +1234,7 @@ export class ThreadManager {
 					open,
 					tools: thread.tools,
 					report: routeWarn,
+					reportCleanup: independent ? (operation, error) => this.warnIndependent(thread, ctx, operation, error) : undefined,
 					requestContract,
 					reviewGuidance,
 					changeGuidance,

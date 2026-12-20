@@ -481,6 +481,8 @@ export function inheritHostProviderRegistrations(
 // One load result belongs to this opener module, including a rejected import.
 let workerCodemodeLoad: Promise<typeof import("./worker-codemode.ts")> | undefined;
 
+export type WorkerCleanupReport = (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void;
+
 export async function openWorkerSession(opts: {
 	ctx: ExtensionContext;
 	sessionFile?: string; // resume when provided, else create new under this runtime folder
@@ -501,6 +503,7 @@ export async function openWorkerSession(opts: {
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
+	reportCleanup?: WorkerCleanupReport;
 	onCreated?: (session: OpenedWorkerSession) => void; // publish ownership and install capture before session_start begins
 	deferShutdownOnOpenFailure?: boolean; // ThreadManager persists captured startup facts before shutdown
 }): Promise<OpenedWorkerSession> {
@@ -765,6 +768,7 @@ export async function openWorkerSession(opts: {
 			includedFailure ??= `slate: worker extension running failed — ${detail}`;
 		}
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
+		if (error.event === "session_shutdown") opts.reportCleanup?.("worker extension shutdown", error.error);
 	};
 	const workerSession = Object.assign(session, {
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
@@ -806,11 +810,13 @@ export async function openWorkerSession(opts: {
 					await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				} catch (error) {
 					warn(`slate: worker extension shutdown failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+					opts.reportCleanup?.("worker extension shutdown", error);
 				} finally {
 					try {
 						session.dispose();
 					} catch (error) {
 						warn(`slate: worker session disposal failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+						opts.reportCleanup?.("worker session disposal", error);
 					}
 				}
 			})();
