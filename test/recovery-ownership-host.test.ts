@@ -2773,7 +2773,12 @@ export default (pi: any) => {
       const running = await owner.dispatchIndependent(opts, ctx);
       await within(requested.promise, "independent provider handover");
       const worker = records.live.get(running.id) as typeof runtime.session;
-      const dispose = t.mock.method(worker, "dispose");
+      const realDispose = worker.dispose.bind(worker);
+      const dispose = t.mock.method(worker, "dispose", () => {
+        const result = realDispose();
+        if (scenario === "quit") throw new Error("worker disposal fault");
+        return result;
+      });
       const emit = worker.extensionRunner.emit.bind(worker.extensionRunner);
       t.mock.method(worker.extensionRunner, "emit", async (event: Parameters<typeof emit>[0]) => {
         if (event.type === "session_shutdown") {
@@ -2836,6 +2841,7 @@ export default (pi: any) => {
         assert.ok(warnings.some((text) => /thread t1: save cancelled state failed: quit fixture save/.test(text)));
         assert.ok(warnings.some((text) => /thread t1: close worker failed: quit fixture close/.test(text)));
         assert.match(warnings.join("\n"), /thread t1: close worker failed: .*worker extension shutdown failed.*worker shutdown callback fault/);
+        assert.match(warnings.join("\n"), /thread t1: close worker failed: .*worker session disposal failed.*worker disposal fault/);
       } else {
         assert.notEqual(state.manager, owner);
         const successor = state.manager as unknown as typeof records;

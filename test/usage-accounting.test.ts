@@ -3074,6 +3074,9 @@ for (const boundary of ["primary credentials", "same-route retry"] as const) {
       if (selected.id === "compressor" && ++checks === 2 && boundary === "primary credentials") stop();
       return auth(selected);
     };
+    const previousComplete = compressorStub.complete;
+    t.after(() => { compressorStub.complete = previousComplete; });
+    t.after(() => { assert.equal(compressorStub.complete, previousComplete, "compressor stub must be restored"); });
     compressorStub.complete = async (...args: unknown[]) => {
       if (++calls === 1 && boundary === "same-route retry") {
         const { signal } = args[2] as { signal: AbortSignal };

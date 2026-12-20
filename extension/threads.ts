@@ -471,20 +471,17 @@ export class ThreadManager {
 		console.warn(message);
 	}
 
-	private saveAction(thread: ThreadRecord, ctx: ExtensionContext, independent: boolean, operation: string): void {
+	private saveAction(
+		thread: ThreadRecord, ctx: ExtensionContext, independent: boolean, operation: string,
+		episodeError?: EpisodePersistenceError,
+	): void {
 		try { this.store.save(); } catch (error) {
 			if (independent) {
-				let outcome = "";
-				if (thread.status !== "queued" && thread.status !== "running") {
-					outcome = ` Unsaved state: ${thread.status}.`;
-					if (thread.outcomeReason !== undefined) {
-						// Keep the start of the diagnosis and any storage failure at its end.
-						const reason = thread.outcomeReason;
-						const detail = reason.length > 500
-							? `${sanitizeForNotify(reason, 250)} ${sanitizeForNotify(reason.slice(-250), 250)}`
-							: sanitizeForNotify(reason, 500);
-						outcome += ` Reason: ${detail}.`;
-					}
+				let outcome = thread.status === "queued" || thread.status === "running" ? "" : ` Unsaved state: ${thread.status}.`;
+				if (episodeError !== undefined) {
+					const cause = episodeError.originalError;
+					const detail = sanitizeForNotify(cause instanceof Error ? cause.message : String(cause), 200);
+					outcome += ` failure episode persistence failed: ${detail}.`;
 				}
 				this.warnIndependent(thread, ctx, operation, error, outcome);
 			}
@@ -1600,7 +1597,8 @@ export class ThreadManager {
 				thread.updatedAt = Date.now();
 				this.store.workerCostUsd += totalActionCost;
 				let saveError: unknown;
-				try { this.saveAction(thread, ctx, independent, "save terminal state"); } catch (error) { saveError = error; }
+				const episodeError = error instanceof EpisodePersistenceError ? error : undefined;
+				try { this.saveAction(thread, ctx, independent, "save terminal state", episodeError); } catch (error) { saveError = error; }
 				if (!independent && saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
@@ -1770,7 +1768,8 @@ export class ThreadManager {
 					: `failure episode persistence failed: ${storageDetail}`;
 			thread.updatedAt = Date.now();
 			let saveError: unknown;
-			try { this.saveAction(thread, ctx, independent, "save terminal state"); } catch (error) { saveError = error; }
+			const episodeError = error instanceof EpisodePersistenceError ? error : undefined;
+			try { this.saveAction(thread, ctx, independent, "save terminal state", episodeError); } catch (error) { saveError = error; }
 			if (!independent && saveError !== undefined) {
 				thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 			}
