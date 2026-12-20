@@ -2659,3 +2659,138 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(restoredEpisode?.effort, "max");
 	});
 });
+
+for (const transition of ["quit", "reload", "new", "resume", "fork"] as const) {
+  test(`real Pi retires independent running and waiting actions on ${transition}`, { timeout: 12_000 }, async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "slate-independent-host-"));
+    const cwd = join(root, "project"), agentDir = join(root, "agent"), fixture = join(root, "fixture.ts");
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    mkdirSync(agentDir);
+    const scope = globalThis as Record<symbol, unknown>;
+    const state: { manager?: ThreadManager; ctx?: Parameters<ThreadManager["dispatchIndependent"]>[1] } = {};
+    const slot = `slate-independent-host:${process.pid}:${transition}`;
+    scope[Symbol.for(slot)] = state;
+    const signals: AbortSignal[] = [], warnings: string[] = [], notices: string[] = [];
+    const requested = deferred(), stopped = deferred(), workerExit = deferred();
+    const previousAgent = process.env.PI_CODING_AGENT_DIR, previousOffline = process.env.PI_OFFLINE;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_OFFLINE = "1";
+    t.mock.method(console, "warn", (...parts: unknown[]) => { warnings.push(parts.map(String).join(" ")); });
+    t.after(() => {
+      if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+      if (previousOffline === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = previousOffline;
+      delete scope[Symbol.for(slot)];
+      rmSync(root, { recursive: true, force: true });
+    });
+    writeFileSync(join(cwd, ".pi", "slate.json"), JSON.stringify({ maxConcurrent: 1, workflow: { asyncThreadScheduling: true },
+      router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, costRating: 50, effort: "off",
+        preferredProvider: "independent-host", providers: { "independent-host": "worker" }, guidelines: [], cautions: [] }] } } }));
+    writeFileSync(fixture, `
+import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
+const state = (globalThis as any)[Symbol.for(${JSON.stringify(slot)})];
+export default (pi: any) => {
+  slate(pi);
+  pi.on("session_start", (_event: any, ctx: any) => { state.ctx = ctx; });
+  const original = ThreadManager.prototype.getConfig;
+  ThreadManager.prototype.getConfig = function () {
+    const value = original.call(this);
+    if (value.workflow?.asyncThreadScheduling) state.manager = this;
+    return value;
+  };
+};`);
+    const model = { ...matrixModel("independent-host", "worker"), reasoning: false };
+    const stream: ProviderStreams["streamSimple"] = (selected, _context, options) => {
+      assert.ok(options?.signal);
+      signals.push(options.signal);
+      options.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      const stream = createAssistantMessageEventStream();
+      requested.resolve();
+      void workerExit.promise.then(() => {
+        const output: AssistantMessage = {
+          role: "assistant", content: [], api: selected.api, provider: selected.provider, model: selected.id,
+          stopReason: "stop", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        };
+        stream.push({ type: "done", reason: "stop", message: output });
+        stream.end();
+      });
+      return stream;
+    };
+    const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+    modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+      name: model.provider, async check() { return { type: "api_key", source: "fixture" }; },
+      async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
+    } } }));
+    const factory: CreateAgentSessionRuntimeFactory = async (args) => {
+      const services = await createAgentSessionServices({ cwd: args.cwd, agentDir, modelRuntime,
+        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }, { projectTrusted: true }),
+        resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture] } });
+      const result = await createAgentSessionFromServices({ ...args, services, model });
+      await result.session.bindExtensions({ mode: "print" });
+      return { ...result, services, diagnostics: services.diagnostics };
+    };
+    const outgoing = SessionManager.create(cwd, join(root, "sessions"));
+    outgoing.appendMessage({ role: "user", content: "Persist the parent session.", timestamp: Date.now() });
+    const runtime = await createAgentSessionRuntime(factory, { cwd, agentDir, sessionManager: outgoing });
+    let finished = false;
+    try {
+      assert.ok(state.manager && state.ctx, JSON.stringify(runtime.diagnostics));
+      const owner = state.manager;
+      const records = owner as unknown as { live: Map<string, unknown>; store: SlateStore; closeWorker(id: string, session: unknown): Promise<void> };
+      const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
+      if (transition === "quit") {
+        const save = records.store.save.bind(records.store), close = records.closeWorker.bind(owner);
+        records.store.save = () => {
+          if (records.store.threads.get("t1")?.status === "cancelled") throw new Error("quit fixture save");
+          save();
+        };
+        records.closeWorker = async (id, worker) => { await close(id, worker); throw new Error("quit fixture close"); };
+      }
+      const running = await owner.dispatchIndependent(opts, ctx);
+      await within(requested.promise, "independent provider handover");
+      const waiting = await owner.dispatchIndependent(opts, ctx);
+      const path = outgoing.getSessionFile()!, leaf = outgoing.getLeafId()!;
+      const operations = {
+        quit: () => runtime.dispose(), reload: () => runtime.session.reload(), new: () => runtime.newSession(),
+        resume: () => runtime.switchSession(path), fork: () => runtime.fork(leaf, { position: "at" }),
+      };
+      const change = operations[transition]().then(() => { finished = true; });
+      await within(stopped.promise, "owner stop at the provider");
+      await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
+      await assert.rejects(waiting.terminal, /cancelled during session teardown/);
+      assert.equal(await waiting.start, undefined);
+      assert.equal(records.store.threads.get(waiting.id)?.status, "cancelled");
+      assert.equal(finished, false);
+      assert.equal(state.manager, owner);
+      workerExit.resolve();
+      await within(change, "retirement and replacement");
+      await assert.rejects(running.terminal, transition === "quit" ? /quit fixture close/ : /cancelled during session teardown/);
+      await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
+      assert.equal(records.live.size, 0);
+      assert.equal(signals.length, 1);
+      const disk = SessionManager.open(path).getBranch().filter((e) => e.type === "custom" && e.customType === "slate-state").at(-1);
+      assert.ok(disk?.type === "custom");
+      const states = (disk.data as { threads: { status: string; outcomeReason: string }[] }).threads;
+      assert.partialDeepStrictEqual(states[1], { status: "cancelled", outcomeReason: "cancelled during session teardown" });
+      assert.equal(states[0]?.status, transition === "quit" ? "running" : "cancelled");
+      if (transition === "quit") {
+        assert.equal(notices.length, 0);
+        assert.ok(warnings.some((text) => /thread t1: save cancelled state failed: quit fixture save/.test(text)));
+        assert.ok(warnings.some((text) => /thread t1: close worker failed: quit fixture close/.test(text)));
+      } else {
+        assert.notEqual(state.manager, owner);
+        const successor = state.manager as unknown as typeof records;
+        assert.equal(successor.live.size, 0);
+        const restored = [...successor.store.threads.values()];
+        assert.deepEqual(restored.map((thread) => thread.status), transition === "new" ? [] : transition === "reload" ? ["cancelled", "cancelled"] : ["failed", "failed"]);
+        if (transition === "fork" || transition === "resume") assert.ok(restored.every((thread) => thread.outcomeReason === "the session ended before the action finished"));
+        await runtime.dispose();
+      }
+    } finally {
+      workerExit.resolve();
+      if (!finished) await within(runtime.dispose(), "fixture disposal");
+    }
+  });
+}

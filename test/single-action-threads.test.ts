@@ -2419,7 +2419,7 @@ test("a rejected worker opening keeps the accepted pair, both diagnostics, and t
 
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: true) {
+function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: boolean, maxConcurrent = 1) {
   const root = mkdtempSync(join(tmpdir(), "slate-start-"));
   const gates: Array<ReturnType<typeof startGate>> = [];
   const gate = () => { const created = startGate(); gates.push(created); return created; };
@@ -2431,18 +2431,20 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     opening: async () => {},
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
     closing: async () => {},
+    route: async (_candidate: { provider: string }) => {},
   };
-  const workflow = asyncThreadScheduling ? { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling } : undefined;
-  const manager = new ThreadManager(store, { maxConcurrent: 1, workflow }, undefined, {
+  const workflow = asyncThreadScheduling === undefined ? undefined : { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling };
+  const manager = new ThreadManager(store, { maxConcurrent, workflow }, undefined, {
     ...base,
     async validateRoute(ctx, candidate) {
       if (++validations === 3) {
         const rejection = await hooks.validation();
         if (rejection) return rejection;
       }
+      await hooks.route(candidate);
       return base.validateRoute(ctx, candidate);
     },
-  });
+  }, { enabled: true, maxRetries: 0, baseDelayMs: 0 });
   const listeners = new Set<(event: Record<string, unknown>) => void>();
   const messages: unknown[] = [];
   const answer = (text: string, errorMessage?: string) => {
@@ -2508,7 +2510,12 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     try { await settlesWithin(Promise.all([manager.disposeAll(), ...dispatches]), "start fixture cleanup"); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
-  return { ctx, store, manager, hooks, session, opts, start, prompt, answer, refuse, internals, gate,
+  const independent = async (options = opts) => {
+    const action = await manager.dispatchIndependent(options, ctx);
+    joinOnCleanup(action.terminal);
+    return action;
+  };
+  return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate,
     joinOnCleanup, countStartPublications, entries: () => entries };
 }
 
@@ -2951,11 +2958,11 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.deepEqual(reports, [result.thread.id]);
 });
 
-for (const scenario of ["success", "success with async scheduling", "abort before", "abort after", "failed episode", "failed episode with retained work"] as const) {
+for (const scenario of ["success", "success with async scheduling", "success with scheduling off", "abort before", "abort after", "abort after with scheduling off", "failed episode", "failed episode with retained work"] as const) {
   test(`registered thread tool waits through the task and keeps progress, results and cancellation: ${scenario}`, { timeout: 3_000 }, async (t) => {
-    const enabled = scenario === "success with async scheduling";
-    const mode = enabled ? "success" : scenario;
-    const f = startFixture(t, false, enabled ? true : undefined);
+    const setting = scenario.endsWith("scheduling off") ? false : scenario === "success with async scheduling" ? true : undefined;
+    const mode = scenario.startsWith("success") ? "success" : scenario.startsWith("abort after") ? "abort after" : scenario;
+    const f = startFixture(t, false, setting);
     const task = f.gate(), closing = f.gate();
     const hasRetainedWork = mode === "failed episode with retained work";
     const failsWithEpisode = mode === "failed episode" || hasRetainedWork;
@@ -3009,3 +3016,150 @@ for (const scenario of ["success", "success with async scheduling", "abort befor
     }
   });
 }
+
+for (const setting of [undefined, false, true]) {
+  test(`independent admission fixes the setting for the owner: ${setting}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, setting);
+    f.manager.getConfig().workflow = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: !setting };
+    if (setting) await assert.rejects(f.independent({ ...f.opts, task: "" }), /task must be a non-empty string/);
+    else await assert.rejects(f.independent(), /asyncThreadScheduling/);
+    assert.equal(f.store.threads.size, 0);
+    assert.equal(f.internals.semaphore.waiters.length, 0);
+    assert.equal(f.internals.live.size, 0);
+    if (setting) assert.equal((await (await f.independent()).terminal).thread.status, "successful");
+  });
+}
+
+for (const status of ["successful", "failed", "cancelled"] as const) {
+  test(`independent ${status} result holds the slot through cleanup`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, true), lookup = lookupDispatch(f);
+    const task = f.gate(), close = f.gate();
+    f.hooks.closing = close.hold;
+    f.prompt.run = async () => {
+      if (f.entries() > 1) { f.answer("second answer"); return; }
+      await task.hold();
+      if (status === "successful") f.answer("first answer");
+      if (status === "failed") f.answer("", "first error");
+    };
+    const first = await f.independent();
+    await task.entered;
+    const waiting = await f.independent();
+    const second = await f.independent();
+    f.manager.stopIndependent(waiting.id);
+    assert.equal(f.internals.semaphore.waiters.length, 1);
+    assert.equal(f.store.threads.get(waiting.id)?.status, "cancelled");
+    await assert.rejects(waiting.terminal, /cancelled by the session owner/);
+    assert.equal(await waiting.start, undefined);
+    for (const read of [lookup.status, lookup.result]) {
+      assert.partialDeepStrictEqual((await read(waiting.id)).details, { status: "cancelled", outcomeReason: "cancelled by the session owner", episodeId: undefined, complete: true });
+    }
+    assert.match((await lookup.list()).content[0]!.text, new RegExp(`${waiting.id}[^\n]*cancelled`));
+    assert.equal(f.store.threads.get(first.id)?.status, "running");
+    if (status === "cancelled") f.manager.stopIndependent(first.id);
+    task.release();
+    await close.entered;
+    assert.partialDeepStrictEqual((await lookup.status(first.id)).details, { status, complete: false });
+    assert.equal((await lookup.result(first.id)).details.complete, false);
+    assert.equal(f.store.threads.get(second.id)?.status, "queued");
+    assert.equal(f.entries(), 1);
+    const saved = f.store.episodes.get(`${first.id}.e1`);
+    const bytes = saved && readFileSync(saved.file);
+    f.manager.stopIndependent(first.id);
+    f.answer("late result after outcome");
+    close.release();
+    if (status === "cancelled") await assert.rejects(first.terminal, /session owner/);
+    else await first.terminal;
+    assert.equal((await lookup.result(first.id)).details.complete, true);
+    assert.equal(f.store.threads.get(first.id)?.status, status);
+    assert.equal(f.store.episodes.get(`${first.id}.e1`), saved);
+    if (saved) assert.deepEqual(readFileSync(saved.file), bytes);
+    assert.equal((await second.terminal).thread.status, "successful");
+    assert.equal(f.entries(), 2);
+    assert.equal(f.internals.semaphore.waiters.length, 0);
+  });
+}
+
+test("independent stop keeps startup work before the start report", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), opening = f.gate();
+  f.hooks.opening = async () => { f.answer("finished during startup"); await opening.hold(); };
+  const action = await f.independent();
+  await opening.entered;
+  const contract = f.internals.requestContracts.get(action.id)!;
+  f.manager.stopIndependent(action.id);
+  assert.equal(contract.invalidationSignal.aborted, true);
+  assert.throws(() => contract.accept(f.session.model, undefined, undefined, () => assert.fail("late handover")), /contract violation/);
+  opening.release();
+  assert.equal(await action.start, undefined);
+  const result = await action.terminal;
+  assert.equal(f.entries(), 0);
+  assert.equal(result.thread.status, "failed");
+  assert.match(result.episodeText, /Compression was cancelled/);
+  assert.match(result.episodeText, /finished during startup/);
+});
+
+for (const stop of [false, true]) {
+  test(`independent worker recovery after admission returns: stop ${stop}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, true, true), initial = f.gate(), backup = f.gate();
+    const subscribe = f.session.subscribe;
+    let emit!: Parameters<typeof subscribe>[0];
+    f.session.subscribe = (listener) => { emit = listener; return subscribe(listener); };
+    f.hooks.route = async (candidate) => { if (candidate.provider === "backup") await backup.hold(); };
+    f.prompt.run = async () => {
+      if (f.entries() !== 1) { f.answer("recovered worker result"); return; }
+      await initial.hold();
+      emit({ type: "tool_execution_end", toolName: "read", result: { content: [{ type: "text", text: "settled read" }] }, isError: false });
+      emit({ type: "agent_end", willRetry: true });
+      emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1 });
+      emit({ type: "agent_end", willRetry: false });
+      emit({ type: "auto_retry_end", success: false, attempt: 1 });
+      f.answer("", "temporary timeout");
+    };
+    const action = await f.independent();
+    await initial.entered;
+    initial.release();
+    await backup.entered;
+    if (stop) f.manager.stopAllIndependent();
+    backup.release();
+    const result = await action.terminal;
+    assert.equal(result.thread.status, stop ? "failed" : "successful");
+    assert.equal(f.entries(), stop ? 1 : 2);
+    assert.match(result.episodeText, stop ? /settled read/ : /recovered worker result/);
+    assert.equal((await (await f.independent()).terminal).thread.status, "successful", "a later admission is not stopped");
+  });
+}
+
+for (const phase of ["waiting", "running", "terminal"] as const) {
+  test(`independent save failure retains its outcome and reports ${phase} state`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, true), notices: string[] = [];
+    Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+    f.store.save = () => {
+      const state = f.store.threads.get("t1")?.status;
+      if (state === ({ waiting: "queued", running: "running", terminal: "successful" })[phase]) throw new Error("save fixture error");
+    };
+    const action = await f.independent();
+    await assert.rejects(action.terminal, /save fixture error/);
+    assert.equal(f.store.threads.get(action.id)?.status, phase === "terminal" ? "successful" : "failed");
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, phase === "terminal" ? undefined : "save fixture error");
+    assert.equal(f.entries(), phase === "terminal" ? 1 : 0);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!, new RegExp(`thread ${action.id}: save ${phase} state failed`));
+  });
+}
+
+test("independent retirement while worker availability is checked keeps the cancelled record", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), lookup = f.gate();
+  let checks = 0, openings = 0;
+  f.hooks.route = async () => { if (++checks === 2) await lookup.hold(); };
+  f.hooks.opening = async () => { openings++; };
+  const action = await f.independent();
+  await lookup.entered;
+  let retired = false;
+  const retiring = f.manager.disposeAll().then(() => { retired = true; });
+  await assert.rejects(f.independent(), /teardown/);
+  assert.equal(retired, false);
+  lookup.release();
+  await retiring;
+  await assert.rejects(action.terminal, /session teardown/);
+  assert.equal(f.store.threads.get(action.id)?.status, "cancelled");
+  assert.equal(openings, 0);
+});
