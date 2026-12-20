@@ -10,6 +10,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { checkoutRoot, gitEnvironment, registerMainWorktreeCheck, runProcess,
   type ProcessRequest, type ProcessResult, type ProcessRunner } from "../.pi/extensions/require-main-worktree.ts";
 
+// The Git fixture can take more than one second on a slow machine. The test limit detects hangs.
+const FIXTURE_TEST_LIMIT_MS = 10_000;
+
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 class FakeApi {
   readonly handlers = new Map<string, Handler>();
@@ -97,7 +100,7 @@ const remoteRunner: ProcessRunner = (request) => request.args.includes("ls-remot
   ? Promise.resolve(remoteFailure) : runProcess(request);
 
 for (const condition of ["sibling directory", "slate package", "shared Git repository", "main branch", "slate registration"]) {
-  test(`local ${condition} passes in a valid layout`, { timeout: 1000 }, async (t) => {
+  test(`local ${condition} passes in a valid layout`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     const h = harness(f, remoteRunner);
     await h.start(); await h.idle();
@@ -130,7 +133,7 @@ const failures: Array<{ name: string; condition: string; mutate: (f: Fixture, ap
   } },
 ];
 for (const failure of failures) {
-  test(`local failure reports ${failure.name}`, { timeout: 1000 }, async (t) => {
+  test(`local failure reports ${failure.name}`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     const calls: ProcessRequest[] = [];
     const h = harness(f, (request) => { calls.push(request); return remoteRunner(request); });
@@ -144,7 +147,7 @@ for (const failure of failures) {
   });
 }
 
-test("registration still runs after the first local failure", { timeout: 1000 }, async (t) => {
+test("registration still runs after the first local failure", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   const h = harness(f, remoteRunner);
   rmSync(join(f.main, "extension/index.ts")); h.api.tools = [];
@@ -154,7 +157,7 @@ test("registration still runs after the first local failure", { timeout: 1000 },
   assert.match(h.notifications[1]!.message, /slate registration/);
 });
 
-test("relative common directory and real source paths pass in main itself", { timeout: 1000 }, async (t) => {
+test("relative common directory and real source paths pass in main itself", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   assert.equal(f.git(f.main, "rev-parse", "--git-common-dir"), ".git");
   const alias = join(f.directory, "alias"); symlinkSync(f.main, alias);
@@ -170,7 +173,7 @@ test("root comes from the module location", () => {
 });
 
 for (const mode of ["print", "json"] as const) {
-  test(`${mode} errors also reach stderr`, { timeout: 1000 }, async (t) => {
+  test(`${mode} errors also reach stderr`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     const h = harness(f, remoteRunner, mode); h.api.tools = [];
     await h.start(); await h.idle();
@@ -180,7 +183,7 @@ for (const mode of ["print", "json"] as const) {
 }
 
 for (const error of ["git missing", "unexpected throw", "killed success"]) {
-  test(`${error} becomes a failed local condition`, { timeout: 1000 }, async (t) => {
+  test(`${error} becomes a failed local condition`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     const h = harness(f, async () => {
       if (error === "unexpected throw") throw new Error("unexpected throw");
@@ -194,7 +197,7 @@ for (const error of ["git missing", "unexpected throw", "killed success"]) {
 }
 
 for (const outcome of ["current", "local ahead", "behind", "behind present", "diverged", "query failure"]) {
-  test(`remote outcome: ${outcome}`, { timeout: 1000 }, async (t) => {
+  test(`remote outcome: ${outcome}`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     if (outcome === "local ahead") f.commit(f.main, "local");
     if (outcome === "behind") f.commit(f.origin, "remote");
@@ -224,7 +227,7 @@ for (const outcome of ["current", "local ahead", "behind", "behind present", "di
   });
 }
 
-test("remote failures and malformed responses cannot appear current", { timeout: 1000 }, async (t) => {
+test("remote failures and malformed responses cannot appear current", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   for (const result of [{ ...success, stdout: "malformed" }, { ...success, killed: true, timedOut: true, error: "time limit" }]) {
     const h = harness(f, (request) => request.args.includes("ls-remote") ? Promise.resolve(result) : runProcess(request));
@@ -234,7 +237,7 @@ test("remote failures and malformed responses cannot appear current", { timeout:
   }
 });
 
-test("start does not await remote, shutdown discards completion and rejection", { timeout: 1000 }, async (t) => {
+test("start does not await remote, shutdown discards completion and rejection", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   for (const rejectQuery of [false, true]) {
     let finish!: (result: ProcessResult) => void;
@@ -297,7 +300,7 @@ for (const cause of ["shutdown", "restart"] as const) {
   });
 }
 
-test("active notification failure is contained and reaches stderr", { timeout: 1000 }, async (t) => {
+test("active notification failure is contained and reaches stderr", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   const h = harness(f, remoteRunner);
   const ctx = { mode: "tui", ui: { notify: () => { throw new Error("notify broken"); } } } as unknown as ExtensionContext;
@@ -305,7 +308,7 @@ test("active notification failure is contained and reaches stderr", { timeout: 1
   assert.match(h.errors.join(""), /Notification failed: notify broken/);
 });
 
-test("every Git request disables helpers and uses fixed read-only arguments", { timeout: 1000 }, async (t) => {
+test("every Git request disables helpers and uses fixed read-only arguments", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   const requests: ProcessRequest[] = [];
   const h = harness(f, (request) => { requests.push(request); return runProcess(request); });
@@ -323,7 +326,7 @@ test("every Git request disables helpers and uses fixed read-only arguments", { 
   }
 });
 
-test("active remote rejection reports its error", { timeout: 1000 }, async (t) => {
+test("active remote rejection reports its error", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   const h = harness(f, (request) => request.args.includes("ls-remote")
     ? Promise.reject(new Error("query threw")) : runProcess(request));
@@ -351,7 +354,9 @@ async function groupFixture(directory: string) {
   writeFileSync(descendant, 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);');
   writeFileSync(leader, `const {spawn}=require('node:child_process'); const fs=require('node:fs');
 const child=spawn(process.execPath,[${JSON.stringify(descendant)}],{stdio:'ignore'});
-fs.writeFileSync(${JSON.stringify(pids)},JSON.stringify([process.pid,child.pid]));
+const pidsPath=${JSON.stringify(pids)};
+fs.writeFileSync(pidsPath+'.tmp',JSON.stringify([process.pid,child.pid]));
+fs.renameSync(pidsPath+'.tmp',pidsPath);
 process.on('SIGTERM',()=>{}); setInterval(()=>{},1000);`);
   return { pids, leader };
 }
@@ -365,19 +370,20 @@ function running(pid: number): boolean {
 }
 
 for (const cause of ["timeout", "shutdown"] as const) {
-  test(`${cause} stops the whole query process group`, { timeout: 1000 }, async (t) => {
+  test(`${cause} stops the whole query process group`, { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
     const f = fixture(); t.after(f.dispose);
     const group = await groupFixture(f.directory);
+    // The shutdown query limit exceeds the test limit so it cannot mask a shutdown failure.
     const h = harness(f, (request) => request.args.includes("ls-remote")
-      ? runProcess({ ...request, command: process.execPath, args: [group.leader], timeoutMs: cause === "timeout" ? 350 : 5000 })
+      ? runProcess({ ...request, command: process.execPath, args: [group.leader], timeoutMs: cause === "timeout" ? 350 : 2 * FIXTURE_TEST_LIMIT_MS })
       : runProcess(request));
     await h.start();
-    while (!existsSync(group.pids)) await delay(5);
+    while (!existsSync(group.pids)) await delay(5, undefined, { signal: t.signal });
     const pids: number[] = JSON.parse(readFileSync(group.pids, "utf8"));
     t.after(() => { for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch {} } });
     if (cause === "shutdown") await h.stop();
     await h.idle();
-    while (pids.some(running)) await delay(5);
+    while (pids.some(running)) await delay(5, undefined, { signal: t.signal });
     if (cause === "timeout") assert.match(h.notifications[0]!.message, /Remote main query failed: time limit/);
     else assert.deepEqual(h.notifications, []);
   });
@@ -448,7 +454,7 @@ test("query exit listeners are removed on completion and abort", { timeout: 2000
   }
 });
 
-test("runner handles missing binaries and pre-aborted requests", { timeout: 1000 }, async (t) => {
+test("runner handles missing binaries and pre-aborted requests", { timeout: FIXTURE_TEST_LIMIT_MS }, async (t) => {
   const f = fixture(); t.after(f.dispose);
   const controller = new AbortController();
   const request: ProcessRequest = { command: resolve(f.directory, "missing"), args: [], cwd: f.directory,
