@@ -11,6 +11,7 @@ import { createRequestThrottle, RequestThrottleAbort, type RequestThrottle } fro
 import {
   createWorkerRequestContract,
   installRequestThrottle,
+  installWorkerRequestContract,
   openWorkerSession,
   WORKER_REQUEST_CONTRACT_ERROR,
   type WorkerSession,
@@ -455,3 +456,32 @@ test("caller cancellation of a paced contract request keeps its own identity and
     assert.deepEqual(throttle.inspect(), { models: 1, timestamps: 1, waiters: 0 });
   }
 });
+
+for (const paced of [false, true]) {
+  test(`session owner signal crosses the worker stream boundary: paced ${paced}`, { timeout: 5_000 }, async () => {
+    const session = await worker(`owner-signal-${paced}`);
+    const owner = new AbortController(), run = new AbortController();
+    const contract = createWorkerRequestContract(owner.signal);
+    contract.expect({ provider: "openai", model: "test-model", effort: "off" });
+    const signals: AbortSignal[] = [];
+    session.agent.streamFunction = (_model, _context, options) => {
+      assert.ok(options?.signal);
+      signals.push(options.signal);
+      const stream = createAssistantMessageEventStream();
+      stream.end(response() as AssistantMessage);
+      return stream;
+    };
+    if (paced) installRequestThrottle(session, createRequestThrottle(), contract);
+    else installWorkerRequestContract(session, contract);
+    const context = normalizeContext({ messages: [] });
+    await session.agent.streamFunction(model(), context, { signal: run.signal });
+    await session.agent.streamFunction(model(), context);
+    owner.abort();
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every((signal) => signal.aborted));
+    assert.equal(run.signal.aborted, false);
+    await assert.rejects(async () => session.agent.streamFunction(model(), context), /contract violation/);
+    assert.equal(signals.length, 2);
+    assert.equal(contract.refusal(), undefined);
+  });
+}

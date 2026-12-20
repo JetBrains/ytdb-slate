@@ -246,6 +246,7 @@ const WORKER_LIFECYCLE_CLOSED_ERROR = "Slate worker lifecycle is closed.";
 export interface WorkerRequestContract {
 	/** Aborted exactly once when lifecycle ownership ends. Pacing waits observe it. */
 	readonly invalidationSignal: AbortSignal;
+	readonly ownerSignal?: AbortSignal;
 	expect(candidate: Pick<RecoveryCandidate, "provider" | "model" | "effort">): void;
 	invalidate(): void;
 	latestAccepted(): { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -271,7 +272,7 @@ export interface WorkerRequestContract {
 }
 
 /** One action-local request owner. It stores only the latest accepted pair. */
-export function createWorkerRequestContract(): WorkerRequestContract {
+export function createWorkerRequestContract(ownerSignal?: AbortSignal): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -283,6 +284,7 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 	const refuse = (): never => { refused = WORKER_REQUEST_CONTRACT_ERROR; return fail(); };
 	return {
 		invalidationSignal: invalidation.signal,
+		ownerSignal,
 		expect(candidate) {
 			if (!active) fail();
 			expected = { provider: candidate.provider, model: candidate.model, effort: candidate.effort };
@@ -303,7 +305,7 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 			const actualEffort = reasoning === undefined ? "off" : reasoning;
 			const current = expected;
 			// Caller cancellation keeps its own identity and records no refusal.
-			if (signal?.aborted === true) return fail();
+			if (ownerSignal?.aborted === true || signal?.aborted === true) return fail();
 			// TERMINAL LATCH: one refused request ends this action. A later request may
 			// not continue it, not even with the pair this owner now expects, and
 			// whichever position or continuation sends it. The recorded refusal and the
@@ -319,6 +321,14 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 			return value;
 		},
 	};
+}
+
+function workerRequestOptions(
+	options: Parameters<WorkerStreamFunction>[2],
+	ownerSignal: AbortSignal | undefined,
+): Parameters<WorkerStreamFunction>[2] {
+	if (ownerSignal === undefined) return options;
+	return { ...options, signal: options?.signal ? AbortSignal.any([options.signal, ownerSignal]) : ownerSignal };
 }
 
 /**
@@ -362,7 +372,7 @@ export function installRequestThrottle(
 	const handoff = (model: Parameters<WorkerStreamFunction>[0], context: Parameters<WorkerStreamFunction>[1], options: Parameters<WorkerStreamFunction>[2]) =>
 		contract === undefined
 			? previous(model, context, options)
-			: contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, options));
+			: contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
 	session.agent.streamFunction = (model, context, options) => {
 		const requestSignal = options?.signal;
 		const waitSignal = contract === undefined
@@ -385,7 +395,7 @@ export function installRequestThrottle(
 export function installWorkerRequestContract(session: WorkerSession, contract: WorkerRequestContract): void {
 	const previous: WorkerStreamFunction = session.agent.streamFunction;
 	session.agent.streamFunction = (model, context, options) =>
-		contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, options));
+		contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
 }
 
 /**
@@ -471,6 +481,8 @@ export function inheritHostProviderRegistrations(
 // One load result belongs to this opener module, including a rejected import.
 let workerCodemodeLoad: Promise<typeof import("./worker-codemode.ts")> | undefined;
 
+export type WorkerCleanupReport = (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void;
+
 export async function openWorkerSession(opts: {
 	ctx: ExtensionContext;
 	sessionFile?: string; // resume when provided, else create new under this runtime folder
@@ -491,6 +503,7 @@ export async function openWorkerSession(opts: {
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
+	reportCleanup?: WorkerCleanupReport;
 	onCreated?: (session: OpenedWorkerSession) => void; // publish ownership and install capture before session_start begins
 	deferShutdownOnOpenFailure?: boolean; // ThreadManager persists captured startup facts before shutdown
 }): Promise<OpenedWorkerSession> {
@@ -565,6 +578,12 @@ export async function openWorkerSession(opts: {
 		if (!retained) {
 			try { console.warn(msg); } catch { /* no remaining reporting channel */ }
 		}
+	};
+	const reportCleanup: WorkerCleanupReport = (operation, error) => {
+		if (!opts.reportCleanup) return;
+		try {
+			void Promise.resolve(opts.reportCleanup(operation, error)).catch(() => {});
+		} catch { /* A report failure must not interrupt cleanup. */ }
 	};
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs);
 	let codemodePath: string | undefined;
@@ -755,6 +774,7 @@ export async function openWorkerSession(opts: {
 			includedFailure ??= `slate: worker extension running failed — ${detail}`;
 		}
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
+		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
 	const workerSession = Object.assign(session, {
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
@@ -796,11 +816,13 @@ export async function openWorkerSession(opts: {
 					await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				} catch (error) {
 					warn(`slate: worker extension shutdown failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+					reportCleanup("worker extension shutdown", error);
 				} finally {
 					try {
 						session.dispose();
 					} catch (error) {
 						warn(`slate: worker session disposal failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+						reportCleanup("worker session disposal", error);
 					}
 				}
 			})();

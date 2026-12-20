@@ -465,6 +465,7 @@ export interface CompressEpisodeOptions {
 	/** Pi's effective retry settings captured read-only at session start. */
 	retryPolicy?: CompressorRetryPolicy;
 	signal?: AbortSignal;
+	stopWithoutRequest?: boolean;
 }
 
 export interface CompressedEpisode {
@@ -523,6 +524,7 @@ async function attemptCompression(
 	policy: CompressorRetryPolicy | undefined,
 	signal: AbortSignal | undefined,
 	onMeasured: (response: unknown) => void,
+	stopWithoutRequest?: boolean,
 ) {
 	const model = findModel(ctx, { provider: candidate.provider, id: candidate.model });
 	if (!model) return { kind: "unknown" as const, reason: "The validated compressor route disappeared from Pi's registry." };
@@ -537,6 +539,7 @@ async function attemptCompression(
 	try {
 		final = await retryAssistantCall(
 			async () => {
+				if (stopWithoutRequest) signal?.throwIfAborted();
 				const response = await ctx.modelRegistry.streamSimple(requestModel, {
 					messages: [{ role: "user", content: [{ type: "text", text: promptText }], timestamp: Date.now() }],
 				}, {
@@ -653,19 +656,22 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		}
 		if (opts.diagnostics) transcript += `\n\n[dispatch diagnostics: ${opts.diagnostics}]`;
 		const promptText = compressorPrompt(opts.task, transcript);
-		const recovery = await executeRecovery({
+		const stopped = () => opts.stopWithoutRequest && opts.signal?.aborted === true;
+		const recovery = stopped() ? { kind: "cancelled" as const } : await executeRecovery({
 			candidates: opts.logicalRuntime.planCompressor(opts.admission.snapshot),
 			retainedToolResults: [],
-			validateSwitch: (candidate) => opts.logicalRuntime.validateRoute(ctx, candidate),
-			attempt: ({ candidate }) => attemptCompression(ctx, candidate, promptText, opts.retryPolicy, opts.signal, measured),
+			validateSwitch: (candidate) => stopped()
+				? { ok: false, kind: "unsupported", reason: "Compression stopped." }
+				: opts.logicalRuntime.validateRoute(ctx, candidate),
+			attempt: ({ candidate }) => attemptCompression(ctx, candidate, promptText, opts.retryPolicy, opts.signal, measured, opts.stopWithoutRequest),
 		});
-		if (recovery.kind === "success") {
+		if (stopped() || recovery.kind === "cancelled") {
+			failureNotice = "Compression was cancelled. The bounded completed result was retained.";
+		} else if (recovery.kind === "success") {
 			body = recovery.value;
 			compressor = `${recovery.candidate.provider}/${recovery.candidate.model}`;
 			opts.logicalRuntime.publishProvider(opts.admission, recovery.candidate.logicalModel, recovery.candidate.provider);
 			if (recovery.candidate.compressorIndex !== undefined) opts.logicalRuntime.publishCompressor(opts.admission, recovery.candidate.compressorIndex);
-		} else if (recovery.kind === "cancelled") {
-			failureNotice = "Compression was cancelled. The bounded completed result was retained.";
 		} else if (recovery.kind === "unknown" || recovery.kind === "terminal-fault") {
 			failureNotice = `${recovery.reason} The bounded completed result was retained.`;
 		}

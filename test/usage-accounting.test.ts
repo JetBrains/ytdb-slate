@@ -1261,7 +1261,9 @@ test("an omitted bounded fallback persists exact bytes and reaches every durable
   });
 });
 
-test("overlapping terminal callers convert one fact once, compress once, save once, and dispose once", { timeout: 2000 }, async (t) => {
+for (const enabled of [false, true]) test(
+  `overlapping terminal callers convert one fact once, compress once, save once, and dispose once${enabled ? " with scheduling on" : ""}`,
+  { timeout: 2000 }, async (t) => {
   const cwd = temporaryProject(t);
   const ran = model("test", "worker");
   const compressor = model("test", "compressor");
@@ -1323,7 +1325,8 @@ test("overlapping terminal callers convert one fact once, compress once, save on
       isError: false,
     });
   };
-  manager = managerWithSessions([session], {}, fixtureRuntime(), sharedStore);
+  const config = enabled ? { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } } : {};
+  manager = managerWithSessions([session], config, fixtureRuntime(), sharedStore);
   const result = await manager.dispatch(
     { ...TEST_ROUTE, task: "overlap terminal callers", type: "general" },
     ctx,
@@ -2953,4 +2956,162 @@ test("snapshot sanitizer repairs malformed usage without destroying valid record
   assert.match(repairs.join("\n"), /ignoring compactionCostUsd/);
   assert.match(repairs.join("\n"), /compressorUsage\.output/);
   assert.match(repairs.join("\n"), /compactionUsage\.input/);
+});
+
+for (const scenario of ["recover", "stop at backup auth", "retire during stream"] as const) {
+  test(`independent compressor after admission returns: ${scenario}`, { timeout: 3_000 }, async (t) => {
+    const cwd = temporaryProject(t);
+    const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+      models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "test", providers: { test: "compressor", backup: "compressor-2" } }] },
+      compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] },
+    } } });
+    const compressor = { ...model("test", "compressor"), thinkingLevelMap: { medium: "medium" } };
+    const backup = { ...model("backup", "compressor-2"), thinkingLevelMap: { medium: "medium" } };
+    const ctx = context(cwd, [compressor, backup]);
+    let entered!: () => void, release!: () => void, begin!: () => void;
+    const reached = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const start = new Promise<void>((resolve) => { begin = resolve; });
+    const calls: string[] = [];
+    let backupAuth = 0, signal: AbortSignal | undefined;
+    const auth = ctx.modelRegistry.getApiKeyAndHeaders.bind(ctx.modelRegistry);
+    ctx.modelRegistry.getApiKeyAndHeaders = async (selected) => {
+      if (selected.provider === "backup" && ++backupAuth === 2 && scenario === "stop at backup auth") {
+        entered(); await gate;
+      }
+      return auth(selected);
+    };
+    compressorStub.complete = async (...args: unknown[]) => {
+      const selected = args[0] as FakeModel;
+      calls.push(selected.provider);
+      signal = (args[2] as { signal?: AbortSignal }).signal;
+      if (scenario === "retire during stream") { entered(); await gate; }
+      return completeResponse({ input: 1 }, selected.provider === "backup" || scenario === "retire during stream" ? "stop" : "error");
+    };
+    const session = fakeSession(async (current) => {
+      await start;
+      await successfulPrompt([{}])(current, "task");
+    });
+    const manager = managerWithSessions([session], { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } }, runtime);
+    t.after(() => { begin(); release(); });
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "preserve compressor input", type: "general" }, ctx);
+    assert.deepEqual(calls, []);
+    begin();
+    let retiring: Promise<void> | undefined;
+    if (scenario !== "recover") {
+      await reached;
+      if (scenario === "retire during stream") {
+        retiring = manager.disposeAll();
+        assert.equal(signal?.aborted, true);
+      } else manager.stopIndependent(action.id);
+      release();
+    }
+    const result = await action.terminal;
+    await retiring;
+    assert.equal(result.thread.status, "successful");
+    assert.deepEqual(calls, scenario === "recover" ? ["test", "test", "backup"] : scenario === "stop at backup auth" ? ["test", "test"] : ["test"]);
+    if (scenario !== "recover") {
+      assert.match(result.episodeText, /Compression was cancelled/);
+      assert.match(result.episodeText, /turn 1/);
+    } else assert.match(result.episodeText, /backup\/compressor-2/);
+  });
+}
+
+test("stopping one independent action leaves another running", { timeout: 3_000 }, async (t) => {
+  const ctx = context(temporaryProject(t));
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  t.after(() => finish());
+  const manager = managerWithSessions([fakeSession(() => gate), fakeSession(async (session) => {
+    await gate;
+    await successfulPrompt([{}])(session, "second task");
+  })], { maxConcurrent: 2, workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } });
+  const opts = { ...TEST_ROUTE, task: "check targeted stop", type: "general" as const };
+  const first = await manager.dispatchIndependent(opts, ctx), second = await manager.dispatchIndependent(opts, ctx);
+  assert.equal(await first.start, first.id);
+  assert.equal(await second.start, second.id);
+  manager.stopIndependent(first.id);
+  finish();
+  await assert.rejects(first.terminal, /session owner/);
+  assert.equal((await second.terminal).thread.status, "successful");
+});
+
+test("stopping all independent actions stops both running workers", { timeout: 3_000 }, async (t) => {
+  const ctx = context(temporaryProject(t));
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const manager = managerWithSessions([fakeSession(() => gate), fakeSession(() => gate)], {
+    maxConcurrent: 2, workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true },
+  });
+  t.after(async () => { finish(); await manager.disposeAll(); });
+  const opts = { ...TEST_ROUTE, task: "stop both workers", type: "general" as const };
+  const first = await manager.dispatchIndependent(opts, ctx), second = await manager.dispatchIndependent(opts, ctx);
+  assert.equal(await first.start, first.id);
+  assert.equal(await second.start, second.id);
+  const terminals = Promise.allSettled([first.terminal, second.terminal]);
+  manager.stopAllIndependent();
+  finish();
+  const outcomes = await terminals;
+  assert.deepEqual(outcomes.map((result) => result.status), ["rejected", "rejected"]);
+  for (const outcome of outcomes) {
+    assert.ok(outcome.status === "rejected");
+    assert.match(String(outcome.reason), /cancelled by the session owner/);
+  }
+});
+
+for (const boundary of ["primary credentials", "same-route retry"] as const) {
+  test(`independent compressor does not hand over a request after stop at ${boundary}`, { timeout: 3_000 }, async (t) => {
+    const compressor = { ...model("test", "compressor"), thinkingLevelMap: { medium: "medium" } };
+    const ctx = context(temporaryProject(t), [compressor]);
+    const manager = managerWithSessions([fakeSession(successfulPrompt([{}]))], {
+      workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true },
+    });
+    t.after(() => manager.disposeAll());
+    let checks = 0, calls = 0, stopped = false;
+    const stop = () => { stopped = true; manager.stopIndependent("t1"); };
+    const auth = ctx.modelRegistry.getApiKeyAndHeaders.bind(ctx.modelRegistry);
+    ctx.modelRegistry.getApiKeyAndHeaders = async (selected) => {
+      if (selected.id === "compressor" && ++checks === 2 && boundary === "primary credentials") stop();
+      return auth(selected);
+    };
+    const previousComplete = compressorStub.complete;
+    t.after(() => { compressorStub.complete = previousComplete; });
+    t.after(() => { assert.equal(compressorStub.complete, previousComplete, "compressor stub must be restored"); });
+    compressorStub.complete = async (...args: unknown[]) => {
+      if (++calls === 1 && boundary === "same-route retry") {
+        const { signal } = args[2] as { signal: AbortSignal };
+        const aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")!.get!;
+        // The retry fixture reads aborted after backoff, then awaits the retry-start callback.
+        Object.defineProperty(signal, "aborted", { configurable: true, get() {
+          Reflect.deleteProperty(signal, "aborted");
+          queueMicrotask(stop);
+          return aborted.call(signal);
+        } });
+      }
+      return completeResponse({ input: 1 }, "error");
+    };
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "keep completed work", type: "general" }, ctx);
+    const result = await action.terminal;
+    assert.equal(stopped, true);
+    assert.equal(calls, boundary === "primary credentials" ? 0 : 1);
+    assert.equal(result.thread.status, "successful");
+    assert.match(result.episodeText, /Compression was cancelled/);
+    assert.match(result.episodeText, /turn 1/);
+  });
+}
+
+test("independent episode write failure records failure even when compression stops", { timeout: 3_000 }, async (t) => {
+  const cwd = temporaryProject(t), sharedStore = store(), ctx = context(cwd);
+  const manager = managerWithSessions([fakeSession(async (session) => {
+    await successfulPrompt([{}])(session, "task");
+    manager.stopAllIndependent();
+  })], { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } }, fixtureRuntime(), sharedStore);
+  mkdirSync(join(cwd, ".pi", "slate", sharedStore.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+  const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "fail the write", type: "general" }, ctx);
+  await assert.rejects(action.terminal, /could not store episode/i);
+  const record = sharedStore.threads.get(action.id)!;
+  assert.equal(record.status, "failed");
+  assert.match(record.outcomeReason ?? "", /episode persistence failed/);
+  assert.equal(manager.resultComplete(record), true);
+  assert.equal(sharedStore.episodes.size, 0);
 });
