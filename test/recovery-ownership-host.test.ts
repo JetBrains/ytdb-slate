@@ -2918,7 +2918,8 @@ export default (pi: any) => {
   });
 }
 
-test("real Pi hard handoff: terminal queues input until the reset is stored", { timeout: 15_000 }, t => {
+for (const terminalCase of ["original", "equivalent result without details", "manual abort"] as const)
+test(`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 15_000 }, t => {
 	const root = mkdtempSync(join(tmpdir(), "slate-reset-terminal-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const agent = join(root, "agent");
@@ -2934,9 +2935,10 @@ test("real Pi hard handoff: terminal queues input until the reset is stored", { 
 			content: [{ type: "text", text: "Earlier reply" }], stopReason: "stop", timestamp: Date.now(), usage });
 	}
 	sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true, pauseReason: "context-budget" });
+	if (terminalCase === "manual abort") sm.appendCustomEntry("slate-handoff-purpose", { sessionId: sm.getSessionId(), purpose: "track-boundary" });
 	const fixture = join(root, "queue.ts");
 	writeFileSync(fixture, `
-import { watch, appendFileSync } from "node:fs";
+import { watch, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createAssistantMessageEventStream } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
 export default (pi) => {
   pi.registerProvider("queue-test", { baseUrl: "http://127.0.0.1:9", api: "queue-api", apiKey: "fixture",
@@ -2951,14 +2953,26 @@ export default (pi) => {
       return stream;
     }
   });
-  pi.on("session_before_compact", async event => {
+  pi.on("session_compact", event => {
+    if (event.compactionEntry.summary === "Terminal ordinary compaction") process.stderr.write("ORDINARY_STORED\\n");
+  });
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (event.customInstructions === "Terminal ordinary compaction") {
+      writeFileSync("before-ordinary.jsonl", readFileSync(ctx.sessionManager.getSessionFile()));
+      return { compaction: { summary: event.customInstructions, firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
+    }
     if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+    event.signal.addEventListener("abort", () => process.stderr.write("RESET_ABORTED\\n"), { once: true });
     await new Promise(resolve => {
       const watcher = watch(".", (_kind, file) => {
         if (file === "release") { watcher.close(); resolve(); }
       });
       process.stderr.write("HOLD_FOR_QUEUE\\n");
     });
+    if (${terminalCase === "equivalent result without details"}) return { compaction: {
+      summary: "A hard handoff reset the conversation in this session. This is an abnormal situation.\\n\\nHandoff purpose: user-request.\\n\\nCheck your Slate records before continuing. The records may be incomplete.\\n\\nHandoff brief:\\nEarlier reply",
+      firstKeptEntryId: null, tokensBefore: event.preparation.tokensBefore,
+    } };
   });
 };`);
 	const controller = String.raw`
@@ -2966,7 +2980,7 @@ import errno, fcntl, os, pathlib, pty, select, signal, struct, sys, termios, tim
 pid, fd = pty.fork()
 if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 160, 0, 0))
-    os.execv(sys.argv[1], sys.argv[1:])
+    os.execv(sys.argv[2], sys.argv[2:])
 received = b""
 deadline = time.monotonic() + 9
 def await_output(marker):
@@ -2988,11 +3002,22 @@ try:
     await_output(b"PAUSED")
     os.write(fd, b"/slate handoff --hard\r")
     await_output(b"HOLD_FOR_QUEUE")
-    os.write(fd, b"TERMINAL_QUEUE_INPUT\r")
-    await_output(b"Queued message for after compaction")
-    assert not pathlib.Path("requests.jsonl").exists()
-    pathlib.Path("release").touch()
-    await_output(b"Terminal reply")
+    if sys.argv[1] == "manual abort":
+        os.write(fd, b"/compact Terminal ordinary compaction\r")
+        await_output(b"RESET_ABORTED")
+        assert not pathlib.Path("requests.jsonl").exists()
+        pathlib.Path("release").touch()
+        await_output(b"hard handoff compaction error: Error: Compaction cancelled")
+        await_output(b"Retry compaction after it ends")
+        os.write(fd, b"/compact Terminal ordinary compaction\r")
+        await_output(b"ORDINARY_STORED")
+        assert b"hard handoff reset complete" not in received
+    else:
+        os.write(fd, b"TERMINAL_QUEUE_INPUT\r")
+        await_output(b"Queued message for after compaction")
+        assert not pathlib.Path("requests.jsonl").exists()
+        pathlib.Path("release").touch()
+        await_output(b"Terminal reply")
 except BaseException:
     sys.stderr.buffer.write(received[-16000:])
     raise
@@ -3004,20 +3029,37 @@ finally:
     os.waitpid(pid, 0)
     os.close(fd)
 `;
-	const result = spawnSync("python3", ["-c", controller, process.execPath,
+	const file = sm.getSessionFile()!;
+	const before = readFileSync(file, "utf8");
+	const result = spawnSync("python3", ["-c", controller, terminalCase, process.execPath,
 		resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"), "-e", fixture,
-		"--model", "queue-test/fixture", "--session", sm.getSessionFile()!], {
+		"--model", "queue-test/fixture", "--session", file], {
 		cwd: root, encoding: "utf8", timeout: 12_000,
 		env: { ...process.env, HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
 	});
 	assert.equal(result.status, 0, `${result.error ?? ""} ${result.stderr}`);
+	if (terminalCase === "manual abort") {
+		const originalEntries = before.trim().split("\n").map(line => JSON.parse(line));
+		const beforeOrdinary = readFileSync(join(root, "before-ordinary.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+		assert.deepEqual(beforeOrdinary.filter(entry => entry.type !== "thinking_level_change"), originalEntries);
+		const compactions = SessionManager.open(file).getEntries().filter(entry => entry.type === "compaction");
+		assert.deepEqual(compactions.map(entry => entry.summary), ["Terminal ordinary compaction"]);
+		assert.equal(existsSync(join(root, "requests.jsonl")), false);
+		return;
+	}
 	const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
 	assert.match(JSON.stringify(requests[0][0]), /The conversation history before this point was compacted.*A hard handoff reset/);
 	assert.doesNotMatch(JSON.stringify(requests[0]), /EARLIER_TERMINAL_/);
 	assert.match(JSON.stringify(requests[0].slice(1)), /TERMINAL_QUEUE_INPUT/);
+	if (terminalCase === "equivalent result without details") {
+		const stored = SessionManager.open(file).getEntries().find(entry => entry.type === "compaction");
+		assert.ok(stored);
+		assert.equal(stored.details, undefined);
+		assert.equal(stored.firstKeptEntryId, stored.id);
+	}
 });
 
-for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary stores first", "reset stores first", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
 	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
 		const agentDir = join(root, "agent");
@@ -3045,18 +3087,15 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		const allow = deferred();
 		const notices: string[] = [];
 		const statuses: string[] = [];
-		const overlap = scenario === "ordinary stores first" || scenario === "reset stores first";
-		const otherEntered = deferred();
-		const allowOther = deferred();
-		const firstStored = deferred();
-		const bothStored = deferred();
-		const overlapOrder: string[] = [];
+		const waitingOverlap = scenario === "ordinary while reset waits for idle";
+		const compactingOverlap = scenario === "overflow while reset compacts";
+		const overflowFinished = deferred();
+		let overflowCancelled = false;
 		const plainIdleWait = deferred();
 		const providerEntered = deferred();
 		const fallbackEntered = deferred();
 		const reply = deferred();
 		const runDenied = deferred();
-		const abortGate = deferred();
 		const model = {
 			provider: "reset-test", api: "reset-test-api", id: "fixture", name: "fixture", baseUrl: "http://127.0.0.1:9",
 			reasoning: true, input: ["text"], contextWindow: 1_000_000, maxTokens: 1024,
@@ -3128,23 +3167,13 @@ export default (pi: any) => slate(pi);`);
 						pi.on("message_start", event => {
 							if (event.message.role === "custom" && event.message.customType === "slate-hard-handoff") kickoffRequests++;
 						});
-						pi.on("session_compact", async event => {
-							if (!armed || !overlap) return;
-							overlapOrder.push(event.compactionEntry.summary.startsWith("A hard handoff") ? "reset" : "ordinary");
-							if (overlapOrder.length === 1) {
-								firstStored.resolve();
-								await bothStored.promise;
-							} else bothStored.resolve();
-						});
 						pi.on("session_before_compact", async (event, ctx) => {
 							if (!armed) return;
-							if (overlap && event.customInstructions === "Ordinary overlap") {
-								otherEntered.resolve();
-								await allowOther.promise;
-								return { compaction: { summary: "Ordinary overlap", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
-							}
 							if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
-							if (overlap) { entered.resolve(); await allow.promise; return; }
+							if (compactingOverlap) {
+								entered.resolve();
+								await within(allow.promise, "release the reset compaction");
+							}
 							switch (scenario) {
 								case "context-budget": {
 									const input = await session.extensionRunner.emitInput("Probe prompt admission before storage", undefined, "interactive");
@@ -3180,7 +3209,10 @@ export default (pi: any) => slate(pi);`);
 				await active.bindExtensions({ mode: "tui", uiContext: {
 					hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus: (_key: string, value?: string) => statuses.push(value ?? ""),
 				} as unknown as Parameters<typeof active.bindExtensions>[0]["uiContext"], commandContextActions: {
-					waitForIdle: () => { plainIdleWait.resolve(); return active.waitForIdle(); },
+					waitForIdle: () => {
+						plainIdleWait.resolve();
+						return waitingOverlap ? within(allow.promise, "release the hard handoff idle wait") : active.waitForIdle();
+					},
 					newSession: scenario === "plain waiting" || scenario === "commands released" ? options => host.newSession(options) : unsupported,
 					fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
 				} });
@@ -3266,6 +3298,10 @@ export default (pi: any) => slate(pi);`);
 		}
 		let queued: Promise<void> | undefined;
 		const unsub = session.subscribe(event => {
+			if (compactingOverlap && event.type === "compaction_end" && event.reason === "overflow") {
+				overflowCancelled = event.aborted && event.result === undefined;
+				overflowFinished.resolve();
+			}
 			if (scenario === "context-budget" && event.type === "compaction_end") {
 				queued = session.prompt("Queued terminal text", { streamingBehavior: "followUp" });
 			}
@@ -3302,35 +3338,37 @@ export default (pi: any) => slate(pi);`);
 				assert.doesNotMatch(readFileSync(file, "utf8"), /"type":"compaction"/);
 				return;
 			}
-			const abortEntered = deferred();
-			if (overlap) {
-				const abort = session.abort.bind(session);
-				let count = 0;
-				t.mock.method(session, "abort", async () => {
-					if (++count <= 2) {
-						await abort();
-						if (count === 1) abortEntered.resolve();
-						await abortGate.promise;
-					} else await abort();
-				});
-			}
 			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
-			if (overlap) {
-				await within(abortEntered.promise, "reset enters host compaction");
-				const ordinary = session.compact("Ordinary overlap");
-				abortGate.resolve();
-				await within(Promise.all([entered.promise, otherEntered.promise]), "both compaction hooks entered");
-				if (scenario === "ordinary stores first") allowOther.resolve();
-				else allow.resolve();
-				await within(firstStored.promise, "first entry stored");
-				allow.resolve();
-				allowOther.resolve();
-				await within(Promise.all([ordinary, reset]), "both compactions complete");
+			if (waitingOverlap || compactingOverlap) {
+				// Start Pi's real overflow compaction without relying on a model error to schedule it.
+				const overflow = () => (session as unknown as {
+					_runAutoCompaction(reason: "overflow", willRetry: true): Promise<boolean>;
+				})._runAutoCompaction("overflow", true);
+				const ordinary = async () => waitingOverlap ? session.compact("Ordinary overlap") : overflow();
+				try {
+					await within(waitingOverlap ? plainIdleWait.promise : entered.promise, "reset reaches overlap point");
+					const outcome = await within(ordinary().then(value => value, (error: unknown) => String(error)), "competing compaction ends");
+					assert.match(notices.join("\n"), /hard handoff reset is in progress/);
+					if (waitingOverlap) assert.match(String(outcome), /Compaction cancelled/);
+					else {
+						await within(overflowFinished.promise, "Pi reports overflow compaction end");
+						assert.equal(outcome, false);
+						assert.equal(overflowCancelled, true);
+					}
+					assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				} finally { allow.resolve(); await within(reset, "reset completes"); }
 				await within(session.waitForIdle(), "overlap settles");
-				assert.deepEqual(overlapOrder, scenario === "ordinary stores first" ? ["ordinary", "reset"] : ["reset", "ordinary"]);
+				assert.match(requests[0]?.messages[0] ?? "", /The conversation history before this point was compacted.*A hard handoff reset/s);
+				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above."]);
+				assert.doesNotMatch(requests[0]!.messages[0]!, /EARLIER_|Ordinary overlap|Provider response/);
 				assert.equal(detailedState()?.paused, false);
 				assert.equal(kickoffRequests, 1);
 				assert.doesNotMatch(notices.join("\n"), /replacement compaction/);
+				assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 1);
+				await within(session.prompt("Add a turn for ordinary compaction"), "add post-reset turn");
+				const retryResult = await within(ordinary(), "retry ordinary compaction");
+				if (compactingOverlap) assert.equal(retryResult, true);
+				assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 2);
 				return;
 			}
 			if (scenario === "save error") {
@@ -3454,17 +3492,30 @@ export default (pi: any) => slate(pi);`);
 					return;
 				}
 				if (scenario === "tree return and fork") {
+					const afterSnapshot = sm.getLeafId()!;
 					const old = sm.getEntries().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
 					assert.equal((await session.navigateTree(old.id)).cancelled, false);
 					await session.prompt("Continue before the reset");
 					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
 					assert.ok(requests.at(-1)!.messages.includes("Continue before the reset"));
+					assert.match(statuses.at(-1) ?? "", /slate: orchestrator/);
+					assert.match(requests.at(-1)!.system, /# Slate orchestrator mode/);
 					assert.equal((await host.fork(old.id, { position: "at" })).cancelled, false);
 					assert.notEqual(host.session.sessionManager.getSessionFile(), file);
 					await host.session.prompt("Continue in the fork");
 					assert.ok(requests.at(-1)!.messages.includes("Continue in the fork"));
 					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
 					assert.ok(!requests.at(-1)!.messages.some(message => message.includes("A hard handoff reset")));
+					assert.equal(statuses.at(-1), "");
+					assert.equal(requests.at(-1)!.system, "");
+					const original = await within(open(SessionManager.open(file)), "reopen original session");
+					try {
+						assert.equal((await within(original.fork(afterSnapshot, { position: "at" }), "fork after snapshot")).cancelled, false);
+						await within(original.session.prompt("Continue after the saved reset"), "prompt in restored fork");
+						assert.match(statuses.at(-1) ?? "", /slate: orchestrator/);
+						assert.match(requests.at(-1)!.system, /# Slate orchestrator mode/);
+						assert.match(requests.at(-1)!.messages[0]!, /A hard handoff reset/);
+					} finally { await within(original.dispose(), "close restored fork"); }
 					return;
 				}
 			}
@@ -3475,9 +3526,6 @@ export default (pi: any) => slate(pi);`);
 			}
 		} finally {
 			allow.resolve();
-			allowOther.resolve();
-			bothStored.resolve();
-			abortGate.resolve();
 			reply.resolve();
 			unsub();
 			await host.dispose();

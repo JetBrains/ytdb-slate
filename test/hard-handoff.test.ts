@@ -89,9 +89,9 @@ function fixture(t: TestContext, enabled = true) {
 		assert.ok(compaction);
 		return { options: compaction, done: () => pending };
 	}
-	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary, inEvent = true) {
-		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id: "fresh", tokensBefore: 70, details: result.compaction.details });
-		if (inEvent) await event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
+	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary) {
+		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id: "fresh", tokensBefore: 70 });
+		await event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
 		compaction!.onComplete!({ summary, firstKeptEntryId: kept, tokensBefore: 70 });
 	}
 	return {
@@ -141,21 +141,27 @@ test("hard handoff chooses only its own manual compaction and keeps threshold ru
 	f.store.paused = false;
 	assert.deepEqual(await f.compact("threshold"), { cancel: true });
 	const { options, done } = await f.start();
-	assert.equal(await f.compact("manual", "other operation"), undefined);
+	assert.deepEqual(await f.compact("manual", "other operation"), { cancel: true });
+	assert.deepEqual(await f.compact("overflow"), { cancel: true });
 	f.session("other");
 	assert.equal(await f.compact("manual", options.customInstructions), undefined);
 	f.session("main");
-	assert.equal(await f.compact("threshold"), undefined);
+	assert.deepEqual(await f.compact("threshold"), { cancel: true });
+	assert.match(f.notices.at(-1)!, /hard handoff reset is in progress/);
+	f.store.paused = false;
+	assert.deepEqual(await f.compact("threshold"), { cancel: true });
+	assert.match(f.notices.at(-1)!, /auto-compaction intercepted/);
+	assert.equal(f.store.pauseReason, "context-budget");
 	const result = await f.compact("manual", options.customInstructions);
 	assert.equal(result.compaction.firstKeptEntryId, null);
-	assert.equal(await f.compact("manual", options.customInstructions), undefined);
+	assert.deepEqual(await f.compact("manual", options.customInstructions), { cancel: true });
 	await f.finish(result);
 	await done();
 	assert.equal(await f.compact("manual", options.customInstructions), undefined);
 	assert.equal(f.store.paused, false);
 });
 
-for (const scenario of ["verified", "both saves fail", "send fails", "kept", "other text", "moved", "no entry", "cancel", "sync error", "idle error", "shutdown idle", "shutdown compact"] as const) {
+for (const scenario of ["verified", "both saves fail", "send fails", "kept", "other text", "moved", "no entry", "cancel", "pi refusal", "compaction error", "sync error", "idle error", "shutdown idle", "shutdown compact"] as const) {
 	test(`hard handoff releases ownership: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
 		const verify = scenario === "verified" || scenario === "both saves fail" || scenario === "send fails";
@@ -172,22 +178,28 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 		assert.ok(!f.operations.includes("replace"));
 		assert.equal(f.store.orchestratorMode, true);
 		assert.equal(f.store.paused, true);
-		if (scenario.startsWith("shutdown")) f.endReset();
-		else if (scenario !== "sync error" && scenario !== "idle error") {
+		if (scenario.startsWith("shutdown")) {
+			assert.deepEqual(await f.compact("manual", "ordinary"), { cancel: true });
+			f.endReset();
+		} else if (scenario !== "sync error" && scenario !== "idle error") {
 			// Capture the options from the first command without starting a second reset.
 			const result = await f.compact("manual", undefined);
-			assert.equal(result, undefined);
+			assert.deepEqual(result, { cancel: true });
 			const options = f.pending()!;
-			const own = await f.compact("manual", options.customInstructions);
-			assert.match(own.compaction.summary, /abnormal situation[\s\S]*track-boundary[\s\S]*Inspect records[\s\S]*No brief exists/);
-			if (scenario === "cancel") options.onError!(new Error("Compaction cancelled"));
+			const own = scenario === "pi refusal" ? undefined : await f.compact("manual", options.customInstructions);
+			if (own) assert.match(own.compaction.summary, /abnormal situation[\s\S]*track-boundary[\s\S]*Inspect records[\s\S]*No brief exists/);
+			if (scenario === "pi refusal") options.onError!(new Error("Nothing to compact"));
+			else if (scenario === "compaction error") options.onError!(new Error("compaction write denied"));
+			else if (scenario === "cancel") options.onError!(new Error("Compaction cancelled"));
 			else if (scenario === "no entry") options.onComplete!(own.compaction);
 			else {
 				if (scenario === "moved") f.branch(() => []);
-				await f.finish(own, scenario === "kept" ? "old" : "fresh", scenario === "other text" ? "Other" : undefined, scenario !== "send fails");
+				await f.finish(own, scenario === "kept" ? "old" : "fresh", scenario === "other text" ? "Other" : undefined);
 			}
 		}
 		await run;
+		assert.equal(await f.compact("manual", "ordinary"), undefined);
+		assert.equal(await f.compact("overflow"), undefined);
 		if (scenario === "shutdown compact") {
 			f.pending()?.onError?.(new Error("late cancellation"));
 			assert.ok(!f.notices.some(note => note.includes("late cancellation")));
@@ -201,7 +213,8 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 			"both saves fail": /could not save its state.*write denied[\s\S]*could not mark the purpose.*write denied/,
 			"send fails": /could not request the next run.*send denied/,
 			kept: /replacement compaction/, "other text": /replacement compaction/, moved: /replacement compaction/,
-			"no entry": /could not verify/, cancel: /Compaction cancelled/, "sync error": /compact denied/, "idle error": /idle denied/,
+			"no entry": /could not verify/, cancel: /Compaction cancelled/, "pi refusal": /Nothing to compact/,
+			"compaction error": /compaction write denied/, "sync error": /compact denied/, "idle error": /idle denied/,
 		};
 		if (expected[scenario]) assert.match(f.notices.join("\n"), expected[scenario]!);
 		f.broken();
@@ -259,48 +272,41 @@ for (const exit of ["return", "cancel", "fail", "shutdown"] as const) {
 	});
 }
 
-for (const order of ["ordinary first", "reset first"] as const) {
-	test(`hard handoff verifies only its own stored compaction: ${order}`, { timeout: 2000 }, async t => {
-		const f = fixture(t);
-		const reset = await f.start();
-		const own = await f.compact("manual", reset.options.customInstructions);
-		const ordinary = async () => {
-			const entry = { type: "compaction", summary: "ordinary", firstKeptEntryId: "old", id: "ordinary" };
-			f.entries.push(entry);
-			await f.event("session_compact", { reason: "manual", compactionEntry: entry });
-		};
-		if (order === "ordinary first") {
-			await ordinary();
-			assert.equal(f.store.paused, true);
-			assert.deepEqual(f.notices, []);
-		}
-		await f.finish(own);
-		if (order === "reset first") await ordinary();
-		await reset.done();
-		assert.equal(f.store.paused, false);
-		assert.ok(f.operations.includes("send:slate-hard-handoff"));
-		assert.doesNotMatch(f.notices.join("\n"), /replacement/);
-	});
-}
+test("hard handoff checks the new compaction when Pi reports an older entry", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	const older = { type: "compaction", summary: "", firstKeptEntryId: "earlier", id: "old" };
+	f.entries.push(older);
+	const reset = await f.start();
+	const own = await f.compact("manual", reset.options.customInstructions);
+	older.summary = own.compaction.summary;
+	await f.event("session_compact", { reason: "manual", compactionEntry: older });
+	assert.equal(f.store.paused, true);
+	assert.deepEqual(f.notices, []);
+	await f.finish(own);
+	await reset.done();
+	assert.equal(f.store.paused, false);
+	assert.ok(f.operations.includes("send:slate-hard-handoff"));
+	assert.doesNotMatch(f.notices.join("\n"), /replacement/);
+});
 
-for (const scenario of ["matching", "replacement", "ambiguous"] as const) {
-	test(`hard handoff checks unmarked results only on its own callback: ${scenario}`, { timeout: 2000 }, async t => {
+for (const scenario of ["matching", "replacement", "repeated storage notice"] as const) {
+	test(`hard handoff checks stored content before the callback: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
 		const reset = await f.start();
 		const own = await f.compact("manual", reset.options.customInstructions);
 		const summary = scenario === "replacement" ? "Replacement" : own.compaction.summary;
-		for (const id of scenario === "ambiguous" ? ["earlier", "later"] : ["fresh"]) {
-			f.entries.push({ type: "compaction", id, summary, firstKeptEntryId: id, tokensBefore: 70 });
-		}
+		f.entries.push({ type: "compaction", id: "fresh", summary, firstKeptEntryId: "fresh", tokensBefore: 70 });
 		await f.event("session_compact", { reason: "manual" });
-		assert.equal(f.store.paused, true);
-		assert.deepEqual(f.notices, []);
+		if (scenario === "repeated storage notice") await f.event("session_compact", { reason: "manual" });
+		const valid = scenario !== "replacement";
+		assert.equal(f.store.paused, !valid);
+		assert.match(f.notices.join("\n"), valid ? /reset complete/ : /replacement compaction/);
+		assert.equal(f.operations.filter(operation => operation === "slate-state").length, valid ? 1 : 0);
+		assert.ok(!f.operations.includes("send:slate-hard-handoff"));
 		reset.options.onComplete!({ ...own.compaction, summary });
 		await reset.done();
-		assert.equal(f.store.paused, scenario !== "matching");
-		assert.equal(f.operations.includes("send:slate-hard-handoff"), scenario === "matching");
-		if (scenario === "ambiguous") assert.match(f.notices.join("\n"), /could not verify/);
-		if (scenario === "replacement") assert.match(f.notices.join("\n"), /replacement compaction/);
+		assert.equal(f.store.paused, !valid);
+		assert.equal(f.operations.includes("send:slate-hard-handoff"), valid);
 	});
 }
 

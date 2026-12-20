@@ -9,10 +9,10 @@
  * Orchestrator worker dispatches remain available, but the input hook
  * refuses new user prompts. Slate asks the orchestrator to prepare a handoff
  * brief for the user. Threshold auto-compactions are intercepted the same way
- * (session_before_compact → pause + cancel); once paused they pass through
- * as the escape valve. The DEPRECATED pauseThresholdPercent keeps its exact
- * legacy percent behavior (compaction untouched) when set WITHOUT
- * contextBudget.
+ * (session_before_compact → pause + cancel). Outside a hard handoff reset,
+ * later requests pass through while the pause stays active. A configuration
+ * with only pauseThresholdPercent leaves threshold compaction to Pi.
+ * The contextBudget setting selects the token budget rule.
  *
  * /slate handoff [focus] → startHandoff(): captures the orchestrator's last
  * assistant message as the brief, appends a hidden `slate-handoff` custom
@@ -490,8 +490,6 @@ export function registerSlateHandoff(
 		return value === "track-boundary" || value === "post-check" || value === "context-budget" ? value : "user-request";
 	};
 
-	type CompactOptions = NonNullable<Parameters<ExtensionCommandContext["compact"]>[0]>;
-	type CompactResult = Parameters<NonNullable<CompactOptions["onComplete"]>>[0];
 	type ResetRequest = {
 		marker: string;
 		text: string;
@@ -513,19 +511,10 @@ export function registerSlateHandoff(
 		plainHandoffs.clear();
 	};
 
-	const verifyStoredReset = (ctx: ExtensionContext, sessionId: string, request: ResetRequest, completed?: CompactResult) => {
+	const verifyStoredReset = (ctx: ExtensionContext, sessionId: string, request: ResetRequest) => {
 		if (request.result || request.firstNewEntry === undefined) return;
 		const sm = ctx.sessionManager;
-		const entries = sm.getEntries().slice(request.firstNewEntry);
-		// Pi stores the request marker with Slate's summary. A competing compaction has no marker.
-		const compactions = entries.filter(entry => entry.type === "compaction");
-		let stored = compactions.find(entry => entry.details === request.marker);
-		// Only the request callback can identify a result that dropped the marker.
-		if (!stored && completed) {
-			const matches = compactions.filter(entry => entry.summary === completed.summary &&
-				entry.tokensBefore === completed.tokensBefore && entry.firstKeptEntryId === (completed.firstKeptEntryId ?? entry.id));
-			if (matches.length === 1) stored = matches[0];
-		}
+		const stored = sm.getEntries().slice(request.firstNewEntry).find(entry => entry.type === "compaction");
 		if (!stored) return;
 		if (stored.summary !== request.text || stored.firstKeptEntryId !== stored.id ||
 			!sm.getBranch().some(entry => entry.id === stored.id)) {
@@ -601,9 +590,9 @@ export function registerSlateHandoff(
 			};
 			owner.request = request;
 			const outcome = await Promise.race([
-				new Promise<{ error?: unknown; completed?: CompactResult }>(resolve => {
+				new Promise<{ error?: unknown }>(resolve => {
 					try {
-						ctx.compact({ customInstructions: request.marker, onComplete: completed => resolve({ completed }), onError: error => resolve({ error }) });
+						ctx.compact({ customInstructions: request.marker, onComplete: () => resolve({}), onError: error => resolve({ error }) });
 					} catch (error) {
 						resolve({ error });
 					}
@@ -611,7 +600,6 @@ export function registerSlateHandoff(
 				stopped,
 			]);
 			if (reset !== owner) return;
-			verifyStoredReset(ctx, owner.sessionId, request, outcome?.completed);
 			if (outcome?.error !== undefined) {
 				reportFailure(ctx, `slate: pi reported a hard handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
 			} else if (!request.result) {
@@ -634,26 +622,21 @@ export function registerSlateHandoff(
 	pi.on("turn_end", async (_event, ctx) => checkBudget(ctx));
 	pi.on("agent_end", async (_event, ctx) => checkBudget(ctx));
 
-	// Threshold auto-compaction intercept: compaction pressure on an unpaused
-	// orchestrator means the budget failed to fire first (mis-sized override,
-	// low compaction threshold, …) — the right response is still pause +
-	// handoff, not a silent compaction that would shred the weave the episodes
-	// encode. BUDGET mode only: percent-only configs keep today's behavior
-	// end-to-end, compaction included. Manual /compact and overflow recovery
-	// always pass through (the user asked / pi is un-wedging a stuck turn).
 	pi.on("session_before_compact", async (event, ctx) => {
-		const request = reset?.request;
+		const owner = reset && reset.sessionId === ctx.sessionManager.getSessionId() ? reset : undefined;
+		const request = owner?.request;
 		if (request && event.reason === "manual" && event.customInstructions === request.marker &&
-			reset?.sessionId === ctx.sessionManager.getSessionId() && request.firstNewEntry === undefined) {
+			request.firstNewEntry === undefined) {
 			request.firstNewEntry = ctx.sessionManager.getEntries().length;
 			// Pi 1.10.0 stores its new entry as the boundary for null, despite its string type.
-			return { compaction: { summary: request.text, firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore, details: request.marker } };
+			return { compaction: { summary: request.text, firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore } };
 		}
-		// !paused is the escape valve: once paused, later threshold compactions
-		// run normally — context that keeps growing must not wedge the session.
-		if (!store.orchestratorMode || store.paused) return;
-		if (!budgetModeActive(getConfig())) return;
-		if (event.reason !== "threshold") return;
+		// The token budget pause takes priority over refusing a competing request.
+		if (event.reason !== "threshold" || !store.orchestratorMode || store.paused || !budgetModeActive(getConfig())) {
+			if (!owner) return;
+			reportFailure(ctx, "slate: a hard handoff reset is in progress. Retry compaction after it ends.");
+			return { cancel: true };
+		}
 		store.paused = true;
 		store.pauseReason = "context-budget";
 		store.save();
