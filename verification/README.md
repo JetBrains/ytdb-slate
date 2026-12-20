@@ -1302,16 +1302,19 @@ The comparison allows up to 579 added portable characters in the full doctrine.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
-## Per-rule hash check
+## Workflow rule reader
 
-The native tests in `npm test` compare each identified rule with its stored
-hash. The reader selects tracked Markdown files under `docs/`, including
+The reader selects tracked Markdown files under `docs/`, including
 nested files. It excludes `configuration.md`, `context-budget.md`,
 `model-routing.md`, `roadmap.md` and `safety-and-trust.md` at the top of that
 directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
 and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
 paths. The reader uses the working copy of each selected file. The `.md`
-filename extension is case-insensitive.
+filename extension is case-insensitive. The reader requires the checkout root.
+It rejects a selected path that the Git index lists more than once. An unmerged
+path with entries for several stages is such a path. The reader accepts an
+unmerged path that the index lists once. The reader fails if it cannot read a
+selected file.
 
 ### Rule marks and body bytes
 
@@ -1350,122 +1353,18 @@ trailing spaces. It replaces carriage return plus line feed with line feed,
 keeps all other bytes and ends every body with one line feed, even when the
 source file has no final line break.
 
-### Dependency lists and stored hashes
-
-Use `verification/rule-hashes/rule-<identifier>.deps` for direct dependencies.
-A list must have exactly one live owner. Its path must be in the Git index,
-and its working file must be a regular file. Put one live rule identifier on each
-line with no spaces or duplicates. End each line with a line feed or carriage
-return plus line feed. No dependency path may lead back to its owner. Keep no
-list for a rule with no dependencies or for a deleted rule.
-
-When the working directory has no list for a rule, the reader uses no direct
-dependencies, even if the Git index still lists the path. If that changes a
-stored chain, the check reports a hash mismatch for the owner and for each
-affected dependent chain. A present but invalid list for a live rule produces
-a structure error. Compare the Git index with the working directory before
-updating hashes.
-
-A store entry whose name ends in `.deps` in any letter case but is not in the index
-produces a located structure error. An indexed list with no live owner or
-with a name outside the exact list format is a leftover store entry.
-
-A chain contains the rule and every rule it depends on, directly or through
-other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
-the hash. The hash covers the format label, the root identifier and each chain
-member once. Each member contributes its identifier, its declared
-direct dependencies and its body bytes. File paths, line numbers and the order
-of dependency declarations do not enter the hash. Each file at
-`verification/rule-hashes/rule-<identifier>.sha256` contains exactly 64 lowercase
-hexadecimal digits followed by a line feed or carriage return plus line feed.
-
-### Check and update commands
-
-`npm test` checks all live chains against their stored hashes. It reports
-leftover store entries and writes no rule hash or dependency list. The check
-fails on unreadable inputs, invalid rule boundaries, repeated identifiers,
-repeated or unknown dependencies, and cycles. A cycle is a
-dependency path that leads back to its own rule. A valid rule set can fail
-comparison because an entry is missing, malformed, unreadable, unsafe,
-different from the computed hash or left over from an absent rule. The report
-names the orchestrator and gives the current chain locations for each failing
-live entry. It prints the governing duty from
-[Principle 18](../docs/design-principles.md#p18--keep-exact-match-workflow-tests),
-identified by `../docs/design-principles.md::dp-rule-hash-review`.
-If the comparison cannot confirm the duty hash, the report labels the body as
-current text. A valid rule set without the duty rule reports the missing
-identifier instead. For a structure fault, including a store that cannot be
-listed, the check reports the fault, `Repair the rule structure before updating hashes.`
-and `Actor: orchestrator`. The update command reports the fault and
-`Actor: orchestrator`, without the repair instruction. Neither command prints
-the duty text for a structure fault.
-
-A worker without the orchestrator's approval for an affected identifier changes
-no stored hash. The worker returns the failure report, the current chains named
-in the report and the Git difference for the affected rules and dependency
-lists. For a removed rule or dependency relation, the worker also returns the
-earlier source. The worker then ends its action. Follow the same reporting
-steps and change no stored hash if the report says
-`Missing duty rule: dp-rule-hash-review`.
-
-The orchestrator uses `../docs/design-principles.md::dp-rule-hash-review` to decide
-what to approve. It names the approved identifiers in the task to update hashes.
-If an approved design fixes the exact rule text, the orchestrator may approve
-the chains before assignment and name the approved identifiers in the first task.
-An edit to any chain member after approval requires new approval before a hash
-changes.
-
-From the checkout root, pass only approved live identifiers named in the task:
-
-```sh
-node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
-```
-
-The command resolves the same rule set as the check. It writes only the named
-live hashes and never writes a dependency list. It refuses before any write
-if any unused store entry ends in `.deps` in any letter case. The command has
-no update-all option. Remove a leftover entry explicitly only
-when the orchestrator names it for removal in the task. For a removed rule,
-remove its entry after approval instead of passing its identifier to the command.
-Report a store entry that names no rule in the current or earlier source in the
-same way before its removal.
-
-A dependency list change alone triggers workflow structure review under
-`../.pi/review-perspectives/workflow-structure.md::ws-review-trigger`. The
-orchestrator records either the review outcome or the user's explicit skip
-decision with its reason.
-
-When both hash checks fail, the worker completes the history and merge
-investigation for each affected document under
-[Markdown document hashes](../AGENTS.md#markdown-document-hashes) and obtains
-the orchestrator's approval for each affected chain before updating either
-hash. Neither duty replaces the other. After both duties are complete, the two
-update commands may run in either order. A source repair after approval
-invalidates approval for each chain the repair changes.
-
-An edit to the body of `dp-workflow-scope` fails its hash and the hash of every
-other rule whose chain contains it. Before the orchestrator approves those
-chains, it asks for evidence that the code includes
-and excludes the documents named by the edited scope rule and selects the
-project files that the rule names. No check compares the selection code with
-the scope rule automatically.
-
-Principle 17 and the reader set no identifier length limit. All current
-identifiers fit. If a store file name exceeds the file system limit, the update
-reports an error and the check continues to fail for the missing hash.
-
-A pass proves agreement with stored values for the rules the reader identifies
-and the dependencies their lists declare. It cannot detect a duty written
-without a mark or a new rule with a needed but undeclared dependency. For
-example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
-prefix. It does not prove that each duty is complete, that the rules agree in
-meaning or that the orchestrator approved any chain.
+A structure fault reports its location and reason. The diagnostic also states
+that the orchestrator must ensure the workflow rule structure is valid. The
+reader sets no identifier length limit. The reader does not recognize unmarked
+duties or a mark behind a block quote prefix, such as `> - ::c Do C.`. It does
+not determine whether each duty is complete or whether the rules agree in
+meaning. No check compares document selection with the scope rule automatically.
 
 ## Rule reference check
 
 `npm test` runs `test/workflow-rule-references.test.ts`. The test checks the
-live checkout and invented documents. It uses the same set of Slate workflow
-documents as the per-rule hash check.
+live checkout and invented documents. It uses the documents selected by the
+[workflow rule reader](#workflow-rule-reader).
 
 The check splits each source line into runs at whitespace and backticks.
 It uses the same scan inside and outside code. Each occurrence of `.md`
@@ -1527,12 +1426,12 @@ The review document reflow approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 170,936 bytes with publishing off and 182,448 with publishing on.
 Publishing-off ordinary maximum limits are 207,045 bytes in phases 2–4 and 259,097 in phases 5–6.
-The nested research resume maxima are 216,097 bytes with publishing off and 227,609 with publishing on.
+The nested research resume maxima are 215,770 bytes with publishing off and 227,282 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 88,189 bytes in phase 1, 124,298 in phases 2–4 and 148,467 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limit in phases 2–4 is 218,557 bytes.
-Publishing-off ordinary research measures 88,189 required and 170,936 maximum bytes.
+Publishing-off ordinary research measures 88,189 required and 170,609 maximum bytes.
 The separate child research reservation limits are 88,189 required and 170,936 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.

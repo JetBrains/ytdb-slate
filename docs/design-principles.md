@@ -233,22 +233,13 @@ Use `::` at the start of a line or list item only for a rule mark.
 This also holds after indentation and inside a code block.
 Do not nest or overlap rules.
 
-::dp-rule-dependencies Declare each direct dependency, which is another rule needed to apply the duty.
-Put the list for a rule in `verification/rule-hashes/rule-<id>.deps`, with the rule identifier in place of `<id>`.
-Keep the list under version control.
-Put one dependency identifier on each line and end each line with a line break.
-Keep no list for a rule without dependencies or for a deleted rule.
-Use each dependency once and require it to name an identified rule.
-For a needed rule with no identifier, refer to its source instead of listing it as a dependency.
-Do not allow a dependency path to lead back to its own rule.
-
 ::dp-rule-references In prose, refer to one identified rule by a rule reference, which is code text of the form `PATH::ID`.
 Replace `PATH` with the path to the document that holds the rule, relative to the directory of the referring document.
 Replace `ID` with the identifier of the rule.
 Use a link to refer to a section, a document or a rule with no identifier.
 
 To find the rule in the Markdown source, replace `ID` in `::ID ` with the identifier and search for that mark at the start of a line or after a list marker.
-A search for `::ID` also finds rule references, and a search for the identifier in the dependency store finds each dependency entry.
+A search for `::ID` also finds rule references.
 
 ::dp-rule-concern Put one concern in each paragraph or list item.
 A concern covers one actor, one phase of the work or one gate, which is a decision or check needed before work proceeds.
@@ -267,13 +258,17 @@ Mutation tests of inputs other than workflow rules remain allowed.
 
 ::dp-exact-tests For Slate workflow documents, keep exact-match tests, which compare actual rules with expected text without changing the input.
 
-For each identified rule, the per-rule hash check in `npm test` compares a stored hash with a hash computed from the rule and every rule it depends on, without changing workflow rules.
+::dp-workflow-consistency Before a worker updates the stored hash of a changed Slate workflow document, the orchestrator verifies that the workflow rules remain consistent.
+The workflow rules are consistent when no rule contradicts another and each rule can be applied.
+The orchestrator records the confirmation in the [research log](track-workflow.md#session-handoff-and-the-research-log) of the change and names each confirmed document.
+A later edit to a confirmed document needs a new confirmation.
+A worker updates the stored hash of that document only after the orchestrator records the confirmation.
+Without that record, the worker reports the missing record and changes no stored hash.
+The duty adds to the [project rule for document hash updates](https://github.com/JetBrains/ytdb-slate/blob/main/AGENTS.md#markdown-document-hashes) and replaces no step of it.
 
-::dp-rule-hash-review The chain of a rule is the rule and every rule it depends on, directly or through other rules.
-A worker may add, replace or remove the stored hash of a rule only after the orchestrator approves the current chain of that rule.
-The orchestrator approves a chain only when no rule in it contradicts another and each rule can be applied with its dependencies.
-For a removed rule, the orchestrator approves only when no remaining rule needs it.
-Without approval, the worker reports the failed per-rule hash check and changes no stored hash.
+The Markdown document hash check in `npm test` fails when a tracked Markdown document differs from its stored hash.
+No automated check can decide whether workflow rules agree.
+A matching document hash and a passing rule reference check do not prove consistency.
 
 ### Built-in focus-area authoring
 

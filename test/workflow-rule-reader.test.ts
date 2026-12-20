@@ -45,7 +45,7 @@ test("selects only indexed workflow documents and reads their working copies", t
     ".pi/review-perspectives/workflow-structure.md": rule("r-review"),
   };
   const malformed = "::missing-text\n";
-  const { root, write, git } = fixture(t, {
+  const { root, write } = fixture(t, {
     ...included,
     "docs/configuration.md": malformed,
     "docs/context-budget.md": malformed,
@@ -59,13 +59,9 @@ test("selects only indexed workflow documents and reads their working copies", t
   });
   write("docs/untracked.md", malformed);
   write(A, rule("r-working"));
-  const list = "verification/rule-hashes/rule-r-working.deps";
-  write(list, "r-split\n");
-  git(["add", "--", list]);
   const { documents, rules } = readWorkflowRules(root);
   assert.deepEqual([...documents].sort(), Object.keys(included).sort());
   assert.deepEqual([...rules.keys()].sort(), ["r-focus", "r-issue", "r-nested", "r-review", "r-split", "r-working"]);
-  assert.deepEqual(rules.get("r-working")?.dependencies, ["r-split"]);
   rmSync(join(root, A));
   expectFault(root, A, 1, /Cannot read workflow document/);
 });
@@ -78,6 +74,18 @@ test("accepts both an empty selection and selected documents without rules", t =
   assert.deepEqual(readWorkflowRules(root), { documents: [A], rules: new Map() });
 });
 
+test("requires the checkout root", t => {
+  const { root } = fixture(t, { [A]: rule("r-a") });
+  expectFault(join(root, "docs"), ".", 1, /^\.:1: Error: Run the workflow rule reader from the checkout root$/);
+});
+
+test("reports the exact structure fault in the second document", t => {
+  const { root } = fixture(t, { [A]: rule("r-a"), [B]: "::r-no-text\n" });
+  assert.throws(() => readWorkflowRules(root), {
+    message: `${B}:1: Malformed compact rule mark\nThe orchestrator must ensure the workflow rule structure is valid.`,
+  });
+});
+
 test("rejects two index entries for one workflow document path", t => {
   const { root, git } = fixture(t, { [A]: "Text\n" });
   const blob = git(["rev-parse", `:${A}`]).trim();
@@ -86,10 +94,10 @@ test("rejects two index entries for one workflow document path", t => {
 });
 
 test("reads fenced marks and preserves body bytes and line breaks", t => {
-  const body = Buffer.from("Use a blue label.\rKeep it. \n\xff\xc3\n", "latin1");
+  const body = Buffer.from("Use a blue label.\rKeep it. \n\xff\xc3\x80\n", "latin1");
   const lf = Buffer.concat([Buffer.from("```text\n::r-fenced "), body, Buffer.from("\n```\n")]);
   const { root, write } = fixture(t, { [A]: lf });
-  const expected = { id: "r-fenced", body, path: A, line: 2, dependencies: [] };
+  const expected = { id: "r-fenced", body, path: A, line: 2 };
   assert.deepEqual(readWorkflowRules(root).rules.get("r-fenced"), expected);
   write(A, Buffer.from(lf.toString("latin1").replace(/\n/g, "\r\n"), "latin1"));
   assert.deepEqual(readWorkflowRules(root).rules.get("r-fenced"), expected);
@@ -142,25 +150,6 @@ test("reports both locations for a repeated rule identifier", t => {
   expectFault(root, B, 1, /Duplicate rule identifier r-a.*docs\/a\.md:2/);
 });
 
-test("retains dependency order and locates invalid graph entries", t => {
-  const a = "verification/rule-hashes/rule-r-a.deps";
-  const b = "verification/rule-hashes/rule-r-b.deps";
-  const { root, write } = fixture(t, {
-    [A]: "::r-a A.", [B]: "Outside\n::r-b B.\n\n::r-c C.",
-    [a]: "r-c\nr-b\n", [b]: "r-c\n",
-  });
-  assert.deepEqual(readWorkflowRules(root).rules.get("r-a")?.dependencies, ["r-c", "r-b"]);
-  write(a, "r-missing\nr-b\nr-missing\n");
-  expectFault(root, a, 3, /Repeated dependency entry r-missing for r-a/);
-  write(a, "r-missing\n");
-  expectFault(root, A, 1, /Missing dependency target r-missing for r-a/);
-  write(a, "r-b\n");
-  write(b, "r-a\n");
-  expectFault(root, B, 2, /Dependency cycle: r-a -> r-b -> r-a/);
-  write(b, "r-b\n");
-  expectFault(root, B, 2, /Dependency cycle: r-b -> r-b/);
-});
-
 test("compact rules keep source bytes and stop at empty lines, siblings and end of file", t => {
   const { root } = fixture(t, { [A]: Buffer.from([
     "Outside ::not-marked", "`::inline`", "::para Text:  ", " ", "\t", "More\rtext", "",
@@ -169,14 +158,14 @@ test("compact rules keep source bytes and stop at empty lines, siblings and end 
     "1) ::outer Three", "1. Unmarked", "Outside", "123456789. ::last \xff",
   ].join("\r\n"), "latin1") });
   const { rules } = readWorkflowRules(root);
-  assert.deepEqual([...rules.values()].map(r => [r.id, r.line, r.body, r.dependencies]), [
-    ["para", 3, Buffer.from("Text:  \n \n\t\nMore\rtext\n"), []],
-    ["bullet", 9, Buffer.from("First\n+ Nested\n  Extra  \n\t \n \n"), []],
-    ["next", 14, Buffer.from("Next\n"), []],
-    ["inner", 16, Buffer.from("One\n9. Nested\n"), []],
-    ["same", 18, Buffer.from("Two\n"), []],
-    ["outer", 19, Buffer.from("Three\n"), []],
-    ["last", 22, Buffer.from([255, 10]), []],
+  assert.deepEqual([...rules.values()].map(r => [r.id, r.line, r.body]), [
+    ["para", 3, Buffer.from("Text:  \n \n\t\nMore\rtext\n")],
+    ["bullet", 9, Buffer.from("First\n+ Nested\n  Extra  \n\t \n \n")],
+    ["next", 14, Buffer.from("Next\n")],
+    ["inner", 16, Buffer.from("One\n9. Nested\n")],
+    ["same", 18, Buffer.from("Two\n")],
+    ["outer", 19, Buffer.from("Three\n")],
+    ["last", 22, Buffer.from([255, 10])],
   ]);
 });
 
@@ -239,8 +228,8 @@ test("the checkout has the expected compact rules and no paired candidates", () 
   const roster = [
     ["docs/design-principles.md", [
       "dp-workflow-scope", "dp-rule-owner", "dp-rule-unit", "dp-rule-boundary", "dp-rule-rationale",
-      "dp-rule-markers", "dp-rule-dependencies", "dp-rule-references", "dp-rule-concern",
-      "dp-sentence-lines", "dp-workflow-tests", "dp-exact-tests", "dp-rule-hash-review",
+      "dp-rule-markers", "dp-rule-references", "dp-rule-concern", "dp-sentence-lines",
+      "dp-workflow-tests", "dp-exact-tests", "dp-workflow-consistency",
     ]],
     [".pi/review-perspectives/workflow-structure.md", [
       "ws-review-trigger", "ws-review-evidence", "ws-review-compose", "ws-review-scope",
@@ -263,7 +252,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 51);
+  assert.equal(owners.length, 50);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
