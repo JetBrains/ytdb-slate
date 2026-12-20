@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ts from "typescript";
+import { Type } from "typebox";
+import { Check } from "typebox/value";
+import { slateLogRequest } from "../extension/slate-log.ts";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,6 +88,82 @@ test("record display limits the label and handles invalid display inputs", () =>
   assert.equal(output(display.renderCall({ action: "hash", context: "PRIVATE NOTE" }, theme)), "slate_log hash root log");
   assert.match(output(display.renderCall({ ...append, track: "03" }, theme)), /invalid display data/);
   assert.equal(output(display.renderResult({ details: { name: "track-3.2-research-log.md" } }, { expanded: false }, theme)), "✓ track-3.2-research-log.md");
+});
+
+const logDisplay = recordDisplay("slate_log", args => Check(slateLogRequest, args));
+const statusSchema = Type.Object({ content: Type.String() }, { additionalProperties: false });
+const statusDisplay = recordDisplay("slate_status", args => Check(statusSchema, args));
+const streaming = { argsComplete: false, executionStarted: false, isPartial: true };
+
+const appendPrefix = { action: "append", type: "evidence", title: "PRIVATE NOTE" };
+const hashPrefix = { action: "hash", file: "research-log.md", expected: "a".repeat(64) };
+const cases = [
+  { action: "append", tool: "slate_log", display: logDisplay, snapshots: [
+    [{}, ""],
+    [{ action: "app" }, ""],
+    [appendPrefix, ""],
+    [{ ...appendPrefix, body: "Hel" }, "append root log evidence PRIVATE NOTE"],
+    [{ ...appendPrefix, body: "Hello" }, "append root log evidence PRIVATE NOTE"],
+  ] },
+  { action: "create", tool: "slate_log", display: logDisplay, snapshots: [
+    [{}, ""],
+    [{ action: "create" }, ""],
+    [{ action: "create", track: "3" }, "create track 3"],
+    [{ action: "create", track: "3." }, ""],
+    [{ action: "create", track: "3.2" }, "create track 3.2"],
+  ] },
+  { action: "hash", tool: "slate_log", display: logDisplay, snapshots: [
+    [{}, ""],
+    [{ action: "hash" }, ""],
+    [hashPrefix, ""],
+    [{ ...hashPrefix, context: "Rev" }, "hash root log"],
+    [{ ...hashPrefix, context: "Reviewed" }, "hash root log"],
+  ] },
+  { action: "status", tool: "slate_status", display: statusDisplay, snapshots: [
+    [{}, ""],
+    [{ content: "Upd" }, "status.md"],
+    [{ content: "Updated" }, "status.md"],
+  ] },
+] as const;
+
+for (const { action, tool, display, snapshots } of cases) {
+  test(`record ${action} renders each streaming argument snapshot`, () => {
+    for (const expanded of [false, true]) {
+      for (const [args, label] of snapshots) {
+        const actual = output(display.renderCall(args, theme, { ...streaming, expanded }));
+        const expected = label ? `${tool} ${label}` : tool;
+        assert.doesNotMatch(actual, /invalid display data/);
+        assert.equal(actual, expanded && label ? `${expected}\n${JSON.stringify(args, null, 2)}` : expected);
+      }
+    }
+  });
+}
+
+test("record calls hide invalid arguments during streaming and keep the error outside streaming", () => {
+  const invalidCalls = [
+    ["slate_log", logDisplay, appendPrefix],
+    ["slate_log", logDisplay, { ...appendPrefix, body: "Complete", track: "03" }],
+    ["slate_status", statusDisplay, { content: "PRIVATE", extra: true }],
+  ] as const;
+  const nonStreaming = [
+    { argsComplete: true, executionStarted: false, isPartial: true },
+    { argsComplete: false, executionStarted: true, isPartial: true },
+    { argsComplete: true, executionStarted: true, isPartial: true },
+    { argsComplete: true, executionStarted: true, isPartial: false },
+    { argsComplete: false, executionStarted: true, isPartial: false },
+    { argsComplete: false, executionStarted: false, isPartial: false },
+    { expanded: true },
+  ];
+  for (const [tool, display, args] of invalidCalls) {
+    const error = `✗ ${tool}: invalid display data`;
+    assert.equal(output(display.renderCall(args, theme)), error);
+    for (const context of nonStreaming) {
+      assert.equal(output(display.renderCall(args, theme, { ...context, expanded: true })), error);
+    }
+    const actual = output(display.renderCall(args, theme, { argsComplete: false, expanded: true }));
+    assert.doesNotMatch(actual, /PRIVATE/);
+    assert.equal(actual, tool);
+  }
 });
 
 test("record results use one neutral line for malformed data and unlisted errors", () => {

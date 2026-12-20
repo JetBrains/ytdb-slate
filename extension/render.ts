@@ -11,7 +11,13 @@ type ThemeLike = {
 	fg: (color: "error" | "toolTitle" | "warning" | "success", text: string) => string;
 	bold: (text: string) => string;
 };
-type DisplayContext = { expanded?: boolean; isPartial?: boolean; isError?: boolean };
+type DisplayContext = {
+	expanded?: boolean;
+	isPartial?: boolean;
+	isError?: boolean;
+	argsComplete?: boolean;
+	executionStarted?: boolean;
+};
 type DisplayOptions = { expanded: boolean; isPartial?: boolean; threadDevMode?: boolean };
 
 // These helpers and presentation fields are internal display metadata, not a supported consumer contract.
@@ -147,11 +153,18 @@ const recordFailureLines = RECORD_WRITE_REASONS.flatMap(reason =>
 	["no-write", "unknown"].map(state => `slate record: ${reason}. Write state: ${state}.`));
 const unavailableRecordResult = "Record result unavailable.";
 
+function recordCallFallback(tool: string, theme: ThemeLike, context?: DisplayContext) {
+	if (context?.argsComplete === false && context.executionStarted !== true && context.isPartial !== false) {
+		return callText(tool, "", undefined, theme);
+	}
+	return failedDisplay(tool, theme);
+}
+
 export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: unknown) => boolean) {
 	return {
 		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
 			try {
-				if (!valid(args)) return failedDisplay(tool, theme);
+				if (!valid(args)) return recordCallFallback(tool, theme, context);
 				const data = object(args);
 				let label = "status.md";
 				if (tool === "slate_log") {
@@ -161,7 +174,7 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 				}
 				return callText(tool, label, args, theme, context);
 			} catch {
-				return failedDisplay(tool, theme);
+				return recordCallFallback(tool, theme, context);
 			}
 		},
 		renderResult(result: unknown, _options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
