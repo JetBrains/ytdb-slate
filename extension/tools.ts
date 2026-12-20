@@ -3,7 +3,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { ContextWithSystemEvent, ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
 import {
@@ -36,16 +36,11 @@ const THREAD_TYPE_PARAMETER_DESCRIPTION =
 	`Slate adds its reviewer evidence charter to ${judgementThreadTypes} threads.`;
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
-const LOOKUP_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
-	["thread_status", "Read one thread state by generated thread ID. The state can be terminal before the result is complete. This tool does not wait."],
-	["thread_result", "Read one finished result by generated thread ID. An episode is the stored report of the work. This tool returns the episode and recorded final facts, or reports the current state if the result is not ready. This tool does not wait."],
-]);
 
 export interface ThreadLookupTools {
 	setEnabled(enabled: boolean): void;
 	allowedNames(): readonly string[];
 	withheld(name: string): boolean;
-	hideDeclarations(messages: ContextWithSystemEvent["messages"]): ContextWithSystemEvent["messages"] | undefined;
 	callRefusal(name: string): string | undefined;
 }
 
@@ -80,7 +75,9 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 					name,
 					label: name === "thread_status" ? "Thread status" : "Thread result",
 					exposure: "direct",
-					description: LOOKUP_DESCRIPTIONS.get(name)!,
+					description: name === "thread_status"
+						? "Read one thread state by generated thread ID. The state can be terminal before the result is complete. This tool does not wait."
+						: "Read one finished result by generated thread ID. An episode is the stored report of the work. This tool returns the episode and recorded final facts, or reports the current state if the result is not ready. This tool does not wait.",
 					parameters: parameters(),
 					async execute(_callId, { id }, _signal, _update, ctx) {
 						if (!enabled) throw new Error(off);
@@ -130,27 +127,6 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 		},
 		allowedNames,
 		withheld,
-		hideDeclarations(messages) {
-			if (enabled) return;
-			// Pi can send historical system messages to a provider. Keep the recorded
-			// removals and omit Slate additions from the request, not the transcript.
-			const registered = pi.getAllTools();
-			const hide = new Map(LOOKUP_DESCRIPTIONS);
-			for (const tool of registered) {
-				if (tool.description === hide.get(tool.name) && tool.parameters !== definitions.get(tool.name)?.parameters) {
-					hide.delete(tool.name);
-				}
-			}
-			let changed = false;
-			const filtered = messages.map(message => {
-				if (message.role !== "system" || !message.toolsAdded) return message;
-				const toolsAdded = message.toolsAdded.filter(tool => tool.description !== hide.get(tool.name));
-				if (toolsAdded.length === message.toolsAdded.length) return message;
-				changed = true;
-				return { ...message, toolsAdded };
-			});
-			return changed ? filtered : undefined;
-		},
 		callRefusal(name) {
 			const decision = permission(name);
 			if (decision === "off") return off;
