@@ -1,5 +1,5 @@
 /**
- * Slate orchestrator tools (ExecPlan D3): thread / threads / episode.
+ * Slate tools for dispatch and thread lookup.
  */
 
 import { readFileSync } from "node:fs";
@@ -26,6 +26,7 @@ import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
 import { implementerReportName, trackIdentifier, TRACK_IDENTIFIER_MAX, TRACK_IDENTIFIER_PATTERN } from "./record-names.ts";
+import { THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
 
 const threadTypeGlosses = THREAD_TYPES.map((type) => `${type} ${THREAD_TYPE_GLOSSES[type]}`).join(", ");
 const judgementThreadTypes = JUDGEMENT_THREAD_TYPES.join(" and ");
@@ -35,6 +36,122 @@ const THREAD_TYPE_PARAMETER_DESCRIPTION =
 	`Slate adds its reviewer evidence charter to ${judgementThreadTypes} threads.`;
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+export interface ThreadLookupTools {
+	setEnabled(enabled: boolean): void;
+	allowedNames(): readonly string[];
+	withheld(name: string): boolean;
+	callRefusal(name: string): string | undefined;
+}
+
+export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager): ThreadLookupTools {
+	const schemas = new Map<string, ReturnType<typeof parameters>>();
+	let enabled = false;
+	const parameters = () => Type.Object({ id: Type.String({ description: "Generated thread ID, such as t1." }) });
+	const permission = (name: string) => {
+		const schema = schemas.get(name);
+		if (!schema || pi.getAllTools().find(tool => tool.name === name)?.parameters !== schema) return "unowned";
+		return enabled ? "allowed" : "off";
+	};
+	const off = "Slate thread lookup is unavailable because workflow.asyncThreadScheduling is off.";
+	const inactive = "Slate thread lookup is not active.";
+	const allowedNames = () => THREAD_LOOKUP_NAMES.filter(name => permission(name) === "allowed");
+	const withheld = (name: string) => permission(name) === "off";
+	return {
+		setEnabled(value) {
+			if (enabled === value) return;
+			enabled = value;
+			if (!enabled) {
+				const active = pi.getActiveTools();
+				const next = active.filter(name => !withheld(name));
+				if (next.length !== active.length) pi.setActiveTools(next);
+				return;
+			}
+			if (schemas.size > 0) {
+				pi.setActiveTools([...new Set([...pi.getActiveTools(), ...allowedNames()])]);
+				return;
+			}
+			for (const name of THREAD_LOOKUP_NAMES) {
+				const schema = parameters();
+				schemas.set(name, schema);
+				pi.registerTool({
+					name,
+					label: name === "thread_status" ? "Thread status" : "Thread result",
+					exposure: "direct",
+					description: name === "thread_status"
+						? "Read one thread state by generated thread ID. The state can be terminal before the result is complete. This tool does not wait."
+						: "Read one finished result by generated thread ID. An episode is the stored report of the work. This tool returns the episode and recorded final facts, or reports the current state if the result is not ready. This tool does not wait.",
+					parameters: schema,
+					async execute(_callId, { id }, _signal, _update, ctx) {
+						if (!enabled) throw new Error(off);
+						if (permission(name) !== "allowed") throw new Error("Slate thread lookup is not available in this tool selection.");
+						if (!pi.getActiveTools().includes(name)) throw new Error(inactive);
+						const thread = store.threads.get(id);
+						if (!thread) throw new Error("Unknown thread ID in this session.");
+						const manager = getManager();
+						const complete = manager.resultComplete(thread);
+						if (name === "thread_status") {
+							const { id, name, type, status, updatedAt, episodeId, outcomeReason } = thread;
+							const text = `Thread ${id} (${name}). Type: ${type}. State: ${status}. Updated: ${updatedAt} milliseconds since the Unix epoch.` +
+								` Result complete: ${complete ? "yes" : "no"}.` +
+								(episodeId ? ` Episode ID: ${episodeId}.` : "") +
+								(outcomeReason ? ` Outcome reason: ${outcomeReason}` : "");
+							return { content: [{ type: "text", text }], details: { id, name, type, status, updatedAt, episodeId, outcomeReason, complete } };
+						}
+						if (!complete) return {
+							content: [{ type: "text", text: `No result is ready yet. State: ${thread.status}.` }],
+							details: { id, status: thread.status, complete },
+						};
+						const episodeId = thread.episodeId;
+						const episode = episodeId ? store.episodes.get(episodeId) : undefined;
+						const warnings = manager.resultWarnings(thread);
+						const facts = [`State: ${thread.status}.`];
+						if (!episodeId || thread.outcomeReason) facts.push(`Outcome reason: ${thread.outcomeReason ?? "not available"}`);
+						if (episodeId) facts.push(...lookupEpisodeFacts(episode));
+						facts.push(warnings === undefined ? "Separate worker warnings were not retained."
+							: warnings.length === 0 ? "Worker warnings: none." : `Worker warnings:\n${warnings.join("\n")}`);
+						let episodeText: string | undefined;
+						if (episode) {
+							try {
+								const file = resolveEpisodeFile(ctx.cwd, episode.file);
+								if (file !== undefined) episodeText = readFileSync(file, "utf8");
+							} catch { /* Report that the recorded episode is unavailable. */ }
+						}
+						if (episodeId) facts.push(`Episode ${episodeId}: ${episodeText === undefined ? "unavailable" : "see the next text block"}.`);
+						return {
+							content: [{ type: "text", text: facts.join("\n") }, ...(episodeText === undefined ? [] : [{ type: "text" as const, text: episodeText }])],
+							details: { id, status: thread.status, complete, episodeId, outcomeReason: thread.outcomeReason },
+						};
+					},
+				});
+			}
+		},
+		allowedNames,
+		withheld,
+		callRefusal(name) {
+			const decision = permission(name);
+			if (decision === "off") return off;
+			if (decision === "allowed" && !pi.getActiveTools().includes(name)) return inactive;
+			return undefined;
+		},
+	};
+}
+
+function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
+	const show = (value: string | number | undefined) => value ?? "not available";
+	const usage = (label: string, counts: EpisodeUsage | undefined, cost: number | undefined) =>
+		`${label}: input tokens ${show(counts?.input)}, output tokens ${show(counts?.output)}, cache read tokens ${show(counts?.cacheRead)}, cache write tokens ${show(counts?.cacheWrite)}, cost in US dollars ${show(cost)}.`;
+	return [
+		`Accepted model: ${show(episode?.model)}. Effort (thinking level): ${show(episode?.effort)}.`,
+		"Accepted model and effort describe local Pi acceptance, not proof of remote execution.",
+		...(episode?.effortUnmeasured ? ["The accepted effort has no capability measurement."] : []),
+		"Recorded usage can be partial.",
+		usage("Worker", episode, episode?.workerCostUsd),
+		`Final worker context tokens: ${show(episode?.contextTokens)}.`,
+		usage("Episode compression", episode?.compressorUsage, episode?.compressorCostUsd),
+		usage("Context compaction", episode?.compactionUsage, episode?.compactionCostUsd),
+	];
+}
 
 /** Render recorded costs and usage without turning an unreported quantity into zero. */
 function dispatchCostLine(episode: EpisodeRecord): string {

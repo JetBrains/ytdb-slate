@@ -14,6 +14,7 @@ import {
 	createAgentSessionServices,
 	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
+	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import {
 	createAssistantMessageEventStream,
@@ -70,6 +71,15 @@ for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
 	const cwd = join(root, "project");
 	const fixture = join(root, "count-registrations.ts");
 	const countPath = join(root, "registrations");
+	const foreign = join(root, "foreign.ts");
+	writeFileSync(foreign, `
+export default (pi: any) => {
+  for (const name of ["thread_status", "thread_result"]) pi.registerTool({
+    name, label: name, description: "Foreign lookup", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
 	mkdirSync(agentDir);
 	mkdirSync(cwd);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -113,23 +123,29 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
 	} } }));
-	const values = [undefined, false, true];
-	const declarations: { value: boolean | undefined; digest: string }[] = [];
-	for (const value of values) {
-		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
-		}));
-		writeFileSync(countPath, "");
-		requests.length = 0;
+	const lookupNames = ["thread_status", "thread_result"];
+	const legacy = ["thread", "threads", "episode"];
+	const setKey = (value: boolean | undefined) => writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+		workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
+	}));
+	const open = async (options: { tools?: string[]; excludeTools?: string[] } = {}, paths = [fixture]) => {
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
-			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture],
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: paths,
 				extensionFactories: scenario === "codemode" ? [{
 					name: "official-codemode", factory: createCodemodeExtension({ mode: "on", models: false }),
 				}] : [],
 			},
 		});
-		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd) });
+		return (await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd), ...options })).session;
+	};
+	const values = [undefined, false, true];
+	const declarations: { value: boolean | undefined; digest: string }[] = [];
+	for (const value of values) {
+		setKey(value);
+		writeFileSync(countPath, "");
+		requests.length = 0;
+		const session = await open();
 		try {
 			await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
 			if (scenario === "codemode") {
@@ -147,13 +163,69 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "grep", "find", "ls"],
 				codemode: ["read", "codemode", "thread"],
 			};
-			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);
+			const expected = expectedNames[scenario];
+			if (value === true && scenario !== "codemode") expected.splice(7, 0, ...lookupNames);
+			assert.deepEqual(request.names, expected, `${scenario} declarations at ${value}`);
+			if (!value) {
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+			}
 			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
+			if (scenario === "print" && value === true) {
+				const retained = lookupNames.map(name => session.getToolDefinition(name)!);
+				setKey(false);
+				await session.bindExtensions({ mode: "print" });
+				assert.ok(lookupNames.every(name => session.getToolDefinition(name)), "rebind keeps the same registered definitions");
+				await session.prompt("Capture the request after the setting turns off.");
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+				for (const tool of retained) await assert.rejects(async () => tool.execute(
+					"retained", { id: "t1" }, undefined, undefined, { cwd } as ExtensionToolContext,
+				), /workflow\.asyncThreadScheduling is off/);
+				setKey(true);
+				await session.bindExtensions({ mode: "print" });
+				await session.prompt("Save the enabled tools before reload.");
+				assert.deepEqual(requests.at(-1)?.names, expected);
+				setKey(false);
+				await session.reload({});
+				await session.prompt("Capture the request after reload.");
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+			}
 		} finally { await session.dispose(); }
 	}
 	// Pi 1.10.0 sends the same thread declaration in all three modes.
 	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+
+	if (scenario !== "codemode") {
+		for (const [value, tools, excludeTools, expected] of [
+			[true, legacy, [], legacy],
+			[true, lookupNames, [], lookupNames],
+			[false, lookupNames, [], []],
+			[true, lookupNames, ["thread_result"], ["thread_status"]],
+		] as const) {
+			setKey(value);
+			const session = await open({ tools: [...tools], excludeTools: [...excludeTools] });
+			try {
+				await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
+				await session.prompt("Capture the selected tools.");
+				assert.deepEqual(requests.at(-1)?.names, expected, JSON.stringify({ value, tools, excludeTools }));
+			} finally { await session.dispose(); }
+		}
+	}
+	if (scenario === "print") {
+		setKey(false);
+		for (const paths of [[foreign], [fixture, foreign]]) {
+			const session = await open({}, paths);
+			const errors: unknown[] = [];
+			try {
+				await session.bindExtensions({ mode: "print", onError: error => errors.push(error) });
+				await session.prompt("Capture third-party tools.");
+				assert.deepEqual(errors, []);
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...(paths.includes(fixture) ? legacy : []), ...lookupNames]);
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name)?.description, "Foreign lookup");
+			} finally { await session.dispose(); }
+		}
+	}
 });
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {

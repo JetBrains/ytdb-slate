@@ -60,7 +60,7 @@ import {
 } from "./state.ts";
 import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
-import { registerSlateTools } from "./tools.ts";
+import { createThreadLookupTools, registerSlateTools } from "./tools.ts";
 import {
 	createWorkerExtensionResolver,
 	EMPTY_WORKER_EXTENSION_SET,
@@ -114,6 +114,7 @@ export default function (pi: ExtensionAPI) {
 	let manager = new ThreadManager(store, {}, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 
 	registerSlateTools(pi, store, () => manager);
+	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 
 	// The base-model tracker's only event ingest. Registered once, reads the LIVE
 	// tracker, and pairs each event with the thinking level pi has already clamped
@@ -212,6 +213,7 @@ export default function (pi: ExtensionAPI) {
 		commitCodemodeLimit(config.maxConcurrent);
 		manager = nextManager;
 		store.restore(ctx);
+		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);
 		notifications.start(config, ctx);
 	});
 
@@ -222,6 +224,7 @@ export default function (pi: ExtensionAPI) {
 		// callback from this factory obsolete, but keep each active lease until the
 		// operation that acquired it reaches its own completion path.
 		lifecycleRecoveryOwnership.retireLifecycle();
+		lookupTools.setEnabled(false);
 		await manager.disposeAll();
 	});
 
@@ -280,5 +283,9 @@ export default function (pi: ExtensionAPI) {
 		() => manager.getConfig(),
 		() => resolveWorkerExtensionSet(),
 		() => logicalRuntime,
+		undefined,
+		undefined,
+		undefined,
+		lookupTools,
 	);
 }

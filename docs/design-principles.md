@@ -406,7 +406,9 @@ Three load-time barriers limit which host extensions can load:
    A host with no loaded extensions supplies no candidates.
 2. Slate rejects units that its path or package-identity checks identify as Slate itself.
    Those checks run regardless of the selection patterns.
-3. Slate rejects the whole unit if any registered tool name collides with `thread`, `threads`, `episode`, `slate_change`, `slate_log`, `slate_status`, or a Pi built-in tool.
+3. Slate rejects the whole unit if it registers a reserved tool name or a Pi built-in tool name.
+   The reserved names include `thread`, `threads`, `episode`, `thread_status`, `thread_result`, `slate_change`, `slate_log`, and `slate_status`.
+   The reservation does not depend on the thread lookup setting.
    The built-ins are `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls`.
    Slate also reserves `codemode` for its internal component.
    A worker extension that registers this name is withheld.
@@ -437,7 +439,7 @@ A tool registered during startup can remain eligible if the host selected it.
 A startup tool that replaces a Slate or pi built-in blocks the action.
 
 The exclusion of Slate's own tools does not depend on either scan.
-`createAgentSession` receives an `excludeTools` denylist of `thread`, `threads`, `episode`, `slate_change`, `slate_log`, `slate_status`.
+`createAgentSession` receives an `excludeTools` list that blocks `thread`, `threads`, `episode`, `thread_status`, `thread_result`, `slate_change`, `slate_log`, and `slate_status`.
 Pi applies the denylist after the allowlist and on every tool-registry refresh.
 
 Slate owns the complete worker extension lifecycle.

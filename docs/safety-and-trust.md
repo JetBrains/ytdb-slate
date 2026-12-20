@@ -63,7 +63,7 @@ For project and discovered extensions, pi's discovery, project-trust gating, and
 
 **What to know before whitelisting** — it reaches past Slate's isolation, so it is an operator decision:
 
-- **Delegation is unbounded.** Slate guarantees only that no worker obtains Slate's own `thread`/`threads`/`episode` tools. A whitelisted extension that ships its own sub-agent or delegation tool under any other name gives workers delegation Slate can neither detect, bound, nor account for.
+- **Delegation is unbounded.** No worker can use Slate's own `thread`, `threads`, `episode`, `thread_status`, or `thread_result` tools. Slate reserves both lookup names even when thread lookup is off. An allowed extension can give workers a delegation tool under another name. Slate cannot detect, limit, or measure that delegation.
 - **Credential and filesystem reach.** Inside a worker the extension has the same filesystem and credential access it has in the host. Slate's read-only settings snapshot blocks pi-settings writes and nothing else.
 - **Worker lifecycle.** Slate completes each selected extension's `session_start` before the worker action begins. A startup failure blocks the action. Slate emits one `session_shutdown` before it disposes the worker, including after startup or action failure and during host shutdown.
 - **Abort.** A third-party extension may ignore the abort signal, so its network activity can outlive an abort or a context-budget pause. While paused, Slate refuses new user prompts. Worker dispatch and the owner's `slate_log` stay available for handoff.

@@ -222,7 +222,7 @@ The project must be trusted before Slate reads this file. Start a new session af
 | `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |
 | `workflow.followUpIssues` | boolean | `false` | When true, the orchestrator asks which deferred items become tracked issues. Deferred items are always reported whatever the value. |
 | `workflow.routingRecommendations` | boolean | `false` | Before final acceptance, add an evidence-bounded model-routing field for logical models dispatched during the current change. Show the field only when records support advice. Keep no-advice results in the research log. Never edit routing files. |
-| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting has no effect. Slate will remove it when asynchronous thread scheduling becomes the default. |
+| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting enables `thread_status` and `thread_result` in the main session. Both tools look up a thread by its generated identifier and do not wait for the thread. See [Thread lookup tools](#thread-lookup-tools). |
 | `writing.check` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Guidance is automatic with permitted settings. The orchestrator also needs active orchestrator mode. See [`docs/writing-guidance.md`](writing-guidance.md). |
 | `writing.remind` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Orchestrator and worker reminders have separate delivery rules. See [`docs/writing-guidance.md`](writing-guidance.md). |
 | `writing.remindPercent` | number | ignored | This retired key remains accepted and ignored. Slate emits a notice. Replace it with `writing.remindTurns`, which counts completed turns instead of a token-budget share. |
@@ -240,6 +240,24 @@ The project must be trusted before Slate reads this file. Start a new session af
 Notification settings define permissions and text policy. Slate validates these settings at session start. Slate registers terminal, bell, native and push delivery channels. A channel is one delivery route. Slate registers no notification tool. See [Notifications](#notifications) for automatic delivery and setup.
 
 Invalid values produce generic warnings that name the setting and its home or project source without showing supplied values. Invalid channel values use the channel defaults, combined with home permission for project values. Invalid detail falls back to `generic`. An invalid minimum delay uses its default. Invalid sequence selection uses `auto`. Invalid or incomplete push destinations disable push.
+
+## Thread lookup tools
+
+Set `workflow.asyncThreadScheduling` to `true` to enable thread lookup in the main session.
+Use `thread_status` to read the state of one thread.
+Use `thread_result` to read its finished result.
+Pass the generated thread identifier, such as `t1`.
+A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
+The result becomes complete after that work ends.
+
+Pi respects an allowed list set with `--tools`.
+Use the hard exclusion `--exclude-tools thread_status,thread_result` to block both lookup tools.
+A hard exclusion blocks the named tools even when an allowed list includes them.
+The removal modifier `--tools -thread_result` does not remove a lookup tool.
+Pi applies that modifier before Slate defines the lookup tools.
+
+Slate reserves both names in workers even when thread lookup is off.
+Slate rejects a selected worker extension that defines either name.
 
 ## Action concurrency and script workers
 
