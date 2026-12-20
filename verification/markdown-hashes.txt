@@ -22,17 +22,17 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 bca72f6c29aaa6065f17db0be8bff61f865d7eb4ae6a5d0d556b236f03a6c643  docs/configuration.md
 
-e56c92ae822ab214c5891bab26b155c26e5cc4cf7561e77f6bcd5bc354b4fdb5  docs/context-budget.md
+60f5cb98ff0cd7bce394990381d384d960d6e9f8f3beb6479a9370e703071a3b  docs/context-budget.md
 
 acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
 
-178beb339a965954ba7be36806c650cbe868a24f62fe3621177fcdf6edf07517  docs/design-format.md
+94ed5a67b3b102ed4dfae95774b7138f085ff00369a403a78d3876991f783610  docs/design-format.md
 
-da242432261ac62d450641dfbd6c7376ea600985dab337bee4edf6b8cacaf794  docs/design-principles.md
+6be3c370da0de4775c55117fdd3c3aed4eda4b75252ce9a729804667444db5a1  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
-b529f9d85b395ed6cec995ab260b8dcb2ffea2ec6fb1d8a637d669735a7aed00  docs/maps.md
+28ddb41d5d2dbab3b08e8760aecfee686758c4f1a10e914f573d294458187a22  docs/maps.md
 
 f3cc0c0855d62313f53572658d79555a2c12f2a8e9f498922150e67699ece3ad  docs/model-routing.md
 
@@ -84,7 +84,7 @@ fbbe02c09d69d3124126ca942903e99202969273d8cc739402f5cabc2014e5b3  docs/track-wor
 
 00b84438b6910d96cb5da9dde8980eac1bb61ff499232afed3976ed08d471da2  docs/user-notes.md
 
-2a7b7cdba737aa5da11501a41b39d27f740ffc6b75d179d9c38ec3311b8291f8  docs/writing-guidance.md
+26f8dd352841333a235fbec1d8c9a950e6ada5bfee3d0a1fbe9440c89fb61993  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-268b5ccc90801958b5b9b1390ed55d15a1595d0dae29799768c39fad5c2d6de2  verification/README.md
+bc92b52bb261005aecf37ea06a00191ce8f052eae8c036c70539e4a814b5b244  verification/README.md

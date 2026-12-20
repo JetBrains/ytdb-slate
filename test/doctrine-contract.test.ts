@@ -292,7 +292,7 @@ test("every declared doctrine composition fits the original production hook", { 
 
 test("P14 preserves exact conditional text, P13, and published byte figures", { timeout: 5000 }, async () => {
   const source = readFileSync(DESIGN_PRINCIPLES_DOC, "utf8"), budget = readFileSync(join(process.cwd(), "docs", "context-budget.md"), "utf8");
-  const body = "- **P14 — Put workflow steps in code.** *(Repo-local note, not from the report.)*\n"
+  const body = "- **P14 — Put workflow steps in code.**\n  *(Repo-local note, not from the report.)*\n"
     + "  Move a workflow step into Slate code when code can perform or check it in a mechanical, deterministic way.\n"
     + "  The move reduces the prompt text in the orchestrator context, and code performs the step the same way each time.\n"
     + "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
@@ -314,7 +314,7 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     sampleBlock + samplePrior + "\n" + sampleTable,
     samplePrior + sampleBlock + "\n" + sampleTable + "\n" + sampleRow,
   ].map((text) => valid(text, sampleBlock, sampleRow)), [true, false, false]);
-  assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [429, 457, 145]);
+  assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [431, 459, 145]);
   const published = [
     "P14 enters neither injected totals nor the always-loaded principle subset.",
     "Read P14 only when reading [design-principles.md](design-principles.md).",
@@ -322,11 +322,11 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     "Explaining or changing Slate can require design-principles.md.",
     "Unusual routing or compaction can also require design-principles.md.",
     "Routine dispatch does not require design-principles.md.",
-    "The P14 body contains 429 UTF-8 bytes, including the final line feed.",
-    "The heading and body contain 457 bytes.",
+    "The P14 body contains 431 UTF-8 bytes, including the final line feed.",
+    "The heading and body contain 459 bytes.",
     "The separate principle-table row contains 145 bytes without its final line feed.",
-    "A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
-    "The complete design-principles.md document adds 604 bytes for P14.",
+    "A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.",
+    "The complete design-principles.md document adds 606 bytes for P14.",
   ];
   const validBudget = (text: string, statements = published): boolean => statements.every((line) => text.split(line).length === 2);
   assert.ok(validBudget(budget));
@@ -335,7 +335,7 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
   assert.deepEqual([sampleBudget, sampleStatements[0]!, sampleBudget + "\n" + sampleStatements[1]]
     .map((text) => validBudget(text, sampleStatements)), [true, false, false]);
   const p13 = source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2);
-  assert.equal(createHash("sha256").update(p13).digest("hex"), "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766");
+  assert.equal(createHash("sha256").update(p13).digest("hex"), "7b48a40c2c8ae43073138dd457e7540ae0634e99e60685e849444829de759367");
   assert.doesNotMatch(await renderDoctrine(), /Put workflow steps in code/);
 });
 
@@ -620,7 +620,7 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
     const retained = "Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for record triggers.\nEntering a design track triggers its research log and nested gates.\nAn ordinary code track or a high-level design alone triggers neither extra record.\nThat section names the exceptions for standalone designs and maps.\nQuestions follow unresolved decisions rather than record or track counts.\n";
     const valid = (text: string) => text === retained && !text.includes("Use [design-principles.md]");
     assert.ok(valid(proportional));
-    assert.ok(readFileSync(DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document."));
+    assert.ok(readFileSync(DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.**\n  Doctrine rule 10 points to this document."));
   }
 });
 
@@ -851,33 +851,74 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.doesNotMatch(normalized, /\bSENT\d+\b/);
 });
 
+const invalidRosterLine = "invalid roster line; update docs/writing-guidance.md in the same commit";
+
+function compareWritingRoster(lines: string[], expected: readonly string[]): void {
+  const entries: string[] = [];
+  for (const line of lines) {
+    const startsEntry = /^- .+$/.test(line);
+    const continuesEntry = /^  \S.*$/.test(line);
+    assert.ok(startsEntry || continuesEntry, invalidRosterLine);
+    if (startsEntry) {
+      entries.push(line.slice(2));
+    } else {
+      assert.ok(entries.length > 0, "writing roster continuation has no entry");
+      entries[entries.length - 1] += " " + line.slice(2);
+    }
+  }
+  assert.deepEqual(entries, expected, "writing roster changed; update docs/writing-guidance.md in the same commit");
+}
+
 test("writing guide rosters match the frozen production rosters", () => {
   const guide = readFileSync(WRITING_GUIDANCE_DOC, "utf8");
-  const bullets = (start: string, end: string): string[] => {
+  const rosterLines = (start: string, end: string): string[] => {
     const from = guide.indexOf(start);
     const to = guide.indexOf(end, from + start.length);
     assert.ok(from >= 0 && to > from, "roster markers missing; update docs/writing-guidance.md in the same commit");
     const lines = guide.slice(from + start.length, to).split("\n");
     while (lines[0] === "") lines.shift();
     while (lines.at(-1) === "") lines.pop();
-    assert.ok(lines.every((line) => /^- .+$/.test(line)), "invalid roster line; update docs/writing-guidance.md in the same commit");
-    return lines.map((line) => line.slice(2));
+    return lines;
   };
   const cue = "The `Interaction requirements:` block follows the design requirements.\nThe block covers forms, internal records, file requests and complete explanations.";
   const scope = "This exact scope guard follows the interaction requirements:";
   assert.equal(guide.split(cue).length, 2);
   assert.ok(guide.includes(cue + "\n" + scope));
   assert.ok(Object.isFrozen(WRITING_REQUIREMENTS) && Object.isFrozen(DESIGN_REQUIREMENTS));
-  assert.deepEqual(
-    bullets("The doctrine includes these ten requirements in this order:", "The doctrine also renders"),
+  compareWritingRoster(
+    rosterLines("The doctrine includes these ten requirements in this order:", "The doctrine also renders"),
     WRITING_REQUIREMENTS.map((entry) => entry.text),
-    "writing roster changed; update docs/writing-guidance.md in the same commit",
   );
+  const designLines = rosterLines("The seven design requirements are:", cue);
+  assert.ok(designLines.every((line) => /^- .+$/.test(line)), invalidRosterLine);
   assert.deepEqual(
-    bullets("The seven design requirements are:", cue),
+    designLines.map((line) => line.slice(2)),
     DESIGN_REQUIREMENTS.map((entry) => entry.text),
     "design roster changed; update docs/writing-guidance.md in the same commit",
   );
+});
+
+const sampleWritingRoster = ["The tile is blue. The tile is square. The tile is smooth.", "The frame is green."];
+
+test("writing roster joins a three-line entry to its one-line form", () => {
+  compareWritingRoster(["- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green."], sampleWritingRoster);
+  compareWritingRoster(["- The tile is blue.", "  The tile is square.", "  The tile is smooth.", "- The frame is green."], sampleWritingRoster);
+});
+
+for (const [name, lines] of [
+  ["a changed word", ["- The tile is red. The tile is square. The tile is smooth.", "- The frame is green."]],
+  ["a removed entry", ["- The tile is blue. The tile is square. The tile is smooth."]],
+  ["an added entry", ["- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green.", "- The shelf is narrow."]],
+] as const) {
+  test(`writing roster rejects ${name}`, () => {
+    assert.throws(() => compareWritingRoster([...lines], sampleWritingRoster), /writing roster changed/);
+  });
+}
+
+test("writing roster rejects a continuation before any entry", () => {
+  assert.throws(() => compareWritingRoster([
+    "  The shelf is narrow.", "- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green.",
+  ], sampleWritingRoster), /writing roster continuation has no entry/);
 });
 
 test("mode uses the five-turn reminder fallback when writing config is absent", { timeout: 5000 }, async () => {

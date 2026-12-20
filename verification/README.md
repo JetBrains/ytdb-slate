@@ -1525,15 +1525,15 @@ The review document reflow approval sets 66 growth ceilings to their measured va
 The adjusted basis removes the prior review text measurement change from each measured read.
 The review document reflow approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 170,799 bytes with publishing off and 182,311 with publishing on.
-Publishing-off ordinary maximum limits are 206,908 bytes in phases 2–4 and 258,960 in phases 5–6.
-The nested research resume maxima are 215,960 bytes with publishing off and 227,472 with publishing on.
+Ordinary research maximum limits are 170,936 bytes with publishing off and 182,448 with publishing on.
+Publishing-off ordinary maximum limits are 207,045 bytes in phases 2–4 and 259,097 in phases 5–6.
+The nested research resume maxima are 216,097 bytes with publishing off and 227,609 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 88,189 bytes in phase 1, 124,298 in phases 2–4 and 148,467 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 218,420 bytes.
-Publishing-off ordinary research measures 88,189 required and 170,799 maximum bytes.
-The separate child research reservation limits are 88,189 required and 170,799 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 218,557 bytes.
+Publishing-off ordinary research measures 88,189 required and 170,936 maximum bytes.
+The separate child research reservation limits are 88,189 required and 170,936 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1674,6 +1674,12 @@ stays at or below its limit needs no new limit approval.
 Before raising a limit, present the proposed literal limit and obtain user approval.
 The approval of 2026-12-18 covers only the limits set by the record rule change.
 Under that approval, only limits exceeded by the measured read rise to its measured size.
+On 2026-12-19 the user also approved increases to 13 read limits for the design document reflow, which covers the design, map and writing documents.
+The user approved each literal limit of that increase.
+For ordinary work with publishing off or on, phases 1 to 6 add 137 bytes to each maximum limit.
+The child research reservation adds 137 bytes to its maximum limit.
+The design document reflow approval raises 38 maximum growth ceilings by 137 bytes.
+The design document reflow approval permits no other increase.
 Update the phase limit data in
 `verification/workflow-context-map.mjs` and the independent expected phase
 limits in `test/workflow-context-budget.test.ts` where affected. Update affected

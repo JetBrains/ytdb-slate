@@ -57,11 +57,17 @@ A map is neither a test report nor a low-level design.
 
 ## Length and form
 
-Aim for about 1,500 words. Count prose and tables, not diagrams.
-Reduce only detail, never required form or meaning. Explain an excess.
-Report omitted questions and inadequate code-track detail. Link to applicable task notes.
-Use topic headings in reader order. No terms section. Explain terms at first use.
-Use one idea per sentence. Link ideas by cause, order or condition.
+Aim for about 1,500 words.
+Count prose and tables, not diagrams.
+Reduce only detail, never required form or meaning.
+Explain an excess.
+Report omitted questions and inadequate code-track detail.
+Link to applicable task notes.
+Use topic headings in reader order.
+No terms section.
+Explain terms at first use.
+Use one idea per sentence.
+Link ideas by cause, order or condition.
 Choose among text, tables, diagrams and pseudocode on equal terms.
 Explain diagrams and pseudocode.
 

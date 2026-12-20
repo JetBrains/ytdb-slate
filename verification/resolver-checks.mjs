@@ -910,11 +910,14 @@ try {
 			["doctrine contract roster", readFileSync(join(REPO, "test", "doctrine-contract.test.ts"), "utf8"), 1],
 			["writing guide roster", readFileSync(join(REPO, "docs", "writing-guidance.md"), "utf8"), 1],
 		];
+		const guideWritingLines = writingLines.map((line, index) => index === 1
+			? "Use plain words that appear in standard libraries and textbooks.\n  Treat any other term as new.\n  A multi-word noun phrase, an abbreviation and a CamelCase name are terms."
+			: line);
 		const designCopySources = copySources.filter(([name]) => name !== "writing guide roster");
 		const literalOccurrences = (source, line) => source.split(line).length - 1;
 		// This rule counts literal occurrences. Text inside a comment satisfies it. Issue SLA-317 tracks the general solution.
-		check("writing-copy-independence", copySources.every(([, source, copies]) => writingLines.every((line) => literalOccurrences(source, line) >= copies)) && designCopySources.every(([, source]) => designLines.every((line) => literalOccurrences(source, line) >= 1)), "every checked roster copy and the writing-guide writing roster remain hand-written literals independent of the production arrays", [
-			...copySources.map(([name, source, copies]) => [name, writingLines.filter((line) => literalOccurrences(source, line) < copies)]),
+		check("writing-copy-independence", copySources.every(([name, source, copies]) => (name === "writing guide roster" ? guideWritingLines : writingLines).every((line) => literalOccurrences(source, line) >= copies)) && designCopySources.every(([, source]) => designLines.every((line) => literalOccurrences(source, line) >= 1)), "every checked roster copy and the writing-guide writing roster remain hand-written literals independent of the production arrays", [
+			...copySources.map(([name, source, copies]) => [name, (name === "writing guide roster" ? guideWritingLines : writingLines).filter((line) => literalOccurrences(source, line) < copies)]),
 			...designCopySources.map(([name, source]) => [`${name} design`, designLines.filter((line) => literalOccurrences(source, line) < 1)]),
 		]);
 		const exactScope = "Exclude research logs, worker task text, and the project's own agent instruction file.";
@@ -1740,7 +1743,7 @@ try {
 	await section("doctrine-p14", async () => {
 		const source = readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8");
 		const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
-		const body = "- **P14 — Put workflow steps in code.** *(Repo-local note, not from the report.)*\n"
+		const body = "- **P14 — Put workflow steps in code.**\n  *(Repo-local note, not from the report.)*\n"
 			+ "  Move a workflow step into Slate code when code can perform or check it in a mechanical, deterministic way.\n"
 			+ "  The move reduces the prompt text in the orchestrator context, and code performs the step the same way each time.\n"
 			+ "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
@@ -1768,11 +1771,11 @@ try {
 			"Explaining or changing Slate can require design-principles.md.",
 			"Unusual routing or compaction can also require design-principles.md.",
 			"Routine dispatch does not require design-principles.md.",
-			"The P14 body contains 429 UTF-8 bytes, including the final line feed.",
-			"The heading and body contain 457 bytes.",
+			"The P14 body contains 431 UTF-8 bytes, including the final line feed.",
+			"The heading and body contain 459 bytes.",
 			"The separate principle-table row contains 145 bytes without its final line feed.",
-			"A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
-			"The complete design-principles.md document adds 604 bytes for P14.",
+			"A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.",
+			"The complete design-principles.md document adds 606 bytes for P14.",
 		];
 		const validBudget = (text, statements = published) => statements.every((line) => text.split(line).length === 2);
 		const sampleStatements = ["The tile is blue.", "The tile is square."];
@@ -1782,10 +1785,10 @@ try {
 		checkAll("doctrine-p14", "P14 has the exact conditional principle, final table row, and independently stated byte figures", [
 			["exact principle and placement", valid(source)],
 			["sample placement accepts the ordered block and rejects a misplaced block and duplicate row", placementResults.join() === "true,false,false", placementResults],
-			["independent byte figures", Buffer.byteLength(body) === 429 && Buffer.byteLength(block) === 457 && Buffer.byteLength(row) === 145],
+			["independent byte figures", Buffer.byteLength(body) === 431 && Buffer.byteLength(block) === 459 && Buffer.byteLength(row) === 145],
 			["published figures and read boundary", validBudget(budget)],
 			["sample budget requires each statement exactly once", budgetResults.join() === "true,false,false", budgetResults],
-			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766"],
+			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "7b48a40c2c8ae43073138dd457e7540ae0634e99e60685e849444829de759367"],
 			["principle stays out of always-loaded text", !(await doctrineFor()).includes("Put workflow steps in code")],
 		]);
 	});
@@ -1876,7 +1879,7 @@ try {
 				const valid = (text) => text === retained && !text.includes("Use [design-principles.md]");
 				return valid(actual);
 			})()],
-			["rationale remains tier two", readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document.")],
+			["rationale remains tier two", readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.**\n  Doctrine rule 10 points to this document.")],
 		]);
 	});
 
@@ -5544,7 +5547,7 @@ verbatim retention of every tool result.`);
 				["general reviewer is outside focus table", roles[0]?.name === "Reviewer I" && roles[0]?.prefix === "RI" && roles[0]?.focusArea === null && !perspectiveBlastRows.some(([area]) => area === "Reviewer I"), roles[0]],
 				["index includes each runtime selector, prefix and focus once", JSON.stringify(indexRows) === JSON.stringify(roles.map((role) => [role.name, role.prefix, role.focusArea ?? "none", role.prefix.toLowerCase()])), indexRows],
 				["regression-gate prefix stays outside roster", !roles.some((role) => role.prefix === "RG") && reviews.includes("RG is a regression-gate prefix and not a perspective"), roles.map((role) => role.prefix)],
-				["on-demand P13 follows P12 and has its approved content and table row", authorGuidelines.indexOf("**P12 —") < authorGuidelines.indexOf("**P13 —") && authorGuidelines.split("**P13 —").length === 2 && authorRegion.count === 1 && hash(authorPrinciple) === "ab8e9a5f89054175231092f5e1ea1826e155d84ade4dacb699e76f8114fa7c2b" && Buffer.byteLength(authorPrinciple, "utf8") === 2311 && Buffer.byteLength(`### Built-in focus-area authoring\n\n${authorPrinciple}`, "utf8") === 2346 && authorGuidelines.split(authorRow).length === 2, { bytes: Buffer.byteLength(authorPrinciple, "utf8"), digest: hash(authorPrinciple) }],
+				["on-demand P13 follows P12 and has its approved content and table row", authorGuidelines.indexOf("**P12 —") < authorGuidelines.indexOf("**P13 —") && authorGuidelines.split("**P13 —").length === 2 && authorRegion.count === 1 && hash(authorPrinciple) === "ab8e9a5f89054175231092f5e1ea1826e155d84ade4dacb699e76f8114fa7c2b" && Buffer.byteLength(authorPrinciple, "utf8") === 2400 && Buffer.byteLength(`### Built-in focus-area authoring\n\n${authorPrinciple}`, "utf8") === 2435 && authorGuidelines.split(authorRow).length === 2, { bytes: Buffer.byteLength(authorPrinciple, "utf8"), digest: hash(authorPrinciple) }],
 			]);
 			const sampleReview = "| Color | Red |\n| Shape | Round |\n| Size | Small |\n\nCenter.";
 			const sampleComposition = (source, charter) => reviewPolicy(source, charter, /^\| (?:Color|Shape|Size) \| (.+) \|$/gm,
