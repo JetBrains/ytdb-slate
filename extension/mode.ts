@@ -78,6 +78,7 @@ import {
 	type WritingChecker,
 } from "./writing.ts";
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
+import type { ThreadLookupTools } from "./tools.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
 const RECORD_TOOLS = ["slate_log", "slate_status"] as const;
@@ -438,6 +439,7 @@ export function registerSlateMode(
 	loadWritingChecker: () => Promise<WritingChecker> = loadWritingCheckerModule,
 	saveSummary: typeof saveStartupSummary = saveStartupSummary,
 	writeModel: typeof writeProjectModel = writeProjectModel,
+	lookupTools?: ThreadLookupTools,
 ): void {
 	let savedTools: string[] | undefined;
 	let uiCtx: ExtensionContext | undefined;
@@ -574,19 +576,21 @@ export function registerSlateMode(
 	});
 
 	const getOrchestratorTools = () => {
-		// Both settings select the same tools.
-		void getConfig().workflow?.asyncThreadScheduling;
 		const registered = pi.getAllTools();
-		return ORCHESTRATOR_TOOLS.filter(name => !isRecordTool(name) ||
+		const base = ORCHESTRATOR_TOOLS.filter(name => !isRecordTool(name) ||
 			registered.find(tool => tool.name === name)?.parameters === recordSchemas[name]);
+		return [...base, ...(lookupTools?.allowedNames() ?? [])];
 	};
+
+	const outsideTools = (names: string[]) =>
+		names.filter(name => !CHANGE_TOOLS.has(name) && !lookupTools?.withheld(name));
 
 	const enforceToolLimit = (allowedTools: string[]) => {
 		const active = pi.getActiveTools();
 		if (savedTools) {
 			const seen = new Set(savedTools);
 			for (const name of active) {
-				if (!CHANGE_TOOLS.has(name) && !allowedTools.includes(name) && !seen.has(name)) {
+				if (!CHANGE_TOOLS.has(name) && !lookupTools?.withheld(name) && !allowedTools.includes(name) && !seen.has(name)) {
 					savedTools.push(name);
 					seen.add(name);
 				}
@@ -599,13 +603,13 @@ export function registerSlateMode(
 
 	const setMode = (on: boolean, persist: boolean) => {
 		if (on && !store.orchestratorMode) {
-			savedTools = pi.getActiveTools().filter((name) => !CHANGE_TOOLS.has(name));
+			savedTools = outsideTools(pi.getActiveTools());
 			enforceToolLimit(getOrchestratorTools());
 		} else if (!on && store.orchestratorMode) {
 			const baseline = savedTools ?? pi.getAllTools().map((tool) => tool.name);
 			const allowedTools = getOrchestratorTools();
 			const extras = pi.getActiveTools().filter((name) => !allowedTools.includes(name));
-			pi.setActiveTools([...new Set([...baseline, ...extras])].filter((name) => !CHANGE_TOOLS.has(name)));
+			pi.setActiveTools(outsideTools([...new Set([...baseline, ...extras, ...(lookupTools?.allowedNames() ?? [])])]));
 			savedTools = undefined;
 		}
 		if (!on) { store.paused = false; store.pauseReason = undefined; } // a pause is meaningless outside orchestrator mode
@@ -788,7 +792,12 @@ export function registerSlateMode(
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		if (!store.orchestratorMode) return;
+		if (!store.orchestratorMode) {
+			const active = pi.getActiveTools();
+			const next = active.filter(name => !lookupTools?.withheld(name));
+			if (next.length !== active.length) pi.setActiveTools(next);
+			return;
+		}
 		enforceToolLimit(getOrchestratorTools());
 		const config = getConfig();
 		// Untrusted callers need the loader's home-only view, not a JSON flag.
@@ -813,6 +822,8 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
+		const refusal = lookupTools?.callRefusal(event.toolName);
+		if (refusal !== undefined) return { block: true, reason: refusal };
 		if (isRecordTool(event.toolName)) {
 			if (!store.orchestratorMode) return { block: true, reason: outsideMode().message };
 			if (!getOrchestratorTools().includes(event.toolName)) {
@@ -997,14 +1008,15 @@ export function registerSlateMode(
 		}
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
-			if (active.some((name) => CHANGE_TOOLS.has(name))) pi.setActiveTools(active.filter((name) => !CHANGE_TOOLS.has(name)));
+			const next = outsideTools(active);
+			if (next.length !== active.length) pi.setActiveTools(next);
 		} else {
 			const allowedTools = getOrchestratorTools();
 			if (!savedTools) {
 				const active = pi.getActiveTools();
 				// A restricted restored set can include new tools. It is not a pre-mode baseline.
 				if (seededMode || allowedTools.some((name) => !active.includes(name))) {
-					savedTools = active.filter((name) => !CHANGE_TOOLS.has(name));
+					savedTools = outsideTools(active);
 				}
 			}
 			enforceToolLimit(allowedTools);

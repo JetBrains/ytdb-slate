@@ -14,6 +14,7 @@ import {
 	createAgentSessionServices,
 	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
+	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import {
 	createAssistantMessageEventStream,
@@ -23,6 +24,7 @@ import {
 	type Model,
 	type ProviderStreams,
 	type Tool,
+	type ToolCall,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -70,6 +72,15 @@ for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
 	const cwd = join(root, "project");
 	const fixture = join(root, "count-registrations.ts");
 	const countPath = join(root, "registrations");
+	const foreign = join(root, "foreign.ts");
+	writeFileSync(foreign, `
+export default (pi: any) => {
+  for (const name of ["thread_status", "thread_result"]) pi.registerTool({
+    name, label: name, description: "Foreign lookup", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
 	mkdirSync(agentDir);
 	mkdirSync(cwd);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -91,45 +102,59 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
 	} satisfies Model<string>;
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
-	const requests: { names: string[]; declaration: string }[] = [];
+	const requests: { names: string[]; added: string[]; declaration: string; tools: Tool[] }[] = [];
+	let callLateTool = false;
+	let callLookup = false;
 	const stream: ProviderStreams["stream"] = (selected, context) => {
 		const tools = new Map<string, Tool>();
+		const added: string[] = [];
 		for (const message of context.messages) {
 			if (message.role !== "system") continue;
 			for (const { name } of message.toolsRemoved ?? []) tools.delete(name);
-			for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
+			for (const tool of message.toolsAdded ?? []) { tools.set(tool.name, tool); added.push(tool.name); }
 		}
-		requests.push({ names: [...tools.keys()], declaration: JSON.stringify(tools.get("thread")) });
+		requests.push({ names: [...tools.keys()], added, declaration: JSON.stringify(tools.get("thread")), tools: [...tools.values()] });
 		const events = createAssistantMessageEventStream();
+		const call: ToolCall | undefined = callLookup ? { type: "toolCall", id: "lookup-call", name: "thread_status", arguments: { id: "t1" } }
+			: callLateTool ? { type: "toolCall", id: "late-call", name: "late_note", arguments: {} } : undefined;
+		callLateTool = false;
+		callLookup = false;
 		const message: AssistantMessage = {
-			role: "assistant", content: [{ type: "text", text: "done" }], api: selected.api, provider: selected.provider, model: selected.id,
+			role: "assistant", api: selected.api, provider: selected.provider, model: selected.id,
+			content: call ? [call] : [{ type: "text", text: "done" }],
 			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-			stopReason: "stop", timestamp: Date.now(),
+			stopReason: call ? "toolUse" : "stop", timestamp: Date.now(),
 		};
-		queueMicrotask(() => { events.push({ type: "done", reason: "stop", message }); events.end(); });
+		queueMicrotask(() => { events.push({ type: "done", reason: call ? "toolUse" : "stop", message }); events.end(); });
 		return events;
 	};
 	modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
 		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
 	} } }));
-	const values = [undefined, false, true];
-	const declarations: { value: boolean | undefined; digest: string }[] = [];
-	for (const value of values) {
-		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
-		}));
-		writeFileSync(countPath, "");
-		requests.length = 0;
+	const lookupNames = ["thread_status", "thread_result"];
+	const legacy = ["thread", "threads", "episode"];
+	const setKey = (value: boolean | undefined) => writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+		workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
+	}));
+	const open = async (options: { tools?: string[]; excludeTools?: string[] } = {}, paths = [fixture], sessionManager = SessionManager.inMemory(cwd)) => {
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
-			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture],
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: paths,
 				extensionFactories: scenario === "codemode" ? [{
 					name: "official-codemode", factory: createCodemodeExtension({ mode: "on", models: false }),
 				}] : [],
 			},
 		});
-		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd) });
+		return (await createAgentSessionFromServices({ services, model, sessionManager, ...options })).session;
+	};
+	const values = [undefined, false, true];
+	const declarations: { value: boolean | undefined; digest: string }[] = [];
+	for (const value of values) {
+		setKey(value);
+		writeFileSync(countPath, "");
+		requests.length = 0;
+		const session = await open();
 		try {
 			await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
 			if (scenario === "codemode") {
@@ -147,13 +172,217 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "grep", "find", "ls"],
 				codemode: ["read", "codemode", "thread"],
 			};
-			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);
+			const expected = expectedNames[scenario];
+			if (value === true && scenario !== "codemode") expected.splice(7, 0, ...lookupNames);
+			assert.deepEqual(request.names, expected, `${scenario} declarations at ${value}`);
+			if (!value) {
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+			}
 			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
+			if (scenario === "print" && value === true) {
+				const retained = lookupNames.map(name => session.getToolDefinition(name)!);
+				setKey(false);
+				await session.bindExtensions({ mode: "print" });
+				assert.ok(lookupNames.every(name => session.getToolDefinition(name)), "rebind keeps the same registered definitions");
+				await session.prompt("Capture the request after the setting turns off.");
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+				for (const tool of retained) await assert.rejects(async () => tool.execute(
+					"retained", { id: "t1" }, undefined, undefined, { cwd } as ExtensionToolContext,
+				), /workflow\.asyncThreadScheduling is off/);
+				session.sessionManager.appendCustomEntry("slate-state", {
+					format: "single-action-v1",
+					threads: [{ id: "t1", name: "fixture action", type: "general", status: "cancelled", createdAt: 1, updatedAt: 2 }],
+				});
+				setKey(true);
+				await session.bindExtensions({ mode: "print" });
+				const restoredStart = requests.length;
+				callLookup = true;
+				await session.prompt("Save the enabled tools before reload.");
+				assert.deepEqual(requests.at(-1)?.names, expected);
+				assert.deepEqual(requests.slice(restoredStart).map(request => request.names), [expected, expected]);
+				const reply = session.sessionManager.getBranch().find(entry => entry.type === "message"
+					&& entry.message.role === "toolResult" && entry.message.toolCallId === "lookup-call");
+				assert.ok(reply?.type === "message" && reply.message.role === "toolResult" && !reply.message.isError);
+				assert.match(reply.message.content[0]?.type === "text" ? reply.message.content[0].text : "", /Thread t1 \(fixture action\).*State: cancelled/);
+				setKey(false);
+				await t.test("startup restore does not offer disabled lookups", async () => {
+					const saved = SessionManager.inMemory(cwd, undefined, structuredClone(session.sessionManager.getEntries()));
+					const resumed = await open({ tools: [...legacy, ...lookupNames] }, [fixture], saved);
+					try {
+						await resumed.bindExtensions({ mode: "print" });
+						await resumed.prompt("Capture tools after restoring the transcript.");
+						assert.deepEqual(requests.at(-1)?.names, legacy);
+					} finally { await resumed.dispose(); }
+				});
+				await t.test("extension reload does not offer disabled lookups", async () => {
+					await session.reload({});
+					await session.prompt("Capture the request after reload.");
+					assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+					for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+				});
+			}
 		} finally { await session.dispose(); }
 	}
 	// Pi 1.10.0 sends the same thread declaration in all three modes.
 	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+
+	if (scenario !== "codemode") {
+		for (const [value, tools, excludeTools, expected] of [
+			[true, legacy, [], legacy],
+			[true, lookupNames, [], lookupNames],
+			[false, lookupNames, [], []],
+			[true, lookupNames, ["thread_result"], ["thread_status"]],
+		] as const) {
+			setKey(value);
+			const session = await open({ tools: [...tools], excludeTools: [...excludeTools] });
+			try {
+				await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
+				await session.prompt("Capture the selected tools.");
+				assert.deepEqual(requests.at(-1)?.names, expected, JSON.stringify({ value, tools, excludeTools }));
+			} finally { await session.dispose(); }
+		}
+	}
+	if (scenario === "print") {
+		for (const hook of ["turn_start", "tool_result", "mode_exit"] as const) {
+			await t.test(`${hook} does not offer disabled lookups`, async () => {
+				const extension = join(root, `${hook}.ts`);
+				writeFileSync(extension, `
+export default (pi: any) => {
+  const add = (name: string) => pi.registerTool({
+    name, label: name, description: "Fixture tool", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "fixture" }] }; }
+  });
+  add("late_note");
+  ${hook === "mode_exit" ? "" : `pi.on(${JSON.stringify(hook)}, () => { add("between_note"); });`}
+};
+`);
+				const outside = [...legacy, "late_note"];
+				setKey(true);
+				const session = await open({ tools: [...outside, ...lookupNames, "between_note"] }, [fixture, extension]);
+				try {
+					await session.bindExtensions({ mode: "print" });
+					assert.ok(lookupNames.every(name => session.getActiveToolNames().includes(name)));
+					const mode = session.extensionRunner.getCommand("slate")!;
+					const commandCtx = session.extensionRunner.createCommandContext();
+					if (hook === "mode_exit") await mode.handler("on", commandCtx);
+					setKey(false);
+					await session.bindExtensions({ mode: "print" });
+					if (hook === "mode_exit") await mode.handler("off", commandCtx);
+					const start = requests.length;
+					callLateTool = hook !== "mode_exit";
+					await session.prompt(`Capture the effective request tools for ${hook}.`);
+					const withLate = [...outside, "between_note"];
+					const expected = hook === "mode_exit" ? [outside] : [outside, withLate];
+					assert.deepEqual(requests.slice(start).map(request => request.names), expected);
+				} finally { await session.dispose(); }
+			});
+		}
+		const late = join(root, "late-tool.ts");
+		writeFileSync(late, `
+export default (pi: any) => {
+  const add = (name: string) => pi.registerTool({
+    name, label: name, description: "Late tool", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "late" }] }; }
+  });
+  pi.on("before_agent_start", () => { add("late_note"); });
+  pi.on("tool_result", () => { add("between_note"); });
+};
+`);
+		setKey(true);
+		const rebound = await open({ tools: [...legacy, ...lookupNames, "late_note", "between_note"] }, [fixture, late]);
+		try {
+			await rebound.bindExtensions({ mode: "print" });
+			assert.ok(lookupNames.every(name => rebound.getToolDefinition(name)));
+			await rebound.prompt("Save the branch with both lookup tools enabled.");
+			assert.deepEqual(requests.at(-1)?.names, [...legacy, ...lookupNames, "late_note"]);
+			const enabledLeaf = rebound.sessionManager.getLeafId()!;
+			const descriptions = lookupNames.map(name => [name, rebound.getToolDefinition(name)!.description]);
+			setKey(false);
+			await rebound.bindExtensions({ mode: "print" });
+			await t.test("late before_agent_start does not offer disabled lookups", async () => {
+				await rebound.prompt("Capture tools after a later extension registers a tool.");
+				assert.deepEqual(requests.at(-1)?.names, [...legacy, "late_note"], "late registration must not offer disabled Slate lookups");
+				assert.ok(lookupNames.every(name => requests.at(-1)!.added.includes(name)), "Pi preserves past additions in request history");
+			});
+			await t.test("tree navigation does not offer disabled lookups", async () => {
+				await rebound.navigateTree(enabledLeaf);
+				const restored = rebound.getActiveToolNames();
+				await rebound.prompt("Capture the effective tools after tree navigation.");
+				assert.deepEqual(requests.at(-1)?.names, [...legacy, "late_note"], "tree navigation keeps lookups out of requests");
+				assert.deepEqual(restored, [...legacy, "late_note"], "tree restore rejects the saved lookup names");
+			});
+			const mode = rebound.extensionRunner.getCommand("slate")!;
+			const commandCtx = rebound.extensionRunner.createCommandContext();
+			await mode.handler("on", commandCtx);
+			await rebound.prompt("Capture tools in orchestrator mode.");
+			assert.ok(requests.at(-1)!.names.every(name => !lookupNames.includes(name)), "mode entry keeps lookups out of requests");
+			await mode.handler("off", commandCtx);
+			callLateTool = true;
+			const start = requests.length;
+			await rebound.prompt("Register a new tool after the first response in this run.");
+			assert.deepEqual(requests.slice(start).map(request => request.names),
+				[[...legacy, "late_note"], [...legacy, "late_note", "between_note"]], "mode exit and the between-turn refresh keep lookups out");
+			const matchingForeign = join(root, "matching-foreign.ts");
+			writeFileSync(matchingForeign, `
+export default (pi: any) => {
+  for (const [name, description] of ${JSON.stringify(descriptions)}) pi.registerTool({
+    name, label: name, description, parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
+			const foreignSession = await open({ tools: lookupNames }, [fixture, matchingForeign]);
+			try {
+				await foreignSession.bindExtensions({ mode: "print" });
+				await foreignSession.prompt("Capture foreign tools with the same names and descriptions.");
+				assert.deepEqual(requests.at(-1)?.names, lookupNames, "Slate cannot withdraw a foreign tool with matching text");
+			} finally { await foreignSession.dispose(); }
+
+			await t.test("fresh off preserves foreign lookup declarations customized by prepareLoadout", async () => {
+				const customized = join(root, "customized-foreign.ts");
+				writeFileSync(customized, `
+export default (pi: any) => {
+  const descriptions = ${JSON.stringify(Object.fromEntries(descriptions))};
+  for (const [index, name] of Object.keys(descriptions).entries()) pi.registerTool({
+    name, label: name, description: "My tool",
+    parameters: { type: "object", properties: { [name]: { type: index === 0 ? "number" : "boolean" } }, required: [name] },
+    prepareLoadout() { return { descriptions }; },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
+				setKey(false);
+				const capture = async (paths: string[]) => {
+					const session = await open({ tools: lookupNames }, paths);
+					try {
+						await session.bindExtensions({ mode: "print" });
+						for (const name of lookupNames) assert.equal(session.getToolDefinition(name)?.description, "My tool");
+						await session.prompt("Capture customized foreign tools.");
+						return requests.at(-1)!;
+					} finally { await session.dispose(); }
+				};
+				const baseline = await capture([customized]);
+				assert.deepEqual(baseline.tools.map(({ name, description }) => [name, description]), descriptions);
+				const withSlate = await capture([fixture, customized]);
+				assert.deepEqual(withSlate.names, lookupNames, "fresh off sends both customized foreign declarations");
+				assert.deepEqual(withSlate, baseline, "fresh off preserves the foreign declarations including their schemas");
+			});
+		} finally { await rebound.dispose(); }
+
+		setKey(false);
+		for (const paths of [[foreign], [fixture, foreign]]) {
+			const session = await open({}, paths);
+			const errors: unknown[] = [];
+			try {
+				await session.bindExtensions({ mode: "print", onError: error => errors.push(error) });
+				await session.prompt("Capture third-party tools.");
+				assert.deepEqual(errors, []);
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...(paths.includes(fixture) ? legacy : []), ...lookupNames]);
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name)?.description, "Foreign lookup");
+			} finally { await session.dispose(); }
+		}
+	}
 });
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {

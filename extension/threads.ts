@@ -324,6 +324,7 @@ export class ThreadManager {
 	private closingWorkers = new Set<Promise<void>>();
 	/** Dispatch finalizers that manager teardown must join before it can return. */
 	private actionFinalizers = new Map<string, Promise<void>>();
+	private finalWarnings = new WeakMap<ThreadRecord, readonly string[]>();
 	/** One manager-wide teardown operation. Its presence permanently closes this manager. */
 	private teardownPromise: Promise<void> | undefined;
 	private teardownStarted = false;
@@ -367,6 +368,14 @@ export class ThreadManager {
 		this.readReviewFile = readReviewFile ?? ((file) => readFileSync(file, "utf8"));
 		// Action concurrency and request pacing limit different quantities.
 		this.semaphore = new Semaphore(sanitizeMaxConcurrent(config.maxConcurrent));
+	}
+
+	resultComplete(thread: ThreadRecord): boolean {
+		return thread.status !== "queued" && thread.status !== "running" && !this.actionFinalizers.has(thread.id);
+	}
+
+	resultWarnings(thread: ThreadRecord): readonly string[] | undefined {
+		return this.finalWarnings.get(thread);
 	}
 
 	getConfig(): SlateConfig {
@@ -731,6 +740,8 @@ export class ThreadManager {
 		const display = new ActionDisplayProgress();
 		let result: DispatchResult | undefined;
 		let failure: { error: unknown } | undefined;
+		const warnings: string[] = [];
+		const cleanupWarnings: string[] = [];
 		try {
 			if (signal?.aborted) this.cancelBeforeStart(thread);
 			await this.semaphore.acquire();
@@ -740,7 +751,7 @@ export class ThreadManager {
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
-				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display, publishStart);
+				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display, publishStart);
 			} finally {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
@@ -751,10 +762,12 @@ export class ThreadManager {
 				let retention: string | undefined;
 				try { await shutdown(); } catch (error) {
 					failure ??= { error };
+					cleanupWarnings.push(`Worker cleanup failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`);
 					if (temporary) retention = retainedActionTemporary(temporary.path, error);
 				}
 				if (temporary && retention === undefined) retention = await finishActionTemporary(temporary);
 				if (retention !== undefined) {
+					cleanupWarnings.push(retention);
 					if (failure) failure.error = new Error(`${failure.error instanceof Error ? failure.error.message : String(failure.error)} ${retention}`, { cause: failure.error });
 					else if (result) {
 						display.warn(retention);
@@ -763,6 +776,9 @@ export class ThreadManager {
 				}
 			} finally {
 				if (temporary) this.store.actionTemporaryOwners.delete(temporary);
+				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
+					this.finalWarnings.set(thread, [...warnings, ...cleanupWarnings]);
+				}
 				if (acquired) this.semaphore.release();
 				this.actionFinalizers.delete(thread.id);
 				finishFinalizer();
@@ -779,6 +795,7 @@ export class ThreadManager {
 		episodeId: string,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
+		warnings: string[],
 		onProgress?: (p: DispatchProgress) => void,
 		admission?: RecoveryAdmission,
 		initialRoute?: RecoveryCandidate,
@@ -810,7 +827,6 @@ export class ThreadManager {
 			if (cost !== undefined) compactionCostUsd = (compactionCostUsd ?? 0) + cost;
 		};
 		const lines: string[] = [];
-		const warnings: string[] = [];
 		const progressWarnings: string[] = [];
 		const reportProgressFailure = (error: unknown) => {
 			const message = `slate: progress callback failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}`;

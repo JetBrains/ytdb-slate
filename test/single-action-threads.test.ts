@@ -14,7 +14,7 @@ import test, { type TestContext } from "node:test";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
-import { registerSlateTools } from "../extension/tools.ts";
+import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchResult } from "../extension/threads.ts";
@@ -2458,12 +2458,13 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     async setModel(model: { provider: string; id: string; contextWindow: number }) { session.model = model; },
     setThinkingLevel(level: string) { session.thinkingLevel = level; },
     async abort() {}, shutdownWorker: () => hooks.closing(),
+    async sendCustomMessage() {},
     prompt(): Promise<void> { return Promise.resolve(); },
   };
   const internals = manager as unknown as {
     live: Map<string, typeof session>;
     requestContracts: Map<string, WorkerRequestContract>;
-    openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void }): Promise<{ session: typeof session }>;
+    openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract; observeSession(session: unknown): void; report(message: string): void }): Promise<{ session: typeof session }>;
     semaphore: { waiters: unknown[]; release(): void };
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
@@ -2788,13 +2789,121 @@ test("split dispatch preserves the original rejection for a late consumer", { ti
   assert.equal(child.status, 0, child.stderr);
 });
 
+function lookupDispatch(f: ReturnType<typeof startFixture>) {
+  const tools = new Map<string, ToolDefinition>();
+  const pi = {
+    registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
+    getAllTools: () => [...tools.values()],
+    getActiveTools: () => [...tools.keys()],
+  } as unknown as ExtensionAPI;
+  registerSlateTools(pi, f.store, () => f.manager);
+  createThreadLookupTools(pi, f.store, () => f.manager).setEnabled(true);
+  const invoke = async (name: string, params: object) => {
+    const { content, details } = await tools.get(name)!.execute("lookup", params, undefined, undefined, f.ctx as ExtensionToolContext);
+    return { content: content.map(block => { assert.equal(block.type, "text"); return block; }),
+      details: details as Partial<{ status: string; episodeId: string; complete: boolean }> };
+  };
+  return { status: (id = "t1") => invoke("thread_status", { id }), result: (id = "t1") => invoke("thread_result", { id }),
+    list: () => invoke("threads", {}), dispatch: () => invoke("thread", f.opts) };
+}
+
+test("lookup returns running and terminal states without waiting for cleanup", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t), lookup = lookupDispatch(f);
+  const prompt = f.gate(), close = f.gate();
+  f.prompt.run = async () => { await prompt.hold(); f.answer("worker output"); };
+  f.hooks.closing = close.hold;
+  const first = f.start();
+  await prompt.entered;
+  assert.equal((await lookup.result()).content[0]?.text, "No result is ready yet. State: running.");
+  assert.equal((await lookup.status()).details.complete, false);
+  const queued = deferred();
+  const save = f.store.save.bind(f.store);
+  t.mock.method(f.store, "save", () => {
+    save();
+    if (f.store.threads.get("t2")?.status === "queued") queued.resolve();
+  });
+  const abort = new AbortController(), waiting = f.start(abort.signal);
+  await queued.promise;
+  assert.equal((await lookup.result("t2")).content[0]?.text, "No result is ready yet. State: queued.");
+  assert.partialDeepStrictEqual((await lookup.status("t2")).details, { status: "queued", complete: false });
+  abort.abort();
+  prompt.release();
+  await close.entered;
+  const { details } = await lookup.status();
+  assert.equal(details.status, "successful");
+  assert.equal(details.episodeId, "t1.e1");
+  assert.equal(details.complete, false);
+  assert.match((await lookup.list()).content[0]!.text, /t1[^\n]*successful/);
+  assert.equal((await lookup.result()).content[0]?.text, "No result is ready yet. State: successful.");
+  close.release();
+  const ended = await first.terminal;
+  const result = await lookup.result();
+  assert.equal(result.details.status, "successful");
+  assert.equal(result.content[1]?.text, ended.episodeText);
+  assert.equal((await lookup.status()).details.complete, true);
+  assert.deepEqual(await lookup.result(), result);
+  await assert.rejects(waiting.terminal, /cancelled before/);
+  await assert.rejects(async () => lookup.result("t2"), /^Error: Unknown thread ID in this session\.$/);
+});
+
+for (const phase of ["action", "shutdown"] as const) {
+  test(`lookup retains an ordinary worker report from ${phase}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t), lookup = lookupDispatch(f);
+    const gate = f.gate();
+    let report!: (message: string) => void;
+    const open = f.internals.openWorkerFor;
+    f.internals.openWorkerFor = (args) => { report = args.report; return open(args); };
+    const warning = `Ordinary worker warning during ${phase}`;
+    const publish = async () => { await gate.hold(); report(warning); };
+    if (phase === "action") {
+      f.prompt.run = async () => { await publish(); f.answer("worker output"); };
+    } else f.hooks.closing = publish;
+
+    const dispatch = f.joinOnCleanup(lookup.dispatch());
+    await gate.entered;
+    assert.partialDeepStrictEqual((await lookup.status()).details, {
+      status: phase === "action" ? "running" : "successful", complete: false,
+    });
+    gate.release();
+    const original = await dispatch;
+    assert.partialDeepStrictEqual(original.details, { threadId: "t1", status: "ok", warnings: [warning] });
+    assert.ok(original.content[0]?.text.includes(warning));
+    const finished = await lookup.result();
+    assert.equal(finished.details.complete, true);
+    assert.ok(finished.content[0]?.text.includes(`Worker warnings:\n${warning}`), "finished result preserves the ordinary warning");
+    assert.deepEqual(await lookup.result(), finished);
+  });
+}
+
+test("lookup completes a retained terminal record when worker shutdown rejects", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t), lookup = lookupDispatch(f);
+  const close = f.gate();
+  f.hooks.closing = async () => { await close.hold(); throw new Error("shutdown test failure"); };
+  const { terminal } = f.start();
+  await close.entered;
+  assert.equal((await lookup.status()).details.complete, false);
+  close.release();
+  await assert.rejects(terminal, /shutdown test failure/);
+  const final = await lookup.result();
+  assert.equal((await lookup.status()).details.complete, true);
+  assert.equal(final.details.status, "successful");
+  assert.match(final.content[0]!.text, /Worker cleanup failed: shutdown test failure/);
+  assert.deepEqual(await lookup.result(), final);
+});
+
 test("split dispatch keeps its start report when the terminal save fails", { timeout: 2_000 }, async (t) => {
   const f = startFixture(t);
   const task = f.gate();
+  f.store.currentChange = "change-20261008T000000Z-" + "0".repeat(32);
+  mkdirSync(join(f.ctx.cwd, "slate-changes", f.store.currentChange), { recursive: true });
   f.prompt.run = async () => { await task.hold(); f.answer("worker output"); };
   const { start, terminal } = f.start();
   assert.equal(await start, "t1");
+  assert.equal(f.store.actionTemporaryOwners.size, 1);
+  const [temporary] = f.store.actionTemporaryOwners;
+  writeFileSync(join(temporary!.path, "retained.txt"), "evidence");
   const record = f.store.threads.get("t1");
+  const lookup = lookupDispatch(f);
   f.store.save = () => { throw new Error("terminal save failed"); };
   task.release();
   await assert.rejects(terminal, /stored episode t1\.e1, but could not save its thread record: terminal save failed/);
@@ -2803,6 +2912,12 @@ test("split dispatch keeps its start report when the terminal save fails", { tim
   assert.ok(record);
   assert.equal(f.store.threads.get("t1"), record);
   assert.equal(f.store.episodes.size, 1);
+  assert.equal((await lookup.status()).details.complete, true);
+  const result = await lookup.result();
+  assert.equal(result.details.status, "successful");
+  assert.equal(result.content[1]?.type, "text");
+  assert.match(result.content[0]!.text, /Slate kept action temporary folder .*ENOTEMPTY/);
+  assert.doesNotMatch(result.content[0]!.text, /saved|survive/i);
 });
 
 test("split dispatch keeps the same start decision across recovery", { timeout: 2_000 }, async (t) => {

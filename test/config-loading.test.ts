@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { loadConfig, mergeConfig, permitsSlateConfig } from "../extension/config.ts";
 import slateExtension from "../extension/index.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { loadPromptDocs } from "../extension/prompt-docs.ts";
 import { TRACK_WORKFLOW_DOC } from "../extension/paths.ts";
-import { sanitizeCacheKeyEnabled, sanitizeWorkflowConfig, warnRemovedCacheKeyShards } from "../extension/state.ts";
+import { sanitizeCacheKeyEnabled, sanitizeWorkflowConfig, warnRemovedCacheKeyShards, type SlateSnapshot } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { sanitizeRequestThrottle, REQUEST_THROTTLE_DEFAULTS } from "../extension/request-throttle.ts";
 
@@ -222,10 +222,16 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   const registrations: ToolDefinition[] = [];
   let active = [...baseline];
   const api = new Api();
-  api.registerTool = (tool) => { registrations.push(tool); };
+  const lookups = ["thread_status", "thread_result"];
+  api.registerTool = (tool) => {
+    registrations.push(tool);
+    if (!lookups.includes(tool.name)) return;
+    if (tool.exposure === "hidden") active = active.filter(name => name !== tool.name);
+    else active.push(tool.name);
+  };
   api.getActiveTools = () => active;
   api.setActiveTools = (names) => { active = [...names]; };
-  api.getAllTools = () => restricted.map((name) => ({ name, parameters: registrations.find(tool => tool.name === name)?.parameters }));
+  api.getAllTools = () => registrations.map(({ name, parameters }) => ({ name, parameters }));
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
     isIdle: () => true,
     sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
@@ -240,35 +246,163 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   try {
     for (const value of [undefined, true, false]) {
       const workflow = { asyncThreadScheduling: value };
+      const enabled = value ? lookups : [];
+      const outside = [...baseline, ...enabled];
+      const inside = [...restricted, ...enabled];
       f.put(f.project, { workflow });
       await api.emit("session_start", {}, ctx);
-      assert.deepEqual(active, baseline, "active tools on startup outside orchestrator mode");
+      assert.deepEqual(active, outside, "active tools on startup outside orchestrator mode");
       f.put(f.project, { workflow, orchestratorModeDefault: true });
       reads.length = 0;
       await api.emit("session_start", {}, ctx);
       assert.deepEqual(reads, [value ?? false], "active tools read the current value at startup");
-      assert.deepEqual(active, restricted, "orchestrator active tools");
+      assert.deepEqual(active, inside, "orchestrator active tools");
       reads.length = 0;
       assert.deepEqual(thread.prepareLoadout?.(loadout)?.descriptions, undefined);
       assert.deepEqual(reads, [value ?? false], "description reads the current value at preparation");
-      active = restricted.filter((name) => name !== "grep");
+      active = inside.filter((name) => name !== "grep");
       const doctrine = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
-      assert.deepEqual(active, restricted, `active tools before a request at ${value}`);
+      assert.deepEqual(active, inside, `active tools before a request at ${value}`);
       if (value === undefined) baselineDoctrine = doctrine;
       else assert.deepEqual(doctrine, baselineDoctrine);
       assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).some((result) => result?.block === true));
       assert.ok((await api.emit("tool_call", { toolName: "thread" }, ctx)).every((result) => !result?.block));
       await api.commands.get("slate").handler("off", ctx);
-      assert.deepEqual(active, baseline, "active tools outside orchestrator mode");
+      assert.deepEqual(active, outside, "active tools outside orchestrator mode");
       assert.ok((await api.emit("tool_call", { toolName: "bash" }, ctx)).every((result) => !result?.block));
       const commandCtx = { ...ctx, hasUI: false };
       await api.commands.get("slate").handler("on", commandCtx);
-      assert.deepEqual(active, restricted, `active tools after /slate on at ${value}`);
+      assert.deepEqual(active, inside, `active tools after /slate on at ${value}`);
+      for (const name of lookups) {
+        const replies = await api.emit("tool_call", { toolName: name }, ctx);
+        assert.equal(replies.some(reply => reply?.block), !value);
+      }
       await api.commands.get("slate").handler("off", commandCtx);
+      if (value === false) {
+        active.push(...lookups);
+        await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+        assert.deepEqual(active, baseline, "saved tools cannot restore the lookup pair when off");
+      }
+      if (value === true) {
+        const name = lookups[0]!;
+        active = active.filter(tool => tool !== name);
+        assert.ok((await api.emit("tool_call", { toolName: name }, ctx)).some(reply => reply?.block));
+        const tool = registrations.find(tool => tool.name === name)!;
+        await assert.rejects(async () => tool.execute("inactive", { id: "t1" }, undefined, undefined, ctx as ExtensionToolContext), /not active/);
+      }
     }
-    assert.deepEqual(registrations.map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status"]);
+    assert.deepEqual(registrations.slice(0, -lookups.length).map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...lookups]);
+    assert.deepEqual(registrations.slice(-lookups.length).map(tool => [tool.name, tool.exposure]),
+      lookups.map(name => [name, "hidden"]), "off replaces both registered definitions with hidden definitions");
     assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));
   } finally { await api.emit("session_shutdown", {}, ctx); }
+});
+
+test("configuration documents the lookup removal modifier limit", () => {
+  const markdown = readFileSync("docs/configuration.md", "utf8");
+  assert.match(markdown, /Use the hard exclusion `--exclude-tools thread_status,thread_result`/);
+  assert.match(markdown, /The removal modifier `--tools -thread_result` does not remove a lookup tool\./);
+});
+
+test("configuration states the temporary lookup answer format and name retention", () => {
+  const markdown = readFileSync("docs/configuration.md", "utf8");
+  assert.match(markdown, /Both tools depend on this temporary setting\.\nTheir answer format can change, including the text layout, fields in `details` and error messages\./);
+  assert.match(markdown, /If the setting turns off in a running Pi session, Pi keeps both names registered until it reloads its extensions or restarts\.\nSlate offers neither tool and refuses calls while the setting is off\.\nA reload or restart with the setting off leaves both names free for other extensions\./);
+});
+
+test("worker selection rejects each lookup name with either setting value", { timeout: 3_000 }, async (t) => {
+  const f = fixture(t);
+  const api = new Api();
+  const foreign = ["thread_status", "thread_result"].map(name => {
+    const path = join(f.root, name + ".ts");
+    writeFileSync(path, "");
+    return { name, sourceInfo: { source: "local", path } };
+  });
+  api.getAllTools = () => foreign;
+  const ctx = { cwd: f.cwd, mode: "print", isProjectTrusted: () => true, hasUI: true, modelRegistry: {},
+    sessionManager: { getBranch: () => [], getEntries: () => [] },
+    ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
+  } as unknown as ExtensionContext;
+  slateExtension(api as unknown as ExtensionAPI);
+  for (const value of [false, true]) {
+    f.put(f.project, { workflow: { asyncThreadScheduling: value }, workerExtensions: [".*"] });
+    f.warnings.length = 0;
+    await api.emit("session_start", {}, ctx);
+    await api.commands.get("slate").handler("on", ctx);
+    const [{ systemPrompt }] = (await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)).filter(Boolean);
+    for (const { name } of foreign) {
+      assert.ok(f.warnings.some(message => message.includes(`withheld from workers — it registers "${name}"`)));
+      assert.doesNotMatch(systemPrompt, new RegExp(name));
+    }
+  }
+});
+
+test("restart and handoff load complete results without separate warnings", { timeout: 3_000 }, async (t) => {
+  const f = fixture(t);
+  const text = "Worker warning preserved in the episode.\n";
+  const folder = join(f.cwd, ".pi", "slate", "episodes");
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, "t1.e1.md"), failed = join(folder, "t4.e1.md");
+  writeFileSync(path, text);
+  writeFileSync(failed, "Failure report.\n");
+  f.put(f.project, { workflow: { asyncThreadScheduling: true } });
+  const snapshot: SlateSnapshot = {
+    format: "single-action-v1", orchestratorMode: true, paused: false, workerCostUsd: 0, carriedCostUsd: 0,
+    threads: [
+      { id: "t1", name: "action", type: "general", status: "successful", episodeId: "t1.e1", createdAt: 1, updatedAt: 2 },
+      { id: "t2", name: "unfinished", type: "general", status: "running", createdAt: 1, updatedAt: 2 },
+      { id: "t3", name: "cancelled", type: "general", status: "cancelled", createdAt: 1, updatedAt: 2 },
+      { id: "t4", name: "failed", type: "general", status: "failed", episodeId: "t4.e1", outcomeReason: "fixture failure", createdAt: 1, updatedAt: 2 },
+    ],
+    episodes: [
+      { id: "t1.e1", threadId: "t1", task: "test", status: "ok", file: path, createdAt: 2,
+        requestedModel: "fixture/requested", requestedEffort: "low", model: "fixture/accepted", effort: "high",
+        input: 0, workerCostUsd: 0, compressorUsage: { output: 0 }, compactionCostUsd: 0 },
+      { id: "t4.e1", threadId: "t4", task: "test", status: "failed", file: failed, createdAt: 2 },
+    ],
+  };
+  for (const transition of ["restart", "handoff"]) {
+    const api = new Api(), tools = new Map<string, ToolDefinition>();
+    let active: string[] = [];
+    api.registerTool = tool => { tools.set(tool.name, tool); active.push(tool.name); };
+    api.getActiveTools = () => active;
+    api.setActiveTools = names => { active = names; };
+    api.getAllTools = () => [...tools.values()];
+    const entries = transition === "handoff"
+      ? [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor", snapshot } }]
+      : [{ type: "custom", customType: "slate-state", data: snapshot }];
+    const ctx = { cwd: f.cwd, mode: "print", isProjectTrusted: () => true, hasUI: false, modelRegistry: {},
+      sessionManager: { getBranch: () => entries, getEntries: () => entries, getSessionId: () => "successor" },
+    } as unknown as ExtensionToolContext;
+    slateExtension(api as unknown as ExtensionAPI);
+    await api.emit("session_start", {}, ctx);
+    const call = async (name: string, id: string) => {
+      const { content } = await tools.get(name)!.execute("lookup", { id }, undefined, undefined, ctx);
+      return content.map(block => { assert.equal(block.type, "text"); return block.text; });
+    };
+    assert.match((await call("thread_status", "t1"))[0]!, /Thread t1 \(action\).*Type: general.*State: successful.*Updated: 2.*Result complete: yes.*Episode ID: t1.e1/);
+    const [facts, episode] = await call("thread_result", "t1");
+    assert.equal(episode, text);
+    assert.match(facts!, /Accepted model: fixture\/accepted. Effort \(thinking level\): high/);
+    assert.doesNotMatch(facts!, /fixture\/requested/);
+    assert.match(facts!, /Worker: input tokens 0, output tokens not available,.*cost in US dollars 0/);
+    assert.match(facts!, /Episode compression: input tokens not available, output tokens 0/);
+    assert.match(facts!, /Context compaction: .*cost in US dollars 0/);
+    assert.match(facts!, /Separate worker warnings were not retained/);
+    assert.match((await call("thread_status", "t2"))[0]!, /State: failed.*Result complete: yes.*the session ended before the action finished/);
+    assert.match((await call("thread_result", "t2"))[0]!, /State: failed\.\nOutcome reason: the session ended before the action finished/);
+    assert.match((await call("thread_status", "t3"))[0]!, /State: cancelled.*Result complete: yes/);
+    assert.match((await call("thread_result", "t3"))[0]!, /State: cancelled\.\nOutcome reason: not available/);
+    const [failedFacts, failedEpisode] = await call("thread_result", "t4");
+    assert.equal(failedEpisode, "Failure report.\n");
+    assert.match(failedFacts!, /State: failed\.\nOutcome reason: fixture failure\nAccepted model: not available\. Effort \(thinking level\): not available/);
+    for (const name of ["thread_status", "thread_result"]) {
+      for (const id of ["t99", "t1.e1", "action"]) await assert.rejects(call(name, id), /^Error: Unknown thread ID in this session\.$/);
+    }
+    rmSync(path);
+    assert.match((await call("thread_result", "t1"))[0]!, /Episode t1\.e1: unavailable/);
+    writeFileSync(path, text);
+  }
 });
 
 test("invalid object settings warn and complete real entry startup through either permitted source", { timeout: 10000 }, async (t) => {
