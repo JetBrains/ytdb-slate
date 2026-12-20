@@ -2679,6 +2679,7 @@ for (const scenario of [
     scope[Symbol.for(slot)] = state;
     const signals: AbortSignal[] = [], warnings: string[] = [], notices: string[] = [];
     const failedTool = "worker session disposal failed PROVIDER_MARK";
+    const shutdownError = "WORKER_DIAG_01" + "x".repeat(1_000);
     const requested = deferred(), stopped = deferred(), workerExit = deferred();
     const closeEntered = deferred(), closeExit = deferred();
     const partial = scenario === "partial reply" || scenario === "double persistence failure";
@@ -2762,6 +2763,9 @@ export default (pi: any) => {
     outgoing.appendMessage({ role: "user", content: "Persist the parent session.", timestamp: Date.now() });
     const runtime = await createAgentSessionRuntime(factory, { cwd, agentDir, sessionManager: outgoing });
     let finished = false;
+    let change: Promise<void> | undefined;
+    let disposal: Promise<void> | undefined;
+    const disposeRuntime = () => disposal ??= runtime.dispose();
     try {
       assert.ok(state.manager && state.ctx, JSON.stringify(runtime.diagnostics));
       const owner = state.manager;
@@ -2769,7 +2773,7 @@ export default (pi: any) => {
       if (handlerFailure) {
         const ext = join(root, "shutdown.mjs");
         writeFileSync(ext, `export default (pi) => {
-  pi.on("session_shutdown", () => { throw new Error("WORKER_DIAG_01"); });
+  pi.on("session_shutdown", () => { throw new Error(${JSON.stringify(shutdownError)}); });
 };`);
         Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
       }
@@ -2812,10 +2816,10 @@ export default (pi: any) => {
       const path = outgoing.getSessionFile()!, leaf = outgoing.getLeafId()!;
       const parentStates = SessionManager.open(path).getBranch().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
       const operations = {
-        quit: () => runtime.dispose(), reload: () => runtime.session.reload(), new: () => runtime.newSession(),
+        quit: disposeRuntime, reload: () => runtime.session.reload(), new: () => runtime.newSession(),
         resume: () => runtime.switchSession(path), fork: () => runtime.fork(leaf, { position: "at" }),
       };
-      const change = operations[transition]().then(() => { finished = true; });
+      change = operations[transition]().then(() => { finished = true; });
       await within(stopped.promise, "owner stop at the provider");
       await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
       await assert.rejects(waiting.terminal, /cancelled during session teardown/);
@@ -2860,7 +2864,6 @@ export default (pi: any) => {
         ]);
         assert.deepEqual(warnings, []);
         assert.deepEqual(notices, []);
-        if (transition === "reload") await runtime.dispose();
         return;
       }
       await assert.rejects(running.terminal, transition === "quit" ? /quit fixture close/ : /cancelled during session teardown/);
@@ -2886,7 +2889,7 @@ export default (pi: any) => {
         ]);
       } else {
         if (handlerFailure) {
-          assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01."]);
+          assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01" + "x".repeat(186) + "…."]);
           assert.deepEqual(warnings, []);
         }
         assert.notEqual(state.manager, owner);
@@ -2901,12 +2904,15 @@ export default (pi: any) => {
           const copied = SessionManager.open(forkFile).getEntries().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
           assert.deepEqual(copied, parentStates, "the successor file contains only the copied Slate states");
         }
-        await runtime.dispose();
       }
     } finally {
       workerExit.resolve();
       closeExit.resolve();
-      if (!finished) await within(runtime.dispose(), "fixture disposal");
+      try {
+        if (change !== undefined) await within(change.catch(() => {}), "fixture transition");
+      } finally {
+        await within(disposeRuntime(), "fixture disposal");
+      }
     }
   });
 }

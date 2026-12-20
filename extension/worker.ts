@@ -579,6 +579,12 @@ export async function openWorkerSession(opts: {
 			try { console.warn(msg); } catch { /* no remaining reporting channel */ }
 		}
 	};
+	const reportCleanup: WorkerCleanupReport = (operation, error) => {
+		if (!opts.reportCleanup) return;
+		try {
+			void Promise.resolve(opts.reportCleanup(operation, error)).catch(() => {});
+		} catch { /* A report failure must not interrupt cleanup. */ }
+	};
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs);
 	let codemodePath: string | undefined;
 	let codemodeName: string | undefined;
@@ -768,7 +774,7 @@ export async function openWorkerSession(opts: {
 			includedFailure ??= `slate: worker extension running failed — ${detail}`;
 		}
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
-		if (error.event === "session_shutdown") opts.reportCleanup?.("worker extension shutdown", error.error);
+		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
 	const workerSession = Object.assign(session, {
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
@@ -810,13 +816,13 @@ export async function openWorkerSession(opts: {
 					await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				} catch (error) {
 					warn(`slate: worker extension shutdown failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
-					opts.reportCleanup?.("worker extension shutdown", error);
+					reportCleanup("worker extension shutdown", error);
 				} finally {
 					try {
 						session.dispose();
 					} catch (error) {
 						warn(`slate: worker session disposal failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
-						opts.reportCleanup?.("worker session disposal", error);
+						reportCleanup("worker session disposal", error);
 					}
 				}
 			})();

@@ -3320,9 +3320,12 @@ test("independent typed cleanup warnings do not copy the worker outcome", { time
   ]);
 });
 
-for (const quitting of [false, true]) {
-  test(`independent close and folder warnings name separate failures on ${quitting ? "quit" : "normal work"}`, { timeout: 3_000 }, async (t) => {
+for (const scenario of ["normal work", "quit", "normal work with a long folder"] as const) {
+  test(`independent close and folder warnings name separate failures on ${scenario}`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t, false, true), notices: string[] = [], stderr: string[] = [];
+    const quitting = scenario === "quit";
+    const longFolder = scenario === "normal work with a long folder";
+    if (longFolder) Object.assign(f.ctx, { cwd: join(f.ctx.cwd, "p".repeat(201)) });
     Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
     t.mock.method(console, "warn", (text: string) => { stderr.push(text); });
     f.store.currentChange = createChangeFolder();
@@ -3345,8 +3348,10 @@ for (const quitting of [false, true]) {
     const warnings = quitting ? stderr : notices;
     assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
     assert.equal(warnings[0], "slate: thread t1: close worker failed: CLOSE_ONLY" + "x".repeat(190) + "….");
+    if (longFolder) assert.ok(temporary.path.length > 200);
+    const path = temporary.path.length > 200 ? temporary.path.slice(0, 200) + "…" : temporary.path;
     assert.deepEqual(warnings.slice(1), [
-      `slate: thread t1: clean up action folder failed: Slate kept action temporary folder ${temporary.path}. Reason: worker close did not complete.`,
+      `slate: thread t1: clean up action folder failed: Slate kept action temporary folder ${path}. Reason: worker close did not complete.`,
     ]);
     assert.deepEqual(quitting ? notices : stderr, []);
     assert.ok(existsSync(temporary.path));
@@ -3485,6 +3490,35 @@ for (const retainedWork of [false, true]) {
     assert.doesNotMatch(notices[0]!, /PRIVATE_TOOL_INPUT/);
   });
 }
+
+test("independent terminal save warning limits the episode storage error", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t, false, true), notices: string[] = [];
+  Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+  const episodePath = join(f.ctx.cwd, ".pi", "slate", f.store.runtimeFolder, "episodes", "t1.e1.md");
+  const prefix = "episode storage fault ";
+  const storageError = new Error(prefix + "x".repeat(1_000));
+  const open = fs.openSync;
+  const opens = t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
+    if (args[0] === episodePath) throw storageError;
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    f.prompt.run = async () => { f.answer("", "worker outcome"); };
+    f.store.save = () => {
+      if (f.store.threads.get("t1")?.status === "failed") throw new Error("terminal save fault");
+    };
+    const action = await f.independent();
+    await assert.rejects(action.terminal, /could not store episode/i);
+    const detail = prefix + "x".repeat(200 - prefix.length) + "…";
+    assert.deepEqual(notices, [
+      `slate: thread t1: save terminal state failed: terminal save fault. Unsaved state: failed. failure episode persistence failed: ${detail}.`,
+    ]);
+  } finally {
+    opens.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("handoff takes its snapshot after blocking worker cleanup", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t), closing = f.gate();
