@@ -166,48 +166,48 @@ const preservationStart: Record<string, number[]> = {
  ]
 };
 const approvedGrowthCeilings: Record<string, [number, number]> = {
-  "1 off ordinary": [91544, 174062], "1 off nested": [106865, 189383],
-  "1 on ordinary": [103056, 185574], "1 on nested": [118377, 200895],
-  "2 off ordinary": [127653, 210171], "2 off nested": [142974, 225492],
-  "2 on ordinary": [139165, 221683], "2 on nested": [154486, 237004],
-  "3 off ordinary": [127653, 210171], "3 off nested": [142974, 225492],
-  "3 on ordinary": [139165, 221683], "3 on nested": [154486, 237004],
-  "4 off ordinary": [127653, 210171], "4 off nested": [142974, 225492],
-  "4 on ordinary": [139165, 221683], "4 on nested": [154486, 237004],
-  "5 off ordinary": [151817, 262218], "5 off nested": [167138, 277539],
-  "5 on ordinary": [163329, 273730], "5 on nested": [178650, 289051],
-  "6 off ordinary": [151817, 262218], "6 off nested": [167138, 277539],
-  "6 on ordinary": [163329, 273730], "6 on nested": [178650, 289051],
-  "7 off ordinary": [175118, 290116], "7 off nested": [190439, 290116],
-  "7 on ordinary": [186630, 301628], "7 on nested": [201951, 301628],
-  "8 off ordinary": [175118, 290116], "8 off nested": [190439, 290116],
-  "8 on ordinary": [186630, 301628], "8 on nested": [201951, 301628],
-  "9 off ordinary": [175118, 290116], "9 off nested": [190439, 290116],
-  "9 on ordinary": [186630, 301628], "9 on nested": [201951, 301628],
-  "1 off nested resume": [106865, 219223], "1 on nested resume": [118377, 230735],
+  "1 off ordinary": [91575, 174093], "1 off nested": [106896, 189414],
+  "1 on ordinary": [103087, 185605], "1 on nested": [118408, 200926],
+  "2 off ordinary": [127684, 210202], "2 off nested": [143005, 225523],
+  "2 on ordinary": [139196, 221714], "2 on nested": [154517, 237035],
+  "3 off ordinary": [127684, 210202], "3 off nested": [143005, 225523],
+  "3 on ordinary": [139196, 221714], "3 on nested": [154517, 237035],
+  "4 off ordinary": [127684, 210202], "4 off nested": [143005, 225523],
+  "4 on ordinary": [139196, 221714], "4 on nested": [154517, 237035],
+  "5 off ordinary": [151848, 262249], "5 off nested": [167169, 277570],
+  "5 on ordinary": [163360, 273761], "5 on nested": [178681, 289082],
+  "6 off ordinary": [151848, 262249], "6 off nested": [167169, 277570],
+  "6 on ordinary": [163360, 273761], "6 on nested": [178681, 289082],
+  "7 off ordinary": [175149, 290147], "7 off nested": [190470, 290147],
+  "7 on ordinary": [186661, 301659], "7 on nested": [201982, 301659],
+  "8 off ordinary": [175149, 290147], "8 off nested": [190470, 290147],
+  "8 on ordinary": [186661, 301659], "8 on nested": [201982, 301659],
+  "9 off ordinary": [175149, 290147], "9 off nested": [190470, 290147],
+  "9 on ordinary": [186661, 301659], "9 on nested": [201982, 301659],
+  "1 off nested resume": [106896, 219254], "1 on nested resume": [118408, 230766],
 };
 
 // The adjusted ceilings exclude the prior review text size change.
 const adjustedGrowthCeilings: Record<string, [number, number]> = {
-  "1 off ordinary": [91564, 174082], "1 off nested": [106885, 189403],
-  "1 on ordinary": [103076, 185594], "1 on nested": [118397, 200915],
-  "2 off ordinary": [127673, 210191], "2 off nested": [142994, 225512],
-  "2 on ordinary": [139185, 221703], "2 on nested": [154506, 237024],
-  "3 off ordinary": [127673, 210191], "3 off nested": [142994, 225512],
-  "3 on ordinary": [139185, 221703], "3 on nested": [154506, 237024],
-  "4 off ordinary": [127673, 210191], "4 off nested": [142994, 225512],
-  "4 on ordinary": [139185, 221703], "4 on nested": [154506, 237024],
-  "5 off ordinary": [151832, 262292], "5 off nested": [167153, 277613],
-  "5 on ordinary": [163344, 273804], "5 on nested": [178665, 289125],
-  "6 off ordinary": [151832, 262292], "6 off nested": [167153, 277613],
-  "6 on ordinary": [163344, 273804], "6 on nested": [178665, 289125],
-  "7 off ordinary": [175133, 290190], "7 off nested": [190454, 290190],
-  "7 on ordinary": [186645, 301702], "7 on nested": [201966, 301702],
-  "8 off ordinary": [175133, 290190], "8 off nested": [190454, 290190],
-  "8 on ordinary": [186645, 301702], "8 on nested": [201966, 301702],
-  "9 off ordinary": [175133, 290190], "9 off nested": [190454, 290190],
-  "9 on ordinary": [186645, 301702], "9 on nested": [201966, 301702],
-  "1 off nested resume": [106885, 219243], "1 on nested resume": [118397, 230755],
+  "1 off ordinary": [91595, 174113], "1 off nested": [106916, 189434],
+  "1 on ordinary": [103107, 185625], "1 on nested": [118428, 200946],
+  "2 off ordinary": [127704, 210222], "2 off nested": [143025, 225543],
+  "2 on ordinary": [139216, 221734], "2 on nested": [154537, 237055],
+  "3 off ordinary": [127704, 210222], "3 off nested": [143025, 225543],
+  "3 on ordinary": [139216, 221734], "3 on nested": [154537, 237055],
+  "4 off ordinary": [127704, 210222], "4 off nested": [143025, 225543],
+  "4 on ordinary": [139216, 221734], "4 on nested": [154537, 237055],
+  "5 off ordinary": [151863, 262323], "5 off nested": [167184, 277644],
+  "5 on ordinary": [163375, 273835], "5 on nested": [178696, 289156],
+  "6 off ordinary": [151863, 262323], "6 off nested": [167184, 277644],
+  "6 on ordinary": [163375, 273835], "6 on nested": [178696, 289156],
+  "7 off ordinary": [175164, 290221], "7 off nested": [190485, 290221],
+  "7 on ordinary": [186676, 301733], "7 on nested": [201997, 301733],
+  "8 off ordinary": [175164, 290221], "8 off nested": [190485, 290221],
+  "8 on ordinary": [186676, 301733], "8 on nested": [201997, 301733],
+  "9 off ordinary": [175164, 290221], "9 off nested": [190485, 290221],
+  "9 on ordinary": [186676, 301733], "9 on nested": [201997, 301733],
+  "1 off nested resume": [106916, 219274], "1 on nested resume": [118428, 230786],
 };
 
 test("preservation share controls every phase and session coordinate", async () => {
@@ -488,7 +488,7 @@ const reviewLayoutDelta = (key: string, side: number) => {
 };
 const designLayoutMaximumGrowth = 137;
 const workflowConsistencyRationaleDelta = -327;
-const explanationReadGrowth = [3355, 3453] as const;
+const explanationReadGrowth = [3386, 3484] as const;
 const phaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
   .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + (side === 0 ? 1279 : 2871) + reviewPhaseDelta(key, side) + [458, 2540][side]! + reviewLayoutDelta(key, side) + (side === 1 ? designLayoutMaximumGrowth + workflowConsistencyRationaleDelta : 0) + explanationReadGrowth[side]!)]));
 
@@ -583,8 +583,8 @@ function maintenanceText(): string {
 }
 
 const checkChildCeiling = (required: number, maximum: number) => {
-  checkLimit(required, 91544, "child required reservation");
-  checkLimit(maximum, 174062, "child maximum reservation");
+  checkLimit(required, 91575, "child required reservation");
+  checkLimit(maximum, 174093, "child maximum reservation");
 };
 
 test("the child guard enforces the published research reservation", () => {
@@ -630,9 +630,9 @@ function approvedReviewLayoutIncrease(key: string): [number, number] {
 }
 const approvedDesignLayoutIncrease = (key: string) => /^[1-6] (off|on) ordinary$/.test(key) ? 137 : 0;
 function approvedExplanationLimitIncrease(key: string): [number, number] {
-  if (/^[1-4] (off|on) ordinary$/.test(key)) return [3355, 3126];
-  if (/^[5-6] (off|on) ordinary$/.test(key)) return [3350, 3121];
-  if (/^[7-9] (off|on) ordinary$/.test(key)) return [3350, 0];
+  if (/^[1-4] (off|on) ordinary$/.test(key)) return [3386, 3157];
+  if (/^[5-6] (off|on) ordinary$/.test(key)) return [3381, 3152];
+  if (/^[7-9] (off|on) ordinary$/.test(key)) return [3381, 0];
   return [0, 0];
 }
 function exactLimits(key: string, pair: number[]): [number, number] {
@@ -742,6 +742,23 @@ function validatePublication(text: string, expected: string): void {
 const publishedPair = (required: number, maximum: number) =>
   `${required.toLocaleString("en-US")} required and ${maximum.toLocaleString("en-US")} maximum bytes.`;
 
+const explanationRuleApproval = [
+  "On 2026-12-21 the user approved these limits for the explanation rule.",
+  "For ordinary work in phase 1, the required and maximum limits are 91,575 and 174,093 bytes with publishing off.",
+  "With publishing on, the phase 1 limits are 103,087 and 185,605 bytes.",
+  "In phases 2 to 4, the required and maximum limits are 127,684 and 210,202 bytes with publishing off.",
+  "With publishing on, the limits for phases 2 to 4 are 139,196 and 221,714 bytes.",
+  "In phases 5 and 6, the required and maximum limits are 151,848 and 262,249 bytes with publishing off.",
+  "With publishing on, the limits for phases 5 and 6 are 163,360 and 273,761 bytes.",
+  "In phases 7 to 9, the required and maximum limits are 175,149 and 309,373 bytes with publishing off.",
+  "With publishing on, the limits for phases 7 to 9 are 186,661 and 326,218 bytes.",
+  "Session reads use the same limits as the corresponding phases.",
+  "The required and maximum limits for the child research reservation are 91,575 and 174,093 bytes.",
+  "The explanation rule approval sets all 38 required and maximum growth ceiling pairs to their measured values.",
+  "The approval sets the hidden reminder bound to 3,030 bytes, the whole-doctrine ceiling to 27,273 portable characters and the original-base growth allowance to 1,014 portable characters.",
+  "The explanation rule approval permits no other increase.",
+];
+
 function table(rows: string[], costs: string[], entries: string[], measures: [number, number], limit: [number, number]): string {
   return [
     "<!-- workflow-phase:start -->",
@@ -809,6 +826,7 @@ function table(rows: string[], costs: string[], entries: string[], measures: [nu
     "The child research reservation adds 137 bytes to its maximum limit.",
     "The design document reflow approval raises 38 maximum growth ceilings by 137 bytes.",
     "The design document reflow approval permits no other increase.",
+    ...explanationRuleApproval,
     "The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no measured headroom. Unused share moves only by recorded user decision.",
     "",
     "| Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |",
@@ -932,7 +950,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     sources[documentName(exported[id]!)] = union(entries.flatMap((r) => sections(source(id), r[4]))).map(([a, b]) => source(id).slice(a, b)).join("");
   }
   const doctrines = await Promise.all([render(false), render(true)]);
-  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [13249, 13319]);
+  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [13288, 13358]);
   doctrines.forEach((text, i) => { sources[`doctrine-${i}`] = text; });
   sources["review-write-scope.md"] = source("REVIEW_WRITE_SCOPE_DOC");
   sources["maps.md"] = source("MAPS_DOC").split("\n").find((line) => line.includes("for shared forms."))!;
@@ -959,9 +977,9 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(current, limits[key][1], key);
     assert.throws(() => checkLimit(current + 1, limits[key][1], key), /excess 1/);
   }
-  assert.deepEqual(limits["1 off ordinary"], [91544, 174062]);
+  assert.deepEqual(limits["1 off ordinary"], [91575, 174093]);
   const researchGrowth = [limits["1 off ordinary"][0] - 78844, limits["1 off ordinary"][1] - 149283];
-  assert.deepEqual(researchGrowth, [12700, 24779]);
+  assert.deepEqual(researchGrowth, [12731, 24810]);
   assert.deepEqual(researchGrowth,
     [4638 - compactReadSavings[0] + shippedGuidanceGrowth + lastingWriteReadGrowth + 1267 + 438 + approvedExplanationLimitIncrease("1 off ordinary")[0],
       7582 + workflowStructureMaximum - compactReadSavings[1] + shippedGuidanceGrowth + lastingWriteReadGrowth + 2857 + 2520 + approvedDesignLayoutIncrease("1 off ordinary") + approvedExplanationLimitIncrease("1 off ordinary")[1]]);
@@ -980,21 +998,8 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.equal(prose.length, 1, "published ordinary research prose pair count");
   assert.equal(prose[0]![1], publishedPair(...ordinaryMeasures), "published ordinary research measures");
   assert.equal(prose[0]![2], publishedPair(...ordinaryLimits), "published ordinary research limits");
-  const approval = [
-    "On 2026-12-21 the user approved increases for the explanation rule.",
-    "For ordinary work in phase 1, the required and maximum limits are 91,544 and 174,062 bytes with publishing off.",
-    "With publishing on, the phase 1 limits are 103,056 and 185,574 bytes.",
-    "In phases 2 to 4, the required and maximum limits are 127,653 and 210,171 bytes with publishing off.",
-    "With publishing on, the limits for phases 2 to 4 are 139,165 and 221,683 bytes.",
-    "In phases 5 and 6, the required and maximum limits are 151,817 and 262,218 bytes with publishing off.",
-    "With publishing on, the limits for phases 5 and 6 are 163,329 and 273,730 bytes.",
-    "In phases 7 to 9, the required limit is 175,118 bytes with publishing off and 186,630 bytes with publishing on.",
-    "The required and maximum limits for the child research reservation are 91,544 and 174,062 bytes.",
-    "The explanation rule approval sets all 38 required and maximum growth ceiling pairs to their measured values.",
-    "The explanation rule approval permits no other increase.",
-  ].join("\n");
   for (const publication of [source("CONTEXT_BUDGET_DOC"), maintenanceText()]) {
-    assert.equal(publication.split(approval).length - 1, 1, "exact explanation rule approval");
+    assert.equal(publication.split(explanationRuleApproval.join("\n")).length - 1, 1, "exact explanation rule approval");
   }
   const maintenance = maintenanceText().split("\n");
   assert.ok(maintenance.includes(
@@ -1051,13 +1056,13 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 91544, maximumBytes: 174062, withFivePercentReserve: [96122, 182766] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 91575, maximumBytes: 174093, withFivePercentReserve: [96154, 182798] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
-  checkChildCeiling(91543, 174031);
-  checkChildCeiling(91543, 174061);
-  checkChildCeiling(91544, 174062);
+  checkChildCeiling(91574, 174031);
+  checkChildCeiling(91574, 174092);
+  checkChildCeiling(91575, 174093);
   assert.ok(source("CONTEXT_BUDGET_DOC").includes(
     "For ordinary research with publishing off, the limit formula uses the classification and recovery base values of 81,243 required and 154,549 maximum bytes.\n" +
     "See [Workflow context by phase](#workflow-context-by-phase) for the current limits."), "published classification and recovery base values");
@@ -1067,14 +1072,14 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.equal(budget.split(ownership).length - 1, 2);
   assert.match(budget, /reserved for later workflow documentation\.\nThe protected pool owns/);
   assert.doesNotMatch(budget, /retains 187 bytes|allocates 15 of 202 bytes/);
-  assert.throws(() => checkChildCeiling(91545, 144496), /child required reservation/);
-  assert.throws(() => checkChildCeiling(75532, 174063), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(91576, 144496), /child required reservation/);
+  assert.throws(() => checkChildCeiling(75532, 174094), /child maximum reservation/);
   checkLimit(75856, limits["1 off ordinary"][0], "wider required control");
   checkLimit(144492, limits["1 off ordinary"][1], "wider maximum control");
-  assert.throws(() => checkChildCeiling(91545, 174062), /child required reservation/);
-  assert.throws(() => checkChildCeiling(91544, 174063), /child maximum reservation/);
+  assert.throws(() => checkChildCeiling(91576, 174093), /child required reservation/);
+  assert.throws(() => checkChildCeiling(91575, 174094), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
-  assert.equal(bytes(publication), 14319, "measured publication bytes");
+  assert.equal(bytes(publication), 15630, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);
@@ -1093,7 +1098,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 14794);
   for (const [id, label, size] of [
-    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 60872],
+    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 60864],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17371],
     ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 35593],
     ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7769],
@@ -1425,11 +1430,11 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
 });
 
 test("approved research limits reject further growth", () => {
-  assert.deepEqual(limits["1 off ordinary"], [91544, 174062]);
-  assert.doesNotThrow(() => checkLimit(91544, 91544, "required boundary"));
-  assert.doesNotThrow(() => checkLimit(174062, 174062, "maximum boundary"));
-  assert.throws(() => checkLimit(91545, 91544, "required overflow"), /excess 1/);
-  assert.throws(() => checkLimit(174063, 174062, "maximum overflow"), /excess 1/);
+  assert.deepEqual(limits["1 off ordinary"], [91575, 174093]);
+  assert.doesNotThrow(() => checkLimit(91575, 91575, "required boundary"));
+  assert.doesNotThrow(() => checkLimit(174093, 174093, "maximum boundary"));
+  assert.throws(() => checkLimit(91576, 91575, "required overflow"), /excess 1/);
+  assert.throws(() => checkLimit(174094, 174093, "maximum overflow"), /excess 1/);
 });
 
 test("both original-base Git helpers isolate German parent settings", { timeout: 10000 }, () => {

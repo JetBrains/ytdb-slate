@@ -42,11 +42,11 @@ test("the document owners state the internal record and conversation duties exac
       "Give a full recap on request.",
     ]],
     ["track-workflow", "tw-explanation-rule", [
-      "When you first present a problem, finding, investigation result, solution, design update or decision request to the user, give the explanation below.",
+      "The orchestrator gives this explanation when first presenting a problem, finding, investigation result, solution, design update or decision request to the user.",
       "Skip the explanation for a status line, a confirmation or a statement that nothing changed.",
       "Apply this rule to a new decision in a confirmation or confirmation request.",
       "In approval and acceptance messages, apply this rule only to those subjects when they are new or changed.",
-      "In a track or change package, put each explanation below its short statement in the same field.",
+      "In a track or change package, put each explanation after the package in the same message.",
       "Read the relevant source or evidence first.",
       "Make each scenario and block of pseudocode match that evidence.",
       "A summary table may accompany the explanation but never replaces it.",
@@ -56,8 +56,8 @@ test("the document owners state the internal record and conversation duties exac
       "If you present a solution, check that the reader can also explain how it prevents the problems it addresses.",
       "Also apply the self-contained message test in [Confirmation gate](#confirmation-gate).",
       "In later presentations, apply this rule to each changed subject.",
-      "Give the changed steps and the context needed to understand them without an earlier message.",
-      "Do not repeat unchanged steps unless the user requests a full recap.",
+      "Give the changed steps and enough context to understand them on their own.",
+      "Follow `track-workflow.md::tw-subject-comparison` for changes and recaps.",
       "If the user explicitly asks for a shorter explanation, skip this rule for that message only.",
       "All other rules for user messages still apply.",
       "Use this order within the explanation, after any required opening.",
@@ -229,7 +229,7 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 32,693 portable characters exceed the whole-doctrine ceiling by 5,459.",
+    "Its 32,732 portable characters exceed the whole-doctrine ceiling by 5,459.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",

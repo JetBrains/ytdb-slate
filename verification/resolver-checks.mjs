@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 27234,
+	maximalChars: 27273,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -931,7 +931,7 @@ try {
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-			"- When you first present a problem, finding, investigation result, solution, design update or decision request, explain it in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+			"- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
 		];
 		const exactReminder = [
 			`${writingTitle}:`,
@@ -1050,10 +1050,10 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2376,2846,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2415,2885,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
-			["the 2989-byte bound keeps five percent reserve", worstReminderBytes <= 2989 && hasReminderReserve(worstReminderBytes, 2989), { bytes: worstReminderBytes, bound: 2989, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2989 - worstReminderBytes }],
-			["one byte below the approved bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 2988)],
+			["the 3030-byte bound keeps five percent reserve", worstReminderBytes <= 3030 && hasReminderReserve(worstReminderBytes, 3030), { bytes: worstReminderBytes, bound: 3030, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 3030 - worstReminderBytes }],
+			["one byte below the approved bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 3029)],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
 			["no absolute path makes size install-dependent", !absolutePathShape.test(worstReminderContent), absolutePathShape.exec(worstReminderContent)],
 			["header, section labels, and exclusion each render once", occurrences(worstReminderContent, "[slate] Reminder:") === 1 && occurrences(worstReminderContent, "Recent writing findings:") === 1 && occurrences(worstReminderContent, `${writingTitle}:`) === 1 && occurrences(worstReminderContent, "Design requirements:") === 1 && occurrences(worstReminderContent, exactScope) === 1, worstReminderContent],
@@ -1512,14 +1512,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13051, lines: 78, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13121, lines: 79, paths: 6 },
-			extensions: { portable: 14398, lines: 88, paths: 5 }, allTails: { portable: 14468, lines: 89, paths: 6 },
-			followUp: { portable: 14472, lines: 89, paths: 5 }, routing: { portable: 14451, lines: 89, paths: 5 },
-			draftFollowUp: { portable: 14542, lines: 90, paths: 6 }, draftRouting: { portable: 14517, lines: 90, paths: 6 },
-			followUpRouting: { portable: 14525, lines: 90, paths: 5 }, maximal: { portable: 14591, lines: 91, paths: 6 },
-			maximalOpen: { portable: 14789, lines: 92, paths: 6 }, maximalLinked: { portable: 15019, lines: 94, paths: 6 },
-			dogfood: { portable: 15207, lines: 116, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13090, lines: 78, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13160, lines: 79, paths: 6 },
+			extensions: { portable: 14437, lines: 88, paths: 5 }, allTails: { portable: 14507, lines: 89, paths: 6 },
+			followUp: { portable: 14511, lines: 89, paths: 5 }, routing: { portable: 14490, lines: 89, paths: 5 },
+			draftFollowUp: { portable: 14581, lines: 90, paths: 6 }, draftRouting: { portable: 14556, lines: 90, paths: 6 },
+			followUpRouting: { portable: 14564, lines: 90, paths: 5 }, maximal: { portable: 14630, lines: 91, paths: 6 },
+			maximalOpen: { portable: 14828, lines: 92, paths: 6 }, maximalLinked: { portable: 15058, lines: 94, paths: 6 },
+			dogfood: { portable: 15246, lines: 116, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1591,10 +1591,10 @@ try {
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
 			["whole-doctrine padding stays inside the supported label cap", labelAt === 22 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27234 && portable(wholeAbove) === 27235 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27083 && portable(featureOffTight) === 27157 && portable(routingWithoutDrafts) === 27066 && portable(routingWithFollowUp) === 27140 && portable(routing) === 27132 && portable(deferred) === 27206 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27273 && portable(wholeAbove) === 27274 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27122 && portable(featureOffTight) === 27196 && portable(routingWithoutDrafts) === 27105 && portable(routingWithFollowUp) === 27179 && portable(routing) === 27171 && portable(deferred) === 27245 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 92 && featureOffTight.split("\n").length === 93 && routingWithoutDrafts.split("\n").length === 92 && routingWithFollowUp.split("\n").length === 93 && routing.split("\n").length === 93 && deferred.split("\n").length === 94, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32693 && over.split("\n").length === 177 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32732 && over.split("\n").length === 177 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1667,7 +1667,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 975;
+		const fullPromptAllowance = 1014;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -1691,7 +1691,7 @@ try {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
 				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
-				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 974)[0];
+				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 1013)[0];
 				if (index === 4) fixedCount++;
 				else count++;
 			}
@@ -4962,7 +4962,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "625fe277c44721490219765e529d8c46d1def9be0dea0f10890c55685d670592";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "3eadd12ed73af8e85ea815d083b7c30a2ac467695428e04c6fbd53e349e3513b";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },

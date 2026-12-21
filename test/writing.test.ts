@@ -205,7 +205,7 @@ test("reminder requirement block keeps its structural roster", () => {
     "Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
     "Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-    "When you first present a problem, finding, investigation result, solution, design update or decision request, explain it in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+    "Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
   ].map((item) => `- ${item}`);
   assert.deepEqual(content.split("\n").slice(-10), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
     "Interaction requirements:", ...items, "", WRITING_SCOPE_EXCLUSION]);
@@ -243,8 +243,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [2376, 2846]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2495, 2989]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [2415, 2885]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2536, 3030]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 
