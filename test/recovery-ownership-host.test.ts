@@ -3059,7 +3059,7 @@ finally:
 	}
 });
 
-for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
 	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
 		const agentDir = join(root, "agent");
@@ -3071,7 +3071,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previous;
 		});
-		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "plain waiting";
+		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "plain waiting" && scenario !== "threshold save fault before storage";
 		const retry = { enabled: scenario === "recovery", maxRetries: 0, baseDelayMs: 0 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
@@ -3089,7 +3089,16 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		const statuses: string[] = [];
 		const waitingOverlap = scenario === "ordinary while reset waits for idle";
 		const compactingOverlap = scenario === "overflow while reset compacts";
+		const thresholdBefore = scenario === "threshold save fault before storage";
+		const thresholdAfter = scenario === "threshold save fault after storage" || scenario === "threshold after verification";
+		const thresholdCase = thresholdBefore || thresholdAfter;
+		const admitted = scenario === "ordinary admitted before reset";
 		const overflowFinished = deferred();
+		let thresholdEnd: { aborted: boolean; stored: boolean } | undefined;
+		let pauseSaves = 0;
+		let pauseMessages = 0;
+		let ownCancelled = false;
+		let moved: Promise<{ cancelled: boolean }> | undefined;
 		let overflowCancelled = false;
 		const plainIdleWait = deferred();
 		const providerEntered = deferred();
@@ -3167,10 +3176,21 @@ export default (pi: any) => slate(pi);`);
 						pi.on("message_start", event => {
 							if (event.message.role === "custom" && event.message.customType === "slate-hard-handoff") kickoffRequests++;
 						});
+						pi.on("session_compact", async event => {
+							if (!thresholdAfter || event.reason !== "manual") return;
+							// Give Pi enough new messages to prepare another compaction.
+							seed("AFTER_RESET_");
+							await threshold();
+						});
 						pi.on("session_before_compact", async (event, ctx) => {
 							if (!armed) return;
+							if (admitted && event.customInstructions === "Already admitted") {
+								entered.resolve();
+								await within(allow.promise, "release admitted compaction");
+								return { compaction: { summary: "Admitted ordinary summary", firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore } };
+							}
 							if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
-							if (compactingOverlap) {
+							if (compactingOverlap || thresholdBefore) {
 								entered.resolve();
 								await within(allow.promise, "release the reset compaction");
 							}
@@ -3222,9 +3242,9 @@ export default (pi: any) => slate(pi);`);
 			return host;
 		};
 		const sm = SessionManager.create(root, join(root, "sessions"));
-		const seed = () => {
+		const seed = (prefix = "EARLIER_") => {
 			for (const [i, reply] of ["Old answer", "Latest usable brief", ""].entries()) {
-				sm.appendMessage({ role: "user", content: "EARLIER_" + i + (scenario === "empty brief" ? " word".repeat(32) : ""), timestamp: Date.now() });
+				sm.appendMessage({ role: "user", content: prefix + i + (scenario === "empty brief" ? " word".repeat(32) : ""), timestamp: Date.now() });
 				sm.appendMessage(answer(scenario === "empty brief" ? "" : reply));
 			}
 		};
@@ -3296,8 +3316,39 @@ export default (pi: any) => slate(pi);`);
 				return append(type, data);
 			});
 		}
+		const threshold = () => (session as unknown as {
+			_runAutoCompaction(reason: "threshold", willRetry: false): Promise<boolean>;
+		})._runAutoCompaction("threshold", false);
+		if (thresholdCase) {
+			const append = sm.appendCustomEntry.bind(sm);
+			t.mock.method(sm, "appendCustomEntry", (type: string, data: unknown) => {
+				if (type === "slate-state" && (data as { paused: boolean }).paused) {
+					pauseSaves++;
+					if (pauseSaves === 1 && scenario !== "threshold after verification") throw new Error("threshold pause write denied");
+				}
+				return append(type, data);
+			});
+			const send = session.sendCustomMessage.bind(session);
+			t.mock.method(session, "sendCustomMessage", (...args: Parameters<typeof send>) => {
+				if (args[0].customType === "slate-pause") pauseMessages++;
+				return send(...args);
+			});
+		}
 		let queued: Promise<void> | undefined;
 		const unsub = session.subscribe(event => {
+			if (event.type === "compaction_start" && event.reason === "manual" && scenario === "own preparation fault") {
+				t.mock.method(sm, "getEntries", () => { throw new Error("entry count unavailable"); }, { times: 1 });
+			}
+			if (event.type === "compaction_end" && event.reason === "manual" && scenario === "own preparation fault") {
+				ownCancelled = event.aborted && event.result === undefined;
+			}
+			if (event.type === "compaction_end" && event.reason === "threshold") {
+				thresholdEnd = { aborted: event.aborted, stored: event.result !== undefined };
+			}
+			if (event.type === "compaction_end" && event.reason === "manual" && scenario === "tree moves before kickoff") {
+				const target = sm.getBranch().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
+				moved = session.navigateTree(target.id);
+			}
 			if (compactingOverlap && event.type === "compaction_end" && event.reason === "overflow") {
 				overflowCancelled = event.aborted && event.result === undefined;
 				overflowFinished.resolve();
@@ -3338,7 +3389,88 @@ export default (pi: any) => slate(pi);`);
 				assert.doesNotMatch(readFileSync(file, "utf8"), /"type":"compaction"/);
 				return;
 			}
+			if (admitted) {
+				const ordinary = session.compact("Already admitted");
+				await within(entered.promise, "Pi admits the ordinary compaction");
+				const pending = session.prompt("/slate handoff --hard");
+				try {
+					await within(plainIdleWait.promise, "reset waits for ordinary compaction");
+					assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				} finally {
+					allow.resolve();
+					await within(Promise.all([ordinary, pending]), "ordinary compaction and refused reset settle");
+				}
+				assert.deepEqual(sm.getEntries().flatMap(e => e.type === "compaction" ? [e.summary] : []), ["Admitted ordinary summary"]);
+				assert.match(notices.join("\n"), /hard handoff compaction error: Error: Already compacted/);
+				assert.doesNotMatch(notices.join("\n"), /replacement|reset complete/);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				assert.deepEqual(sm.getEntries().flatMap(e => e.type === "custom" && e.customType === "slate-handoff-purpose" ? [e.data] : []), [{ sessionId, purpose: "track-boundary" }]);
+				return;
+			}
 			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
+			if (thresholdCase) {
+				if (thresholdBefore) {
+					try {
+						await within(entered.promise, "reset reaches its compaction hook");
+						await within(threshold(), "threshold finishes before reset stores");
+					} finally { allow.resolve(); await within(reset, "reset stores after threshold"); }
+				} else await within(reset, "reset stores before threshold");
+				await within(session.waitForIdle(), "reset run settles");
+				const compactions = sm.getEntries().filter(e => e.type === "compaction");
+				assert.deepEqual(compactions.map(e => e.summary.startsWith("A hard handoff reset")), [true], "only the reset entry is stored, in storage order");
+				assert.deepEqual(thresholdEnd, { aborted: true, stored: false });
+				assert.equal(pauseSaves, 0, "no pause snapshot write was attempted");
+				assert.equal(pauseMessages, 0, "Slate sent no pause message");
+				assert.match(notices.join("\n"), /reset is in progress\. Retry compaction/);
+				assert.doesNotMatch(notices.join("\n"), /replacement compaction|auto-compaction intercepted/);
+				assert.equal(detailedState()?.paused, false);
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.equal(kickoffRequests, 1);
+				assert.equal(requests.length, 1);
+				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${purposeFlag ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief`;
+				assert.equal(compactions[0]!.summary, text);
+				assert.equal(requests[0]!.messages[0], `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${text}\n</summary>`);
+				assert.doesNotMatch(requests[0]!.messages.slice(1).join("\n"), /EARLIER_/);
+				assert.match(requests[0]!.system, /# Slate orchestrator mode/);
+				assert.doesNotMatch(requests[0]!.system, /# PAUSED/);
+				return;
+			}
+			if (scenario === "tree moves before kickoff") {
+				await within(reset, "reset completes after tree move");
+				assert.ok(moved, "Pi emitted compaction_end and started navigation");
+				assert.equal((await within(moved, "tree move completes")).cancelled, false);
+				await within(session.waitForIdle(), "session settles after tree move");
+				assert.equal(sm.getBranch().some(e => e.type === "compaction"), false);
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 1);
+				assert.match(notices.join("\n"), /the reset is no longer in effect on the current branch\. Slate did not request a run\./);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.ok(sm.getEntries().some(e => e.type === "custom" && e.customType === "slate-handoff-purpose" && (e.data as { consumed?: boolean }).consumed));
+				return;
+			}
+			if (scenario === "own preparation fault") {
+				await within(reset, "failed reset returns");
+				await within(session.waitForIdle(), "session settles after failure");
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 0);
+				assert.equal(requests.length, 0);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(ownCancelled, true);
+				assert.deepEqual(notices, ["slate: could not prepare the hard handoff: Error: entry count unavailable"]);
+				assert.equal(readFileSync(file, "utf8"), before);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				unsub();
+				await within(session.prompt("/slate handoff --hard"), "retry the failed reset");
+				await within(session.waitForIdle(), "retry settles");
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 1);
+				assert.equal(requests.length, 1);
+				assert.equal(kickoffRequests, 1);
+				assert.equal(detailedState()?.paused, false);
+				return;
+			}
 			if (waitingOverlap || compactingOverlap) {
 				// Start Pi's real overflow compaction without relying on a model error to schedule it.
 				const overflow = () => (session as unknown as {

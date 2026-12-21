@@ -62,7 +62,8 @@ function fixture(t: TestContext, enabled = true) {
 	store.paused = true;
 	store.pauseReason = "context-budget";
 	const config = { workflow: { inSessionHandoff: enabled } };
-	const handoff = registerSlateHandoff(pi, store, () => config, assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; });
+	let readConfig = () => config;
+	const handoff = registerSlateHandoff(pi, store, () => readConfig(), assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; });
 	registerSlateMode(pi, store, handoff, () => config, assert.fail);
 	const ctx = {
 		cwd, hasUI: true,
@@ -95,7 +96,8 @@ function fixture(t: TestContext, enabled = true) {
 		compaction!.onComplete!({ summary, firstKeptEntryId: kept, tokensBefore: 70 });
 	}
 	return {
-		store, entries, notices, operations, event, compact, start, finish,
+		store, ctx, entries, notices, operations, event, compact, start, finish,
+		config: (fn: typeof readConfig) => { readConfig = fn; },
 		pending: () => compaction,
 		endReset: handoff.endReset,
 		command: (args: string) => command(args, ctx),
@@ -150,8 +152,8 @@ test("hard handoff chooses only its own manual compaction and keeps threshold ru
 	assert.match(f.notices.at(-1)!, /hard handoff reset is in progress/);
 	f.store.paused = false;
 	assert.deepEqual(await f.compact("threshold"), { cancel: true });
-	assert.match(f.notices.at(-1)!, /auto-compaction intercepted/);
-	assert.equal(f.store.pauseReason, "context-budget");
+	assert.match(f.notices.at(-1)!, /hard handoff reset is in progress/);
+	assert.equal(f.store.paused, false);
 	const result = await f.compact("manual", options.customInstructions);
 	assert.equal(result.compaction.firstKeptEntryId, null);
 	assert.deepEqual(await f.compact("manual", options.customInstructions), { cancel: true });
@@ -160,6 +162,85 @@ test("hard handoff chooses only its own manual compaction and keeps threshold ru
 	assert.equal(await f.compact("manual", options.customInstructions), undefined);
 	assert.equal(f.store.paused, false);
 });
+
+for (const reason of ["manual", "overflow", "threshold"]) {
+	for (const fault of ["session identifier", "mode", "configuration", "console warning", "notice"]) {
+		test(`hard handoff cancels ${reason} despite a ${fault} fault`, { timeout: 2000 }, async t => {
+			const f = fixture(t);
+			f.store.paused = false;
+			const { done } = await f.start();
+			const fail = () => { throw new Error(`${fault} read failed`); };
+			try {
+				switch (fault) {
+					case "session identifier": t.mock.method(f.ctx.sessionManager, "getSessionId", fail, { times: 1 }); break;
+					case "mode": {
+						let first = true;
+						Object.defineProperty(f.store, "orchestratorMode", { get: () => {
+							if (first) { first = false; fail(); }
+							return true;
+						} });
+						break;
+					}
+					case "configuration": {
+						let first = true;
+						f.config(() => {
+							if (first) { first = false; fail(); }
+							return { workflow: { inSessionHandoff: true } };
+						});
+						break;
+					}
+					case "console warning": t.mock.method(console, "warn", fail, { times: 1 }); break;
+					case "notice": t.mock.method(f.ctx.ui, "notify", fail, { times: 1 }); break;
+				}
+				assert.deepEqual(await f.compact(reason), { cancel: true });
+				assert.equal(f.store.paused, false);
+				assert.deepEqual(f.operations, ["wait", "compact"]);
+				if (fault === "session identifier") assert.match(f.notices.join("\n"), /could not prepare the hard handoff.*session identifier read failed/);
+				if (fault === "console warning") assert.match(f.notices.join("\n"), /reset is in progress/);
+			} finally { f.endReset(); await done(); }
+		});
+	}
+}
+
+test("threshold compaction outside reset keeps the pause and failure behavior", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	f.store.paused = false;
+	assert.deepEqual(await f.compact("threshold"), { cancel: true });
+	assert.equal(f.store.paused, true);
+	assert.equal(f.store.pauseReason, "context-budget");
+	assert.deepEqual(f.operations, ["slate-state", "send:slate-pause"]);
+	assert.deepEqual(f.notices, ["slate: auto-compaction intercepted — paused instead. Run /slate handoff --context-budget [focus] to continue in a fresh session."]);
+	assert.equal(await f.compact("threshold"), undefined, "a paused session allows compaction");
+	f.store.paused = false;
+	f.broken("slate-state");
+	await assert.rejects(f.compact("threshold"), /write denied/);
+	assert.equal(f.store.paused, true);
+	assert.deepEqual(f.operations, ["slate-state", "send:slate-pause", "slate-state"]);
+	assert.equal(f.notices.length, 1);
+});
+
+for (const change of ["throws", "new compaction", "changed summary", "kept message"] as const) {
+	test(`hard handoff does not request a run when the final branch check finds: ${change}`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		const { options, done } = await f.start();
+		const result = await f.compact("manual", options.customInstructions);
+		await f.finish(result);
+		const verified = f.entries[0]!;
+		f.branch(() => {
+			switch (change) {
+				case "throws": throw new Error("branch unavailable");
+				case "new compaction": return [verified, { ...verified, id: "different", firstKeptEntryId: "different" }];
+				case "changed summary": return [{ ...verified, summary: "Other summary" }];
+				case "kept message": return [{ ...verified, firstKeptEntryId: "earlier" }];
+			}
+		});
+		await done();
+		assert.match(f.notices.join("\n"), /the reset is no longer in effect on the current branch\. Slate did not request a run\./);
+		assert.ok(!f.operations.includes("send:slate-hard-handoff"));
+		assert.equal(f.store.paused, false);
+		assert.ok(f.operations.includes("slate-handoff-purpose"));
+	});
+}
 
 for (const scenario of ["verified", "both saves fail", "send fails", "kept", "other text", "moved", "no entry", "cancel", "pi refusal", "compaction error", "sync error", "idle error", "shutdown idle", "shutdown compact"] as const) {
 	test(`hard handoff releases ownership: ${scenario}`, { timeout: 2000 }, async t => {
