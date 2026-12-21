@@ -218,6 +218,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (event) => {
+		handoff.endReset();
 		if (event.reason === "quit") stopNativeNotificationHelpers();
 		notifications.retire();
 		// Pi creates a new extension factory for replacement sessions. Mark every

@@ -680,12 +680,17 @@ export function registerSlateMode(
 	});
 
 	pi.registerCommand("slate", {
-		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [focus] | resume | effective (no arg toggles)",
+		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume | effective (no arg toggles)",
 		handler: async (args, ctx) => {
-			uiCtx = ctx;
 			const trimmed = args?.trim() ?? "";
 			const [verb, ...rest] = trimmed.split(/\s+/);
 			const arg = verb?.toLowerCase();
+			const hard = arg === "handoff" && rest[0] === "--hard";
+			if (hard && getConfig().workflow?.inSessionHandoff !== true) {
+				warnSummary(ctx, "slate: hard handoff is off. Set workflow.inSessionHandoff to true to enable it.");
+				return;
+			}
+			uiCtx = ctx;
 			if (arg?.startsWith("model")) {
 				if (arg !== "model") {
 					warnSummary(ctx, "Usage: /slate model [save | clear].");
@@ -759,8 +764,11 @@ export function registerSlateMode(
 					if (ctx.hasUI) ctx.ui.notify("slate: orchestrator mode is not active — nothing to hand off.", "warning");
 					return;
 				}
-				const purpose = rest[0] === "--track-boundary" ? "track-boundary" : rest[0] === "--post-check" ? "post-check" : rest[0] === "--context-budget" ? "context-budget" : rest[0] === "--user-request" ? "user-request" : undefined;
-				await hooks.startHandoff(ctx, (purpose === undefined ? rest : rest.slice(1)).join(" ") || undefined, summaryVisible, purpose);
+				const options = hard ? rest.slice(1) : rest;
+				const purpose = options[0] === "--track-boundary" ? "track-boundary" : options[0] === "--post-check" ? "post-check" : options[0] === "--context-budget" ? "context-budget" : options[0] === "--user-request" ? "user-request" : undefined;
+				const focus = (purpose === undefined ? options : options.slice(1)).join(" ") || undefined;
+				if (hard) await hooks.startHardHandoff?.(ctx, focus, purpose);
+				else await hooks.startHandoff(ctx, focus, summaryVisible, purpose);
 				return;
 			}
 			if (arg === "effective") {
@@ -777,6 +785,7 @@ export function registerSlateMode(
 				return;
 			}
 			const target = arg === "on" ? true : arg === "off" ? false : !store.orchestratorMode;
+			if (!target && hooks.refuseDuringReset?.(ctx)) return;
 			setMode(target, true);
 			if (ctx.hasUI) {
 				ctx.ui.notify(
