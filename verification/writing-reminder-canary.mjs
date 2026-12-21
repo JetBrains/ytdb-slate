@@ -15,6 +15,7 @@ const INTERACTION_LINES = [
 	"Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 	"Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
+	"Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
 ].map((item) => `- ${item}`);
 const REQUIREMENT_FRAGMENTS = [
 	"Use short, active language. Keep exact technical terms. Do not use semicolons or contractions.",
@@ -93,7 +94,7 @@ function completeRequirementStructure(text) {
 	const design = text.indexOf(DESIGN_HEADING);
 	const interaction = ["", INTERACTION_HEADING, ...INTERACTION_LINES, ""].join("\n");
 	return writing >= 0 && design > writing && text.indexOf(interaction) > design &&
-		text.split("\n").slice(-8, -1).join("\n") === interaction &&
+		text.split("\n").slice(-9, -1).join("\n") === interaction &&
 		[INTERACTION_HEADING, ...INTERACTION_LINES, ...REQUIREMENT_FRAGMENTS].every((fragment) => text.split(fragment).length === 2);
 }
 
