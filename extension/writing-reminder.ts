@@ -45,6 +45,7 @@ const INTERACTION_REQUIREMENTS: readonly string[] = Object.freeze([
 	"Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 	"Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
+	"When you first present a problem, finding, investigation result, solution, design update or decision request, explain it in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
 ]);
 
 /** The shared exclusion guard for doctrine and hidden reminders. */

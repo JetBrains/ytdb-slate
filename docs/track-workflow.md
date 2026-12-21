@@ -308,9 +308,57 @@ Base delivered behavior on the implementation map when one is supplied.
 For later presentations, compare with the last one shown to the user, or else the last approved or accepted one.
 Keep internal revisions distinct from presentations.
 State only changes, including every addition, change or removal to the required design content.
+Add only the context needed to understand a change.
 If unchanged, give one short no-change sentence.
 Neither presentation nor a no-change statement grants approval.
 Give a full recap on request.
+
+::tw-explanation-rule When you first present a problem, finding, investigation result, solution, design update or decision request to the user, give the explanation below.
+Skip the explanation for a status line, a confirmation or a statement that nothing changed.
+Apply this rule to a new decision in a confirmation or confirmation request.
+In approval and acceptance messages, apply this rule only to those subjects when they are new or changed.
+In a track or change package, put each explanation below its short statement in the same field.
+Read the relevant source or evidence first.
+Make each scenario and block of pseudocode match that evidence.
+A summary table may accompany the explanation but never replaces it.
+Keep each step from cause to effect even in short text.
+The explained behavior determines the length.
+Before sending, check that a reader who knows software but not this project can explain why each problem occurs without a further question.
+If you present a solution, check that the reader can also explain how it prevents the problems it addresses.
+Also apply the self-contained message test in [Confirmation gate](#confirmation-gate).
+In later presentations, apply this rule to each changed subject.
+Give the changed steps and the context needed to understand them without an earlier message.
+Do not repeat unchanged steps unless the user requests a full recap.
+If the user explicitly asks for a shorter explanation, skip this rule for that message only.
+All other rules for user messages still apply.
+Use this order within the explanation, after any required opening.
+Omit a part only when its subject does not apply.
+Do not invent a problem, solution or decision to fill a part.
+1. Normal behavior.
+   Show how the affected part normally works in numbered steps before naming any problem.
+   Refer to those steps later in the explanation.
+2. Facts.
+   State each fact about existing code, a library or another program that a problem depends on.
+   Give each fact its own statement.
+3. Problems.
+   Give one scenario per problem.
+   State the starting condition, the events in order and the wrong result someone can observe.
+   State whether an ordinary user action, another component or only a fault can cause that sequence.
+4. Behavior comparison.
+   Put current behavior beside proposed behavior.
+   Use the same form for both.
+5. Cause.
+   Explain what produces each wrong result.
+   If an earlier repair failed, explain why it left the cause in place.
+6. Coverage.
+   For each rule in the solution, state which problems it prevents and which it does not prevent.
+7. Unchanged behavior.
+   State which relevant behavior stays the same under the proposal.
+8. Decisions.
+   Give the current behavior for each decision.
+   State the behavior and consequence of each option.
+   Name any approved content each option changes.
+   Recommend one option and explain why.
 
 ::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
 Explain what changed while leaving the stored design unchanged.
