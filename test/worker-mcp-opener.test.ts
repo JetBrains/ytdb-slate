@@ -17,6 +17,19 @@ const probe = "mcp__local__probe";
 const other = "mcp__local__other";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+type Connection = {
+	state: string;
+	handleClientClose(client: unknown, transport: unknown): void;
+	refreshTools(client: unknown): Promise<void>;
+};
+
+async function mcpConnectionPrototype() {
+	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
+	const { McpServerConnection } = await import(new URL("./extensions/mcp/runtime.js", sdk).href) as {
+		McpServerConnection: { prototype: Connection };
+	};
+	return McpServerConnection.prototype;
+}
 
 async function worker(t: TestContext, opts: {
 	fixture?: Fixture;
@@ -701,6 +714,13 @@ test("worker MCP declares and calls a tool named toString", { timeout: sessionTi
 });
 
 test("worker MCP withdraws a tool on reconnect without reporting it hidden", { timeout: sessionTimeout }, async t => {
+	const prototype = await mcpConnectionPrototype();
+	const close = prototype.handleClientClose;
+	let disconnected = false;
+	t.mock.method(prototype, "handleClientClose", function(this: Connection, client: unknown, transport: unknown) {
+		close.call(this, client, transport);
+		disconnected ||= this.state === "disconnected";
+	});
 	const shared = await fixture(t);
 	const list = shared.orderedLists("local");
 	list.send([{ tools: ["probe", "other"] }]);
@@ -711,9 +731,8 @@ test("worker MCP withdraws a tool on reconnect without reporting it hidden", { t
 		assert.ok(pid);
 		list.send([{ tools: ["probe"] }]);
 		process.kill(pid, "SIGTERM");
-		await waitForMcp(() => !f.liveChildren().includes(pid), "First server did not exit");
-		await f.call(probe);
-		if (f.startRows().length === 1) await f.call(probe);
+		await waitForMcp(() => disconnected && !f.liveChildren().includes(pid), "Pi did not observe the first server exit");
+		assert.equal((await f.call(probe)).isError, false);
 		assert.equal(f.startRows().length, 2);
 		assert.equal((await f.call(other)).isError, true);
 		assert.equal((await f.call("forward", { target: other })).isError, true);
@@ -849,14 +868,10 @@ test("worker MCP does not remove an active script tool", { timeout: sessionTimeo
 
 test("worker MCP follows pi's completion order for a paginated first list", { timeout: sessionTimeout }, async t => {
 	// This test pins a pi 1.10.0 limit. Check it again when the pi version changes.
-	type Refresh = (client: unknown) => Promise<void>;
-	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-	const { McpServerConnection } = await import(new URL("./extensions/mcp/runtime.js", sdk).href) as {
-		McpServerConnection: { prototype: { refreshTools: Refresh } };
-	};
-	const original = McpServerConnection.prototype.refreshTools;
+	const prototype = await mcpConnectionPrototype();
+	const original = prototype.refreshTools;
 	let refreshed = false;
-	t.mock.method(McpServerConnection.prototype, "refreshTools", async function(this: unknown, client: unknown) {
+	t.mock.method(prototype, "refreshTools", async function(this: Connection, client: unknown) {
 		await original.call(this, client);
 		refreshed = true;
 	});
