@@ -34,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
@@ -661,13 +662,32 @@ export function registerSlateHandoff(
 	};
 
 	const releaseNormal = (owner: NormalReset) => { if (reset === owner) reset = undefined; };
-	const startNormalReset = async (ctx: ExtensionContext, owner: NormalReset, aborted: boolean) => {
+	const normalSettlementFailure = (ctx: ExtensionContext, owner: NormalReset, aborted: boolean): string | undefined => {
+		if (aborted) return "the accepting run stopped";
+		if (owner.userInput) return "the accepting run received new user input";
+		try {
+			const branch = ctx.sessionManager.getBranch();
+			const callIndex = branch.findIndex(entry => entry.id === owner.callEntryId);
+			const lastIndex = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "assistant");
+			if (callIndex < 0 || lastIndex <= callIndex) return;
+			const last = branch[lastIndex];
+			if (last?.type !== "message" || last.message.role !== "assistant") return;
+			if (!isRetryableAssistantError(last.message) || isContextOverflow(last.message, ctx.model?.contextWindow)) return;
+			// Pi omits a failed attempt before waiting to retry.
+			const omitted = branch.slice(lastIndex + 1).some(entry =>
+				entry.type === "context_edit" && entry.targetId === last.id && entry.replacement === null);
+			return omitted ? "the accepting run stopped" : undefined;
+		} catch {
+			return "Slate could not read the session branch";
+		}
+	};
+	const startNormalReset = async (ctx: ExtensionContext, owner: NormalReset, failure: string | undefined) => {
 		if (reset !== owner) return;
 		const { request } = owner;
 		try {
 			if (ctx.sessionManager.getSessionId() !== owner.sessionId) return;
-			if (aborted || owner.userInput) {
-				reportNormal(ctx, `slate: Slate cancelled the normal handoff because ${aborted ? "the accepting run stopped" : "the accepting run received new user input"}.`);
+			if (failure) {
+				reportNormal(ctx, `slate: Slate cancelled the normal handoff because ${failure}.`);
 				return;
 			}
 			if (run !== owner.acceptingRun || !ctx.isIdle()) {
@@ -734,8 +754,9 @@ export function registerSlateHandoff(
 		const owner = reset;
 		if (owner?.kind !== "normal" || owner.phase !== "accepting") return;
 		owner.phase = "settled";
+		const failure = normalSettlementFailure(ctx, owner, event.aborted);
 		// Keep ownership during this settlement so failover cannot continue the old conversation.
-		setImmediate(() => { void startNormalReset(ctx, owner, event.aborted); });
+		setImmediate(() => { void startNormalReset(ctx, owner, failure); });
 	});
 
 	const startHardHandoff = async (ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void> => {

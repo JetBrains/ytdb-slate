@@ -20,6 +20,7 @@ import {
 import {
 	createAssistantMessageEventStream,
 	createProvider,
+	isContextOverflow,
 	isRetryableAssistantError,
 	type AssistantMessage,
 	type Model,
@@ -3708,6 +3709,7 @@ for (const scenario of [
 	"deferred prompt", "run before reset", "branch move", "abort", "steer", "follow-up", "extension input", "hidden input",
 	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "disabled",
 	"replacement after acceptance", "recovery ownership", "preparation fault", "unverified entry", "no model",
+	"retry stopped", "retry exhausted", "retry success", "retry disabled", "overflow omitted",
 ] as const) {
 	test(`real Pi normal handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-normal-handoff-"));
@@ -3721,11 +3723,15 @@ for (const scenario of [
 			rmSync(root, { recursive: true, force: true });
 		});
 		const recovery = scenario === "recovery ownership";
-		const retry = { enabled: recovery, maxRetries: 0, baseDelayMs: 0 };
+		const stopped = scenario === "retry stopped";
+		const retries = stopped || scenario === "retry exhausted" || scenario === "retry success";
+		const overflow = scenario === "overflow omitted";
+		const failedAttempt = retries || overflow || scenario === "retry disabled";
+		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped ? 500 : 1 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
 			workflow: { inSessionHandoff: scenario !== "disabled" },
-			...(recovery ? { router: { models: { include: [], add: [{
+			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
 				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "handoff-fixture", providers: { "handoff-fixture": "fixture", "handoff-alternate": "alternate" },
 			}] } } } : {}),
@@ -3766,12 +3772,14 @@ for (const scenario of [
 			const content: AssistantMessage["content"] = requests.length === 1 && scenario !== "disabled" ? [
 				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" } : scenario === "paused explicit" ? { brief, purpose: "post-check" } : { brief } },
 				...(scenario === "latest brief" ? [{ type: "toolCall" as const, id: "handoff-two", name: "handoff", arguments: { brief, purpose: "track-boundary" } }] : []),
-				...(scenario === "batch" || recovery ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
+				...(scenario === "batch" || recovery || failedAttempt ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
 			] : [{ type: "text", text: "fixture reply" }];
-			const fail = recovery && (requests.length === 2 || requests.length === 3);
+			const fail = ((recovery || failedAttempt) && requests.length === 2) ||
+				((recovery || scenario === "retry exhausted") && requests.length === 3);
 			const message = { ...answer(fail ? [] : content), provider: selected.provider, api: selected.api, model: selected.id };
 			const complete = () => {
-				if (fail) output.push({ type: "error", reason: "error", error: { ...message, stopReason: "error", errorMessage: "503 service unavailable" } });
+				if (fail) output.push({ type: "error", reason: "error", error: { ...message, stopReason: "error",
+					errorMessage: overflow ? "503 service unavailable: context_length_exceeded" : "503 service unavailable" } });
 				else output.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
 				output.end();
 			};
@@ -3788,7 +3796,7 @@ for (const scenario of [
 		} } }));
 		const makeServices = () => createAgentSessionServices({
 			cwd: root, agentDir, modelRuntime,
-			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: false, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
+			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
 			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [resolve("extension/index.ts")], extensionFactories: [{
 				name: "observe-normal-reset", factory(pi) {
 					pi.on("tool_result", async (event, ctx) => {
@@ -3846,6 +3854,21 @@ for (const scenario of [
 		host.setRebindSession(bind);
 		await bind(session);
 		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled");
+		let retryStarts = 0;
+		let stoppedWait = false;
+		const retryErrors: (string | undefined)[] = [];
+		const overflowEnds: boolean[] = [];
+		if (failedAttempt) session.subscribe(event => {
+			if (event.type === "auto_retry_start") retryStarts++;
+			if (event.type === "auto_retry_end" && !event.success) retryErrors.push(event.finalError);
+			if (event.type === "compaction_end" && event.reason === "overflow") overflowEnds.push(event.aborted && event.result === undefined);
+			if (stopped && event.type === "entry_appended" && event.entry.type === "context_edit" && event.entry.replacement === null) {
+				queueMicrotask(() => {
+					stoppedWait = session.isRetrying;
+					session.abortRetry();
+				});
+			}
+		});
 		if (scenario === "preparation fault") {
 			const readEntries = sessionManager.getEntries.bind(sessionManager);
 			let fail = false;
@@ -3879,6 +3902,48 @@ for (const scenario of [
 			finally { release.resolve(); }
 		}
 		await run;
+		if (failedAttempt) {
+			assert.match(requests[1]!.join("\n"), /batch read result/);
+			assert.equal(retryStarts, retries ? 1 : 0);
+			assert.deepEqual(retryErrors, stopped ? ["Retry cancelled"] : scenario === "retry exhausted" ? ["503 service unavailable"] : []);
+			assert.deepEqual(overflowEnds, overflow ? [true] : []);
+			const entries = sessionManager.getEntries();
+			const errors = entries.filter(entry => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "error");
+			assert.equal(errors.length, scenario === "retry exhausted" ? 2 : 1);
+			for (const [index, entry] of errors.entries()) {
+				assert.ok(entry.type === "message" && entry.message.role === "assistant");
+				assert.equal(isRetryableAssistantError(entry.message), true);
+				assert.equal(isContextOverflow(entry.message, model.contextWindow), overflow);
+				assert.equal(entries.some(edit => edit.type === "context_edit" && edit.targetId === entry.id && edit.replacement === null),
+					index === 0 && (retries || overflow));
+			}
+		}
+		if (stopped) {
+			const cancellation = /accepting run stopped/;
+			assert.equal(stoppedWait, true, "Pi entered the automatic retry wait");
+			await waitUntil(() => notices.some(text => cancellation.test(text) || text.includes("normal handoff reset complete")), "retry stop outcome");
+			assert.match(notices.join("\n"), cancellation);
+			assert.equal(requests.length, 2, "cancellation starts no model request");
+			assert.deepEqual(providers, [model.provider, model.provider]);
+			const branch = sessionManager.getBranch();
+			assert.equal(branch.some(entry => entry.type === "compaction"), false);
+			const intent = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(intent?.type === "custom");
+			assert.deepEqual(intent.data, { sessionId, purpose: "user-request" });
+			const report = branch.findLast(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
+			assert.ok(report?.type === "custom_message");
+			assert.equal(report.display, false);
+			assert.match(String(report.content), cancellation);
+			await session.prompt("next user prompt");
+			assert.deepEqual(providers, [model.provider, model.provider, model.provider]);
+			const input = requests[2]!.join("\n");
+			assert.match(input, /old user 0/);
+			assert.match(input, /accepting user prompt/);
+			assert.match(input, cancellation);
+			assert.match(input, /next user prompt/);
+			assert.doesNotMatch(input, /A normal handoff reset/);
+			return;
+		}
 		if (scenario === "replacement after acceptance") {
 			assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
 			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
@@ -3931,11 +3996,13 @@ for (const scenario of [
 			assert.ok(requests[count]?.some(text => expected.test(text)));
 			return;
 		}
-		const beforeReset = scenario === "batch" || scenario === "hidden input" || recovery ? 2 : 1;
+		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" ? 3
+			: scenario === "batch" || scenario === "hidden input" || recovery || failedAttempt ? 2 : 1;
 		await waitUntil(() => requests.length >= beforeReset + (recovery ? 2 : 1), "model input after reset");
 		await session.waitForIdle();
 		assert.equal(sessionManager.getSessionId(), sessionId);
 		assert.equal(requests.length, beforeReset + (scenario === "queued during compaction" || recovery ? 2 : 1));
+		if (failedAttempt) assert.ok(providers.every(provider => provider === model.provider));
 		if (recovery) {
 			assert.deepEqual(providers, [model.provider, model.provider, model.provider, alternate.provider]);
 			assert.match(requests[3]![0]!, /A normal handoff reset/);

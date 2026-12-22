@@ -216,6 +216,56 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 	});
 }
 
+for (const scenario of ["stopped", "unreadable", "no edit", "other target", "replacement", "overflow", "later reply", "missing call", "nonretryable"] as const) {
+	test(`normal handoff retry evidence: ${scenario}`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		f.accept("brief");
+		const call = f.entries[0]!;
+		f.entries.push({ type: "message", id: "attempt", message: {
+			role: "assistant", stopReason: "error",
+			errorMessage: scenario === "overflow" ? "503 service unavailable: context_length_exceeded"
+				: scenario === "nonretryable" ? "Invalid API key" : "503 service unavailable",
+		} });
+		if (scenario !== "no edit") f.entries.push({
+			type: "context_edit", targetId: scenario === "other target" ? call.id : "attempt",
+			replacement: scenario === "replacement" ? { role: "assistant", content: [] } : null,
+		});
+		if (scenario === "later reply") f.entries.push({ type: "message", id: "reply", message: { role: "assistant", stopReason: "stop" } });
+		if (scenario === "missing call") f.branch(() => f.entries.slice(1));
+		if (scenario === "unreadable") f.branch(() => { throw new Error("branch read denied"); });
+		await f.event("agent_settled", { aborted: false });
+		assert.equal(f.ownsNormalReset(), true);
+		if (scenario === "unreadable") f.branch(() => f.entries);
+		await tick();
+		const reason = scenario === "stopped" ? /the accepting run stopped/
+			: scenario === "unreadable" ? /could not read the session branch/
+			: scenario === "missing call" ? /not on the current branch/ : undefined;
+		if (reason) {
+			assert.equal(f.pending(), undefined);
+			assert.equal(f.ownsNormalReset(), false);
+			assert.match(f.notices.join("\n"), reason);
+			assert.equal(f.messages.length, 1);
+			assert.equal(f.messages[0]?.customType, "slate-handoff-failure");
+			assert.equal(f.messages[0]?.triggerTurn, false);
+			assert.equal(f.messages[0]?.display, false);
+			assert.match(f.messages[0]!.content, reason);
+			assert.equal(f.store.paused, true);
+			assert.deepEqual(f.entries.filter(entry => entry.customType === "slate-handoff-purpose").map(entry => entry.data),
+				[{ sessionId: "main", purpose: "context-budget" }]);
+		} else {
+			const options = f.pending();
+			assert.ok(options?.customInstructions);
+			const result = await f.compact("manual", options.customInstructions);
+			await f.finish(result);
+			await tick();
+			assert.equal(f.deferredCommands.length, 1);
+			await f.command(f.deferredCommands[0]!);
+			assert.equal(f.ownsNormalReset(), false);
+			assert.deepEqual(f.messages.map(message => message.customType), ["slate-normal-handoff"]);
+		}
+	});
+}
+
 for (const scenario of ["hard pending", "replacement pending", "adoption", "no call", "write denied", "blank", "oversize"] as const) {
 	test(`normal handoff refuses ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
