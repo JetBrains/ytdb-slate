@@ -393,6 +393,19 @@ Start the brief with the recovery stop and pending repair steps.
 Give goal, thread states with episode ids and next actions.
 Request /slate handoff [optional focus].`;
 
+const IN_SESSION_PAUSED_ADDENDUM = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Stop saves on failure or unknown result. Explain it in the brief.
+Say "not written" only for proved no-write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.
+Do not wait for workers.`;
+
 /**
  * Report one refused prompt on exactly ONE channel, and never throw.
  *
@@ -409,9 +422,13 @@ Request /slate handoff [optional focus].`;
  *
  * It sends no message and starts no turn.
  */
-function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReason"]): void {
+function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReason"], inSession: boolean): void {
 	const flag = reason === "context-budget" ? " --context-budget" : "";
-	const message = `slate: paused for handoff — input rejected. Run /slate resume or /slate handoff${flag} [focus].`;
+	const message = !inSession
+		? `slate: paused for handoff — input rejected. Run /slate resume or /slate handoff${flag} [focus].`
+		: reason === "adoption"
+			? "slate: input rejected during model adoption. Choose a permitted model and effort, then run /slate resume."
+			: "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
 	try {
 		if (ctx.hasUI) {
 			ctx.ui.notify(message, "warning");
@@ -615,7 +632,11 @@ export function registerSlateMode(
 			pi.setActiveTools(outsideTools([...new Set([...baseline, ...extras, ...(lookupTools?.allowedNames() ?? [])])]));
 			savedTools = undefined;
 		}
-		if (!on) { store.paused = false; store.pauseReason = undefined; } // a pause is meaningless outside orchestrator mode
+		if (!on) {
+			hooks.clearHandoffRequest?.();
+			store.paused = false;
+			store.pauseReason = undefined;
+		}
 		store.orchestratorMode = on;
 		if (persist) store.save();
 		updateStatus();
@@ -665,7 +686,7 @@ export function registerSlateMode(
 	// ordinary user input and receives the same pause rule.
 	pi.on("input", async (event, ctx) => {
 		if (store.orchestratorMode && store.paused) {
-			reportPausedInput(ctx, store.pauseReason);
+			reportPausedInput(ctx, store.pauseReason, getConfig().workflow?.inSessionHandoff === true);
 			return { action: "handled" };
 		}
 		// Registered slash commands return before pi emits input. Extension and
@@ -771,6 +792,7 @@ export function registerSlateMode(
 				const purpose = options[0] === "--track-boundary" ? "track-boundary" : options[0] === "--post-check" ? "post-check" : options[0] === "--context-budget" ? "context-budget" : options[0] === "--user-request" ? "user-request" : undefined;
 				const focus = (purpose === undefined ? options : options.slice(1)).join(" ") || undefined;
 				if (hard) await hooks.startHardHandoff?.(ctx, focus, purpose);
+				else if (getConfig().workflow?.inSessionHandoff === true) hooks.requestHandoff?.(ctx, focus, purpose);
 				else await hooks.startHandoff(ctx, focus, summaryVisible, purpose);
 				return;
 			}
@@ -829,7 +851,16 @@ export function registerSlateMode(
 			...loadDoctrineExtra(ctx.cwd, config, trusted).map((d) => `\n\n${d}`),
 			...docs.map((d) => `\n\n${d}`),
 		];
-		if (store.paused && store.pauseReason !== "adoption") parts.push(store.pauseReason === "context-budget" ? PAUSED_ADDENDUM.replace("/slate handoff", "/slate handoff --context-budget") : PAUSED_ADDENDUM);
+		if (store.paused && store.pauseReason !== "adoption") {
+			const budget = store.pauseReason === "context-budget";
+			if (config.workflow?.inSessionHandoff === true) {
+				parts.push(IN_SESSION_PAUSED_ADDENDUM + (budget
+					? "\nCall handoff with the brief and purpose context-budget."
+					: "\nCall handoff with the brief."));
+			} else {
+				parts.push(budget ? PAUSED_ADDENDUM.replace("/slate handoff", "/slate handoff --context-budget") : PAUSED_ADDENDUM);
+			}
+		}
 		return { systemPrompt: event.systemPrompt + parts.join("") };
 	});
 

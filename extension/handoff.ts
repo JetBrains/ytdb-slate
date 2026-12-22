@@ -95,6 +95,8 @@ interface SessionHandoff {
 export interface SlateHandoffHooks {
 	startHandoff(ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void>;
 	startHardHandoff?(ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void>;
+	requestHandoff?(ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): void;
+	clearHandoffRequest?(): void;
 	refuseDuringReset?(ctx: ExtensionCommandContext): boolean;
 	resume?(ctx: ExtensionCommandContext): Promise<boolean>;
 	takeSummaryVisibility?(): boolean | undefined;
@@ -410,18 +412,27 @@ export function registerSlateHandoff(
 		);
 	};
 
-	/** Handoff instructions shared by both pause sites (turn check + compaction intercept). */
-	const pauseInstructions = (headline: string) =>
-		[
-			headline,
-			"Start no other user work. The owning orchestrator can use slate_log.",
-			"Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
-			"Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
-			"Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
-			"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
+	const handoffSaveRules = [
+		"Start no other user work. The owning orchestrator can use slate_log.",
+		"Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+		"Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+		"Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+		"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
+	];
+	const handoffInstruction = (purpose: "user-request" | "context-budget") =>
+		`Do not wait for workers. Call handoff ${purpose === "user-request" ? "now" : "promptly"} with the brief and purpose ${purpose}.`;
+	const budgetNotice = "Slate asked the orchestrator to hand off in this session. To request a handoff, run /slate handoff [focus]. For a hard handoff, run /slate handoff --hard [focus].";
+	const replacementNotice = "Run /slate handoff --context-budget [focus] to continue in a fresh session.";
+	const disregardPause = "(If slate has since been resumed or unpaused, disregard this message.)";
+	const pauseInstructions = (headline: string, inSession: boolean, intercept = false) =>
+		[headline, ...handoffSaveRules, ...(inSession ? [
+			...(intercept ? [disregardPause] : []),
+			handoffInstruction("context-budget"),
+		] : [
 			"Then instruct the user to run /slate handoff --context-budget [optional focus] to continue in a fresh session where all threads and episodes are restored automatically.",
 			`Alternatively, start a new pi session manually, run /slate on, and have the new orchestrator read the episode files under ${CONFIG_DIR_NAME}/slate/<runtime folder>/episodes/ (or the legacy ${CONFIG_DIR_NAME}/slate/episodes/).`,
-		].join("\n");
+			...(intercept ? [disregardPause] : []),
+		])].join("\n");
 
 	const checkBudget = (ctx: ExtensionContext) => {
 		if (!store.orchestratorMode || store.paused || ownsNormalReset()) return;
@@ -440,7 +451,7 @@ export function registerSlateHandoff(
 					: DEFAULT_PAUSE_THRESHOLD_PERCENT;
 			if (percent < threshold) return;
 			const pct = Math.round(percent);
-			notifyText = `slate: context at ${pct}% (budget ${threshold}%) — paused. Run /slate handoff --context-budget [focus] to continue in a fresh session.`;
+			notifyText = `slate: context at ${pct}% (budget ${threshold}%) — paused.`;
 			headline = `[slate] Context is at ${pct}% — over the ${threshold}% budget. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.`;
 		} else {
 			// BUDGET mode: absolute token budget resolved against the LIVE model.
@@ -473,16 +484,17 @@ export function registerSlateHandoff(
 				effective < configured
 					? ` (configured ${configured.toLocaleString("en-US")}, clamped for this model's context window)`
 					: "";
-			notifyText = `slate: context at ${used} tokens (budget ${cap}${clampNote}) — paused. Run /slate handoff --context-budget [focus] to continue in a fresh session.`;
+			notifyText = `slate: context at ${used} tokens (budget ${cap}${clampNote}) — paused.`;
 			headline = `[slate] Context is at ${used} tokens — over the ${cap}-token budget${clampNote}. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.`;
 		}
 
 		store.paused = true;
 		store.pauseReason = "context-budget";
 		store.save();
-		if (ctx.hasUI) ctx.ui.notify(notifyText, "warning");
+		const inSession = config.workflow?.inSessionHandoff === true;
+		if (ctx.hasUI) ctx.ui.notify(`${notifyText} ${inSession ? budgetNotice : replacementNotice}`, "warning");
 		pi.sendMessage(
-			{ customType: "slate-pause", content: pauseInstructions(headline), display: false },
+			{ customType: "slate-pause", content: pauseInstructions(headline, inSession), display: false },
 			{ deliverAs: "steer", triggerTurn: true },
 		);
 	};
@@ -528,6 +540,8 @@ export function registerSlateHandoff(
 	let run = 0;
 	const ownsNormalReset = () => reset?.kind === "normal";
 	const plainHandoffs = new Set<symbol>();
+	let pendingRequest: { sessionId: string; focus?: string } | undefined;
+	const clearHandoffRequest = () => { pendingRequest = undefined; };
 	const reportReset = (ctx: ExtensionContext, message: string) => {
 		try {
 			console.warn(message);
@@ -553,7 +567,38 @@ export function registerSlateHandoff(
 		reportFailure(ctx, `slate: a ${reset.kind} handoff reset is in progress.`);
 		return true;
 	};
+	const requestHandoff = (ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose) => {
+		if (refuseDuringReset(ctx)) return;
+		if (plainHandoffs.size > 0) {
+			reportReset(ctx, "slate: a handoff to a replacement session is in progress.");
+			return;
+		}
+		if (store.pauseReason === "adoption") {
+			reportReset(ctx, "slate: handoff is not available during a model adoption pause.");
+			return;
+		}
+		if (purpose && purpose !== "user-request") {
+			reportReset(ctx, "slate: the orchestrator passes this purpose to the handoff tool.");
+			return;
+		}
+		const sessionId = ctx.sessionManager.getSessionId();
+		const content = ["[slate] The user requested a handoff in this session. Purpose: user-request.",
+			...(focus ? [`Handoff focus: ${focus}`] : []), ...handoffSaveRules, handoffInstruction("user-request")].join("\n");
+		try {
+			pi.sendMessage({ customType: "slate-handoff-request", content, display: false }, { deliverAs: "steer", triggerTurn: true });
+		} catch (error) {
+			reportReset(ctx, `slate: could not send the handoff request: ${sanitizeForNotify(String(error))}`);
+			return;
+		}
+		pendingRequest = { sessionId, focus };
+		const notice = "slate: Slate asked the orchestrator to hand off in this session.";
+		try {
+			if (ctx.hasUI) ctx.ui.notify(notice, "info");
+			else console.log(notice);
+		} catch { /* A notice failure does not change the request. */ }
+	};
 	const endReset = (reloadContext?: ExtensionContext) => {
+		clearHandoffRequest();
 		if (reset?.kind === "normal" && reloadContext) {
 			reportNormal(reloadContext, reset.request.result === "verified"
 				? "slate: the reset is in effect, but the session reload stopped the request for the next run."
@@ -581,6 +626,7 @@ export function registerSlateHandoff(
 		}
 		request.verifiedId = stored.id;
 		request.result = "verified";
+		clearHandoffRequest();
 		const reportFinishFailure = (message: string) => {
 			if (owner.kind === "hard") reportFailure(ctx, message);
 			else {
@@ -658,7 +704,9 @@ export function registerSlateHandoff(
 			entry.message.role === "assistant" && entry.message.content.some(block =>
 				block.type === "toolCall" && block.id === callId && block.name === "handoff"));
 		if (!callEntry) throw new Error("Slate could not find the accepting handoff call on this branch.");
-		const purpose = explicit ?? (store.paused && store.pauseReason === "context-budget" ? "context-budget" : "user-request");
+		const pending = pendingRequest?.sessionId === sessionId ? pendingRequest : undefined;
+		const purpose = explicit ?? (!pending && store.paused && store.pauseReason === "context-budget" ? "context-budget" : "user-request");
+		const focus = pending?.focus ? `\n\nHandoff focus: ${pending.focus}` : "";
 		try {
 			pi.appendEntry("slate-handoff-purpose", { sessionId, purpose });
 		} catch (error) {
@@ -674,7 +722,7 @@ export function registerSlateHandoff(
 			},
 			request: {
 				marker: `slate-normal-handoff:${randomUUID()}`,
-				text: `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n${brief}`,
+				text: `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.${focus}\n\nHandoff brief:\n${brief}`,
 				purpose, hasBrief: true,
 			},
 		};
@@ -937,13 +985,16 @@ export function registerSlateHandoff(
 				return cancel;
 			}
 		}
-		if (event.reason !== "threshold" || !store.orchestratorMode || store.paused || !budgetModeActive(getConfig())) return;
+		if (event.reason !== "threshold" || !store.orchestratorMode || store.paused) return;
+		const config = getConfig();
+		if (!budgetModeActive(config)) return;
+		const inSession = config.workflow?.inSessionHandoff === true;
 		store.paused = true;
 		store.pauseReason = "context-budget";
 		store.save();
 		if (ctx.hasUI) {
 			ctx.ui.notify(
-				"slate: auto-compaction intercepted — paused instead. Run /slate handoff --context-budget [focus] to continue in a fresh session.",
+				`slate: auto-compaction intercepted — paused instead. ${inSession ? budgetNotice : replacementNotice}`,
 				"warning",
 			);
 		}
@@ -965,9 +1016,10 @@ export function registerSlateHandoff(
 		pi.sendMessage(
 			{
 				customType: "slate-pause",
-				content: `${pauseInstructions(
+				content: pauseInstructions(
 					"[slate] Pi reached its auto-compaction threshold. Slate cancelled compaction and paused. Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available. (While paused, a repeat compaction passes through as the escape valve.)",
-				)}\n(If slate has since been resumed or unpaused, disregard this message.)`,
+					inSession, true,
+				),
 				display: false,
 			},
 			{ deliverAs: "steer" },
@@ -1304,5 +1356,5 @@ export function registerSlateHandoff(
 		return true;
 	};
 	return { startHandoff, startHardHandoff, endReset, acceptNormalHandoff, ownsNormalReset,
-		refuseDuringReset, resume, takeSummaryVisibility, effectiveContextBudget };
+		requestHandoff, clearHandoffRequest, refuseDuringReset, resume, takeSummaryVisibility, effectiveContextBudget };
 }

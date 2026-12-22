@@ -3164,7 +3164,15 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		let kickoffRequests = 0;
 		let admissionBeforeStorage: string | undefined;
 		const fixture = join(root, "slate.ts");
+		const replacementFlag = join(root, "allow-replacement");
 		writeFileSync(fixture, `import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
+import { existsSync } from "node:fs";
+const getConfig = ThreadManager.prototype.getConfig;
+ThreadManager.prototype.getConfig = function () {
+  const config = getConfig.call(this);
+  return existsSync(${JSON.stringify(replacementFlag)}) ? { ...config, workflow: { ...config.workflow, inSessionHandoff: false } } : config;
+};
 export default (pi: any) => slate(pi);`);
 		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const services = await createAgentSessionServices({
@@ -3377,8 +3385,10 @@ export default (pi: any) => slate(pi);`);
 			if (scenario === "plain waiting") {
 				const running = session.prompt("Hold this run", { streamingBehavior: "followUp" });
 				await within(providerEntered.promise, "provider holds the run");
+				writeFileSync(replacementFlag, "");
 				const plain = session.prompt("/slate handoff");
 				await within(plainIdleWait.promise, "plain handoff waits for idle");
+				rmSync(replacementFlag);
 				const hard = session.prompt("/slate handoff --hard");
 				try {
 					assert.equal(await Promise.race([hard.then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
@@ -3621,6 +3631,7 @@ export default (pi: any) => slate(pi);`);
 					await session.prompt("/slate handoff --hard");
 					await session.waitForIdle();
 					assert.equal(kickoffRequests, 2);
+					writeFileSync(replacementFlag, "");
 					await session.prompt("/slate handoff");
 					assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
 					assert.doesNotMatch(notices.join("\n"), /in progress/);
@@ -3722,6 +3733,8 @@ for (const scenario of [
 	"retry stopped with steer", "retry stopped with follow-up", "retry stopped with extension then abort", "retry live delay", "live retry disabled foreign edit",
 	"run before summary", "run from storage hook", "start spans storage", "held overlap settlement",
 	"reload after storage", "startup retires owner", "shutdown retires owner", "second call after input", "input after second call",
+	"request idle explicit", "request idle bare", "request text explicit", "request text bare",
+	"request tool explicit", "request tool bare", "request overlaps call", "request ignored", "request reload", "request startup",
 ] as const) {
 	test(`real Pi normal handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-normal-handoff-"));
@@ -3734,6 +3747,14 @@ for (const scenario of [
 			else process.env.PI_CODING_AGENT_DIR = previous;
 			rmSync(root, { recursive: true, force: true });
 		});
+		const requested = scenario.startsWith("request ");
+		const requestDuringTool = scenario.startsWith("request tool");
+		const requestDuringText = scenario.startsWith("request text");
+		const requestOverlap = scenario === "request overlaps call";
+		const requestActive = requestDuringText || requestDuringTool || requestOverlap;
+		const requestReset = scenario === "request reload" || scenario === "request startup";
+		const requestFocus = scenario.endsWith("bare") ? undefined : "Inspect records";
+		const requestCommand = "/slate handoff" + (requestFocus ? " --user-request " + requestFocus : "");
 		const recovery = scenario === "recovery ownership";
 		const stopped = scenario.startsWith("retry stopped");
 		const extensionRetry = scenario === "retry stopped with queued input" || scenario === "retry stopped with extension then abort";
@@ -3820,7 +3841,10 @@ for (const scenario of [
 			providers.push(selected.provider);
 			requests.push(context.messages.filter(message => message.role !== "system").map(message => JSON.stringify(message.content)));
 			const output = createAssistantMessageEventStream();
-			const content: AssistantMessage["content"] = requests.length === 1 && scenario !== "disabled" ? [
+			const acceptingIndex = (requestActive && !requestOverlap) || requestReset ? 2 : 1;
+			const content: AssistantMessage["content"] = requestDuringTool && requests.length === 1
+				? [{ type: "toolCall", id: "read-held", name: "read", arguments: {} }]
+				: requests.length === acceptingIndex && scenario !== "disabled" && scenario !== "request ignored" ? [
 				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" }
 					: replaceBrief ? { brief: "first brief before user input" }
 					: scenario === "paused explicit" ? { brief, purpose: "post-check" } : scenario === "null brief" ? { brief: null }
@@ -3841,7 +3865,17 @@ for (const scenario of [
 				else output.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
 				output.end();
 			};
-			if ((scenario === "run before reset" || overlap) && requests.length === 2) void release.promise.then(complete);
+			if ((requestDuringText || requestOverlap) && requests.length === 1) {
+				output.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });
+				const block = content[0]!;
+				if (block.type === "text") {
+					output.push({ type: "text_delta", contentIndex: 0, delta: block.text, partial: message });
+				} else {
+					assert.equal(block.type, "toolCall");
+					output.push({ type: "toolcall_end", contentIndex: 0, toolCall: block, partial: message });
+				}
+				void release.promise.then(complete);
+			} else if ((scenario === "run before reset" || overlap) && requests.length === 2) void release.promise.then(complete);
 			else queueMicrotask(complete);
 			return output;
 		};
@@ -3859,6 +3893,11 @@ for (const scenario of [
 				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), resolve("extension/index.ts"),
 			], extensionFactories: [{
 				name: "observe-normal-reset", factory(pi) {
+					if (requestDuringTool) pi.registerTool({ name: "read", label: "Held read", description: "Wait for the request.", parameters: Type.Object({}), async execute() {
+						held.resolve();
+						await within(release.promise, "release the read tool");
+						return { content: [{ type: "text", text: "held read result" }], details: {} };
+					} });
 					if (scenario === "foreign worker tool") pi.on("session_start", (_event, ctx) => {
 						const config = loadConfig(ctx.cwd, true, assert.fail);
 						workerExtensions = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], assert.fail)();
@@ -4205,6 +4244,56 @@ for (const scenario of [
 			t.after(() => withForeign.shutdownWorker());
 			assert.equal(withForeign.getAllTools().find(tool => tool.name === "handoff")?.sourceInfo.path, foreign);
 			assert.equal(withForeign.getActiveToolNames().includes("handoff"), true);
+			return;
+		}
+		if (requested) {
+			if (requestDuringText || requestOverlap) session.subscribe(event => {
+				if (event.type === "message_update" && event.assistantMessageEvent.type === (requestOverlap ? "toolcall_end" : "text_delta")) held.resolve();
+			});
+			const running = requestActive ? session.prompt("input before the handoff request") : undefined;
+			try {
+				if (requestActive) await within(held.promise, "request while the run is active");
+				await within(session.prompt(requestCommand), "command returns before the run completes");
+			} finally { release.resolve(); }
+			await running;
+			if (scenario === "request ignored" || requestReset) {
+				await waitUntil(() => settlementAborts.length === 1, "the request run settles without a reset");
+				assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				if (scenario === "request reload") await session.reload();
+				if (scenario === "request startup") await runner.emit({ type: "session_start", reason: "startup" });
+				await session.prompt("a later user prompt");
+				assert.match(requests[1]!.join("\n"), /a later user prompt/);
+				if (scenario === "request ignored") await session.prompt("/slate handoff --hard");
+			}
+			const accepting = requestActive || requestReset || scenario === "request ignored" ? 1 : 0;
+			await waitUntil(() => settlementAborts.length === (requestActive ? 2 : accepting + 2), "the reset continuation settles");
+			assert.ok(settlementAborts.every(aborted => !aborted));
+			assert.ok(signals.every(signal => signal?.aborted === false));
+			assert.equal(requests.length, (requestActive || accepting) ? 3 : 2);
+			assert.strictEqual(host.session, session);
+			assert.equal(host.session.sessionManager.getSessionId(), sessionId);
+			const sent = sessionManager.getEntries().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-request");
+			assert.equal(sent.length, 1);
+			const entry = sent[0]!;
+			assert.ok(entry.type === "custom_message");
+			assert.equal(entry.display, false);
+			assert.match(String(entry.content), /Purpose: user-request\.[\s\S]*Save and verify typed handoff entries in order:[\s\S]*active subtree log if present, then root log[\s\S]*after verified saves[\s\S]*failure brief[\s\S]*recovery stop[\s\S]*goal, thread states with episode ids, and next actions[\s\S]*Do not wait for workers\. Call handoff now with the brief and purpose user-request\.$/);
+			assert.equal(String(entry.content).includes("Handoff focus: Inspect records"), !!requestFocus);
+			const delivery = requestActive ? 1 : 0;
+			assert.equal(requests[delivery]!.filter(message => message.includes("The user requested a handoff")).length, 1);
+			if (requestActive) assert.doesNotMatch(requests[0]!.join("\n"), /The user requested a handoff/);
+			const compactions = sessionManager.getEntries().filter(row => row.type === "compaction");
+			assert.equal(compactions.length, 1);
+			const next = requests.at(-1)!;
+			assert.doesNotMatch(next.join("\n"), /The user requested a handoff|old user|handoff-one/);
+			assert.equal(notices.filter(notice => notice === "slate: Slate asked the orchestrator to hand off in this session.").length, 1);
+			if (scenario === "request ignored") assert.match(next[0]!, /A hard handoff reset.*Handoff purpose: user-request/);
+			else {
+				const focus = requestFocus && !requestReset ? `\n\nHandoff focus: ${requestFocus}` : "";
+				const summary = `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: user-request.${focus}\n\nHandoff brief:\n${brief}`;
+				assert.equal(compactions[0]?.summary, summary);
+				assert.ok(next[0]?.includes(JSON.stringify(summary).slice(1, -1)));
+			}
 			return;
 		}
 		const run = paused || scenario === "purpose refusal"

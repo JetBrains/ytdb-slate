@@ -996,6 +996,39 @@ test("budget pause instructions name their purpose without growing the paused do
   assert.match(budget, /\/slate handoff --context-budget \[optional\s+focus\]/);
   assert.equal(budget.length - legacy.length, " --context-budget".length);
   assert.doesNotMatch(legacy, /--context-budget|context budget exceeded/);
+  const running = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Brief after verified saves. If failed or unverified, stop saves and give a failure brief.
+Report failed or incomplete preparation. Say "not written" only for proved no-write.
+Unknown: report an unverified write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.
+Request /slate handoff [optional focus].`;
+  assert.equal(legacy, running + expected);
+  assert.equal(budget, running + expected.replace("/slate handoff", "/slate handoff --context-budget"));
+});
+
+test("the in-session pause addendum names the tool and only the applicable purpose", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const running = await renderDoctrine(undefined, config);
+  for (const reason of [undefined, "context-budget", "adoption"] as const) {
+    const paused = await renderDoctrine(undefined, config, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(paused.startsWith(running));
+    const addendum = paused.slice(running.length);
+    if (reason === "adoption") { assert.equal(addendum, ""); continue; }
+    assert.ok(addendum.length <= (reason === "context-budget" ? 591 : 574));
+    assert.ok(addendum.split("\n").length <= 13);
+    assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
+    assert.ok(addendum.endsWith(reason === "context-budget"
+      ? "Call handoff with the brief and purpose context-budget." : "Call handoff with the brief."));
+    if (!reason) assert.doesNotMatch(addendum, /context-budget/);
+  }
 });
 
 test("turning slate off clears both the pause and its cause", { timeout: 5000 }, async () => {
