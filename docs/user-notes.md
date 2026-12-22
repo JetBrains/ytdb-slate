@@ -155,6 +155,21 @@ Each child starts at round zero.
 A split never resets the per-requirement count that triggers investigation.
 <!-- review-fix-split:end -->
 
+::un-escalation-wording The orchestrator words each escalation under `track-workflow.md::tw-user-request`.
+Some option names in this section are workflow terms.
+Describe such an option by its meaning below and by its effect in the actual case.
+A repair attempt in this list is one round of repair and review.
+- Redesign: stop repairing the current approach and plan a different one, which the user approves before more code is written.
+- Waive: leave the named defect unrepaired and accept its effect.
+- Split: continue the repair as smaller repair tasks, each with two repair attempts and one extra analysis.
+- Accept the regression: keep the repair together with the new defect that it caused.
+- Holistic solution: one repair plan for the full requirement, which adds no repair attempts by itself.
+- Confirm the lowering: give the defect a lower severity, so the rules for that severity apply.
+- Keep the blocker: require a repair or a waiver of the defect before acceptance.
+- Accept the amendment: change the approved design as the extra analysis proposes.
+- Override with a reason: keep the approved design despite the extra analysis and record why.
+- Grant another consultation: allow one more extra analysis of the failed repairs, which adds no repair attempt.
+
 No silence supplies a disposition.
 Each escalation stays open until the user selects an option.
 Final accounting includes every escalation, grant, and recorded disposition.
