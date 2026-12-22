@@ -3718,6 +3718,7 @@ for (const scenario of [
 	"state save alone", "purpose write alone", "second normal reset", "second hard reset",
 	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
 	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
+	"redacted marker after abort", "redacted marker on success", "reload flag off", "direct disposal",
 	"retry stopped with steer", "retry stopped with follow-up", "retry stopped with extension then abort", "retry live delay", "live retry disabled foreign edit",
 	"run before summary", "run from storage hook", "start spans storage", "held overlap settlement",
 	"reload after storage", "startup retires owner", "shutdown retires owner", "second call after input", "input after second call",
@@ -3746,6 +3747,13 @@ for (const scenario of [
 		const overlap = scenario === "run during compaction" || scenario === "held overlap settlement";
 		const teardown = scenario === "quit during compaction" || scenario === "replace during compaction";
 		const earlyRejection = scenario === "early deferred rejection" || scenario === "early deferred no auth";
+		const redactMarker = scenario.startsWith("redacted marker");
+		const redactor = join(root, "redact-marker.mjs");
+		if (redactMarker) writeFileSync(redactor, `export default pi => pi.on("input", event => {
+			if (event.source === "extension") return {
+				action: "transform", text: event.text.replace(/[0-9a-f-]{36}/g, "[redacted]"),
+			};
+		});`);
 		const foreign = join(root, "foreign-handoff.mjs");
 		if (scenario === "foreign worker tool") writeFileSync(foreign, `export default pi => pi.registerTool({
 			name: "handoff", label: "Foreign handoff", description: "The foreign extension handoff.",
@@ -3848,7 +3856,7 @@ for (const scenario of [
 			cwd: root, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
 			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [
-				...(scenario === "foreign worker tool" ? [foreign] : []), resolve("extension/index.ts"),
+				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), resolve("extension/index.ts"),
 			], extensionFactories: [{
 				name: "observe-normal-reset", factory(pi) {
 					if (scenario === "foreign worker tool") pi.on("session_start", (_event, ctx) => {
@@ -3891,7 +3899,7 @@ for (const scenario of [
 						if ((replaceBrief && requests.length === 1) || (scenario === "input after second call" && requests.length === 2)) {
 							assert.equal(await session.steer(`user input after call ${requests.length}`), "queued");
 						}
-						if (scenario === "abort" || scenario === "cancelled purpose reused") ctx.abort();
+						if (scenario === "abort" || scenario === "redacted marker after abort" || scenario === "cancelled purpose reused") ctx.abort();
 						if (scenario === "steer") assert.equal(await session.steer("delivered steer", undefined, { source: "rpc" }), "queued");
 						if (scenario === "follow-up") assert.equal(await session.followUp("delivered follow-up"), "queued");
 						if (scenario === "extension input") await session.sendUserMessage("delivered extension input", { deliverAs: "steer" });
@@ -3922,7 +3930,10 @@ for (const scenario of [
 								return { content: [], details: {} };
 							} });
 						}
-						if (scenario === "reload before reset") await session.reload();
+						if (scenario === "reload flag off") {
+							writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: false } }));
+						}
+						if (scenario === "reload before reset" || scenario === "reload flag off") await session.reload();
 						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
 						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
 						if (scenario === "replacement after acceptance") assert.equal((await host.newSession()).cancelled, false);
@@ -3985,8 +3996,12 @@ for (const scenario of [
 		};
 		const host = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager });
 		const { session } = host;
-		t.after(() => host.session.dispose());
-		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", uiContext: {
+		const errors: string[] = [];
+		t.after(() => {
+			if (scenario !== "direct disposal") host.session.dispose();
+			assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
+		});
+		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", onError: e => errors.push(e.event + ": " + e.error), uiContext: {
 			hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus() {},
 		} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"], commandContextActions: {
 			waitForIdle: () => active.waitForIdle(),
@@ -4001,6 +4016,43 @@ for (const scenario of [
 		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
 		let retryStarts = 0;
 		let stoppedWait = false;
+		let competingAborts = 0;
+		if (beforeSummary) {
+			const abort = session.abort.bind(session);
+			t.mock.method(session, "abort", () => {
+				if (competingRun) competingAborts++;
+				return abort();
+			});
+		}
+		if (scenario === "single" || scenario === "direct disposal" || scenario === "redacted marker after abort") {
+			const live = new Set<ReturnType<typeof setInterval>>();
+			let armed = 0;
+			const { setInterval, clearInterval } = globalThis;
+			t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
+				const timer = setInterval(callback, delay);
+				if (delay === 1000) {
+					live.add(timer);
+					armed++;
+				}
+				return timer;
+			});
+			t.mock.method(globalThis, "clearInterval", (timer: ReturnType<typeof setInterval>) => {
+				live.delete(timer);
+				clearInterval(timer);
+			});
+			t.after(() => {
+				for (const timer of live) clearInterval(timer);
+				assert.equal(live.size, 0);
+				if (scenario === "redacted marker after abort") assert.equal(armed, 0, "cancellation arms no timer");
+			});
+		}
+		const sendUser = session.sendUserMessage.bind(session);
+		if (scenario === "redacted marker after abort" || scenario === "reload flag off") {
+			t.mock.method(session, "sendUserMessage", (...args: Parameters<typeof sendUser>) => {
+				if (typeof args[0] === "string" && args[0].startsWith("slate-normal-handoff:")) markers++;
+				return sendUser(...args);
+			});
+		}
 		let intervalTick: (() => void) | undefined;
 		if (scenario === "marker consumed") {
 			const interval = globalThis.setInterval;
@@ -4227,6 +4279,18 @@ for (const scenario of [
 			assert.doesNotMatch(requests[1]!.join("\n"), /slate-normal-handoff:/);
 		}
 		await within(run, "accepting run settles");
+		if (scenario === "direct disposal") {
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 1);
+			session.dispose();
+			await new Promise<void>(resolve => setImmediate(resolve));
+			assert.equal(continuationRequests, 0);
+			assert.equal(requests.length, 1);
+			return;
+		}
+		if (scenario === "reload flag off") {
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			assert.equal(markers, 1);
+		}
 		if (scenario === "marker consumed") {
 			assert.ok(intervalTick);
 			for (let second = 1; second < 30; second++) {
@@ -4310,6 +4374,7 @@ for (const scenario of [
 			assert.equal(stoppedWait, true, "Pi entered the automatic retry wait");
 			await waitUntil(() => notices.some(text => cancellation.test(text) || text.includes("normal handoff reset complete")), "retry stop outcome");
 			assert.match(notices.join("\n"), cancellation);
+			assert.doesNotMatch(notices.join("\n"), /main recovery did not start/);
 			const acceptingRequests = scenario === "retry stopped with follow-up" ? 4 : scenario === "retry stopped" || scenario === "retry stopped with extension then abort" ? 2 : 3;
 			assert.equal(requests.length, acceptingRequests, "cancellation starts no model request");
 			assert.deepEqual(providers, Array(acceptingRequests).fill(model.provider));
@@ -4368,6 +4433,7 @@ for (const scenario of [
 			"short history": /Nothing to compact/, "replaced summary": /could not verify the stored compaction/,
 			"state save alone": /could not save its state/, "purpose write alone": /could not mark the purpose as used/,
 			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
+			"redacted marker after abort": /accepting run stopped/, "reload flag off": /cancelled.*reload/i,
 			"run before reset": /another run started/, "branch move": /not on the current branch/,
 			abort: /accepting run stopped/, steer: /received new user input/, "follow-up": /received new user input/,
 			"extension input": /received new user input/, "input after second call": /received new user input/, "run before summary": /another run started/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
@@ -4382,11 +4448,17 @@ for (const scenario of [
 			await within(session.waitForIdle(), "failure settles");
 			assert.equal(continuationRequests, scenario === "continuation rejection" ? 1 : 0);
 			assert.equal(requests.length, count, "failure requests no run");
+			if (scenario === "redacted marker after abort") assert.equal(markers, 0);
+			if (redactMarker || scenario === "reload flag off") {
+				assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+				assert.doesNotMatch(notices.join("\n"), /main recovery did not start/);
+			}
 			const reports = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
 			assert.equal(reports.length, scenario === "save failures" ? 2 : 1);
 			assert.ok(reports.every(entry => entry.type === "custom_message" && entry.display === false));
 			if (scenario === "run before reset" || beforeSummary) {
 				assert.equal(signals[1]?.aborted, false);
+				assert.equal(competingAborts, 0);
 				assert.ok(settlementAborts.length >= 2);
 				assert.ok(settlementAborts.every(aborted => !aborted), JSON.stringify(settlementAborts));
 				assert.equal(notices.filter(text => expected.test(text)).length, 1);
@@ -4463,6 +4535,10 @@ for (const scenario of [
 		if (scenario === "late registrations") {
 			assert.equal(foreignCalls, 0);
 			assert.ok(markers >= 2);
+			assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+		}
+		if (scenario === "redacted marker on success") {
+			assert.equal(continuationRequests, 1);
 			assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
 		}
 		if (replaceBrief) {

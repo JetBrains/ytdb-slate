@@ -689,10 +689,22 @@ export function registerSlateHandoff(
 		reportNormal(ctx, `slate: Slate cancelled the normal handoff because ${owner.failure ?? reason}.`);
 		releaseNormal(owner);
 	};
-	const sendMarker = (ctx: ExtensionContext, owner: NormalReset) => {
-		if (reset !== owner || !ctx.isIdle() || owner.phase === "compacting" || owner.continuationRequested) return;
+	const markerPrefix = "slate-normal-handoff:";
+	const markerFor = (owner: NormalReset) => `${markerPrefix}${owner.callEntryId}:${owner.phase}:`;
+	const checkNormalContext = (ctx: ExtensionContext, owner: NormalReset, requireIdle = false) => {
+		if (reset !== owner) return false;
 		try {
-			pi.sendUserMessage(owner.request.marker);
+			if (ctx.sessionManager.getSessionId() === owner.sessionId) return !requireIdle || ctx.isIdle();
+		} catch {
+			// Direct disposal invalidates the context without a shutdown event.
+		}
+		releaseNormal(owner);
+		return false;
+	};
+	const sendMarker = (ctx: ExtensionContext, owner: NormalReset) => {
+		if (!checkNormalContext(ctx, owner, true) || owner.phase === "compacting" || owner.continuationRequested) return;
+		try {
+			pi.sendUserMessage(markerFor(owner));
 		} catch (error) {
 			cancelNormal(ctx, owner, `Slate could not queue its reset: ${sanitizeForNotify(String(error))}`);
 		}
@@ -701,7 +713,7 @@ export function registerSlateHandoff(
 		clearInterval(owner.timer);
 		let idleSeconds = 0;
 		owner.timer = setInterval(() => {
-			if (!ctx.isIdle() || owner.phase === "compacting") return;
+			if (!checkNormalContext(ctx, owner, true) || owner.phase === "compacting") return;
 			if (owner.continuationRequested || ++idleSeconds === 30) {
 				reportNormal(ctx, owner.phase === "continuing"
 					? "slate: the reset is in effect, but Slate could not start the next run."
@@ -713,12 +725,7 @@ export function registerSlateHandoff(
 	const startNormalReset = async (ctx: ExtensionContext, owner: NormalReset) => {
 		const { request } = owner;
 		try {
-			if (ctx.sessionManager.getSessionId() !== owner.sessionId) return;
-			if (owner.failure) {
-				cancelNormal(ctx, owner, owner.failure);
-				return;
-			}
-			if (run !== owner.acceptingRun || !ctx.isIdle()) {
+			if (run !== owner.acceptingRun) {
 				reportNormal(ctx, "slate: Slate could not start the normal handoff because the session is busy or another run started.");
 				return;
 			}
@@ -732,7 +739,7 @@ export function registerSlateHandoff(
 			if (outcome.error !== undefined) {
 				// Shutdown handlers can retire the owner after Pi cancels compaction.
 				await new Promise<void>(resolve => setImmediate(resolve));
-				if (reset === owner) reportNormal(ctx, `slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
+				if (checkNormalContext(ctx, owner)) reportNormal(ctx, `slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
 			} else if (!request.result) {
 				reportNormal(ctx, "slate: Pi completed compaction, but Slate could not verify a stored reset.");
 			} else if (request.result === "verified" && !request.finishFailed) {
@@ -748,14 +755,14 @@ export function registerSlateHandoff(
 		}
 	};
 	pi.on("input", async (event, ctx) => {
-		if (event.source !== "extension" || !/slate-normal-handoff:[0-9a-f-]{36}/.test(event.text)) return;
+		if (event.source !== "extension" || !event.text.includes(markerPrefix)) return;
 		const owner = reset;
-		if (owner?.kind === "normal" && event.text.includes(owner.request.marker) && ctx.isIdle()) {
+		if (owner?.kind === "normal" && event.text.includes(markerFor(owner)) && checkNormalContext(ctx, owner, true)) {
 			if (owner.phase === "waiting") await startNormalReset(ctx, owner);
 			else if (owner.phase === "continuing") {
 				// Let Pi process any prompts queued behind the marker before starting a run.
 				setImmediate(() => {
-					if (reset !== owner || owner.continuationRequested || !ctx.isIdle()) return;
+					if (!checkNormalContext(ctx, owner, true) || owner.continuationRequested) return;
 					if (!resetStillCurrent(ctx, owner.request)) {
 						reportNormal(ctx, resetNoLongerCurrent);
 						releaseNormal(owner);
@@ -771,7 +778,7 @@ export function registerSlateHandoff(
 					}
 				});
 			}
-		} else if (getConfig().workflow?.inSessionHandoff !== true) return;
+		}
 		return { action: "handled" };
 	});
 	pi.on("before_agent_start", () => { run++; });
@@ -815,6 +822,14 @@ export function registerSlateHandoff(
 		if (event.aborted || owner.retryStopped) owner.failure = "the accepting run stopped";
 		else if (owner.userInput) owner.failure = "the accepting run received new user input";
 		owner.phase = "waiting";
+		const failure = owner.failure;
+		if (failure) {
+			// Failover must still see this owner during the same settlement.
+			setImmediate(() => {
+				if (checkNormalContext(ctx, owner)) cancelNormal(ctx, owner, failure);
+			});
+			return;
+		}
 		watchMarker(ctx, owner);
 		sendMarker(ctx, owner);
 	});

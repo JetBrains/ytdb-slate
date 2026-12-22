@@ -54,7 +54,7 @@ function fixture(t: TestContext, enabled = true) {
 		},
 		sendUserMessage(text: string, options?: { expandPromptTemplates?: boolean }) {
 			assert.equal(options?.expandPromptTemplates, undefined);
-			assert.match(text, /^slate-normal-handoff:/);
+			assert.match(text, /^slate-normal-handoff:call-[0-9]+:(waiting|continuing):$/);
 			if (broke.includes("defer")) throw new Error("defer denied");
 			deferredMarkers.push(text);
 		},
@@ -86,7 +86,10 @@ function fixture(t: TestContext, enabled = true) {
 		sessionManager: { getEntries: () => {
 			if (broke.includes("getEntries")) throw new Error("entry count denied");
 			return entries;
-		}, getBranch: () => activeBranch(), getSessionId: () => sessionId, getSessionFile: () => undefined },
+		}, getBranch: () => activeBranch(), getSessionId: () => {
+			if (broke.includes("session id")) throw new Error("stale context");
+			return sessionId;
+		}, getSessionFile: () => undefined },
 		newSession: async () => { operations.push("new session"); return { cancelled: broke.includes("cancel successor") }; },
 		ui: { notify: (message: string) => notices.push(message), setStatus() {} },
 		waitForIdle: () => { operations.push("wait"); return idle(); },
@@ -98,7 +101,10 @@ function fixture(t: TestContext, enabled = true) {
 	} as unknown as ExtensionCommandContext;
 	async function event(name: string, data: unknown = {}) {
 		let result;
-		for (const hook of handlers.get(name) ?? []) result = await hook(data, ctx);
+		for (const hook of handlers.get(name) ?? []) {
+			result = await hook(data, ctx);
+			if (name === "input" && result?.action === "handled") break;
+		}
 		return result;
 	}
 	const compact = (reason: string, customInstructions?: string) => event("session_before_compact", { reason, customInstructions, preparation: { tokensBefore: 70 } });
@@ -123,8 +129,8 @@ function fixture(t: TestContext, enabled = true) {
 	};
 	return {
 		store, ctx, entries, notices, operations, event, compact, start, finish, accept, messages,
-		marker: () => {
-			const text = deferredMarkers.shift();
+		deferredMarkers,
+		marker: (text = deferredMarkers.shift()) => {
 			return text && event("input", { text, source: "extension" });
 		},
 		ownsNormalReset: handoff.ownsNormalReset, countRun,
@@ -165,6 +171,10 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 		await f.event("message_start", { message: { role: "custom" } });
 		if (scenario === "defer failure") f.broken("defer");
 		await f.event("agent_settled", { aborted: scenario === "abort" });
+		if (scenario === "abort" || scenario === "user") {
+			assert.equal(f.ownsNormalReset(), true);
+			assert.deepEqual(f.deferredMarkers, []);
+		}
 		if (scenario === "branch") f.branch(() => []);
 		if (scenario === "busy") f.busy();
 		if (scenario === "ran first") f.countRun();
@@ -234,6 +244,48 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 	});
 }
 
+for (const scenario of ["unreadable context", "different session"] as const) {
+	test(`normal handoff retires quietly after settlement: ${scenario}`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		f.accept("brief");
+		await f.event("agent_settled", { aborted: true });
+		if (scenario === "unreadable context") f.broken("session id");
+		else f.session("replacement");
+		await tick();
+		assert.equal(f.ownsNormalReset(), false);
+		assert.deepEqual(f.messages, []);
+		assert.deepEqual(f.notices, []);
+	});
+}
+
+test("normal handoff ignores a marker from an earlier owner or phase", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	t.after(() => f.endReset());
+	f.accept("earlier brief");
+	await f.event("agent_settled");
+	const earlier = f.deferredMarkers.shift()!;
+	f.endReset();
+	f.accept("current brief");
+	await f.event("agent_settled");
+	const stale = f.marker(earlier);
+	await tick();
+	assert.equal(f.pending(), undefined, "an earlier owner cannot start compaction");
+	assert.deepEqual(await stale, { action: "handled" });
+
+	const waiting = f.deferredMarkers[0]!;
+	const started = f.marker();
+	await tick();
+	const result = await f.compact("manual", f.pending()!.customInstructions);
+	await f.finish(result);
+	await started;
+	assert.deepEqual(await f.marker(waiting), { action: "handled" });
+	await tick();
+	assert.equal(f.messages.length, 0);
+	await f.marker();
+	await tick();
+	assert.deepEqual(f.messages.map(message => message.customType), ["slate-normal-handoff"]);
+});
+
 for (const scenario of ["stopped", "unreadable", "no edit", "other target", "replacement", "overflow", "later reply", "missing call", "early edit"] as const) {
 	test(`normal handoff retry evidence: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
@@ -258,6 +310,7 @@ for (const scenario of ["stopped", "unreadable", "no edit", "other target", "rep
 		await f.event("agent_settled", { aborted: false });
 		assert.equal(f.ownsNormalReset(), true);
 		if (scenario === "unreadable") f.branch(() => f.entries);
+		if (scenario === "unreadable" || scenario === "stopped") assert.deepEqual(f.deferredMarkers, []);
 		const started = f.marker();
 		await tick();
 		const reason = scenario === "stopped" ? /the accepting run stopped/
