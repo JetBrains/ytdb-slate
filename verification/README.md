@@ -2088,7 +2088,7 @@ signal (`AGENTS.md` § How extension-load failures surface). pi drops an entry i
 in `session_start` appears as an `extension_error` event on stdout only. A tool
 registration that disappears produces **no diagnostic at all**.
 
-The last failure mode needs a positive control, because pinned Pi 1.10.0 offers
+The last failure mode needs a positive control, because pinned Pi 1.11.0 offers
 no rpc command and no CLI flag that lists the registered tools.
 `verification/ci-canary.ts`
 loads beside the checkout, and it prints one
@@ -2148,7 +2148,7 @@ The timing figures above remain historical measurements from 2026-09-04.
 
 ```
 repo  = /home/you/src/main-as-source (1a2b3c4)
-pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.10.0, pinned 1.10.0)
+pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.11.0, pinned 1.11.0)
 lab   = /tmp/slate-loadcheck.example
 
 CHECK L4                               PASS — the canary observed all three dispatch tools registered: thread, threads, episode

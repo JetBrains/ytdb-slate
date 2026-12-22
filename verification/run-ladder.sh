@@ -894,7 +894,7 @@ if want R2; then
 	seed "$CANON_XHIGH"; runprobe R2-persist-on "$REPO/extension/model-default.ts" probe-c/gamma-1 0 none --provider probe-a --model alpha-1
 	ON=$(triple)
 	if [ "$R2SW" != yes ]; then fail R2 "the end-to-end failover did not switch, so the current-pi contract is vacuous"
-	elif [ "$CURRENT" != "probe-a/alpha-1:medium" ]; then fail R2 "pi 1.10.0 extension setters persisted unexpectedly: $CURRENT"
+	elif [ "$CURRENT" != "probe-a/alpha-1:medium" ]; then fail R2 "pi 1.11.0 extension setters persisted unexpectedly: $CURRENT"
 	elif [ "$OFF" != "probe-c/gamma-1:high" ]; then fail R2 "persist:true negative control did not leak the target pair and clamped level (got $OFF)"
 	elif [ "$ON" != "probe-a/alpha-1:xhigh" ]; then fail R2 "Slate did not restore the explicit persisted-switch fixture (got $ON)"
 	else pass R2 "real failover setters are session-scoped ($CURRENT); persist:true leaks with the knob off ($OFF) and Slate restores with it on ($ON)"; fi
