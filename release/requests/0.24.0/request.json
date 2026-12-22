@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "version": "0.24.0",
+  "baseSha": "06452bde21600fd61505e117ecc5d36af46ee5c6",
+  "authorization": "51051268061",
+  "notesSha256": "4ecf3702a25546904a8d95a228396b7c8f5dc1b97f65484126e1f95fd5b40e00",
+  "coverageDisposition": {
+    "verdict": "WARN",
+    "parentPolicy": "exact-release-parent",
+    "allowedPaths": [
+      "package-lock.json",
+      "package.json",
+      "release/requests/0.24.0/coverage.json",
+      "release/requests/0.24.0/notes.md",
+      "release/requests/0.24.0/request.json"
+    ]
+  },
+  "identity": "8c5a0ff8217b198f2fd4240c0f6a62492673f9bad13a46a375e35ffb98cfabe5"
+}
