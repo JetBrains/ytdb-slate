@@ -102,8 +102,9 @@ The shipped routes for `sol-6.2` and `astra-6.3` require `openai/gpt-6.2-sol` an
 The shipped route for `astra-6.2` requires `openai/gpt-6.2-astra` in the pi model registry.
 
 With the shipped route, an action that names `opus-5-6` needs the `anthropic/claude-opus-5-6` entry in Pi's model registry and an Anthropic credential.
-If either is missing, Slate stops the initial dispatch and reports why.
-Slate does not switch to another logical model.
+If the registry entry is missing, Slate stops the dispatch and reports why.
+If the credential is missing, Pi can reject the prompt after Slate starts the worker.
+Slate then reports a failed action and does not switch to another logical model.
 The orchestrator selects another suitable model.
 
 An `add` entry named `opus-5-6` is a configuration error.
