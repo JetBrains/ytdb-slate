@@ -95,7 +95,7 @@ test("the document owners state the internal record and conversation duties exac
       "A required track label may stand as a heading when the first sentence after it describes the work.",
       "1. Which work does the request concern?",
       "2. What happened, and why is the answer needed now?",
-      "3. What is the current state, including what is committed, whether it is safe to keep and what does not work?",
+      "3. What is the current state, including committed work, whether that work is safe to keep and what does not work?",
       "4. What does each option mean, what approved content does it change, and what follows for product behavior, remaining work, later approvals and other planned work?",
       "5. If the evidence supports one, which option does the orchestrator recommend, and why?",
       "6. How does the user reply?",
@@ -255,7 +255,7 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 33,119 portable characters exceed the whole-doctrine ceiling by 5,455.",
+    "Its 33,115 portable characters exceed the whole-doctrine ceiling by 5,451.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",

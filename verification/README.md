@@ -1213,27 +1213,27 @@ exact current production renders are:
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
 | shipped logical section | 0 | 7213 | 9 |
-| trusted shipped-default doctrine | 5 | 13477 | 79 |
+| trusted shipped-default doctrine | 5 | 13473 | 79 |
 | untrusted doctrine | 4 | 2707 | 33 |
-| draft pull requests, shipped policy | 6 | 13547 | 80 |
-| capped workers, shipped policy | 5 | 14824 | 89 |
-| draft plus capped workers | 6 | 14894 | 90 |
-| deferred issues plus capped workers | 5 | 14898 | 90 |
-| routing recommendations plus capped workers | 5 | 14877 | 90 |
-| draft plus deferred issues and capped workers | 6 | 14968 | 91 |
-| draft plus routing recommendations and capped workers | 6 | 14943 | 91 |
-| deferred issues plus routing recommendations and capped workers | 5 | 14951 | 91 |
-| canonical maximal baseline with all workflow options | 6 | 15017 | 92 |
-| maximal baseline with an open change | 6 | 15215 | 93 |
-| maximal baseline with source and legacy root log | 6 | 15445 | 95 |
-| dogfood config, extension roster, issue rule and project review | 6 | 15633 | 117 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 27509 | 93 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 27583 | 94 |
-| same policy plus routing recommendations, source and legacy log | 5 | 27492 | 93 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27566 | 94 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 27558 | 94 |
-| same boundary composition plus deferred issues | 6 | 27632 | 95 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33119 | 178 |
+| draft pull requests, shipped policy | 6 | 13543 | 80 |
+| capped workers, shipped policy | 5 | 14820 | 89 |
+| draft plus capped workers | 6 | 14890 | 90 |
+| deferred issues plus capped workers | 5 | 14894 | 90 |
+| routing recommendations plus capped workers | 5 | 14873 | 90 |
+| draft plus deferred issues and capped workers | 6 | 14964 | 91 |
+| draft plus routing recommendations and capped workers | 6 | 14939 | 91 |
+| deferred issues plus routing recommendations and capped workers | 5 | 14947 | 91 |
+| canonical maximal baseline with all workflow options | 6 | 15013 | 92 |
+| maximal baseline with an open change | 6 | 15211 | 93 |
+| maximal baseline with source and legacy root log | 6 | 15441 | 95 |
+| dogfood config, extension roster, issue rule and project review | 6 | 15629 | 117 |
+| 19,400-character policy plus draft, source and legacy log | 6 | 27505 | 93 |
+| same policy plus draft and deferred issues, source and legacy log | 6 | 27579 | 94 |
+| same policy plus routing recommendations, source and legacy log | 5 | 27488 | 93 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27562 | 94 |
+| same policy plus draft and routing recommendations, source and legacy log | 6 | 27554 | 94 |
+| same boundary composition plus deferred issues | 6 | 27628 | 95 |
+| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33115 | 178 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 2479 bytes.
@@ -1250,10 +1250,10 @@ The fixture uses relative paths for both labels and checks that the doctrine cit
 The charter body is a separate 2,581-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 15,017-character baseline uses all four default logical models,
+The canonical 15,013-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 15,445 characters.
-Its required five-percent value is 16,218. The 27,664 whole-doctrine ceiling
+a direct source folder, and a legacy root log, it measures 15,441 characters.
+Its required five-percent value is 16,214. The 27,664 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
@@ -1264,17 +1264,17 @@ characters and 13 lines. An adoption pause adds neither version.
 Runtime rejection controls are separate. A logical section at exactly 19,400
 portable characters or 105 lines is valid. A section at 19,401 characters or
 106 lines is rejected before work. The four routing-enabled boundary
-compositions and the 27,509-character and 27,583-character feature-off
+compositions and the 27,505-character and 27,579-character feature-off
 compatibility controls include the current change, direct source, and legacy
 root log. They prove that an exact-boundary policy fits the 27,664-character
-whole-doctrine ceiling. The 27,632-character control has 32 characters of headroom.
-A valid third worker unit with a 26-character label and all three workflow
-options measures 27,664. A 27-character label measures 27,665 and fails. These controls are
+whole-doctrine ceiling. The 27,628-character control has 36 characters of headroom.
+A valid third worker unit with a 30-character label and all three workflow
+options measures 27,664. A 31-character label measures 27,665 and fails. These controls are
 not reserve-bearing canonical baselines.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-33,119 portable characters exceed the ceiling by 5,455 characters.
+33,115 portable characters exceed the ceiling by 5,451 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1298,7 +1298,7 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 1,401 added portable characters in the full doctrine.
+The comparison allows up to 1,397 added portable characters in the full doctrine.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 

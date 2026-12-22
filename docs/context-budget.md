@@ -138,9 +138,9 @@ round. The counter restarts after delivery. A trusted handoff sets `forceNext`,
 which bypasses the turn cadence on the next eligible turn. It does not bypass
 the Slate configuration permission, orchestrator mode, or the pause gate.
 
-The hidden message uses 2,799 UTF-8 bytes without findings. The checked worst
-case uses 3,269 bytes and needs 3,433 bytes with five-percent reserve. The
-3,433-byte bound meets that requirement. The case counts the
+The hidden message uses 2,795 UTF-8 bytes without findings. The checked worst
+case uses 3,265 bytes and needs 3,429 bytes with five-percent reserve. The
+3,429-byte bound meets that requirement. The case counts the
 header, two capped quotations, writing, design and interaction blocks,
 style rules, separators and scope exclusion.
 The count excludes JSONL framing and provider-role overhead. The message enters conversation context only when a
@@ -206,27 +206,27 @@ characters. Tool names use 64 characters. Descriptions use 140 characters.
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
 | shipped logical section | 0 | 7,213 | 9 |
-| trusted shipped-default doctrine | 5 | 13,477 | 79 |
+| trusted shipped-default doctrine | 5 | 13,473 | 79 |
 | untrusted doctrine without a home configuration file | 4 | 2,707 | 33 |
-| draft pull requests, shipped policy | 6 | 13,547 | 80 |
-| capped workers, shipped policy | 5 | 14,824 | 89 |
-| draft plus capped workers | 6 | 14,894 | 90 |
-| deferred issues plus capped workers | 5 | 14,898 | 90 |
-| routing recommendations plus capped workers | 5 | 14,877 | 90 |
-| draft plus deferred issues and capped workers | 6 | 14,968 | 91 |
-| draft plus routing recommendations and capped workers | 6 | 14,943 | 91 |
-| deferred issues plus routing recommendations and capped workers | 5 | 14,951 | 91 |
-| canonical maximal baseline with all workflow options | 6 | 15,017 | 92 |
-| maximal baseline with an open change | 6 | 15,215 | 93 |
-| maximal baseline with source and legacy root log | 6 | 15,445 | 95 |
-| dogfood `.pi/slate.json` with three extension units, the issue rule and project review | 6 | 15,633 | 117 |
-| runtime boundary plus draft and capped workers, source and legacy log | 6 | 27,509 | 93 |
-| runtime boundary plus draft and deferred issues, source and legacy log | 6 | 27,583 | 94 |
-| runtime boundary plus routing recommendations, source and legacy log | 5 | 27,492 | 93 |
-| runtime boundary plus deferred issues and routing recommendations, source and legacy log | 5 | 27,566 | 94 |
-| runtime boundary plus draft and routing recommendations, source and legacy log | 6 | 27,558 | 94 |
-| same boundary composition plus deferred issues | 6 | 27,632 | 95 |
-| valid shipped policy plus 88 capped worker tools, source and legacy log | 6 | 33,119 | 178 |
+| draft pull requests, shipped policy | 6 | 13,543 | 80 |
+| capped workers, shipped policy | 5 | 14,820 | 89 |
+| draft plus capped workers | 6 | 14,890 | 90 |
+| deferred issues plus capped workers | 5 | 14,894 | 90 |
+| routing recommendations plus capped workers | 5 | 14,873 | 90 |
+| draft plus deferred issues and capped workers | 6 | 14,964 | 91 |
+| draft plus routing recommendations and capped workers | 6 | 14,939 | 91 |
+| deferred issues plus routing recommendations and capped workers | 5 | 14,947 | 91 |
+| canonical maximal baseline with all workflow options | 6 | 15,013 | 92 |
+| maximal baseline with an open change | 6 | 15,211 | 93 |
+| maximal baseline with source and legacy root log | 6 | 15,441 | 95 |
+| dogfood `.pi/slate.json` with three extension units, the issue rule and project review | 6 | 15,629 | 117 |
+| runtime boundary plus draft and capped workers, source and legacy log | 6 | 27,505 | 93 |
+| runtime boundary plus draft and deferred issues, source and legacy log | 6 | 27,579 | 94 |
+| runtime boundary plus routing recommendations, source and legacy log | 5 | 27,488 | 93 |
+| runtime boundary plus deferred issues and routing recommendations, source and legacy log | 5 | 27,562 | 94 |
+| runtime boundary plus draft and routing recommendations, source and legacy log | 6 | 27,554 | 94 |
+| same boundary composition plus deferred issues | 6 | 27,628 | 95 |
+| valid shipped policy plus 88 capped worker tools, source and legacy log | 6 | 33,115 | 178 |
 
 An untrusted session with an empty home `slate.json` receives the same doctrine
 as the trusted shipped-default fixture above. Both prompts include routing,
@@ -237,26 +237,26 @@ project preferences can.
 The canonical maximal baseline uses all four default logical models, all
 three workflow options, and the fixed capped worker roster. Its largest variant
 has an open change, one direct source folder, and a legacy root log. Its
-five-percent requirement is `ceil(15,445 × 1.05) = 16,218`.
+five-percent requirement is `ceil(15,441 × 1.05) = 16,214`.
 The 27,664 whole-doctrine ceiling exceeds it. The table pins all eight
 combinations of the three workflow options with the capped worker roster. The
 project fixture reads `.pi/slate.json`.
 Render the doctrine again when that file, `.pi/issue-workflow.md` or `.pi/review-perspectives/workflow-structure.md` changes.
 
-The four routing-enabled rows from 27,492 through 27,632 are
-boundary-composition controls. The 27,509 and 27,583 rows keep the
-routing-recommendation feature off as compatibility controls. The 27,632 row
-pins the capped-roster boundary composition. It has 32 characters of headroom.
+The four routing-enabled rows from 27,488 through 27,628 are
+boundary-composition controls. The 27,505 and 27,579 rows keep the
+routing-recommendation feature off as compatibility controls. The 27,628 row
+pins the capped-roster boundary composition. It has 36 characters of headroom.
 Each row combines a valid logical section padded to exactly 19,400 characters with supported doctrine tails. The rows do not define reserve-bearing
 baselines. Every row remains below the 27,664 portable-character ceiling.
-A valid third worker unit with a 26-character label reaches 27,664 exactly
-when all three workflow options are on. A 27-character label reaches 27,665,
+A valid third worker unit with a 30-character label reaches 27,664 exactly
+when all three workflow options are on. A 31-character label reaches 27,665,
 the first value beyond the ceiling.
 
 The over-cap counterfactual uses a valid shipped logical policy and one supported
 worker-extension unit with 88 capped tools. It also includes an open change,
-its source, and the legacy root log. Its 33,119 portable characters exceed
-the whole-doctrine ceiling by 5,455. The check measures the whole doctrine
+its source, and the legacy root log. Its 33,115 portable characters exceed
+the whole-doctrine ceiling by 5,451. The check measures the whole doctrine
 directly.
 Worker-extension doctrine has no runtime size cap, so the fixture reaches the
 whole-doctrine guard rather than failing logical-policy validation first.
@@ -282,7 +282,7 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 1,401 added portable characters in the full doctrine.
+The comparison allows up to 1,397 added portable characters in the full doctrine.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
@@ -807,7 +807,7 @@ assignments against source duties even when tests pass. Follow
 and record either the updated assignments, expectations, and publication or a no-change decision.
 <!-- workflow-phase:end -->
 
-The whole workflow rules measure 61,598 bytes.
+The whole workflow rules measure 61,602 bytes.
 The whole common record rules measure 17,371 bytes.
 The whole rationale measures 35,593 bytes.
 The whole recovery rules measure 7,769 bytes.
