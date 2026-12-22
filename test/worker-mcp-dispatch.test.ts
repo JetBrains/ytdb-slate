@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -313,6 +313,82 @@ test("dispatch reports late tools on an unbilled worker failure", { timeout: ses
   const warning = unavailable("local", '"probe"', "hidden");
   assertReport(result, warning);
   assert.ok(d.finalLines.includes(`⚠ ${warning}`));
+  assertStopped(f);
+});
+
+function observeShutdown(t: TestContext, session: Opened, before: Step) {
+  const shutdown = session.shutdownWorker.bind(session);
+  t.mock.method(session, "shutdownWorker", async () => {
+    try {
+      await before();
+    } finally {
+      await shutdown();
+    }
+  });
+}
+
+for (const failure of ["thread record", "early episode"] as const) {
+  test(`dispatch reports unavailable tools when it cannot store the ${failure}`, { timeout: sessionTimeout }, async t => {
+    const f = await harness(t);
+    const list = f.orderedLists("local", { exposure: "hidden" });
+    f.files({ mcpServers: { local: list.config } });
+    const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+    if (failure === "thread record") {
+      list.send([{ tools: ["probe"] }]);
+      const save = d.store.save.bind(d.store);
+      t.mock.method(d.store, "save", () => {
+        if (d.store.episodes.size) throw Error("Fixture thread save failed");
+        save();
+      });
+    } else {
+      mkdirSync(join(f.cwd, ".pi", "slate", d.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    }
+    observeOpening(t, d.manager, async session => {
+      if (failure === "early episode") {
+        t.mock.method(session, "prompt", async () => { throw Error("Fixture prompt failed before billing"); });
+        observeShutdown(t, session, async () => {
+          assert.deepEqual(session.workerMcp?.unavailableTools(), []);
+          await list.wait(1);
+          list.send([{ tools: ["probe"] }]);
+          await waitForMcp(() => session.workerMcp?.unavailableTools().length === 1, "Hidden tool did not register");
+        });
+      } else {
+        await waitForMcp(() => session.workerMcp?.unavailableTools().length === 1, "Hidden tool did not register");
+      }
+    });
+    await assert.rejects(d.execute(request), failure === "early episode"
+      ? /could not store episode t1\.e1: slate refused an artifact file because that path is not a regular file\./
+      : /stored episode t1\.e1, but could not save its thread record: Fixture thread save failed\./);
+    assertStopped(f);
+    const warning = `⚠ ${unavailable("local", '"probe"', "hidden")}`;
+    assert.deepEqual(d.finalLines, failure === "thread record" ? ["complete", warning] : [warning]);
+  });
+}
+
+test("dispatch reports a tool demoted during successful worker shutdown", { timeout: sessionTimeout }, async t => {
+  const f = await harness(t);
+  const list = f.orderedLists("local");
+  const first = { tools: ["probe"] };
+  list.send([first]);
+  f.files({ mcpServers: { local: list.config } });
+  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  let observed = false;
+  observeOpening(t, d.manager, session => {
+    observeShutdown(t, session, async () => {
+      assert.deepEqual(session.workerMcp?.unavailableTools(), []);
+      list.send([first, { tools: [["probe", true]] }], 1);
+      await waitForMcp(() => session.workerMcp?.unavailableTools().length === 1, "Tool was not demoted during shutdown");
+      observed = true;
+    });
+  });
+  f.call(probe);
+  const result = await d.execute(request);
+  assert.equal(observed, true);
+  assert.match(resultText(result), /STATUS: OK/);
+  const warning = `⚠ ${unavailable("local", '"probe"', "not declarable")}`;
+  assert.deepEqual(resultText(result).split("\n").filter(line => line.startsWith("⚠ slate: MCP")), [warning]);
+  assert.deepEqual(d.finalLines.filter(line => line.startsWith("⚠ slate: MCP")), [warning]);
+  assert.deepEqual(f.calls(), ["probe"]);
   assertStopped(f);
 });
 

@@ -71,20 +71,30 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 			registerPendingNamespace(_namespace, ready) { void ready.catch(() => undefined); },
 			registerTool(definition) {
 				// Pi uses a slash between the original server and tool names in its label.
-				const slash = definition.label.indexOf("/");
-				const server = definition.label.slice(0, slash);
-				if (slash < 1 || !selected.has(server)) return;
-				const tool = definition.label.slice(slash + 1);
-				if (!permissions.entriesFor(server)?.some(entry => matchesWorkerMcpEntry(entry, tool))) return;
 				const { name, label, execute } = definition;
+				const slash = label.indexOf("/");
+				const server = label.slice(0, slash);
+				const tool = label.slice(slash + 1);
 				const owner = owners.get(name);
 				const withdrawn = definition.exposure === "hidden" && seen.has(execute);
 				seen.add(execute);
 				const hide = () => {
 					if (callable.delete(name)) publish({ ...definition, exposure: "hidden", execute: denied });
 				};
-				if (withdrawn && owner?.label === label) owners.delete(name);
-				if (!withdrawn && owner !== undefined && owner.label !== label) {
+				if (withdrawn) {
+					if (owner?.label === label) {
+						owners.delete(name);
+						hide();
+					}
+					return;
+				}
+				if (slash < 1 || !selected.has(server) ||
+					!permissions.entriesFor(server)?.some(entry => matchesWorkerMcpEntry(entry, tool))) {
+					owners.delete(name);
+					hide();
+					return;
+				}
+				if (owner !== undefined && owner.label !== label) {
 					conflicts.add(owner.label);
 					conflicts.add(label);
 					unavailable.set(owner.label, { server: owner.server, tool: owner.tool, reason: "name not mapped" });
@@ -92,13 +102,13 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 					hide();
 					return;
 				}
-				if (!withdrawn && name.startsWith("mcp__")) owners.set(name, { label, server, tool });
+				if (name.startsWith("mcp__")) owners.set(name, { label, server, tool });
 				const reason = !name.startsWith("mcp__") || conflicts.has(label) ? "name not mapped"
 					: definition.exposure === "hidden" ? "hidden"
 					: definition.exposure !== "direct" ? "not declarable" : undefined;
 				if (reason !== undefined) {
-					if (!withdrawn && !unavailable.has(label)) unavailable.set(label, { server, tool, reason });
-					if (!withdrawn || owner?.label === label) hide();
+					if (!unavailable.has(label)) unavailable.set(label, { server, tool, reason });
+					hide();
 					return;
 				}
 				callable.add(name);

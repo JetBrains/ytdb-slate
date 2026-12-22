@@ -744,6 +744,77 @@ test("worker MCP withdraws a tool on reconnect without reporting it hidden", { t
 	}
 });
 
+for (const change of ["schema refresh", "schema reconnect", "withdrawal", "direct refresh"] as const) {
+	test(`worker MCP revokes a reassigned name after ${change}`, { timeout: sessionTimeout }, async t => {
+		const reconnect = change === "schema reconnect";
+		const prototype = await mcpConnectionPrototype();
+		const close = prototype.handleClientClose;
+		const refresh = prototype.refreshTools;
+		let disconnected = false;
+		let refreshed = false;
+		t.mock.method(prototype, "handleClientClose", function(this: Connection, client: unknown, transport: unknown) {
+			close.call(this, client, transport);
+			disconnected ||= this.state === "disconnected";
+		});
+		t.mock.method(prototype, "refreshTools", async function(this: Connection, client: unknown) {
+			await refresh.call(this, client);
+			refreshed = true;
+		});
+		const shared = await fixture(t);
+		const list = shared.orderedLists("local");
+		const owner = "echo_ok_a37e382e";
+		const oldName = "mcp__local__echo_ok_a37e382e";
+		const newName = "mcp__local__echo_ok_a37e382e_742b7542";
+		const first = { tools: [owner, "probe"] };
+		const next = { tools: ["echo-ok", "echo_ok", "probe", ...(change === "withdrawal" ? []
+			: change === "direct refresh" ? [owner] : [[owner, true] as [string, boolean]])] };
+		list.send([first]);
+		const f = await worker(t, { fixture: shared, request: ["local"], entries: [owner, "probe"],
+			mcpServers: () => ({ local: list.config }) });
+		try {
+			assert.equal((await f.call(oldName)).isError, false);
+			assert.equal(f.declarations[0]?.includes(oldName), true);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
+			if (reconnect) {
+				const [pid] = f.liveChildren();
+				assert.ok(pid);
+				list.send([next]);
+				process.kill(pid, "SIGTERM");
+				await waitForMcp(() => disconnected && !f.liveChildren().includes(pid), "Pi did not observe the first server exit");
+				assert.equal((await f.call(probe)).isError, false);
+				assert.equal(f.startRows().length, 2);
+			} else {
+				list.send([first, next], 1);
+				await waitForMcp(() => refreshed, "Pi did not register the replacement list");
+				assert.equal(f.startRows().length, 1);
+			}
+			const afterUpdate = f.declarations.length;
+			const direct = await f.call(oldName);
+			const forwarded = await f.call("forward", { target: oldName });
+			assert.deepEqual(f.calls(), reconnect ? [owner, "probe"] : [owner]);
+			for (const denied of [direct, forwarded]) {
+				assert.equal(denied.isError, true);
+				assert.doesNotMatch(JSON.stringify(denied.content), /MCP tool .* no longer available/);
+			}
+			const staysDirect = change === "direct refresh";
+			assert.equal((await f.call(newName)).isError, !staysDirect);
+			assert.equal((await f.call("forward", { target: newName })).isError, !staysDirect);
+			for (const names of f.declarations.slice(afterUpdate)) {
+				assert.equal(names.includes(oldName), false, JSON.stringify(names));
+				assert.equal(names.includes(newName), staysDirect, JSON.stringify(names));
+				assert.equal(names.includes("mcp__local__echo_ok_a466c7a5"), false);
+			}
+			const calls = reconnect ? [owner, "probe"] : [owner];
+			if (staysDirect) calls.push(owner, owner);
+			assert.deepEqual(f.calls(), calls);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), change.startsWith("schema")
+				? [{ server: "local", tool: owner, reason: "not declarable" }] : []);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	});
+}
+
 test("worker MCP reports both owners when a derived name conflicts", { timeout: sessionTimeout }, async t => {
 	const shared = await fixture(t);
 	const list = shared.orderedLists("local");

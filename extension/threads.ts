@@ -1505,8 +1505,9 @@ export class ThreadManager {
 				if (saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
-				emit(true, "failed");
 				await closeOwnedWorker();
+				reportUnavailableMcpTools();
+				emit(true, "failed");
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
 			}
@@ -1530,11 +1531,11 @@ export class ThreadManager {
 			let saveError: unknown;
 			try { this.store.save(); } catch (error) { saveError = error; }
 			await closeOwnedWorker();
+			reportUnavailableMcpTools();
 			if (saveError !== undefined) {
 				emit(true, "failed");
 				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
 			}
-			reportUnavailableMcpTools();
 			emit(true, "failed");
 			return { episodeText: failed.text, episode, thread, usage, warnings, display: display.details() };
 		}
@@ -1678,6 +1679,7 @@ export class ThreadManager {
 			await closeOwnedWorker();
 			const safeEpisodeId = sanitizeForNotify(episodeId, 80);
 			lines.push(`✗ slate could not store episode ${safeEpisodeId}.`);
+			reportUnavailableMcpTools();
 			emit(true, "failed");
 			const persistenceMessage = storageDetail !== undefined
 				? status === "failed"
@@ -1728,6 +1730,7 @@ export class ThreadManager {
 			await closeOwnedWorker();
 		}
 		if (saveError !== undefined) {
+			reportUnavailableMcpTools();
 			emit(true, "failed");
 			throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
 		}
