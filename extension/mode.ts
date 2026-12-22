@@ -513,7 +513,7 @@ export function registerSlateMode(
 		label: "Slate change",
 		renderCall: (args, theme, context) => renderCompactCall("slate_change", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("slate_change", result, options, theme, context),
-		description: "Start or close the current workflow change. Slate generates the folder name. Close deletes nothing. Orchestrator mode only.",
+		description: "Start or close the current workflow change. Slate generates the folder name. Close deletes nothing. Close in a later message, after every record write succeeds. Orchestrator mode only.",
 		parameters: Type.Object({ action: Type.Union([Type.Literal("start"), Type.Literal("close")]) }),
 		async execute(_id, params, _signal, _update, ctx) {
 			if (!store.orchestratorMode) throw new Error("slate: change action requires orchestrator mode");

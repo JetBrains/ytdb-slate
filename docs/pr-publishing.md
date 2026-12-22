@@ -192,9 +192,9 @@ Use the local change branch for delivery verification and resume, not the target
 Keep the local change branch and every branch holding accepted markers until root closure.
 Host branch deletion does not permit local deletion before closure.
 Report delivery state only when a decision needs it.
-Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log.
+Close only after delivery verification and owning-log reconciliation under `track-workflow.md::tw-change-close`.
 
-Abandonment also ends with `slate_change close`, even without a delivery artifact.
+Abandonment always closes under `track-workflow.md::tw-change-close`, even without a delivery artifact.
 Closing deletes nothing.
 Keep the folder and reports.
 Only the user deletes the change folder.
