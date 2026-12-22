@@ -55,7 +55,7 @@ import { createWorkerReminderRuntime } from "./worker-reminder.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
-import { PI_BUILTIN_TOOL_NAMES, workerReservedSlateTools } from "./worker-extensions.ts";
+import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
@@ -559,7 +559,6 @@ export async function openWorkerSession(opts: {
 	// joins appendSystemPrompt entries with "\n\n". A standalone caller still
 	// needs project trust. Only the loader can authorize a home-only view.
 	const configPermitted = permitsSlateConfig(opts.config, trusted);
-	const slateToolNames = workerReservedSlateTools(configPermitted && opts.config?.workflow?.inSessionHandoff === true);
 	const docPaths = trusted ? opts.promptDocs : opts.config?.workerPromptDocs;
 	const promptDocs = configPermitted ? loadPromptDocs(ctx.cwd, docPaths ?? []) : [];
 	// Absolute units come from the host resolver, never from JSON path fields.
@@ -683,7 +682,7 @@ export async function openWorkerSession(opts: {
 				// gap-closer (the worker needs the real built-in), so this scan catches a
 				// LOAD-TIME shadow and fails the dispatch closed; a deferred shadow cannot
 				// be prevented.
-				if (slateToolNames.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (name === "codemode" && e.path !== codemodePath)) {
+				if (SLATE_TOOL_NAMES.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (name === "codemode" && e.path !== codemodePath)) {
 					const path = typeof e.path === "string" ? e.path : "extension";
 					collisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 				}
@@ -747,7 +746,7 @@ export async function openWorkerSession(opts: {
 		// thread/threads/episode is filtered out no matter when it is registered
 		// (including a deferred before_agent_start registration) — a worker can never
 		// re-enter the orchestrator's dispatch surface (D7).
-		excludeTools: ownedCodemode ? slateToolNames : [...slateToolNames, "codemode"],
+		excludeTools: ownedCodemode ? SLATE_TOOL_NAMES : [...SLATE_TOOL_NAMES, "codemode"],
 		resourceLoader: loader,
 		sessionManager,
 		settingsManager,
@@ -911,7 +910,7 @@ export async function openWorkerSession(opts: {
 			const candidate = ext as unknown as { path?: unknown; tools?: unknown };
 			if (!(candidate.tools instanceof Map)) continue;
 			for (const name of candidate.tools.keys()) {
-				if (typeof name !== "string" || (!slateToolNames.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(name === "codemode" && candidate.path !== codemodePath))) continue;
+				if (typeof name !== "string" || (!SLATE_TOOL_NAMES.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(name === "codemode" && candidate.path !== codemodePath))) continue;
 				const path = typeof candidate.path === "string" ? candidate.path : "extension";
 				startupCollisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 			}

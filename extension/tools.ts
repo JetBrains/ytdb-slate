@@ -26,9 +26,10 @@ import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
 import { implementerReportName, trackIdentifier, TRACK_IDENTIFIER_MAX, TRACK_IDENTIFIER_PATTERN } from "./record-names.ts";
-import { HANDOFF_TOOL_NAME, THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
+import { THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
 import type { HandoffPurpose } from "./handoff.ts";
 
+const HANDOFF_TOOL_NAME = "handoff";
 const threadTypeGlosses = THREAD_TYPES.map((type) => `${type} ${THREAD_TYPE_GLOSSES[type]}`).join(", ");
 const judgementThreadTypes = JUDGEMENT_THREAD_TYPES.join(" and ");
 
@@ -156,6 +157,12 @@ export function createHandoffTool(
 		label: "Handoff",
 		description: "Reset the conversation in this session when this run ends. Keep the supplied brief.",
 		parameters,
+		prepareArguments(args) {
+			const original = args as Record<string, unknown> | null;
+			if (typeof original?.brief !== "string") throw new Error("Provide the brief as text.");
+			if (Object.hasOwn(original, "purpose") && typeof original.purpose !== "string") throw new Error("Provide the purpose as text.");
+			return args as Static<typeof parameters>;
+		},
 		async execute(callId, { brief, purpose }, _signal, _update, ctx) {
 			if (!enabled) throw new Error(off);
 			if (!owned() || !pi.getActiveTools().includes(HANDOFF_TOOL_NAME)) throw new Error(inactive);

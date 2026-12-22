@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
+import * as piAi from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
@@ -96,7 +96,8 @@ export interface SlateHandoffHooks {
 	startHandoff(ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void>;
 	startHardHandoff?(ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void>;
 	refuseDuringReset?(ctx: ExtensionCommandContext): boolean;
-	finishDeferredReset?(ctx: ExtensionCommandContext, args: string): boolean;
+	handleDeferredReset?(ctx: ExtensionCommandContext, args: string): boolean | Promise<boolean>;
+	observeResetInput?(text: string, source: string): boolean;
 	resume?(ctx: ExtensionCommandContext): Promise<boolean>;
 	takeSummaryVisibility?(): boolean | undefined;
 	effectiveContextBudget(contextWindow: number, ctx: ExtensionContext): number | undefined;
@@ -367,8 +368,9 @@ export function registerSlateHandoff(
 	getBaseModel: () => BaseModelTracker,
 	getRuntime: () => Readonly<LogicalRuntime> | undefined = () => undefined,
 	replacement: <T>(ctx: ExtensionCommandContext, request: () => Promise<T>) => Promise<T> = (_ctx, request) => request(),
+	getRetrySettings: () => (Parameters<typeof piAi.retryDelayMs>[0] & { enabled: boolean; maxRetries: number }) | undefined = () => undefined,
 ): SlateHandoffHooks & {
-	endReset(): void;
+	endReset(reloadContext?: ExtensionContext): void;
 	acceptNormalHandoff(ctx: ExtensionContext, callId: string, brief: string, purpose?: HandoffPurpose): void;
 	ownsNormalReset(): boolean;
 } {
@@ -511,16 +513,22 @@ export function registerSlateHandoff(
 	type NormalReset = {
 		kind: "normal";
 		sessionId: string;
-		phase: "accepting" | "settled" | "compacting" | "continuing";
+		phase: "accepting" | "waiting" | "compacting" | "continuing";
 		callEntryId: string;
 		acceptingRun: number;
-		startedAfterStorage?: boolean;
+		failure?: string;
 		userInput?: boolean;
+		retry: { attempt: number; editId?: string; stopped?: boolean };
+		overlapRun?: number;
+		startsAfterStorage?: boolean;
+		startedAfterStorage?: boolean;
+		retired: Promise<void>;
+		stop(): void;
 		request: ResetRequest;
 	};
 	let reset: HardReset | NormalReset | undefined;
 	let run = 0;
-	const ownsNormalReset = () => reset?.kind === "normal" && (!reset.startedAfterStorage || reset.request.result !== "verified");
+	const ownsNormalReset = () => reset?.kind === "normal";
 	const plainHandoffs = new Set<symbol>();
 	const reportReset = (ctx: ExtensionContext, message: string) => {
 		try {
@@ -547,8 +555,11 @@ export function registerSlateHandoff(
 		reportFailure(ctx, `slate: a ${reset.kind} handoff reset is in progress.`);
 		return true;
 	};
-	const endReset = () => {
-		if (reset?.kind === "hard") reset.stop();
+	const endReset = (reloadContext?: ExtensionContext) => {
+		if (reset?.kind === "normal" && reloadContext) {
+			reportNormal(reloadContext, "slate: Slate cancelled the normal handoff because the session reloaded.");
+		}
+		reset?.stop();
 		reset = undefined;
 		plainHandoffs.clear();
 	};
@@ -564,7 +575,7 @@ export function registerSlateHandoff(
 		if (stored.summary !== request.text || stored.firstKeptEntryId !== stored.id ||
 			!sm.getBranch().some(entry => entry.id === stored.id)) {
 			request.result = "replaced";
-			if (owner.kind === "normal") reportNormal(ctx, "slate: Pi compacted the conversation without the brief. Slate kept the pause and saved purpose. Slate did not request a run.");
+			if (owner.kind === "normal") reportNormal(ctx, "slate: Slate could not verify the stored compaction. Slate kept the pause and saved purpose. Slate did not request a run.");
 			else reportFailure(ctx, "slate: pi stored a replacement compaction. Slate did not change the pause or saved purpose. Slate did not request a run.");
 			return;
 		}
@@ -601,14 +612,18 @@ export function registerSlateHandoff(
 		} catch (error) {
 			reportFinishFailure(`slate: the reset is in effect, but Slate could not show the notice: ${sanitizeForNotify(String(error))}`);
 		}
+		if (owner.kind === "normal" && owner.overlapRun !== undefined) {
+			reportNormal(ctx, "slate: a run started before Pi stored the reset. Its input and results remain in session history but not in model input.");
+		}
 	};
 
 	// Pi stores the entry before this hook and forwards queued input before the callback.
 	// Read the new entry because Pi can report an older entry with the same summary.
 	pi.on("session_compact", (event, ctx) => {
-		if (event.reason === "manual" && reset?.request && reset.sessionId === ctx.sessionManager.getSessionId()) {
-			verifyStoredReset(ctx, reset, reset.request);
-		}
+		const owner = reset;
+		if (event.reason !== "manual" || !owner?.request || owner.sessionId !== ctx.sessionManager.getSessionId()) return;
+		verifyStoredReset(ctx, owner, owner.request);
+		if (owner.kind === "normal" && owner.startedAfterStorage && owner.request.result === "verified") releaseNormal(owner);
 	});
 
 	const compactReset = (ctx: ExtensionContext, request: ResetRequest) => new Promise<{ error?: unknown }>(resolve => {
@@ -650,9 +665,14 @@ export function registerSlateHandoff(
 		} catch (error) {
 			throw new Error(`Slate could not save the handoff purpose: ${sanitizeForNotify(String(error))}`);
 		}
+		let stop!: () => void;
+		const retired = new Promise<void>(resolve => { stop = resolve; });
+		const previous = reset?.kind === "normal" ? reset : undefined;
+		previous?.stop();
 		reset = {
 			kind: "normal", sessionId, phase: "accepting", callEntryId: callEntry.id, acceptingRun: run,
-			userInput: reset?.kind === "normal" && reset.userInput,
+			userInput: previous?.userInput,
+			retry: previous?.retry ?? { attempt: 0 }, retired, stop,
 			request: {
 				marker: `slate-normal-handoff:${randomUUID()}`,
 				text: `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n${brief}`,
@@ -661,33 +681,56 @@ export function registerSlateHandoff(
 		};
 	};
 
-	const releaseNormal = (owner: NormalReset) => { if (reset === owner) reset = undefined; };
-	const normalSettlementFailure = (ctx: ExtensionContext, owner: NormalReset, aborted: boolean): string | undefined => {
-		if (aborted) return "the accepting run stopped";
-		if (owner.userInput) return "the accepting run received new user input";
-		try {
-			const branch = ctx.sessionManager.getBranch();
-			const callIndex = branch.findIndex(entry => entry.id === owner.callEntryId);
-			const lastIndex = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "assistant");
-			if (callIndex < 0 || lastIndex <= callIndex) return;
-			const last = branch[lastIndex];
-			if (last?.type !== "message" || last.message.role !== "assistant") return;
-			if (!isRetryableAssistantError(last.message) || isContextOverflow(last.message, ctx.model?.contextWindow)) return;
-			// Pi omits a failed attempt before waiting to retry.
-			const omitted = branch.slice(lastIndex + 1).some(entry =>
-				entry.type === "context_edit" && entry.targetId === last.id && entry.replacement === null);
-			return omitted ? "the accepting run stopped" : undefined;
-		} catch {
-			return "Slate could not read the session branch";
-		}
-	};
-	const startNormalReset = async (ctx: ExtensionContext, owner: NormalReset, failure: string | undefined) => {
+	const releaseNormal = (owner: NormalReset) => {
 		if (reset !== owner) return;
+		reset = undefined;
+		owner.stop();
+	};
+	const cancelNormal = (ctx: ExtensionContext, owner: NormalReset, reason: string) => {
+		reportNormal(ctx, `slate: Slate cancelled the normal handoff because ${owner.failure ?? reason}.`);
+		releaseNormal(owner);
+	};
+	const observeRetry = (ctx: ExtensionContext, owner: NormalReset, nextRequest?: number) => {
+		const settings = getRetrySettings();
+		const branch = ctx.sessionManager.getBranch();
+		const callIndex = branch.findIndex(entry => entry.id === owner.callEntryId);
+		const lastIndex = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "assistant");
+		if (!settings?.enabled || callIndex < 0 || lastIndex <= callIndex || owner.retry.stopped) return;
+		const last = branch[lastIndex];
+		if (last?.type !== "message" || last.message.role !== "assistant") return;
+		if (last.message.stopReason !== "error") owner.retry.attempt = 0;
+		if (!piAi.isRetryableAssistantError(last.message) || piAi.isContextOverflow(last.message, ctx.model?.contextWindow)) return;
+		const edit = branch.slice(lastIndex + 1).find(entry =>
+			entry.type === "context_edit" && entry.targetId === last.id && entry.replacement === null);
+		if (!edit || edit.id === owner.retry.editId || owner.retry.attempt >= settings.maxRetries) return;
+		owner.retry.editId = edit.id;
+		const delay = piAi.retryDelayMs(settings, ++owner.retry.attempt);
+		// Allow a few milliseconds of timer error in favor of a completed retry.
+		owner.retry.stopped = nextRequest === undefined || nextRequest + 4 < Date.parse(edit.timestamp) + delay;
+	};
+	const continueNormal = async (ctx: ExtensionCommandContext, owner: NormalReset) => {
+		try {
+			do {
+				await Promise.race([ctx.waitForIdle(), owner.retired]);
+			} while (reset === owner && !ctx.isIdle());
+			if (reset !== owner) return;
+			if (!resetStillCurrent(ctx, owner.request)) {
+				reportNormal(ctx, resetNoLongerCurrent);
+				return;
+			}
+			pi.sendMessage({ customType: "slate-normal-handoff", content: "Continue from the normal handoff message above.", display: false }, { triggerTurn: true });
+			await Promise.race([ctx.waitForIdle(), owner.retired]);
+			if (reset === owner) reportNormal(ctx, "slate: the reset is in effect, but Slate could not start the next run.");
+		} catch (error) {
+			if (reset === owner) reportNormal(ctx, `slate: the reset is in effect, but Slate could not request the next run: ${sanitizeForNotify(String(error))}`);
+		} finally { releaseNormal(owner); }
+	};
+	const startNormalReset = async (ctx: ExtensionCommandContext, owner: NormalReset) => {
 		const { request } = owner;
 		try {
 			if (ctx.sessionManager.getSessionId() !== owner.sessionId) return;
-			if (failure) {
-				reportNormal(ctx, `slate: Slate cancelled the normal handoff because ${failure}.`);
+			if (owner.failure) {
+				cancelNormal(ctx, owner, owner.failure);
 				return;
 			}
 			if (run !== owner.acceptingRun || !ctx.isIdle()) {
@@ -695,68 +738,110 @@ export function registerSlateHandoff(
 				return;
 			}
 			if (!ctx.sessionManager.getBranch().some(entry => entry.id === owner.callEntryId)) {
-				reportNormal(ctx, "slate: Slate cancelled the normal handoff because the accepting call is not on the current branch.");
+				cancelNormal(ctx, owner, "the accepting call is not on the current branch");
 				return;
 			}
 			owner.phase = "compacting";
-			const outcome = await compactReset(ctx, request);
-			if (reset !== owner || request.preparationFailed) return;
+			const outcome = await Promise.race([compactReset(ctx, request), owner.retired]);
+			if (reset !== owner || !outcome || request.preparationFailed) return;
 			if (outcome.error !== undefined) {
-				reportNormal(ctx, `slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
+				// Shutdown handlers can retire the owner after Pi cancels compaction.
+				await new Promise<void>(resolve => setImmediate(resolve));
+				if (reset === owner) reportNormal(ctx, `slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`);
 			} else if (!request.result) {
 				reportNormal(ctx, "slate: Pi completed compaction, but Slate could not verify a stored reset.");
 			} else if (request.result === "verified" && !request.finishFailed) {
-				// Pi defers commands submitted during settlement. A queued prompt can run before this command.
 				owner.phase = "continuing";
-				pi.sendUserMessage(`/slate ${request.marker}`, { expandPromptTemplates: true });
-				return;
+				// Let Pi start a prompt queued after this command before requesting another run.
+				setImmediate(() => { if (reset === owner) void continueNormal(ctx, owner); });
 			}
 		} catch (error) {
-			reportNormal(ctx, `slate: Slate could not finish the normal handoff: ${sanitizeForNotify(String(error))}`);
-			releaseNormal(owner);
+			if (reset === owner) reportNormal(ctx, `slate: Slate could not finish the normal handoff: ${sanitizeForNotify(String(error))}`);
 		} finally {
 			if (owner.phase !== "continuing") releaseNormal(owner);
 		}
 	};
-
-	const finishDeferredReset = (ctx: ExtensionCommandContext, args: string): boolean => {
-		if (!args.startsWith("slate-normal-handoff:") || getConfig().workflow?.inSessionHandoff !== true) return false;
+	const handleDeferredReset = (ctx: ExtensionCommandContext, args: string): boolean | Promise<boolean> => {
 		const owner = reset;
-		if (owner?.kind !== "normal" || owner.phase !== "continuing" || args !== owner.request.marker) return true;
-		try {
-			if (ctx.sessionManager.getSessionId() !== owner.sessionId) return true;
-			if (!resetStillCurrent(ctx, owner.request)) reportNormal(ctx, resetNoLongerCurrent);
-			else if (!owner.startedAfterStorage && ctx.isIdle()) {
-				releaseNormal(owner);
-				pi.sendMessage({ customType: "slate-normal-handoff", content: "Continue from the normal handoff message above.", display: false }, { triggerTurn: true });
-			}
-		} catch (error) {
-			reportNormal(ctx, `slate: the reset is in effect, but Slate could not request the next run: ${sanitizeForNotify(String(error))}`);
-		} finally { releaseNormal(owner); }
-		return true;
+		const marker = args.startsWith("slate-normal-handoff:") && getConfig().workflow?.inSessionHandoff === true;
+		if (marker) {
+			if (owner?.kind === "normal" && owner.phase === "waiting" && args === owner.request.marker) return startNormalReset(ctx, owner).then(() => true);
+			return true;
+		}
+		if (owner?.kind === "normal" && owner.phase === "waiting") cancelNormal(ctx, owner, "the queued reset command did not run");
+		return false;
+	};
+	const observeResetInput = (text: string, source: string) => {
+		if (source === "extension" && /^\/slate(?::\d+)? slate-normal-handoff:[\da-f-]+$/.test(text) && getConfig().workflow?.inSessionHandoff === true) return true;
+		if (reset?.kind === "normal" && reset.phase === "accepting") reset.userInput = true;
+		return false;
 	};
 
 	pi.on("before_agent_start", (_event, ctx) => {
 		run++;
 		const owner = reset;
-		if (owner?.kind !== "normal" || owner.startedAfterStorage || owner.request.firstNewEntry === undefined) return;
-		try {
-			if (firstStoredCompaction(ctx, owner.request)) owner.startedAfterStorage = true;
-		} catch {
-			// A run started. Slate cannot prove that it started before storage.
-			owner.startedAfterStorage = true;
+		if (owner?.kind !== "normal") return;
+		if (owner.phase === "compacting" || owner.phase === "continuing") {
+			owner.startsAfterStorage = requestStoredOnBranch(ctx, owner.request);
+			if (!owner.startsAfterStorage) owner.overlapRun = run;
 		}
 	});
+	const requestStoredOnBranch = (ctx: ExtensionContext, request: ResetRequest) => {
+		if (request.verifiedId !== undefined) return resetStillCurrent(ctx, request);
+		const stored = firstStoredCompaction(ctx, request);
+		return stored !== undefined && stored.summary === request.text && stored.firstKeptEntryId === stored.id &&
+			ctx.sessionManager.getBranch().findLast(entry => entry.type === "compaction")?.id === stored.id;
+	};
+	pi.on("agent_start", (_event, ctx) => {
+		const owner = reset;
+		if (owner?.kind !== "normal") return;
+		if (owner.phase === "waiting" && run !== owner.acceptingRun) {
+			cancelNormal(ctx, owner, "another run started before the reset");
+			return;
+		}
+		if (!owner.startsAfterStorage) return;
+		owner.startedAfterStorage = true;
+		if (owner.request.result === "verified") releaseNormal(owner);
+	});
+	const omitOverlappingOutput = (ctx: ExtensionContext) => {
+		const owner = reset;
+		if (owner?.kind !== "normal" || owner.overlapRun !== run || owner.request.result !== "verified") return;
+		const branch = ctx.sessionManager.getBranch();
+		const boundary = branch.findIndex(entry => entry.id === owner.request.verifiedId);
+		if (boundary < 0) return;
+		const newer = branch.slice(boundary + 1);
+		const omitted = new Set(newer.flatMap(entry => entry.type === "context_edit" && entry.replacement === null ? [entry.targetId] : []));
+		return { entries: newer.flatMap(entry =>
+			(entry.type === "message" || (entry.type === "custom_message" && entry.customType !== "slate-handoff-failure")) && !omitted.has(entry.id)
+				? [{ type: "context_edit" as const, targetId: entry.id, replacement: null }] : []) };
+	};
+	pi.on("agent_before_settle", (_event, ctx) => omitOverlappingOutput(ctx));
 	pi.on("message_start", event => {
 		if (reset?.kind === "normal" && reset.phase === "accepting" && event.message.role === "user") reset.userInput = true;
+	});
+	pi.on("turn_start", (event, ctx) => {
+		if (reset?.kind !== "normal" || reset.phase !== "accepting") return;
+		try { observeRetry(ctx, reset, event.timestamp); }
+		catch { reset.failure = "Slate could not read the session branch"; }
 	});
 	pi.on("agent_settled", (event, ctx) => {
 		const owner = reset;
 		if (owner?.kind !== "normal" || owner.phase !== "accepting") return;
-		owner.phase = "settled";
-		const failure = normalSettlementFailure(ctx, owner, event.aborted);
-		// Keep ownership during this settlement so failover cannot continue the old conversation.
-		setImmediate(() => { void startNormalReset(ctx, owner, failure); });
+		try { observeRetry(ctx, owner); }
+		catch { owner.failure = "Slate could not read the session branch"; }
+		if (event.aborted || owner.retry.stopped) owner.failure = "the accepting run stopped";
+		else if (owner.userInput) owner.failure = "the accepting run received new user input";
+		owner.phase = "waiting";
+		try {
+			const path = pi.getAllTools().find(tool => tool.name === "handoff")?.sourceInfo.path;
+			const command = path && pi.getCommands().find(command => command.source === "extension" && command.sourceInfo.path === path && /^slate(?::\d+)?$/.test(command.name));
+			if (!command) throw new Error("Slate could not find its reset command.");
+			pi.sendUserMessage(`/${command.name} ${owner.request.marker}`, { expandPromptTemplates: true });
+		} catch (error) {
+			const reason = `Slate could not queue its reset command: ${sanitizeForNotify(String(error))}`;
+			// Keep ownership until failover has observed this settlement.
+			setImmediate(() => { if (reset === owner) cancelNormal(ctx, owner, reason); });
+		}
 	});
 
 	const startHardHandoff = async (ctx: ExtensionCommandContext, focus?: string, purpose?: HandoffPurpose): Promise<void> => {
@@ -816,7 +901,10 @@ export function registerSlateHandoff(
 		}
 	};
 
-	pi.on("turn_end", async (_event, ctx) => checkBudget(ctx));
+	pi.on("turn_end", async (_event, ctx) => {
+		await checkBudget(ctx);
+		return omitOverlappingOutput(ctx);
+	});
 	pi.on("agent_end", async (_event, ctx) => checkBudget(ctx));
 
 	pi.on("session_before_compact", async (event, ctx) => {
@@ -1221,6 +1309,6 @@ export function registerSlateHandoff(
 		await deliverKickoff(ctx, (message, options) => { pi.sendMessage(message, options); });
 		return true;
 	};
-	return { startHandoff, startHardHandoff, endReset, acceptNormalHandoff, ownsNormalReset, finishDeferredReset,
+	return { startHandoff, startHardHandoff, endReset, acceptNormalHandoff, ownsNormalReset, handleDeferredReset, observeResetInput,
 		refuseDuringReset, resume, takeSummaryVisibility, effectiveContextBudget };
 }

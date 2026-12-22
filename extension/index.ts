@@ -164,7 +164,7 @@ export default function (pi: ExtensionAPI) {
 		// withheld colliding unit surfaces the same way. First use is later, in a
 		// worker open or a doctrine build — after session_start finishes, so tools
 		// registered during session_start are captured (AD41).
-		resolveWorkerExtensionSet = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], warn, config.workflow?.inSessionHandoff === true);
+		resolveWorkerExtensionSet = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], warn);
 		// The seed reads the final model and thinking level. Do not treat the
 		// private project model switch as a user selection during the switch.
 		applyingPrivateProjectModel = true;
@@ -218,8 +218,8 @@ export default function (pi: ExtensionAPI) {
 		notifications.start(config, ctx);
 	});
 
-	pi.on("session_shutdown", async (event) => {
-		handoff.endReset();
+	pi.on("session_shutdown", async (event, ctx) => {
+		handoff.endReset(event.reason === "reload" ? ctx : undefined);
 		if (event.reason === "quit") stopNativeNotificationHelpers();
 		notifications.retire();
 		// Pi creates a new extension factory for replacement sessions. Mark every
@@ -234,7 +234,7 @@ export default function (pi: ExtensionAPI) {
 	// session_start ordering: restore → adopt successor → reconcile change owner
 	// → re-apply mode tools. Handoff must adopt before ownership is checked.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
-	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement);
+	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement, () => compressorRetryPolicy);
 	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.

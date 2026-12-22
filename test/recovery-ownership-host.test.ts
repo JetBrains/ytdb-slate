@@ -35,6 +35,7 @@ import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
+import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
@@ -3710,6 +3711,11 @@ for (const scenario of [
 	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "disabled",
 	"replacement after acceptance", "recovery ownership", "preparation fault", "unverified entry", "no model",
 	"retry stopped", "retry exhausted", "retry success", "retry disabled", "overflow omitted",
+	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
+	"retry stopped with queued input", "retry stopped then continued", "retry completed with queued input",
+	"null brief", "numeric brief", "invalid second call", "slow input", "run during compaction",
+	"state save alone", "purpose write alone", "second normal reset", "second hard reset",
+	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
 ] as const) {
 	test(`real Pi normal handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-normal-handoff-"));
@@ -3723,14 +3729,26 @@ for (const scenario of [
 			rmSync(root, { recursive: true, force: true });
 		});
 		const recovery = scenario === "recovery ownership";
-		const stopped = scenario === "retry stopped";
-		const retries = stopped || scenario === "retry exhausted" || scenario === "retry success";
+		const stopped = scenario.startsWith("retry stopped");
+		const queuedRetry = scenario === "retry stopped with queued input" || scenario === "retry completed with queued input";
+		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success";
+		const saveFailure = scenario === "save failures" || scenario === "state save alone" || scenario === "purpose write alone";
+		const secondReset = scenario === "second normal reset" || scenario === "second hard reset";
+		const teardown = scenario === "quit during compaction" || scenario === "replace during compaction";
+		const earlyRejection = scenario === "early deferred rejection" || scenario === "early deferred no auth";
+		const foreign = join(root, "foreign-handoff.mjs");
+		if (scenario === "foreign worker tool") writeFileSync(foreign, `export default pi => pi.registerTool({
+			name: "handoff", label: "Foreign handoff", description: "The foreign extension handoff.",
+			parameters: { type: "object", properties: {} },
+			async execute() { return { content: [{ type: "text", text: "FOREIGN HANDOFF" }], details: {} }; },
+		});`);
 		const overflow = scenario === "overflow omitted";
 		const failedAttempt = retries || overflow || scenario === "retry disabled";
-		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped ? 500 : 1 };
+		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped ? 500 : queuedRetry ? 30 : 1 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
 			workflow: { inSessionHandoff: scenario !== "disabled" },
+			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
 			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
 				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "handoff-fixture", providers: { "handoff-fixture": "fixture", "handoff-alternate": "alternate" },
@@ -3738,10 +3756,17 @@ for (const scenario of [
 		}));
 		const brief = scenario === "blank brief" ? " \n " : scenario === "maximum brief" ? "🪵".repeat(6000)
 			: scenario === "oversize brief" ? "🪵".repeat(6001) : " \nExact brief: 🪵\n ";
-		const paused = scenario === "context budget" || scenario === "paused explicit" || scenario === "save failures";
+		const paused = scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary";
 		const notices: string[] = [];
 		const requests: string[][] = [];
 		const providers: string[] = [];
+		const signals: (AbortSignal | undefined)[] = [];
+		let slowInput: Promise<void> | undefined;
+		let competingRun: Promise<void> | undefined;
+		let continuedAfterStop = false;
+		let queuedRejection: Promise<void> | undefined;
+		let workerExtensions: ReturnType<ReturnType<typeof createWorkerExtensionResolver>> | undefined;
+		const compactAborted = deferred();
 		const held = deferred();
 		const release = deferred();
 		const sessionManager = SessionManager.create(root, join(root, "sessions"));
@@ -3765,15 +3790,20 @@ for (const scenario of [
 		}
 		const oldEntry = sessionManager.getBranch().find(entry => entry.type === "message");
 		sessionManager.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused, ...(paused ? { pauseReason: "context-budget" } : {}) });
-		const stream: ProviderStreams["stream"] = (selected, context) => {
+		const stream: ProviderStreams["stream"] = (selected, context, options) => {
+			signals.push(options?.signal);
 			providers.push(selected.provider);
 			requests.push(context.messages.filter(message => message.role !== "system").map(message => JSON.stringify(message.content)));
 			const output = createAssistantMessageEventStream();
 			const content: AssistantMessage["content"] = requests.length === 1 && scenario !== "disabled" ? [
-				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" } : scenario === "paused explicit" ? { brief, purpose: "post-check" } : { brief } },
-				...(scenario === "latest brief" ? [{ type: "toolCall" as const, id: "handoff-two", name: "handoff", arguments: { brief, purpose: "track-boundary" } }] : []),
+				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" }
+					: scenario === "paused explicit" ? { brief, purpose: "post-check" } : scenario === "null brief" ? { brief: null }
+					: scenario === "numeric brief" ? { brief: 42 } : scenario === "cancelled purpose reused" ? { brief, purpose: "post-check" } : { brief } },
+				...(scenario === "latest brief" || scenario === "invalid second call" ? [{ type: "toolCall" as const, id: "handoff-two", name: "handoff", arguments: { brief: scenario === "invalid second call" ? null : brief, purpose: "track-boundary" } }] : []),
 				...(scenario === "batch" || recovery || failedAttempt ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
-			] : [{ type: "text", text: "fixture reply" }];
+			] : scenario === "second normal reset" && requests.length === 2
+				? [{ type: "toolCall", id: "handoff-again", name: "handoff", arguments: { brief: "second reset brief" } }]
+				: [{ type: "text", text: scenario === "run during compaction" && requests.length === 2 ? "overlapping reply" : "fixture reply" }];
 			const fail = ((recovery || failedAttempt) && requests.length === 2) ||
 				((recovery || scenario === "retry exhausted") && requests.length === 3);
 			const message = { ...answer(fail ? [] : content), provider: selected.provider, api: selected.api, model: selected.id };
@@ -3783,7 +3813,7 @@ for (const scenario of [
 				else output.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
 				output.end();
 			};
-			if (scenario === "run before reset" && requests.length === 2) void release.promise.then(complete);
+			if ((scenario === "run before reset" || scenario === "run during compaction") && requests.length === 2) void release.promise.then(complete);
 			else queueMicrotask(complete);
 			return output;
 		};
@@ -3797,22 +3827,51 @@ for (const scenario of [
 		const makeServices = () => createAgentSessionServices({
 			cwd: root, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
-			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [resolve("extension/index.ts")], extensionFactories: [{
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [
+				...(scenario === "foreign worker tool" ? [foreign] : []), resolve("extension/index.ts"),
+			], extensionFactories: [{
 				name: "observe-normal-reset", factory(pi) {
+					if (scenario === "foreign worker tool") pi.on("session_start", (_event, ctx) => {
+						const config = loadConfig(ctx.cwd, true, assert.fail);
+						workerExtensions = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], assert.fail)();
+					});
+					if (scenario === "numbered command") pi.registerCommand("slate", { handler() { assert.fail("foreign slate command"); } });
+					pi.on("input", async event => {
+						if (scenario === "slow input" && event.text === "slow new input") {
+							held.resolve();
+							await within(release.promise, "release slow input");
+						}
+					});
+					pi.on("agent_before_settle", () => {
+						if (scenario === "retry stopped then continued" && stoppedWait && !continuedAfterStop) {
+							continuedAfterStop = true;
+							return { continue: true };
+						}
+						return undefined;
+					});
 					pi.on("tool_result", async (event, ctx) => {
 						if (event.toolName !== "handoff" || event.isError) return;
-						if (scenario === "abort") ctx.abort();
+						if (scenario === "abort" || scenario === "cancelled purpose reused") ctx.abort();
 						if (scenario === "steer") assert.equal(await session.steer("delivered steer", undefined, { source: "rpc" }), "queued");
 						if (scenario === "follow-up") assert.equal(await session.followUp("delivered follow-up"), "queued");
 						if (scenario === "extension input") await session.sendUserMessage("delivered extension input", { deliverAs: "steer" });
 						if (scenario === "hidden input") pi.sendMessage({ customType: "fixture", content: "fixture hidden input", display: false });
 						if (scenario === "blocked commands") {
-							for (const command of ["handoff", "handoff --hard", "resume", "off"]) await session.prompt(`/slate ${command}`);
+							for (const command of ["handoff", "handoff --hard", "resume", "off"]) {
+								const before = notices.length;
+								await session.prompt(`/slate ${command}`);
+								assert.match(notices.slice(before).join("\n"), /a normal handoff reset is in progress/, command);
+							}
+						}
+						if (scenario === "slow input") {
+							slowInput = session.prompt("slow new input");
+							await within(held.promise, "slow input enters processing");
 						}
 					});
 					pi.on("agent_settled", async () => {
 						if (requests.length !== 1) return;
-						if (scenario === "run before reset") await session.prompt("new run before reset");
+						if (scenario === "reload before reset") await session.reload();
+						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
 						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
 						if (scenario === "replacement after acceptance") assert.equal((await host.newSession()).cancelled, false);
 						if (scenario === "branch move") {
@@ -3824,12 +3883,29 @@ for (const scenario of [
 							await within(release.promise, "release settlement");
 						}
 					});
+					pi.on("turn_end", async () => {
+						if (scenario === "second hard reset" && requests.length === 2 && !competingRun) {
+							for (let i = 0; i < 3; i++) {
+								sessionManager.appendMessage({ role: "user", content: `history for hard reset ${i}`, timestamp: Date.now() });
+							}
+							competingRun = session.prompt("/slate handoff --hard");
+						}
+					});
 					pi.on("session_compact", event => {
 						if (scenario === "newer compaction" && event.reason === "manual") {
 							sessionManager.appendCompaction("Newer compaction", null, 100);
 						}
 					});
 					pi.on("session_before_compact", async event => {
+						if (teardown && event.reason === "manual" && event.customInstructions?.startsWith("slate-normal-handoff:")) {
+							event.signal.addEventListener("abort", () => compactAborted.resolve(), { once: true });
+							held.resolve();
+							await within(release.promise, "let the cancelled compaction return");
+						}
+						if (scenario === "run during compaction" && event.reason === "manual") {
+							competingRun = session.sendCustomMessage({ customType: "fixture", content: "overlapping input", display: false }, { triggerTurn: true });
+							await waitUntil(() => requests.length === 2, "overlapping run starts before storage");
+						}
 						if (scenario === "queued during compaction" && event.reason === "manual") {
 							assert.equal(await session.followUp("input queued during compaction", undefined, { source: "rpc" }), "queued");
 						}
@@ -3850,22 +3926,56 @@ for (const scenario of [
 		t.after(() => host.session.dispose());
 		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", uiContext: {
 			hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus() {},
-		} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"] });
+		} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"], commandContextActions: {
+			waitForIdle: () => active.waitForIdle(),
+			newSession: options => host.newSession(options),
+			fork: id => host.fork(id),
+			navigateTree: (id, options) => active.navigateTree(id, options),
+			switchSession: path => host.switchSession(path),
+			reload: () => active.reload(),
+		} });
 		host.setRebindSession(bind);
 		await bind(session);
-		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled");
+		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
 		let retryStarts = 0;
 		let stoppedWait = false;
 		const retryErrors: (string | undefined)[] = [];
 		const overflowEnds: boolean[] = [];
+		if (earlyRejection) {
+			const runner = session.extensionRunner;
+			const emit = runner.emit.bind(runner);
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emit>) => {
+				if (args[0].type === "agent_settled" && requests.length === 1) {
+					queuedRejection = session.prompt("earlier deferred prompt");
+					await queuedRejection;
+					if (scenario === "early deferred no auth") {
+						t.mock.method(modelRuntime, "hasConfiguredAuth", () => false);
+						t.mock.method(modelRuntime, "checkAuth", async () => undefined);
+					} else Object.defineProperty(session, "model", { value: undefined, configurable: true });
+				}
+				return emit(...args);
+			});
+		}
+		if (scenario === "continuation rejection") {
+			const runner = session.extensionRunner;
+			const emit = runner.emitBeforeAgentStart.bind(runner);
+			t.mock.method(runner, "emitBeforeAgentStart", (...args: Parameters<typeof emit>) => {
+				const trigger = args[0];
+				if (trigger.messageType === "custom" && trigger.message.customType === "slate-normal-handoff") {
+					return Promise.reject(new Error("continuation preflight denied"));
+				}
+				return emit(...args);
+			});
+		}
 		if (failedAttempt) session.subscribe(event => {
 			if (event.type === "auto_retry_start") retryStarts++;
 			if (event.type === "auto_retry_end" && !event.success) retryErrors.push(event.finalError);
 			if (event.type === "compaction_end" && event.reason === "overflow") overflowEnds.push(event.aborted && event.result === undefined);
-			if (stopped && event.type === "entry_appended" && event.entry.type === "context_edit" && event.entry.replacement === null) {
+			if ((stopped || queuedRetry) && event.type === "entry_appended" && event.entry.type === "context_edit" && event.entry.replacement === null) {
 				queueMicrotask(() => {
 					stoppedWait = session.isRetrying;
-					session.abortRetry();
+					if (queuedRetry) void session.sendCustomMessage({ customType: "fixture", content: "queued retry input", display: false }, { triggerTurn: true });
+					if (stopped) session.abortRetry();
 				});
 			}
 		});
@@ -3879,13 +3989,38 @@ for (const scenario of [
 			});
 		}
 		if (scenario === "unverified entry") t.mock.method(sessionManager, "appendCompaction", () => "missing-entry");
-		if (scenario === "save failures" || scenario === "purpose refusal") {
+		if (saveFailure || scenario === "purpose refusal") {
 			const append = sessionManager.appendCustomEntry.bind(sessionManager);
 			t.mock.method(sessionManager, "appendCustomEntry", (type: string, data: unknown) => {
-				if (type === "slate-handoff-purpose" && (scenario === "purpose refusal" || (data as { consumed?: boolean }).consumed)) throw new Error("purpose write denied");
-				if (scenario === "save failures" && type === "slate-state") throw new Error("state write denied");
+				if (type === "slate-handoff-purpose" && (scenario === "purpose refusal" || (scenario !== "state save alone" && (data as { consumed?: boolean }).consumed))) throw new Error("purpose write denied");
+				if (saveFailure && scenario !== "purpose write alone" && type === "slate-state") throw new Error("state write denied");
 				return append(type, data);
 			});
+		}
+		if (scenario === "run before reset") {
+			const runner = session.extensionRunner;
+			const emit = runner.emit.bind(runner);
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emit>) => {
+				if (args[0].type === "agent_settled" && requests.length === 1) await session.prompt("new run before reset");
+				return emit(...args);
+			});
+		}
+		if (scenario === "foreign worker tool") {
+			const config = loadConfig(root, true, assert.fail);
+			assert.equal(config.workflow?.inSessionHandoff, true);
+			const ctx = { cwd: root, hasUI: false, isProjectTrusted: () => true, model, modelRegistry: new ModelRegistry(modelRuntime) };
+			assert.ok(workerExtensions);
+			const noForeign = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext, config });
+			t.after(() => noForeign.shutdownWorker());
+			assert.equal(noForeign.getAllTools().some(tool => tool.name === "handoff"), false);
+			assert.deepEqual(workerExtensions.paths, [foreign]);
+			assert.deepEqual(workerExtensions.toolNames, ["handoff"]);
+			const withForeign = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext,
+				config, extensionPaths: workerExtensions.paths, extensionToolNames: workerExtensions.toolNames });
+			t.after(() => withForeign.shutdownWorker());
+			assert.equal(withForeign.getAllTools().find(tool => tool.name === "handoff")?.sourceInfo.path, foreign);
+			assert.equal(withForeign.getActiveToolNames().includes("handoff"), true);
+			return;
 		}
 		const run = paused || scenario === "purpose refusal"
 			? session.sendCustomMessage({ customType: "fixture", content: "accepting user prompt", display: false }, { triggerTurn: true })
@@ -3894,14 +4029,78 @@ for (const scenario of [
 			await within(held.promise, "hold the accepting settlement");
 			try {
 				await session.prompt("deferred user prompt");
-				await waitUntil(() => notices.some(text => text.includes("normal handoff reset complete")), "stored reset during settlement");
+				assert.equal(notices.some(text => text.includes("normal handoff reset complete")), false);
 			} finally { release.resolve(); }
 		}
 		if (scenario === "run before reset") {
-			try { await waitUntil(() => requests.length === 2 && notices.some(text => text.includes("another run started")), "failure while the new run is active"); }
+			try {
+				await waitUntil(() => requests.length === 2 && notices.some(text => text.includes("another run started")), "failure while the new run is active");
+				assert.equal(signals[1]?.aborted, false);
+			} finally { release.resolve(); }
+		}
+		if (earlyRejection) {
+			await assert.rejects(run, scenario === "early deferred no auth" ? /No API key/i : /No model/i);
+			assert.ok(queuedRejection);
+			if (scenario === "early deferred no auth") {
+				t.mock.restoreAll();
+				await session.prompt("new run after a lost reset command");
+				assert.match(requests[1]!.join("\n"), /old user 0/);
+			} else assert.equal(Reflect.deleteProperty(session, "model"), true);
+			await session.prompt("/slate off");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
+			assert.match(notices.join("\n"), /cancelled the normal handoff/);
+			assert.ok(sessionManager.getBranch().some(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display));
+			return;
+		}
+		if (teardown) {
+			await within(held.promise, "compaction is pending");
+			const closing = scenario === "quit during compaction" ? host.dispose() : host.newSession();
+			try { await within(compactAborted.promise, "Pi cancels the compaction for shutdown"); }
 			finally { release.resolve(); }
+			await within(closing.then(() => undefined), "finish real host shutdown");
+			await within(run, "the late callback finishes");
+			await new Promise<void>(resolve => setImmediate(resolve));
+			assert.equal(requests.length, 1);
+			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction" || (entry.type === "custom_message" && entry.customType.startsWith("slate-handoff"))), false);
+			assert.deepEqual(notices, []);
+			if (scenario === "replace during compaction") {
+				assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+				await host.session.prompt("successor input only");
+				assert.deepEqual(requests[1], [JSON.stringify([{ type: "text", text: "successor input only" }])]);
+			}
+			return;
+		}
+		if (scenario === "run during compaction") {
+			try {
+				await waitUntil(() => sessionManager.getEntries().some(entry => entry.type === "compaction"), "storage while the competing run is held");
+				assert.equal(signals[1]?.aborted, false);
+			} finally { release.resolve(); }
+			await competingRun;
+		}
+		if (scenario === "numbered command") {
+			await run;
+			await waitUntil(() => requests.length >= 2, "numbered command continues");
+			assert.doesNotMatch(requests[1]!.join("\n"), /slate-normal-handoff:/);
 		}
 		await run;
+		if (scenario === "slow input") {
+			try {
+				await waitUntil(() => notices.some(text => /received new user input/.test(text)), "cancel before slow input exits preflight");
+				assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
+			} finally { release.resolve(); }
+			await slowInput;
+			assert.match(requests[1]!.join("\n"), /slow new input/);
+			return;
+		}
+		if (secondReset) {
+			await waitUntil(() => requests.length >= 3, "continuation from the second reset");
+			await competingRun;
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
+			assert.match(requests[2]![0]!, scenario === "second normal reset" ? /second reset brief/ : /A hard handoff reset/);
+			assert.equal(requests.length, 3);
+			return;
+		}
 		if (failedAttempt) {
 			assert.match(requests[1]!.join("\n"), /batch read result/);
 			assert.equal(retryStarts, retries ? 1 : 0);
@@ -3923,8 +4122,9 @@ for (const scenario of [
 			assert.equal(stoppedWait, true, "Pi entered the automatic retry wait");
 			await waitUntil(() => notices.some(text => cancellation.test(text) || text.includes("normal handoff reset complete")), "retry stop outcome");
 			assert.match(notices.join("\n"), cancellation);
-			assert.equal(requests.length, 2, "cancellation starts no model request");
-			assert.deepEqual(providers, [model.provider, model.provider]);
+			const acceptingRequests = scenario === "retry stopped" ? 2 : 3;
+			assert.equal(requests.length, acceptingRequests, "cancellation starts no model request");
+			assert.deepEqual(providers, Array(acceptingRequests).fill(model.provider));
 			const branch = sessionManager.getBranch();
 			assert.equal(branch.some(entry => entry.type === "compaction"), false);
 			const intent = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
@@ -3935,8 +4135,8 @@ for (const scenario of [
 			assert.equal(report.display, false);
 			assert.match(String(report.content), cancellation);
 			await session.prompt("next user prompt");
-			assert.deepEqual(providers, [model.provider, model.provider, model.provider]);
-			const input = requests[2]!.join("\n");
+			assert.deepEqual(providers, Array(acceptingRequests + 1).fill(model.provider));
+			const input = requests[acceptingRequests]!.join("\n");
 			assert.match(input, /old user 0/);
 			assert.match(input, /accepting user prompt/);
 			assert.match(input, cancellation);
@@ -3953,12 +4153,23 @@ for (const scenario of [
 			assert.doesNotMatch(requests[1]!.join("\n"), /handoff|old user|old answer/);
 			return;
 		}
+		if (scenario === "cancelled purpose reused") {
+			await waitUntil(() => notices.some(text => /accepting run stopped/.test(text)), "the normal cancellation is reported");
+			await session.prompt("/slate handoff --hard");
+			await session.waitForIdle();
+			assert.match(notices.join("\n"), /hard handoff reset complete. Purpose: post-check/);
+			assert.match(requests[1]![0]!, /Handoff purpose: post-check/);
+			return;
+		}
 		if (scenario === "disabled") {
 			assert.equal(requests.length, 1);
+			await session.prompt("/slate off");
+			await session.prompt("/slate on");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
 			return;
 		}
 		const rejection = scenario === "blank brief" ? /nonblank text/ : scenario === "oversize brief" ? /6001 Unicode code points.*6000/ :
-			scenario === "purpose refusal" ? /purpose write denied/ : undefined;
+			scenario === "purpose refusal" ? /purpose write denied/ : scenario === "null brief" || scenario === "numeric brief" ? /brief.*text/i : undefined;
 		if (rejection) {
 			assert.equal(requests.length, 2);
 			assert.ok(requests[1]?.some(text => rejection.test(text)));
@@ -3966,7 +4177,9 @@ for (const scenario of [
 			return;
 		}
 		const failure = {
-			"short history": /Nothing to compact/, "replaced summary": /without the brief/,
+			"short history": /Nothing to compact/, "replaced summary": /could not verify the stored compaction/,
+			"state save alone": /could not save its state/, "purpose write alone": /could not mark the purpose as used/,
+			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
 			"run before reset": /another run started/, "branch move": /not on the current branch/,
 			abort: /accepting run stopped/, steer: /received new user input/, "follow-up": /received new user input/,
 			"extension input": /received new user input/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
@@ -3980,24 +4193,27 @@ for (const scenario of [
 			const reports = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
 			assert.equal(reports.length, scenario === "save failures" ? 2 : 1);
 			assert.ok(reports.every(entry => entry.type === "custom_message" && entry.display === false));
-			if (scenario === "save failures") {
-				assert.match(notices.join("\n"), /could not save its state/);
+			if (scenario === "run before reset") assert.equal(signals[1]?.aborted, false);
+			if (saveFailure || scenario === "replaced summary") {
+				if (scenario === "save failures") assert.match(notices.join("\n"), /could not save its state/);
 				const path = sessionManager.getSessionFile();
 				assert.ok(path);
 				const branch = SessionManager.open(path).getBranch();
 				const savedPause = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
 				const savedPurpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
-				assert.ok(savedPause?.type === "custom" && (savedPause.data as { paused: boolean }).paused);
+				assert.ok(savedPause?.type === "custom");
+				assert.equal((savedPause.data as { paused: boolean }).paused, scenario !== "purpose write alone");
 				assert.ok(savedPurpose?.type === "custom");
-				assert.deepEqual(savedPurpose.data, { sessionId, purpose: "context-budget" });
+				assert.deepEqual(savedPurpose.data, { sessionId, purpose: "context-budget", ...(scenario === "state save alone" ? { consumed: true } : {}) });
 			}
 			if (scenario === "no model") assert.equal(Reflect.deleteProperty(session, "model"), true);
+			if (scenario === "replaced summary") await session.prompt("/slate resume");
 			await session.prompt("next user prompt");
 			assert.ok(requests[count]?.some(text => expected.test(text)));
 			return;
 		}
-		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" ? 3
-			: scenario === "batch" || scenario === "hidden input" || recovery || failedAttempt ? 2 : 1;
+		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" || queuedRetry ? 3
+			: scenario === "batch" || scenario === "hidden input" || scenario === "invalid second call" || scenario === "run during compaction" || recovery || failedAttempt ? 2 : 1;
 		await waitUntil(() => requests.length >= beforeReset + (recovery ? 2 : 1), "model input after reset");
 		await session.waitForIdle();
 		assert.equal(sessionManager.getSessionId(), sessionId);
@@ -4016,6 +4232,7 @@ for (const scenario of [
 		}
 		if (scenario === "queued during compaction") assert.ok(requests.at(-1)?.some(text => text.includes("input queued during compaction")));
 		if (scenario === "batch") assert.ok(requests[1]?.some(text => text.includes("batch read result")));
+		if (scenario === "invalid second call") assert.ok(requests[1]?.some(text => text.includes("Provide the brief as text.")));
 		const stored = sessionManager.getBranch().findLast(entry => entry.type === "compaction");
 		assert.ok(stored?.type === "compaction");
 		const purpose = scenario === "latest brief" ? "track-boundary" : scenario === "context budget" ? "context-budget" : scenario === "paused explicit" ? "post-check" : "user-request";
@@ -4024,10 +4241,43 @@ for (const scenario of [
 		assert.deepEqual(intent.data, { sessionId, purpose, consumed: true });
 		assert.equal(stored.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n${brief}`);
 		assert.equal(stored.firstKeptEntryId, stored.id);
+		assert.ok(notices.includes(`slate: normal handoff reset complete. Purpose: ${purpose}.`));
+		const continuation = sessionManager.getBranch().find(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff");
+		if (continuation?.type === "custom_message") assert.equal(continuation.display, false);
+		if (scenario === "run during compaction") {
+			assert.match(requests[1]!.join("\n"), /overlapping input/);
+			assert.doesNotMatch(requests[2]!.join("\n"), /overlapping (input|reply)/);
+			const serializedHistory = JSON.stringify(sessionManager.getEntries());
+			assert.match(serializedHistory, /overlapping input/);
+			assert.match(serializedHistory, /overlapping reply/);
+			assert.match(notices.join("\n"), /session history.*not in model input/);
+			assert.ok(requests[2]!.some(text => /session history.*not in model input/.test(text)));
+		}
 		const input = requests[beforeReset]!;
 		assert.ok(input[0]?.includes(JSON.stringify(stored.summary).slice(1, -1)));
 		assert.doesNotMatch(input.join("\n"), /accepting user prompt|old (user|answer)|handoff-one|batch read result/);
-		assert.ok(input[1]?.includes(scenario === "deferred prompt" ? "deferred user prompt" : "Continue from the normal handoff message above."));
+		if (scenario === "run during compaction") assert.ok(input.some(text => text.includes("Continue from the normal handoff message above.")));
+		else assert.ok(input[1]?.includes(scenario === "deferred prompt" ? "deferred user prompt" : "Continue from the normal handoff message above."));
 		assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff").length, scenario === "deferred prompt" ? 0 : 1);
+		if (scenario === "paused explicit") {
+			const file = sessionManager.getSessionFile();
+			assert.ok(file);
+			const reopened = SessionManager.open(file);
+			const branch = reopened.getBranch();
+			const savedPause = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
+			const savedPurpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(savedPause?.type === "custom");
+			assert.equal((savedPause.data as { paused: boolean }).paused, false);
+			assert.ok(savedPurpose?.type === "custom");
+			assert.deepEqual(savedPurpose.data, { sessionId, purpose: "post-check", consumed: true });
+			for (let i = 0; i < 3; i++) reopened.appendMessage({ role: "user", content: `later hard history ${i}`, timestamp: Date.now() });
+			const restart = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager: reopened });
+			t.after(() => restart.dispose());
+			await bind(restart.session);
+			await restart.session.prompt("/slate handoff --hard");
+			await restart.session.waitForIdle();
+			assert.match(notices.join("\n"), /hard handoff reset complete. Purpose: user-request/);
+			assert.match(requests.at(-1)![0]!, /Handoff purpose: user-request/);
+		}
 	});
 }

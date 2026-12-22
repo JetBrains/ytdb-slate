@@ -33,6 +33,8 @@ test("handoff registration controls exposure, ownership and acceptance", { timeo
 	assert.match(JSON.stringify(result.content), /Acceptance does not prove a transfer/);
 	assert.deepEqual(accepted, [[ctx, "call", " brief ", "post-check"]]);
 
+	for (const brief of [null, 12, false]) assert.throws(() => registered!.prepareArguments!({ brief }), /brief as text/);
+	for (const purpose of [null, 12, false]) assert.throws(() => registered!.prepareArguments!({ brief: "brief", purpose }), /purpose as text/);
 	const original = registered!;
 	registered = { ...original, parameters: { ...original.parameters } };
 	assert.deepEqual(tool.allowedNames(), []);
