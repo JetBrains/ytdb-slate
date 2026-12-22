@@ -22,7 +22,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 95331b328f037562e490e49dfd040b77218e2d8109cebe03d36e7768122c8de3  docs/configuration.md
 
-32efbef69519cbed623506963ea3df73bd79054c79b596f00145876b5f14685c  docs/context-budget.md
+cd02ed81cc6c31e226b083db8c027f2a55973e6330fe00ace35d575f8fcabb45  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -34,7 +34,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 28ddb41d5d2dbab3b08e8760aecfee686758c4f1a10e914f573d294458187a22  docs/maps.md
 
-696736e80519d37ea4c209c367bffbd3d9106b0216cfcd7e7311d08497ec810a  docs/model-routing.md
+a866837ef8445b2f7bff9042c6e1643e4f2c3307f5e37b4b10abe4a35a9d2fb5  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -78,13 +78,13 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-bcde98a73aa6f08ba89fcc006102fb3eb65fb2aa0c7774734e69745fe497ce4a  docs/safety-and-trust.md
+2844da9863e4d5b86a511c4b237b58bedaa4de3cde9e8de7fe7d320acb6c0cff  docs/safety-and-trust.md
 
-f6040c0039624ff865bca30731fcbe6fe9d97988db7f2b41868c00d6de7e2a34  docs/track-workflow.md
+b0426145bd698f575809ac4c95a9692c24b6409bd01132780c6d585e80841691  docs/track-workflow.md
 
 150541bec07231953af096a6a23c2877dfcb9fa8da0b7be4983d61d3c99bad85  docs/user-notes.md
 
-547371ffb07fabbf081f58faf9a688ffe46c57b6d6194ca518ccd4fb9b32cbaf  docs/writing-guidance.md
+a29244b85f8949f742c862f6c41041e2ff0e2074aaba9fd70b5593d4ba58bc34  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-4d36bf8cab0d337d6c3a06a8801c758fd2479522d7f66b4bdf4d9f6f11009799  verification/README.md
+d3d4b9db21250259f2e0d43d26254ca7046db93a32f6a95ab866355e4ea03330  verification/README.md

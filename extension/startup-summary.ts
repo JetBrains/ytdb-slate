@@ -175,7 +175,7 @@ export function renderStartupSummary(inSessionHandoff = false, style?: SummarySt
 		[["2. Risks:", "heading"], [" Slate judges risks and required reviews internally."]],
 		[["3. Solution:", "heading"], [" Slate presents a short plan or a required design. "], ["You approve the short plan or validate the design. If adversarial design review is required, you give final design approval after it. Otherwise, design validation includes final approval", "action"], ["."]],
 		[["4. Tracks:", "heading"], [" a code track implements one bounded part of approved work. Required reviewers check it. A design track plans a larger part of the work and owns child tracks. "], ["You accept each code track in a multi-track change and each design track with all its child tracks", "action"], ["."], ...(inSessionHandoff
-			? [[" At required boundaries, Slate resets the conversation in the same session."]] satisfies SummaryPart[]
+			? [[" At required boundaries, the orchestrator calls handoff to reset the conversation in the same session."]] satisfies SummaryPart[]
 			: [[" At required boundaries, run "], ["/slate handoff --track-boundary", "command"], [" to continue in a new main session."]] satisfies SummaryPart[])],
 		[["5. Final acceptance:", "heading"], [" you review the whole change and "], ["accept it", "action"], ["."]],
 		[["6. Delivery:", "heading"], [" Without draft publishing, accepted branch history is the delivery. With it, Slate prepares one pull request for the whole change on one branch. "], ["Only you merge", "action"], [" after final acceptance. A merge is not final acceptance."]],

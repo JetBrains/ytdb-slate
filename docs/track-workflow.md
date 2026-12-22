@@ -477,8 +477,7 @@ Routine low-level design choices need no user approval unless they change approv
 If an implementer discovers a design gap later, pause affected work and complete this route before continuing.
 
 <!-- multi-track-handoff:begin -->
-For a multi-track change, handoff is mandatory at the start of each design track.
-Handoff is mandatory before each code track's implementation.
+For a multi-track change, handoff is mandatory at the start of each design track and before each code track's implementation.
 A design track plans a nested change before implementation.
 The design-track boundary precedes research, expansion, and design work.
 The code-track boundary follows all required planning and pre-implementation gates.
@@ -498,7 +497,7 @@ Save the prior package's assessment of effects on upcoming tracks.
 Single-track changes are exempt.
 If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track.
 
-The successor performs Resume reconciliation, then a short pre-track check of the design or intention.
+After the boundary, the orchestrator performs Resume reconciliation, then a short pre-track check of the design or intention.
 Use reconciled records and the prior package's assessment, or completed planning records for the first track.
 Settle facts and applicable answers before asking unresolved questions.
 Record the track, design or intention version, source state, decisions, and gates.
@@ -511,21 +510,22 @@ Further substantive changes follow the same rule.
 ::tw-boundary-route At a mandatory boundary, the handoff purpose is `track-boundary`, or `post-check` after a post-check change.
 With `workflow.inSessionHandoff` on, the orchestrator calls `handoff` with that purpose.
 With the setting off, the orchestrator requests `/slate handoff` with the matching purpose option from the user.
-Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry.
-Pause dispatch until actual transfer, except for the short-history refusal below.
-Record each purpose and completion separately.
-Reuse completed boundary transfers on resume.
-Cancellation, failure, and `/slate resume` do not satisfy the boundary.
-A handoff grants no acceptance.
+See [Fresh-session entry](safety-and-trust.md#fresh-session-entry).
 
-::tw-boundary-proof With the setting on, a verified reset in the same session completes the transfer, including a hard handoff.
-The orchestrator then acts as the successor and keeps the change folder.
-It reads the reset message and the `handoff` entry that it saved before the call.
+::tw-boundary-gate At a mandatory boundary, the orchestrator pauses dispatch until transfer.
+Cancellation, failure, and `/slate resume` do not satisfy the boundary.
+If pi refuses the reset because the history is short, the orchestrator proceeds.
+
+::tw-boundary-record The orchestrator records each purpose and outcome separately, including failure, cancellation and short-history refusal.
+On resume, it reuses recorded transfers and refusals.
+
+::tw-boundary-proof With `workflow.inSessionHandoff` on, a verified reset in the same session completes the transfer, including a hard handoff.
+The orchestrator reads the reset message and the `handoff` entry that it saved before the call.
 It records the transfer for the boundary that this entry names.
 A purpose label, a saved entry or a tool acceptance alone proves no transfer.
-If pi refuses the reset because the history is short, the orchestrator records that no reset occurred and proceeds.
 With the setting off, only a replacement session completes the transfer.
 
+A handoff grants no acceptance.
 Same-track fix rounds and review-fix children add no boundary or acceptance.
 Budget and user-requested handoffs keep their purposes.
 This workflow rule has no automated runtime enforcement.
@@ -696,7 +696,7 @@ Follow those links to read the full history.
 The source remains in place without copying.
 A resume or reload with the same identifier continues the current folder.
 A /tree move to parent history with a different owner creates a new folder on reload.
-A replacement handoff transfers folder ownership to the successor.
+Only a replacement handoff transfers folder ownership.
 If folder allocation fails, Slate saves no open change and reports the failure.
 If that save fails, Slate reports it too.
 A legacy root `research-log.md` remains read-only.

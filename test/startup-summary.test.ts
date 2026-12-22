@@ -1559,7 +1559,7 @@ test("the startup summary uses the reset route in each display", async (t) => {
 	const f = harness(t);
 	writeFileSync(join(f.project, ".pi", "slate.json"), '{"workflow":{"inSessionHandoff":true}}');
 	const expected = (lines: string[]) => lines.map((line, index) => index === 4
-		? line.slice(0, line.indexOf(" At required boundaries")) + " At required boundaries, Slate resets the conversation in the same session."
+		? line.slice(0, line.indexOf(" At required boundaries")) + " At required boundaries, the orchestrator calls handoff to reset the conversation in the same session."
 		: line);
 	await f.start();
 	await f.command("summary");

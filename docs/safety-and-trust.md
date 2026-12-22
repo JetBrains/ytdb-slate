@@ -11,7 +11,7 @@ The `workflow.inSessionHandoff` setting selects how the handoff works.
 
 With the setting on, `/slate handoff [--user-request] [focus]` sends a request to the orchestrator.
 Slate asks Pi to start a run if the orchestrator is idle.
-Only the first word after `handoff` can be a purpose option.
+For this ordinary command, only the first word after `handoff` can be a purpose option.
 Focus is text that says what to address first.
 Slate keeps the pending focus in memory only, so a restart drops it.
 The command refuses `--track-boundary`, `--post-check` and `--context-budget` with a notice and sends no request.
@@ -28,8 +28,18 @@ An abort or new user input that reaches the accepting run after the tool call ca
 If Pi refuses the reset because the history is short, Slate reports the refusal and starts no run.
 See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for proof and the short-history exception.
 
-`/slate handoff --hard` can reset without a new model reply.
-It accepts the four purpose options listed below.
+Use `/slate handoff --hard [purpose option] [focus]` to reset without a new model reply.
+Put `--hard` first after `handoff`.
+The hard command accepts the four purpose options listed below.
+
+| Outcome | What to do |
+| --- | --- |
+| Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
+| A reset is in progress. | Wait for its result notice. |
+| Pi refuses because the history is too short to compact. | Work can proceed at a mandatory boundary. A hard handoff cannot reset the same short history. |
+| Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue. No second handoff is needed. |
+| A reset fails or is cancelled before completion. | Retry the handoff. Any existing pause stays in effect. |
+
 `/slate resume` ends a pause without a transfer.
 
 ### Replacement session

@@ -1476,15 +1476,15 @@ With same-session reset disabled, the allowance stays 1,397 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 177,336 bytes with publishing off and 188,848 with publishing on.
-Publishing-off ordinary maximum limits are 213,445 bytes in phases 2–4 and 265,492 in phases 5–6.
-The nested research resume maxima are 222,497 bytes with publishing off and 234,009 with publishing on.
+Ordinary research maximum limits are 177,371 bytes with publishing off and 188,883 with publishing on.
+Publishing-off ordinary maximum limits are 213,480 bytes in phases 2–4 and 265,527 in phases 5–6.
+The nested research resume maxima are 222,532 bytes with publishing off and 234,044 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
-Publishing-off ordinary required limits are 93,572 bytes in phase 1, 129,681 in phases 2–4 and 153,845 in phases 5–6.
+Publishing-off ordinary required limits are 93,595 bytes in phase 1, 129,704 in phases 2–4 and 153,868 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 224,957 bytes.
-Publishing-off ordinary research measures 93,572 required and 177,336 maximum bytes.
-The separate child research reservation limits are 93,572 required and 177,336 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 224,992 bytes.
+Publishing-off ordinary research measures 93,595 required and 177,371 maximum bytes.
+The separate child research reservation limits are 93,595 required and 177,371 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1588,8 +1588,9 @@ Unchanged-record reconciliation adds none. Other entries equal their accumulated
 sets. Continuation retains entry reads and accumulates later phases.
 Negative controls remove successor rereads and conditional reads, add an
 unsupported release, and reset a continuing session. Outcome-dependent transfer
-controls retain current reads after failure, cancellation, or resume without transfer.
-Any completed transfer starts a session. Single-track work has no mandatory boundary.
+controls retain current reads after refusal, failure, cancellation, or resume without transfer.
+A completed transfer restarts fixed-document reads. Only a replacement starts a Pi session.
+Single-track work has no mandatory boundary.
 The publication includes fresh rendered nested phase-1 resume totals.
 Handoff savings in variable conversation content remain outside this metric.
 Re-run the native phase tests after changing mapped reads, document exports,

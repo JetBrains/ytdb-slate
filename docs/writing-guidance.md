@@ -197,7 +197,7 @@ Slate claims before sending and resets the count even if sending throws.
 The finding trigger fires on the turn after a measured finding.
 With findings enabled, reminders retain the latest measured finding summary even when cadence fires.
 Turning findings off disables the trigger but keeps cadence.
-A trusted handoff reloads doctrine and forces the next eligible reminder without waiting for cadence or a finding.
+A trusted replacement handoff reloads doctrine and forces the next eligible reminder without waiting for cadence or a finding.
 
 **Workers.**
 Writing needs a trusted project or authenticated home-only settings.
