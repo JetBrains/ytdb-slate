@@ -2,8 +2,8 @@
   "schema": 2,
   "version": "0.24.0",
   "identity": "8c5a0ff8217b198f2fd4240c0f6a62492673f9bad13a46a375e35ffb98cfabe5",
-  "status": "upload-unknown",
-  "upload": "unknown",
+  "status": "published",
+  "upload": "verified",
   "promotion": "none",
   "requestBaseSha": "06452bde21600fd61505e117ecc5d36af46ee5c6",
   "releaseSha": "a226fea3977c9451d2e7c810a4cc67564ce26708",
@@ -20,12 +20,19 @@
     "releaseSha": "a226fea3977c9451d2e7c810a4cc67564ce26708",
     "execution": "51054907928:1"
   },
-  "registry": null,
+  "registry": {
+    "identity": "8c5a0ff8217b198f2fd4240c0f6a62492673f9bad13a46a375e35ffb98cfabe5",
+    "releaseSha": "a226fea3977c9451d2e7c810a4cc67564ce26708",
+    "execution": "51054907928:1",
+    "result": "verified",
+    "upload": "verified",
+    "integrity": "sha512-io6tSWWJjFdRrauPRGbaohDsPPGsuFEu2+cISE5wyOwL/22fqDVHWs1kR/29M1FCRnmawDHH5gLvV+O6obwbSw=="
+  },
   "installFailures": [],
   "installProof": null,
   "promotionEvidence": null,
   "tag": "v0.24.0",
   "internalTag": "slate-candidate",
   "createdAt": "2026-12-22T11:56:54.904Z",
-  "updatedAt": "2026-12-22T12:27:38.642Z"
+  "updatedAt": "2026-12-22T12:31:38.415Z"
 }
