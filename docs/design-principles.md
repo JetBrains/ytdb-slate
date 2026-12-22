@@ -102,7 +102,7 @@ Each approach addresses some problems but leaves others unresolved.
 - **Context management.**
   Each returned episode is an opportunity to decide what to retain, compress, or discard.
   The orchestrator and workers have separate contexts.
-  Slate budgets the orchestrator's context and can hand off work to a fresh session.
+  Slate budgets the orchestrator's context and can hand off work.
 
 ## 4. Operating principles
 
@@ -138,7 +138,7 @@ Each approach addresses some problems but leaves others unresolved.
   Integrate their episodes afterward.
 - **P10 — Treat context as RAM.**
   The report compares context with limited random-access memory (RAM).
-  Budget context and hand off to a fresh session when the budget is exceeded.
+  Budget context and hand off when the budget is exceeded.
 
   *(Repo-local note, not from the report.)*
   Slate's pause stops new user work.
@@ -325,7 +325,7 @@ A matching document hash and a passing rule reference check do not prove consist
 | P7 over-decomposition guard | `worker-extensions.ts` rejects unsafe load units. `worker.ts` adds collision checks and denies Slate's own tools. See the recursion-guard note below. |
 | P8 per-episode feedback | `threads.ts` provides asynchronous dispatch. The `thread` tool in `tools.ts` awaits it and returns the episode. |
 | P9 parallelism | `threads.ts` queues actions through `maxConcurrent`. Doctrine rule 2 in `mode.ts` requires parallel dispatch. |
-| P10 context as RAM | `handoff.ts` pauses at the context budget and supports handoff to a fresh session. |
+| P10 context as RAM | `handoff.ts` pauses at the context budget and supports handoff. |
 | P11 proportional process | The shipped workflow documents apply it to gates, artifacts, and review actions. It has no code home. |
 | P12 reader understanding | `writing-check.mjs` reports sentence-length findings. The writing guidance and review rules apply it to project prose. |
 | P13 risk-based focus-area authorship | no runtime code home for author research or approval. Focus definitions, reviewer content, the code roster, and structure and agreement checks apply the rule. |

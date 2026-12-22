@@ -221,9 +221,9 @@ test("every declared doctrine composition fits the original production hook", { 
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
   const fullPromptAllowance = 1397;
-  const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
+  const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-    return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
+    return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
       ...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === reduction)];
   };
   const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -245,7 +245,10 @@ test("every declared doctrine composition fits the original production hook", { 
     for (const index of runtime === 3 ? [3, 4] : [runtime]) {
       const before = await renderDoctrine(oldRuntimes[index], config, trusted, paused, undefined, extensions, change, reference.register);
       const after = await renderDoctrine(newRuntimes[index], config, trusted, paused, undefined, extensions, change);
+      const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
+      const reset = await renderDoctrine(newRuntimes[index], resetConfig, trusted, paused, undefined, extensions, change);
       assert.deepEqual(comparison(before, after, trusted), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
+      assert.deepEqual(comparison(before, reset, trusted, 1430), [true, true, true, true], JSON.stringify({ inSessionHandoff: true, options, trusted, runtime: index, change, paused, perspective, optional }));
       if (index === 4) fixedCount++;
       else count++;
     }
@@ -693,6 +696,16 @@ test("rule 8 renders exact feature-off and enabled publishing tails", { timeout:
   const combined = (await renderDoctrine(undefined, { workflow: { draftPRs: true, routingRecommendations: true } })).replace(/\s+/g, " ");
   assert.ok(combined.includes("Draft PRs: one per change on one branch. Only users merge after final acceptance."));
   assert.ok(combined.includes(`Follow ${PR_PUBLISHING_DOC}.`));
+});
+
+test("rule 8 adds only the trusted same-session handoff clause", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const before = await renderDoctrine();
+  const anchor = `Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.`;
+  assert.ok(before.includes(anchor));
+  assert.equal(await renderDoctrine(undefined, config), before.replace(anchor, anchor + " At due handoffs, call `handoff`."));
+  assert.equal(await renderDoctrine(undefined, { workflow: { inSessionHandoff: false } }), before);
+  assert.equal(await renderDoctrine(undefined, config, false), await renderDoctrine(undefined, {}, false));
 });
 
 test("routing-recommendation doctrine is trusted, opt-in, and feature-off inert", { timeout: 5000 }, async () => {

@@ -1555,6 +1555,23 @@ test("project key: an ordinary process cwd resolves to the same key", { timeout:
 	}
 });
 
+test("the startup summary uses the reset route in each display", async (t) => {
+	const f = harness(t);
+	writeFileSync(join(f.project, ".pi", "slate.json"), '{"workflow":{"inSessionHandoff":true}}');
+	const expected = (lines: string[]) => lines.map((line, index) => index === 4
+		? line.slice(0, line.indexOf(" At required boundaries")) + " At required boundaries, Slate resets the conversation in the same session."
+		: line);
+	await f.start();
+	await f.command("summary");
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), expected(STYLED_PANEL));
+	f.missTheme(true);
+	await f.command("summary");
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), expected(PANEL));
+	f.mode("rpc");
+	await f.command("summary");
+	assert.equal(f.notices.at(-1)?.text, expected(PANEL).join("\n"));
+});
+
 test("the short phase list follows all nine lifecycle phases in the shipped document", () => {
 	const section = readFileSync(TRACK_WORKFLOW_DOC, "utf8").split("## Lifecycle and phases\n")[1]!.split("\nThe track loop")[0]!;
 	const phases = [...section.matchAll(/^\d+\. (.*(?:\n(?!\d+\.|\n)[ \t]+.*)*)/gm)].map((match) => match[1]!.replace(/\s+/g, " ").trim());

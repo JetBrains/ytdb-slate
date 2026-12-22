@@ -336,7 +336,7 @@ Plan. Workers execute.
    even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
    Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.
    Late areas add only specialists if Reviewer I ran. Definitions: ${BLAST_RADIUS_DOC}.
-   Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.
+   Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.${trusted && config.workflow?.inSessionHandoff === true ? " At due handoffs, call `handoff`." : ""}
    Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.
    Apply evidence and prior answers first.
    Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user
@@ -646,17 +646,18 @@ export function registerSlateMode(
 	store.onDidChange = updateStatus;
 
 	const showSummary = (ctx: ExtensionContext) => {
+		const inSessionHandoff = getConfig().workflow?.inSessionHandoff === true;
 		if (ctx.mode === "tui") {
 			const theme = ctx.ui.theme;
-			const lines = theme ? renderStartupSummary((kind, text) => {
+			const lines = theme ? renderStartupSummary(inSessionHandoff, (kind, text) => {
 				if (kind === "heading") return theme.bold(theme.fg("accent", text));
 				if (kind === "action") return theme.bold(theme.fg("warning", text));
 				return theme.fg(kind === "command" ? "mdCode" : "dim", text);
-			}) : renderStartupSummary();
+			}) : renderStartupSummary(inSessionHandoff);
 			ctx.ui.setWidget(SUMMARY_WIDGET_KEY, lines);
 			summaryVisible = true;
 		} else {
-			const lines = renderStartupSummary();
+			const lines = renderStartupSummary(inSessionHandoff);
 			if (ctx.hasUI) ctx.ui.notify(lines.join("\n"), "info");
 			else console.log(lines.join("\n"));
 		}

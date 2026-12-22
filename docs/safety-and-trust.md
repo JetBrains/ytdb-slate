@@ -4,7 +4,37 @@ The [How Slate works](../README.md#how-slate-works) section defines orchestrator
 
 ## Fresh-session entry
 
-A handoff replaces the main session and restores its threads and episodes.
+A handoff lets the orchestrator continue work from a brief.
+The `workflow.inSessionHandoff` setting selects how the handoff works.
+
+### Reset in the same session
+
+With the setting on, `/slate handoff [--user-request] [focus]` sends a request to the orchestrator.
+Slate asks Pi to start a run if the orchestrator is idle.
+Only the first word after `handoff` can be a purpose option.
+Focus is text that says what to address first.
+Slate keeps the pending focus in memory only, so a restart drops it.
+The command refuses `--track-boundary`, `--post-check` and `--context-budget` with a notice and sends no request.
+The orchestrator supplies those purposes to the `handoff` tool.
+
+The orchestrator finishes and checks any active record write before handing off.
+It saves the required handoff records and calls `handoff` with its brief.
+A sent request does not mean the tool accepted a brief.
+Tool acceptance does not verify a reset.
+Only a verified reset transfers the work.
+The brief starts the new conversation in model input.
+The same session keeps its model, history and Slate records.
+An abort or new user input that reaches the accepting run after the tool call cancels the pending reset.
+If Pi refuses the reset because the history is short, Slate reports the refusal and starts no run.
+See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for proof and the short-history exception.
+
+`/slate handoff --hard` can reset without a new model reply.
+It accepts the four purpose options listed below.
+`/slate resume` ends a pause without a transfer.
+
+### Replacement session
+
+With the setting off, a handoff replaces the main session and restores its threads and episodes.
 Use `/slate handoff [--track-boundary|--post-check|--context-budget|--user-request] [focus]`.
 The leading option records the purpose separately from the focus and kickoff template.
 A bare new request means `user-request`.
@@ -84,6 +114,6 @@ A worker extension can register the same provider id during construction. Its re
 
 Slate excludes untrusted project Slate configuration and content selected through that configuration. Home preferences remain active, including documents and host extensions selected by those preferences. A home document path can point into a working tree, so select those paths carefully.
 
-Home preferences do not change pi's project-trust decision. Pi's independent instruction loading stays unchanged. In particular, this feature does not filter pi's `AGENTS.md` context files. Slate restores a handoff entry from the successor session using the same record validation as saved Slate state. The entry does not use project trust. Slate ignores old `.pi/slate/pending-handoff.json` files and leaves them untouched. Worker pi settings remain nonpersistent.
+Home preferences do not change pi's project-trust decision. Pi's independent instruction loading stays unchanged. In particular, this feature does not filter pi's `AGENTS.md` context files. For a replacement handoff, Slate restores the handoff entry from the successor session using the same record validation as saved Slate state. The entry does not use project trust. Slate ignores old `.pi/slate/pending-handoff.json` files and leaves them untouched. Worker pi settings remain nonpersistent.
 
 The stable `slate-handoff` custom session entry contains `sessionId`, `snapshot`, and optional `purpose`, `kickoff`, `model`, `thinkingLevel`, `logicalModel`, and `summaryVisible`. Only a session whose identifier equals `sessionId` can adopt it. A saved `slate-state` entry takes precedence. Older Slate versions do not understand `slate-handoff`. They cannot adopt a handoff that has no saved state. An older Slate version can drop scoped records from a saved state when it restores them. The files remain on disk.

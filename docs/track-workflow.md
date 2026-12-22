@@ -508,15 +508,24 @@ A meaningful design or intention change requires its decisions and gates, revise
 Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff.
 Further substantive changes follow the same rule.
 
-At a mandatory boundary request `/slate handoff --track-boundary`.
-After a post-check change use `--post-check`.
+::tw-boundary-route At a mandatory boundary, the handoff purpose is `track-boundary`, or `post-check` after a post-check change.
+With `workflow.inSessionHandoff` on, the orchestrator calls `handoff` with that purpose.
+With the setting off, the orchestrator requests `/slate handoff` with the matching purpose option from the user.
 Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry.
-Pause dispatch until actual transfer.
+Pause dispatch until actual transfer, except for the short-history refusal below.
 Record each purpose and completion separately.
 Reuse completed boundary transfers on resume.
 Cancellation, failure, and `/slate resume` do not satisfy the boundary.
-There is no same-session substitute.
-The command grants no acceptance.
+A handoff grants no acceptance.
+
+::tw-boundary-proof With the setting on, a verified reset in the same session completes the transfer, including a hard handoff.
+The orchestrator then acts as the successor and keeps the change folder.
+It reads the reset message and the `handoff` entry that it saved before the call.
+It records the transfer for the boundary that this entry names.
+A purpose label, a saved entry or a tool acceptance alone proves no transfer.
+If pi refuses the reset because the history is short, the orchestrator records that no reset occurred and proceeds.
+With the setting off, only a replacement session completes the transfer.
+
 Same-track fix rounds and review-fix children add no boundary or acceptance.
 Budget and user-requested handoffs keep their purposes.
 This workflow rule has no automated runtime enforcement.
@@ -687,7 +696,7 @@ Follow those links to read the full history.
 The source remains in place without copying.
 A resume or reload with the same identifier continues the current folder.
 A /tree move to parent history with a different owner creates a new folder on reload.
-A handoff makes the successor the owner of the current folder.
+A replacement handoff transfers folder ownership to the successor.
 If folder allocation fails, Slate saves no open change and reports the failure.
 If that save fails, Slate reports it too.
 A legacy root `research-log.md` remains read-only.

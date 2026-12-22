@@ -1233,6 +1233,10 @@ exact current production renders are:
 | same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27562 | 94 |
 | same policy plus draft and routing recommendations, source and legacy log | 6 | 27554 | 94 |
 | same boundary composition plus deferred issues | 6 | 27628 | 95 |
+| same boundary composition with same-session reset | 6 | 27661 | 95 |
+| trusted shipped-default doctrine with same-session reset | 5 | 13506 | 79 |
+| canonical maximal baseline with same-session reset | 6 | 15046 | 92 |
+| maximal baseline with source, legacy root log and same-session reset | 6 | 15474 | 95 |
 | valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33115 | 178 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
@@ -1267,7 +1271,7 @@ portable characters or 105 lines is valid. A section at 19,401 characters or
 compositions and the 27,505-character and 27,579-character feature-off
 compatibility controls include the current change, direct source, and legacy
 root log. They prove that an exact-boundary policy fits the 27,664-character
-whole-doctrine ceiling. The 27,628-character control has 36 characters of headroom.
+whole-doctrine ceiling. The 27,661-character control enables same-session reset and has three characters of headroom.
 A valid third worker unit with a 30-character label and all three workflow
 options measures 27,664. A 31-character label measures 27,665 and fails. These controls are
 not reserve-bearing canonical baselines.
@@ -1298,7 +1302,7 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 1,397 added portable characters in the full doctrine.
+The comparison allows up to 1,430 added portable characters in the full doctrine with `workflow.inSessionHandoff` on and up to 1,397 with it off.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
@@ -1454,16 +1458,33 @@ The user request rule approval sets all 38 required and maximum growth ceiling p
 The approval sets the hidden reminder bound to 3,437 bytes and the whole-doctrine ceiling to 27,664 portable characters.
 The original-base growth allowance is 1,405 portable characters for the full doctrine and zero for the reduced doctrine.
 The user request rule approval permits no other increase.
+On 2026-12-22 the user approved these maximum limits for the handoff rules.
+For ordinary work in phase 1, the required and maximum limits are 93,596 and 177,417 bytes with publishing off.
+With publishing on, the phase 1 limits are 105,108 and 188,929 bytes.
+In phases 2 to 4, the required and maximum limits are 129,705 and 213,526 bytes with publishing off.
+With publishing on, the limits for phases 2 to 4 are 141,217 and 225,038 bytes.
+In phases 5 and 6, the required and maximum limits are 153,869 and 265,573 bytes with publishing off.
+With publishing on, the limits for phases 5 and 6 are 165,381 and 277,085 bytes.
+In phases 7 to 9, the required and maximum limits are 178,432 and 309,373 bytes with publishing off.
+With publishing on, the limits for phases 7 to 9 are 189,944 and 326,218 bytes.
+Session reads use the corresponding phase limits.
+The maximum approved limits for the child research reservation are 93,596 required and 177,417 maximum bytes.
+Active limits use the measured sizes where they increase. Nested limits stay fixed.
+The handoff rule approval sets all 38 growth ceiling pairs to measured sizes.
+The full doctrine may add 1,430 portable characters with same-session reset enabled.
+With same-session reset disabled, the allowance stays 1,397 portable characters.
+The reduced doctrine allows no growth.
+The handoff rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 176,517 bytes with publishing off and 188,029 with publishing on.
-Publishing-off ordinary maximum limits are 212,626 bytes in phases 2–4 and 264,673 in phases 5–6.
-The nested research resume maxima are 221,678 bytes with publishing off and 233,190 with publishing on.
+Ordinary research maximum limits are 177,336 bytes with publishing off and 188,848 with publishing on.
+Publishing-off ordinary maximum limits are 213,445 bytes in phases 2–4 and 265,492 in phases 5–6.
+The nested research resume maxima are 222,497 bytes with publishing off and 234,009 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
-Publishing-off ordinary required limits are 92,696 bytes in phase 1, 128,805 in phases 2–4 and 152,969 in phases 5–6.
+Publishing-off ordinary required limits are 93,572 bytes in phase 1, 129,681 in phases 2–4 and 153,845 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 224,138 bytes.
-Publishing-off ordinary research measures 92,696 required and 176,517 maximum bytes.
-The separate child research reservation limits are 92,696 required and 176,517 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 224,957 bytes.
+Publishing-off ordinary research measures 93,572 required and 177,336 maximum bytes.
+The separate child research reservation limits are 93,572 required and 177,336 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1493,6 +1514,9 @@ Design authors count 4,455 bytes with the shared rules.
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 29 worker task kinds through production rendering and read selection.
+The full phase fixtures enable same-session reset to measure the larger doctrine.
+Replacement and verified reset both restart fixed-document reads. Only replacement starts a new Pi session.
+A refusal, failure, cancellation or resume without transfer keeps the read set.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
 

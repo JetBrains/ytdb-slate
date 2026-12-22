@@ -50,16 +50,17 @@ export function sessionReads(entry, scenario, maximum = false, through = entry.p
   return [...accumulatedReads(through, scenario, maximum),
     ...(entry.phase === 1 && entry.id !== "research" && scenario.endsWith("nested") && maximum ? resumeReads : [])];
 }
-// A transfer starts a fresh session only when it completes.
+// Only replacement starts a Pi session. Both verified routes restart reads.
 // Single-track work has no mandatory boundary. Optional transfers remain possible.
 export function startsSession(outcome) {
-  return outcome === "transferred";
+  return outcome === "replacement";
 }
 export function requiresBoundary(multiTrack) {
   return multiTrack;
 }
 export function transferReads(outcome, currentReads, entry, scenario, maximum = false) {
-  return startsSession(outcome) ? sessionReads(entry, scenario, maximum) : currentReads;
+  return startsSession(outcome) || outcome === "verified-reset"
+    ? sessionReads(entry, scenario, maximum) : currentReads;
 }
 export const referenceOnly = {
   SAFE_RECORD_WRITE_DOC: "Worker-only command reference, no orchestrator read duty.",
@@ -90,41 +91,41 @@ export const conditionalSets = [
   ["Record exception", ["RECORD_WRITE_RECOVERY_DOC"]],
 ];
 export const limits = {
-  "1 off ordinary": [92696, 176517],
+  "1 off ordinary": [93572, 177336],
   "1 off nested": [130031, 233984],
-  "1 on ordinary": [104208, 188029],
+  "1 on ordinary": [105084, 188848],
   "1 on nested": [146875, 250828],
-  "2 off ordinary": [128805, 212626],
+  "2 off ordinary": [129681, 213445],
   "2 off nested": [168576, 242768],
-  "2 on ordinary": [140317, 224138],
+  "2 on ordinary": [141193, 224957],
   "2 on nested": [185420, 259612],
-  "3 off ordinary": [128805, 212626],
+  "3 off ordinary": [129681, 213445],
   "3 off nested": [168576, 242768],
-  "3 on ordinary": [140317, 224138],
+  "3 on ordinary": [141193, 224957],
   "3 on nested": [185420, 259612],
-  "4 off ordinary": [128805, 212626],
+  "4 off ordinary": [129681, 213445],
   "4 off nested": [168576, 242768],
-  "4 on ordinary": [140317, 224138],
+  "4 on ordinary": [141193, 224957],
   "4 on nested": [185420, 259612],
-  "5 off ordinary": [152969, 264673],
+  "5 off ordinary": [153845, 265492],
   "5 off nested": [192928, 296293],
-  "5 on ordinary": [164481, 276185],
+  "5 on ordinary": [165357, 277004],
   "5 on nested": [209772, 313137],
-  "6 off ordinary": [152969, 264673],
+  "6 off ordinary": [153845, 265492],
   "6 off nested": [192928, 296293],
-  "6 on ordinary": [164481, 276185],
+  "6 on ordinary": [165357, 277004],
   "6 on nested": [209772, 313137],
-  "7 off ordinary": [177532, 309373],
+  "7 off ordinary": [178408, 309373],
   "7 off nested": [217559, 309373],
-  "7 on ordinary": [189044, 326218],
+  "7 on ordinary": [189920, 326218],
   "7 on nested": [234403, 326218],
-  "8 off ordinary": [177532, 309373],
+  "8 off ordinary": [178408, 309373],
   "8 off nested": [217559, 309373],
-  "8 on ordinary": [189044, 326218],
+  "8 on ordinary": [189920, 326218],
   "8 on nested": [234403, 326218],
-  "9 off ordinary": [177532, 309373],
+  "9 off ordinary": [178408, 309373],
   "9 off nested": [217559, 309373],
-  "9 on ordinary": [189044, 326218],
+  "9 on ordinary": [189920, 326218],
   "9 on nested": [234403, 326218],
 };
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
@@ -386,7 +387,7 @@ export const occurrences = [
   {"source":"writing-guidance.md","target":"context-budget.md","context":"a6666b627bff5dc31412b6a24916424bbb2f1f92e35a1ebf1da24ac0b72099f7","count":1,"reason":"Navigation reference, no orchestrator read duty."},
   {"source":"writing-guidance.md","target":"review-rules.md","context":"9f3ca847a3b4d914933c0036a74a985aa9e1fd6d519895599ac5b38d9591fafe","count":1,"recipient":"orchestrator","phase":5,"condition":"always"},
   {"source":"doctrine-0","target":"blast-radius.md","context":"528bcbc12e385489611ede9beae9a93e5f84a7a426a43f855d2146612a9e2cdb","count":1,"recipient":"orchestrator","phase":2,"condition":"always"},
-  {"source":"doctrine-0","target":"track-workflow.md","context":"cd5618d7e78f695fef39037c9667e3b4c9fc3311b835e65e022de0acbf317837","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
+  {"source":"doctrine-0","target":"track-workflow.md","context":"d024dc96e7e4bf9cddc286ea6ab9630d8d9cb09cba34c0d292df22c733d48b22","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"doctrine-0","target":"change-records.md","context":"b41c37ab8e5a265bcb17380fc818b7c9759608572f9344432567a1ff69781b0d","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"doctrine-0","target":"recursive-workflow.md","context":"b41c37ab8e5a265bcb17380fc818b7c9759608572f9344432567a1ff69781b0d","count":1,"recipient":"orchestrator","phase":1,"condition":"nested"},
   {"source":"doctrine-0","target":"review-rules.md","context":"a5e1f796a28d203ce004c57f053205e311a5e3ecf047183f1a050b74f6e11a92","count":1,"recipient":"orchestrator","phase":5,"condition":"always"},
@@ -395,7 +396,7 @@ export const occurrences = [
   {"reason":"Variable private record or evidence path, excluded from fixed shipped context.","source":"doctrine-0","target":"variable:slate-changes/change-20261016T000000Z-00000000000000000000000000000000/track-<number>-implementer-report.md","context":"4c92702b9df8024dbae2eaf20b6b716e54f40783da41f5b2a8c991b143bac717","count":1},
   {"source":"doctrine-0","target":"writing-guidance.md","context":"a71d239dba1f8543226a0fd6fccfd4f22a9be293c1efa6cddba35ece03f9b159","count":1,"recipient":"orchestrator","phase":1,"condition":"unusual prose"},
   {"source":"doctrine-1","target":"blast-radius.md","context":"528bcbc12e385489611ede9beae9a93e5f84a7a426a43f855d2146612a9e2cdb","count":1,"recipient":"orchestrator","phase":2,"condition":"always"},
-  {"source":"doctrine-1","target":"track-workflow.md","context":"cd5618d7e78f695fef39037c9667e3b4c9fc3311b835e65e022de0acbf317837","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
+  {"source":"doctrine-1","target":"track-workflow.md","context":"d024dc96e7e4bf9cddc286ea6ab9630d8d9cb09cba34c0d292df22c733d48b22","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"doctrine-1","target":"change-records.md","context":"b41c37ab8e5a265bcb17380fc818b7c9759608572f9344432567a1ff69781b0d","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"doctrine-1","target":"recursive-workflow.md","context":"b41c37ab8e5a265bcb17380fc818b7c9759608572f9344432567a1ff69781b0d","count":1,"recipient":"orchestrator","phase":1,"condition":"nested"},
   {"source":"doctrine-1","target":"pr-publishing.md","context":"26070e23af772a4c5e2d81db40602a47e60587054dabb5f73edaefdcf9ac8c5b","count":1,"recipient":"orchestrator","phase":1,"condition":"publishing"},
