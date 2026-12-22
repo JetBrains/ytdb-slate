@@ -1,6 +1,7 @@
 import {
 	createMcpExtension, type ExtensionFactory, type LoadedMcpConfig, type McpExposure, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { TSchema } from "typebox";
 import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "./worker-mcp-definitions.ts";
 import { matchesWorkerMcpEntry, type WorkerMcpPermissions } from "./worker-mcp.ts";
 
@@ -20,6 +21,7 @@ const directUnlessHidden = (exposure?: McpExposure): McpExposure => exposure ===
 function directConfiguration(config: LoadedMcpConfig): LoadedMcpConfig {
 	return {
 		...config,
+		autoEnableCodemode: false,
 		servers: config.servers.map(entry => ({ ...entry, config: {
 			...entry.config,
 			exposure: directUnlessHidden(entry.config.exposure),
@@ -41,18 +43,30 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 	};
 	const factory: ExtensionFactory = pi => {
 		const selected = new Set<string>();
-		const owners = new Map<string, string>();
+		const owners = new Map<string, { label: string; server: string; tool: string }>();
+		const conflicts = new Set<string>();
 		const callable = new Set<string>();
 		const seen = new WeakSet<ToolDefinition["execute"]>();
+		const publish = <TParams extends TSchema, TDetails, TState>(definition: ToolDefinition<TParams, TDetails, TState>) => {
+			const { name, exposure } = definition;
+			const before = pi.getActiveTools();
+			const known = pi.getAllTools().some(tool => tool.name === name && tool.exposure === "direct");
+			pi.registerTool(definition);
+			const after = pi.getActiveTools();
+			const wanted = new Set(before);
+			if (exposure === "hidden") wanted.delete(name);
+			else if (!known && after.includes(name)) wanted.add(name);
+			if (after.length !== wanted.size || after.some(tool => !wanted.has(tool))) pi.setActiveTools([...wanted]);
+		};
 		createMcpExtension({ loadConfig(ctx) {
 			composition = check(ctx);
-			if (composition.status === "failed") return { errors: [], servers: [] };
+			if (composition.status === "failed") return { errors: [], servers: [], autoEnableCodemode: false };
 			for (const entry of composition.config.servers) selected.add(entry.name);
 			return directConfiguration(composition.config);
 		} })({
 			...pi,
 			registerCommand() {},
-			getMcpServers: () => composition?.status === "ready" ? pi.getMcpServers() : [],
+			getMcpServers: () => [],
 			getAllTools: () => pi.getAllTools().filter(tool => tool.name !== "tool_search"),
 			registerPendingNamespace(_namespace, ready) { void ready.catch(() => undefined); },
 			registerTool(definition) {
@@ -62,23 +76,35 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 				if (slash < 1 || !selected.has(server)) return;
 				const tool = definition.label.slice(slash + 1);
 				if (!permissions.entriesFor(server)?.some(entry => matchesWorkerMcpEntry(entry, tool))) return;
-				const { name, execute } = definition;
+				const { name, label, execute } = definition;
 				const owner = owners.get(name);
 				const withdrawn = definition.exposure === "hidden" && seen.has(execute);
 				seen.add(execute);
-				const reason = !name.startsWith("mcp__") || (owner !== undefined && owner !== definition.label)
-					? "name not mapped"
+				const hide = () => {
+					if (callable.delete(name)) publish({ ...definition, exposure: "hidden", execute: denied });
+				};
+				if (withdrawn && owner?.label === label) owners.delete(name);
+				if (!withdrawn && owner !== undefined && owner.label !== label) {
+					conflicts.add(owner.label);
+					conflicts.add(label);
+					unavailable.set(owner.label, { server: owner.server, tool: owner.tool, reason: "name not mapped" });
+					unavailable.set(label, { server, tool, reason: "name not mapped" });
+					hide();
+					return;
+				}
+				if (!withdrawn && name.startsWith("mcp__")) owners.set(name, { label, server, tool });
+				const reason = !name.startsWith("mcp__") || conflicts.has(label) ? "name not mapped"
 					: definition.exposure === "hidden" ? "hidden"
 					: definition.exposure !== "direct" ? "not declarable" : undefined;
 				if (reason !== undefined) {
-					if (!withdrawn && !unavailable.has(definition.label)) unavailable.set(definition.label, { server, tool, reason });
-					if (callable.delete(name)) pi.registerTool({ ...definition, exposure: "hidden", execute: denied });
+					if (!withdrawn && !unavailable.has(label)) unavailable.set(label, { server, tool, reason });
+					if (!withdrawn || owner?.label === label) hide();
 					return;
 				}
-				owners.set(name, definition.label);
 				callable.add(name);
-				pi.registerTool({ ...definition, execute(id, params, signal, onUpdate, ctx) {
-					return callable.has(name) ? execute(id, params, signal, onUpdate, ctx) : denied();
+				publish({ ...definition, execute(id, params, signal, onUpdate, ctx) {
+					return callable.has(name) && owners.get(name)?.label === label && !conflicts.has(label)
+						? execute(id, params, signal, onUpdate, ctx) : denied();
 				} });
 			},
 		});

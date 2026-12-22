@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,16 @@ type Document = { mcpServers?: Record<string, unknown>; autoEnableCodemode?: unk
 export type Input = Document | string | undefined;
 type Check = Awaited<ReturnType<typeof prepareWorkerMcpDefinitions>>;
 type HttpObservation = { path: string; method: string; headers: IncomingMessage["headers"] };
+
+export type ToolList = { tools: (string | [string, boolean])[]; nextCursor?: string };
+
+export async function waitForMcp(predicate: () => boolean, label: string) {
+	const deadline = performance.now() + 1500;
+	while (!predicate()) {
+		assert.ok(performance.now() < deadline, label);
+		await delay(5);
+	}
+}
 
 export async function fixture(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "slate-mcp-session-"));
@@ -115,6 +125,21 @@ export async function fixture(t: TestContext) {
 		url: `http://127.0.0.1:${address.port}/${label}`, timeout: 2,
 		headers: { "X-Fixture-Command": mark(label), "X-Fixture-Environment": "${SLATE_TEST_VALUE}" }, ...extra,
 	});
+	function orderedLists(label: string, exposure: Record<string, unknown> = {}) {
+		const file = join(root, `lists-${label}`);
+		const config = local(label, exposure);
+		return {
+			config: { ...config, env: { ...config.env, SLATE_TEST_CONTROL: file } },
+			send(lists: (ToolList | null)[], refresh = 0) {
+				writeFileSync(file + ".tmp", JSON.stringify({ lists, refresh }));
+				renameSync(file + ".tmp", file);
+			},
+			wait(count: number) {
+				return waitForMcp(() => wire().filter(row => row.label === label && row.method === "tools/list").length >= count,
+					`${label} did not request tool list page ${count}`);
+			},
+		};
+	}
 	function files(user?: Input, project?: Input) {
 		for (const [dir, doc] of [[agentDir, user], [join(cwd, ".pi"), project]] as const) {
 			const path = join(dir, "mcp.json");
@@ -205,7 +230,7 @@ export async function fixture(t: TestContext) {
 	function wire(): { label: string; method: string; name?: string }[] {
 		return existsSync(wireLog) ? readFileSync(wireLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
 	}
-	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows };
+	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows, orderedLists };
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };

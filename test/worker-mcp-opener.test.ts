@@ -8,10 +8,10 @@ import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
 import { loadConfig } from "../extension/config.ts";
 import { openWorkerSession } from "../extension/worker.ts";
-import { fixture, noticeMarker, sessionTimeout } from "./fixtures/worker-mcp-session.ts";
+import { fixture, noticeMarker, sessionTimeout, waitForMcp } from "./fixtures/worker-mcp-session.ts";
 
 const probe = "mcp__local__probe";
 const other = "mcp__local__other";
@@ -28,6 +28,9 @@ async function worker(t: TestContext, opts: {
 	rejectPreparation?: boolean;
 	opening?: (session: Awaited<ReturnType<typeof openWorkerSession>>) => void;
 	registered?: boolean;
+	unregister?: boolean;
+	trusted?: boolean;
+	removeTools?: string[];
 	auto?: boolean;
 	request?: readonly string[];
 	tools?: string[];
@@ -83,8 +86,17 @@ async function worker(t: TestContext, opts: {
 			parameters:{type:'object',properties:{}}, async execute() {
 				return { content: [{ type: 'text', text: ${JSON.stringify(opts.project)} }] };
 			} });`}
+		${opts.removeTools ? `pi.on('session_start', () => {
+			pi.setActiveTools(pi.getActiveTools().filter(name => !${JSON.stringify(opts.removeTools)}.includes(name)));
+		});` : ""}
+		${opts.unregister ? `pi.on('session_shutdown', () => {
+			pi.unregisterMcpServer('late');
+			pi.unregisterMcpServer('local');
+			pi.unregisterMcpServer('disabled');
+		});` : ""}
 		${opts.commands ? `pi.registerCommand('mcp', {description:'Fixture command', handler: async () => {}});` : ""}
 		${opts.fail || opts.rejectPreparation || opts.registered ? `pi.registerMcpServer('local',${JSON.stringify(f.local("registered-startup"))});
+		${opts.unregister ? `pi.registerMcpServer('disabled', ${JSON.stringify(f.local("registered-disabled"))});` : ""}
 		pi.on('before_agent_start', () => {
 			pi.registerMcpServer('local',${JSON.stringify(f.local("registered-replacement"))});
 			pi.registerMcpServer('late',${JSON.stringify(f.local("registered-late", { exposure: "direct" }))});
@@ -97,10 +109,14 @@ async function worker(t: TestContext, opts: {
 		modelsStorePath: join(agentDir, "models-store.json"), allowModelNetwork: false, refreshOnCreate: false });
 	let next: AssistantMessage["content"] = [];
 	let requestCount = 0;
+	const declarations: string[][] = [];
+	const modelMessages: unknown[] = [];
 	host.registerProvider("opener-fixture", { api: "opener-fixture", apiKey: "fabricated", baseUrl: "http://127.0.0.1:9",
 		models: [{ id: "worker", name: "worker", reasoning: false, input: ["text"], contextWindow: 100_000, maxTokens: 1000,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-		streamSimple(model) {
+		streamSimple(model, context) {
+			declarations.push(getCurrentTools(context.messages).map(tool => tool.name).sort());
+			modelMessages.push(...context.messages);
 			requestCount++;
 			const content = next;
 			next = [{ type: "text", text: "complete" }];
@@ -116,7 +132,7 @@ async function worker(t: TestContext, opts: {
 		},
 	});
 	const ctx = { cwd, model: host.getModel("opener-fixture", "worker"), modelRegistry: new ModelRegistry(host),
-		hasUI: false, isProjectTrusted: () => true } as unknown as ExtensionContext;
+		hasUI: false, isProjectTrusted: () => opts.trusted ?? true } as unknown as ExtensionContext;
 	const read = fs.readFileSync;
 	const fault = opts.fail ? t.mock.method(fs, "readFileSync", (file: unknown, ...args: unknown[]) => file === join(agentDir, "mcp.json")
 		? null : Reflect.apply(read, fs, [file, ...args])) : undefined;
@@ -144,7 +160,7 @@ async function worker(t: TestContext, opts: {
 		assert.equal(result?.role, "toolResult");
 		return result;
 	}
-	return { ...f, call, session, replacement, reports, requestCount: () => requestCount };
+	return { ...f, call, session, replacement, reports, declarations, modelMessages, requestCount: () => requestCount };
 }
 
 const starts = (f: Fixture) => f.observations().starts.map(row => row.args[1]);
@@ -179,6 +195,7 @@ for (const hold of ["initialize", "tools/call"] as const) {
 			if (result) {
 				await f.session.abort();
 				assert.equal((await result).isError, true);
+				assert.match(JSON.stringify((await result).content), /abort|cancel/i);
 			}
 			await f.session.shutdownWorker();
 			assertExited(f, pid);
@@ -286,6 +303,7 @@ for (const auto of [true, false]) {
 				}
 				assert.deepEqual(starts(f), ["local"]);
 				assert.deepEqual(f.calls(), ["probe"]);
+				assert.ok(f.declarations.every(names => !names.includes(other)), JSON.stringify(f.declarations));
 			} finally {
 				await f.session.shutdownWorker();
 			}
@@ -349,8 +367,7 @@ test("worker MCP does not grant access to startup or late registrations", { time
 	const f = await worker(t, { request: ["local", "late"], registered: true, tools: ["*"] });
 	try {
 		assert.equal((await f.call(probe)).isError, false);
-		for (let i = 0; i < 100 && starts(f).length < 2; i++) await delay(20);
-		assert.deepEqual(starts(f).sort(), ["local", "registered-late"]);
+		assert.deepEqual(starts(f).sort(), ["local"]);
 		for (let i = 0; i < 5; i++) {
 			await delay(20);
 			await f.call("forward", { target: "mcp__late__probe" });
@@ -360,7 +377,7 @@ test("worker MCP does not grant access to startup or late registrations", { time
 	} finally {
 		await f.session.shutdownWorker();
 	}
-	assert.deepEqual(starts(f).sort(), ["local", "registered-late"]);
+	assert.deepEqual(starts(f).sort(), ["local"]);
 	assert.deepEqual(f.calls(), ["probe"]);
 });
 
@@ -419,6 +436,7 @@ for (const selection of ["workerTools", "piDefaults", "hostTools"] as const) {
 			assert.deepEqual(f.calls(), ["probe", "probe"]);
 			assert.equal(direct.isError, true);
 			assert.equal(forwarded.isError, true);
+			assert.ok(f.declarations.every(names => !names.includes(other)), JSON.stringify(f.declarations));
 			assert.deepEqual(starts(f), ["local"]);
 		} finally {
 			await f.session.shutdownWorker();
@@ -630,6 +648,251 @@ test("worker MCP exposes no resource calls or interactive sign-in", { timeout: s
 	}
 	assertUnchanged();
 	assert.deepEqual(browserCalls, []);
+});
+
+test("worker MCP excludes registered servers during startup, later calls and shutdown", { timeout: sessionTimeout }, async t => {
+	const f = await worker(t, { request: ["local", "late", "disabled"], tools: ["*"], registered: true, unregister: true });
+	try {
+		assert.equal((await f.call(probe)).isError, false);
+		for (const server of ["late", "disabled"]) {
+			assert.equal((await f.call("forward", { target: `mcp__${server}__probe` })).isError, true);
+		}
+		assert.equal((await f.call(probe)).isError, false);
+		assert.deepEqual(f.session.workerMcp?.outcomes(), [
+			{ server: "late", category: "not defined" }, { server: "disabled", category: "disabled" },
+		]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+	assert.deepEqual(starts(f), ["local"]);
+	assert.deepEqual(f.observations().effects, [["local", "token-local"]]);
+	assert.deepEqual(f.calls(), ["probe", "probe"]);
+	assert.deepEqual(f.liveChildren(), []);
+});
+
+test("worker MCP ignores project permissions when pi opens untrusted", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	shared.files({ mcpServers: { local: shared.local("local") } });
+	const f = await worker(t, { fixture: shared, project: "trusted-at-load", trusted: false, request: ["local"] });
+	try {
+		assert.equal((await f.call(probe)).isError, true);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+	assert.deepEqual(starts(f), []);
+	assert.deepEqual(f.observations().effects, []);
+	assert.deepEqual(f.calls(), []);
+});
+
+test("worker MCP declares and calls a tool named toString", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const list = shared.orderedLists("local");
+	list.send([{ tools: ["toString"] }]);
+	const f = await worker(t, { fixture: shared, request: ["local"], entries: ["toString"], mcpServers: () => ({ local: list.config }) });
+	try {
+		const name = "mcp__local__toString";
+		assert.equal((await f.call(name)).isError, false);
+		assert.ok(f.declarations[0]?.includes(name), JSON.stringify(f.declarations));
+		assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
+		assert.deepEqual(f.calls(), ["toString"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP withdraws a tool on reconnect without reporting it hidden", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const list = shared.orderedLists("local");
+	list.send([{ tools: ["probe", "other"] }]);
+	const f = await worker(t, { fixture: shared, request: ["local"], entries: ["*"], mcpServers: () => ({ local: list.config }) });
+	try {
+		assert.equal((await f.call(other)).isError, false);
+		const [pid] = f.liveChildren();
+		assert.ok(pid);
+		list.send([{ tools: ["probe"] }]);
+		process.kill(pid, "SIGTERM");
+		await waitForMcp(() => !f.liveChildren().includes(pid), "First server did not exit");
+		await f.call(probe);
+		if (f.startRows().length === 1) await f.call(probe);
+		assert.equal(f.startRows().length, 2);
+		assert.equal((await f.call(other)).isError, true);
+		assert.equal((await f.call("forward", { target: other })).isError, true);
+		assert.equal(f.declarations.at(-1)?.includes(other), false);
+		assert.deepEqual(f.calls().filter(name => name === "other"), ["other"]);
+		assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP reports both owners when a derived name conflicts", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const list = shared.orderedLists("local");
+	const owners = ["echo_ok_a37e382e", "echo-ok", "echo_ok"];
+	const names = ["mcp__local__echo_ok_a37e382e", "mcp__local__echo_ok_a466c7a5"];
+	list.send([{ tools: owners }]);
+	const f = await worker(t, { fixture: shared, request: ["local"], entries: ["*"], mcpServers: () => ({ local: list.config }) });
+	try {
+		const reports = ["echo_ok_a37e382e", "echo-ok"].map(tool => ({ server: "local", tool, reason: "name not mapped" }));
+		await f.call(names[0]!);
+		assert.deepEqual(f.session.workerMcp?.unavailableTools(), reports);
+		for (const tools of [[...owners].reverse(), owners]) {
+			const count = f.wire().filter(row => row.method === "tools/list").length;
+			const marker = `round${count}`;
+			list.send([{ tools: owners }, ...Array.from({ length: count }, () => ({ tools: [...tools, marker] }))], count);
+			await waitForMcp(() => f.session.getActiveToolNames().includes(`mcp__local__${marker}`), "Refreshed list did not register");
+			assert.equal((await f.call(names[0]!)).isError, true);
+			assert.equal((await f.call("forward", { target: names[0] })).isError, true);
+			assert.equal((await f.call("mcp__local__echo_ok_a37e382e_742b7542")).isError, true);
+			assert.equal((await f.call(names[1]!)).isError, false);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), reports);
+		}
+		assert.ok(f.declarations.every(row => !row.includes(names[0]!) && !row.includes("mcp__local__echo_ok_a37e382e_742b7542")));
+		assert.deepEqual(f.calls(), ["echo_ok", "echo_ok"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+for (const tools of [["read", "bash", "forward", "codemode"], ["+read", "+bash", "+forward", "+codemode"]]) {
+	test(`worker MCP preserves inactive tools with ${tools.join(",")}`, { timeout: sessionTimeout }, async t => {
+		const shared = await fixture(t);
+		const list = shared.orderedLists("local");
+		list.send([{ tools: ["probe", "other", "withdrawn"] }]);
+		const f = await worker(t, { fixture: shared, request: ["local"], tools, entries: ["*"],
+			removeTools: ["bash"], mcpServers: () => ({ local: list.config }) });
+		try {
+			assert.equal((await f.call(probe)).isError, false);
+			assert.equal((await f.call("bash", { command: "printf fixture" })).isError, true);
+			assert.equal(f.declarations[0]?.includes("forward"), true);
+			f.session.setActiveToolsByName(f.session.getActiveToolNames().filter(name => name !== "forward" && name !== other));
+			list.send([{ tools: ["probe", "other", "withdrawn"] }, { tools: ["probe", "other", "added"] }], 1);
+			await waitForMcp(() => f.session.getActiveToolNames().includes("mcp__local__added"), "New tool did not register");
+			const index = f.declarations.length;
+			assert.equal((await f.call(probe)).isError, false);
+			assert.equal((await f.call("forward", { target: probe })).isError, true);
+			assert.equal((await f.call(other)).isError, true);
+			assert.equal((await f.call("mcp__local__added")).isError, false);
+			assert.ok(f.declarations.every(names => !names.includes("bash")), JSON.stringify(f.declarations));
+			assert.ok(f.declarations.slice(index).every(names => !names.includes("forward") && !names.includes(other) &&
+				!names.includes("mcp__local__withdrawn") && names.includes(probe)), JSON.stringify(f.declarations));
+			assert.deepEqual(f.calls(), ["probe", "probe", "added"]);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	});
+
+	test(`worker MCP keeps script activation independent of configuration with ${tools.join(",")}`, { timeout: sessionTimeout }, async t => {
+		let expected: string[][] | undefined;
+		for (const auto of [false, true, undefined]) {
+			const f = await worker(t, { request: ["local"], tools, auto, entries: ["probe"], search: false, removeTools: ["codemode"] });
+			const notices: string[] = [];
+			const ui = f.session.extensionRunner.getUIContext();
+			const notify = ui.notify.bind(ui);
+			const observe = t.mock.method(ui, "notify", (message: string, level?: "info" | "warning" | "error") => {
+				notices.push(message);
+				notify(message, level);
+			});
+			try {
+				assert.equal((await f.call(probe)).isError, false);
+				assert.equal((await f.call("codemode", { code: "return 0" })).isError, true);
+				assert.ok(f.declarations.every(names => names.includes(probe) && !names.includes("codemode")), JSON.stringify(f.declarations));
+				expected ??= f.declarations;
+				assert.deepEqual(f.declarations, expected);
+				assert.doesNotMatch(JSON.stringify([f.modelMessages, f.session.sessionManager.getEntries(), f.reports]),
+					/neither is active|autoEnableCodemode is false/);
+				assert.ok(notices.some(message => message.includes("neither is active (autoEnableCodemode is false)")), JSON.stringify(notices));
+				assert.deepEqual(f.calls(), ["probe"]);
+			} finally {
+				observe.mock.restore();
+				await f.session.shutdownWorker();
+			}
+		}
+	});
+}
+
+test("worker MCP does not retain a claim withdrawn in an earlier list", { timeout: sessionTimeout }, async t => {
+	const shared = await fixture(t);
+	const list = shared.orderedLists("local");
+	const owner = "echo_ok_a37e382e";
+	const derived = "mcp__local__echo_ok_a37e382e";
+	const first = { tools: [owner] };
+	const second = { tools: ["probe"] };
+	list.send([first]);
+	const f = await worker(t, { fixture: shared, request: ["local"], entries: ["*"], mcpServers: () => ({ local: list.config }) });
+	try {
+		assert.equal((await f.call(derived)).isError, false);
+		list.send([first, second], 1);
+		await waitForMcp(() => f.session.getActiveToolNames().includes(probe), "Withdrawal did not register");
+		assert.equal((await f.call(derived)).isError, true);
+		list.send([first, second, { tools: ["echo-ok", "echo_ok"] }], 2);
+		await waitForMcp(() => f.session.getActiveToolNames().includes(derived), "New owner did not register");
+		assert.equal((await f.call(derived)).isError, false);
+		assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
+		assert.deepEqual(f.calls(), [owner, "echo-ok"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP does not remove an active script tool", { timeout: sessionTimeout }, async t => {
+	const f = await worker(t, { request: ["local"], tools: ["read", "codemode"], auto: true });
+	try {
+		assert.equal((await f.call("codemode", { code: "return 0" })).isError, false);
+		assert.ok(f.declarations.every(names => names.includes("codemode")));
+		assert.equal((await f.call(probe)).isError, false);
+		assert.deepEqual(f.calls(), ["probe"]);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+});
+
+test("worker MCP follows pi's completion order for a paginated first list", { timeout: sessionTimeout }, async t => {
+	// This test pins a pi 1.10.0 limit. Check it again when the pi version changes.
+	type Refresh = (client: unknown) => Promise<void>;
+	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
+	const { McpServerConnection } = await import(new URL("./extensions/mcp/runtime.js", sdk).href) as {
+		McpServerConnection: { prototype: { refreshTools: Refresh } };
+	};
+	const original = McpServerConnection.prototype.refreshTools;
+	let refreshed = false;
+	t.mock.method(McpServerConnection.prototype, "refreshTools", async function(this: unknown, client: unknown) {
+		await original.call(this, client);
+		refreshed = true;
+	});
+	for (const newerFirst of [true, false]) {
+		refreshed = false;
+		const shared = await fixture(t);
+		const list = shared.orderedLists("local");
+		const first = { tools: [], nextCursor: "older" };
+		const last = { tools: ["probe"] };
+		const newer = { tools: [["probe", true] as [string, boolean]] };
+		list.send([first]);
+		const f = await worker(t, { fixture: shared, request: ["local"], entries: ["probe"], mcpServers: () => ({ local: list.config }) });
+		try {
+			await list.wait(2);
+			list.send([first, newerFirst ? null : last], 1);
+			await list.wait(3);
+			if (newerFirst) {
+				list.send([first, null, newer], 1);
+				await waitForMcp(() => refreshed, "Newer tool list did not complete");
+				list.send([first, last, newer], 1);
+				await waitForMcp(() => f.session.getActiveToolNames().includes(probe), "First list did not register");
+			} else {
+				await waitForMcp(() => f.session.getActiveToolNames().includes(probe), "First list did not register");
+				list.send([first, last, newer], 1);
+				await waitForMcp(() => refreshed, "Newer tool list did not complete");
+			}
+			assert.equal((await f.call(probe)).isError, !newerFirst);
+			assert.equal(f.declarations[0]?.includes(probe), newerFirst);
+			assert.deepEqual(f.calls(), newerFirst ? ["probe"] : []);
+			assert.deepEqual(f.session.workerMcp?.unavailableTools(), newerFirst ? [] : [
+				{ server: "local", tool: "probe", reason: "not declarable" },
+			]);
+		} finally {
+			await f.session.shutdownWorker();
+		}
+	}
 });
 
 test("worker MCP does not retain raw connection failure notices", { timeout: sessionTimeout }, async t => {

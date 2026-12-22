@@ -1417,11 +1417,31 @@ export class ThreadManager {
 			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
-		for (const { server, tool, reason } of session?.workerMcp?.unavailableTools() ?? []) {
-			const quoted = JSON.stringify(tool).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufff9-\ufffb]/g,
-				char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
-			routeWarn(`slate: MCP server ${server} tool ${quoted} is unavailable: ${reason}.`, "A permitted MCP tool is unavailable.");
-		}
+		const reportUnavailableMcpTools = () => {
+			const summary = "A permitted MCP tool is unavailable.";
+			const counts = new Map<string, number>();
+			for (const { server, tool, reason } of session?.workerMcp?.unavailableTools() ?? []) {
+				const count = (counts.get(server) ?? 0) + 1;
+				counts.set(server, count);
+				if (count > 5) continue;
+				let prefix = "";
+				let length = 0;
+				for (const char of tool) {
+					if (length++ === 80) break;
+					prefix += char;
+				}
+				const quoted = JSON.stringify(prefix).replace(/[^\x20-\x7e]/g,
+					char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+				const marker = length > 80 ? " (shortened)" : "";
+				routeWarn(`slate: MCP server ${server} tool ${quoted}${marker} is unavailable: ${reason}.`, summary);
+			}
+			for (const [server, count] of counts) {
+				const more = count - 5;
+				if (more > 0) {
+					routeWarn(`slate: MCP server ${server} has ${more} more unavailable permitted tool${more === 1 ? "" : "s"}.`, summary);
+				}
+			}
+		};
 
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
@@ -1514,6 +1534,7 @@ export class ThreadManager {
 				emit(true, "failed");
 				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
 			}
+			reportUnavailableMcpTools();
 			emit(true, "failed");
 			return { episodeText: failed.text, episode, thread, usage, warnings, display: display.details() };
 		}
@@ -1712,6 +1733,7 @@ export class ThreadManager {
 		}
 
 		if (status === "failed") display.failed(diagnostics, compressed.text);
+		reportUnavailableMcpTools();
 		emit(true, status);
 		return { episodeText: compressed.text, episode, thread, usage, warnings, display: display.details() };
 	}

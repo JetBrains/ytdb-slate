@@ -14,7 +14,7 @@ import { SlateStore } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import type { openWorkerSession } from "../extension/worker.ts";
-import { emptyObservations, fixture, sessionTimeout } from "./fixtures/worker-mcp-session.ts";
+import { emptyObservations, fixture, sessionTimeout, waitForMcp } from "./fixtures/worker-mcp-session.ts";
 
 const provider = "dispatch-fixture";
 const probe = "mcp__local__probe";
@@ -24,6 +24,18 @@ const request = { mcpServers: ["local", "local"] };
 const unavailable = (server: string, quoted: string, reason: string) => `slate: MCP server ${server} tool ${quoted} is unavailable: ${reason}.`;
 type Stop = "stop" | "toolUse" | "error";
 type Step = () => void | Promise<void>;
+type Opened = Awaited<ReturnType<typeof openWorkerSession>>;
+type Opening = (args: unknown) => Promise<{ session: Opened }>;
+
+function observeOpening(t: TestContext, manager: ThreadManager, observe: (session: Opened) => void | Promise<void>) {
+  const owner = manager as unknown as { openWorkerFor: Opening };
+  const open = owner.openWorkerFor.bind(owner);
+  t.mock.method(owner, "openWorkerFor", async (options: unknown) => {
+    const opened = await open(options);
+    await observe(opened.session);
+    return opened;
+  });
+}
 
 async function harness(t: TestContext) {
   const f = await fixture(t);
@@ -83,6 +95,7 @@ async function harness(t: TestContext) {
   const call = (name: string, parameters = {}, before?: Step) => steps.push({
     content: [{ type: "toolCall", id: `call-${id++}`, name, arguments: parameters }], stopReason: "toolUse", before,
   });
+  const finish = (before?: Step) => steps.push({ content: [{ type: "text" as const, text: "complete" }], stopReason: "stop", before });
   function dispatch(settings = config) {
     let tool!: ToolDefinition;
     const api = { appendEntry() {}, registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as unknown as ExtensionAPI;
@@ -90,14 +103,18 @@ async function harness(t: TestContext) {
     const manager = new ThreadManager(store, settings, () => ({ paths: [forward], units: [], toolNames: ["forward"] }), runtime);
     registerSlateTools(api, store, () => manager);
     t.after(() => manager.disposeAll(), { timeout: 5000 });
-    return { store, manager, async execute(params: object = {}) {
-      const result = await tool.execute("call", tool.prepareArguments!({ ...args, ...params }), undefined, undefined, ctx);
+    const finalLines: string[] = [];
+    return { store, manager, finalLines, async execute(params: object = {}) {
+      const result = await tool.execute("call", tool.prepareArguments!({ ...args, ...params }), undefined, update => {
+        const details = update.details as { done: boolean; lines: string[] };
+        if (details.done) finalLines.push(...details.lines);
+      }, ctx);
       if (fixtureError) throw fixtureError;
       assert.deepEqual(steps, []);
       return result;
     } };
   }
-  return { ...f, replacement, dispatch, declared, listed, results, call, ctx, fail: () => steps.push({ content: [], stopReason: "error" as const }) };
+  return { ...f, replacement, dispatch, declared, listed, results, call, ctx, finish, fail: () => steps.push({ content: [], stopReason: "error" as const }) };
 }
 
 function resultText(result: Awaited<ReturnType<ToolDefinition["execute"]>>) {
@@ -136,6 +153,7 @@ test("dispatch rejects an unpermitted server and calls only the permitted tool",
     { tool: "forward", error: true }, { tool: "forward", error: false },
   ]);
   assert.deepEqual(f.calls(), ["probe", "probe"]);
+  assert.ok(Array.from<string[]>(f.declared).every(names => !names.includes(other)), JSON.stringify(f.declared));
   assert.deepEqual(f.startRows().map(row => row.args[1]), ["local"]);
   assert.deepEqual(f.observations().effects, [["local", "token-local"]]);
   assertStopped(f);
@@ -238,6 +256,101 @@ test("dispatch reports a tool demoted on reconnect and does not declare it again
   ]);
   assert.deepEqual(f.calls(), refreshed === 2 ? ["probe", "probe", "echo_ok"] : ["probe", "echo_ok"]);
   assert.deepEqual(f.startRows().map(row => row.args[1]), ["local", "local"]);
+  assertStopped(f);
+});
+
+for (const late of ["hidden", "not declarable"] as const) {
+  test(`dispatch reports ${late} tools that arrive during compression`, { timeout: sessionTimeout }, async t => {
+    const f = await harness(t);
+    const list = f.orderedLists("local", late === "hidden" ? { exposure: "hidden" } : {});
+    const toolNames = late === "hidden" ? ["probe", "other"] : ["probe"];
+    f.files({ mcpServers: { local: list.config } });
+    writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({ workerMcp: { local: ["*"] } }));
+    if (late === "not declarable") list.send([{ tools: ["probe", "other"] }]);
+    const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+    let state: Opened["workerMcp"];
+    observeOpening(t, d.manager, session => { state = session.workerMcp; });
+    if (late === "not declarable") f.call(probe);
+    f.finish();
+    f.finish(async () => {
+      assert.deepEqual(state?.unavailableTools(), []);
+      await list.wait(1);
+      if (late === "hidden") list.send([{ tools: toolNames }]);
+      else list.send([{ tools: ["probe", "other"] }, { tools: [["probe", true], "other"] }], 1);
+      await waitForMcp(() => state?.unavailableTools().length === toolNames.length, "Late reports did not arrive");
+    });
+    const result = await d.execute(request);
+    const warnings = toolNames.map(name => `⚠ ${unavailable("local", JSON.stringify(name), late)}`);
+    assert.deepEqual(resultText(result).split("\n").filter(line => line.startsWith("⚠ slate: MCP")), warnings);
+    assert.deepEqual(d.finalLines.filter(line => line.startsWith("⚠ slate: MCP")), warnings);
+    assert.deepEqual(f.calls(), late === "hidden" ? [] : ["probe"]);
+    assertStopped(f);
+  });
+}
+
+test("dispatch reports late tools on an unbilled worker failure", { timeout: sessionTimeout }, async t => {
+  const f = await harness(t);
+  const list = f.orderedLists("local", { exposure: "hidden" });
+  f.files({ mcpServers: { local: list.config } });
+  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  observeOpening(t, d.manager, session => {
+    t.mock.method(session, "prompt", async () => { throw Error("Fixture prompt failed before billing"); });
+    const shutdown = session.shutdownWorker.bind(session);
+    t.mock.method(session, "shutdownWorker", async () => {
+      try {
+        assert.deepEqual(session.workerMcp?.unavailableTools(), []);
+        await list.wait(1);
+        list.send([{ tools: ["probe"] }]);
+        await waitForMcp(() => session.workerMcp?.unavailableTools().length === 1, "Late report did not arrive");
+      } finally {
+        await shutdown();
+      }
+    });
+  });
+  const result = await d.execute(request);
+  assert.deepEqual(f.declared, []);
+  assert.match(resultText(result), /STATUS: FAILED/);
+  const warning = unavailable("local", '"probe"', "hidden");
+  assertReport(result, warning);
+  assert.ok(d.finalLines.includes(`⚠ ${warning}`));
+  assertStopped(f);
+});
+
+test("dispatch bounds and escapes each server report", { timeout: sessionTimeout }, async t => {
+  const f = await harness(t);
+  const local = f.orderedLists("local", { exposure: "hidden" });
+  const second = f.orderedLists("second", { exposure: "hidden" });
+  const third = f.orderedLists("third", { exposure: "hidden" });
+  const special = "probe-\u200b\u00ad\ufe0f\u180e\u{e0020}";
+  const eighty = "a".repeat(80);
+  local.send([{ tools: [eighty, "b".repeat(81), special, "c".repeat(9000), "fifth", ...Array.from({ length: 30 }, (_, i) => `extra-${i}`)] }]);
+  second.send([{ tools: ["one", "two", "three", "four", "five", "six"] }]);
+  third.send([{ tools: ["a", "b", "c", "d", "e"] }]);
+  f.files({ mcpServers: { local: local.config, second: second.config, third: third.config } });
+  writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({ workerMcp: { local: ["*"], second: ["*"], third: ["*"] } }));
+  f.finish();
+  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  observeOpening(t, d.manager, session =>
+    waitForMcp(() => session.workerMcp?.unavailableTools().length === 46, "Hidden tool lists did not arrive"));
+
+  const result = await d.execute({ mcpServers: ["local", "second", "third"] });
+  const rows = resultText(result).split("\n").filter(line => line.startsWith("⚠ slate: MCP"));
+  const perServer = (server: string) => rows.filter(line => line.startsWith(`⚠ slate: MCP server ${server} `));
+  assert.deepEqual(perServer("local"), [
+    `⚠ ${unavailable("local", JSON.stringify(eighty), "hidden")}`,
+    `⚠ ${unavailable("local", '"' + "b".repeat(80) + '" (shortened)', "hidden")}`,
+    `⚠ ${unavailable("local", String.raw`"probe-\u200b\u00ad\ufe0f\u180e\udb40\udc20"`, "hidden")}`,
+    `⚠ ${unavailable("local", '"' + "c".repeat(80) + '" (shortened)', "hidden")}`,
+    `⚠ ${unavailable("local", '"fifth"', "hidden")}`,
+    "⚠ slate: MCP server local has 30 more unavailable permitted tools.",
+  ]);
+  assert.deepEqual(perServer("second"), [
+    ...["one", "two", "three", "four", "five"].map(name => `⚠ ${unavailable("second", JSON.stringify(name), "hidden")}`),
+    "⚠ slate: MCP server second has 1 more unavailable permitted tool.",
+  ]);
+  assert.deepEqual(perServer("third"), ["a", "b", "c", "d", "e"].map(name => `⚠ ${unavailable("third", JSON.stringify(name), "hidden")}`));
+  assert.equal(rows.length, 17);
+  assert.deepEqual(d.finalLines.filter(line => line.startsWith("⚠ slate: MCP")), rows);
   assertStopped(f);
 });
 
