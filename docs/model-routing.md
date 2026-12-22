@@ -72,29 +72,48 @@ forecasts. Membership changes do not rescale them.
 | `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
 | `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
 | `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
-| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.3 cautions below |
+| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Do not select Astra 6.3 as the default implementer. | Astra 6.3 cautions below |
 | `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol 6.1 cautions below |
 | `gemini-3.8-flash` | `medium` | 43 | 14 | `google-vertex` | `google-vertex/gemini-3.8-flash` | Default thread choice. Generally prefer over Luna when available. A more specific active guideline overrides this general Flash preference. | reviewer and evidence caution below |
 | `claude-opus-5.5` | `high` | 70 | 30 | `anthropic` | `anthropic/claude-opus-5-5` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Opus 5.5 as the default implementer. | scope caution below |
 | `gpt-6-astra` | `medium` | 67 | 28 | `openai` | `openai/gpt-6-astra` | Do not select Astra as the default implementer. Prefer Sol 6.1 over Astra. | none |
-| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
+| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. | none |
+| `opus-5-6` | `high` | 84 | 15 | `anthropic` | `anthropic/claude-opus-5-6` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | scope caution below |
 
-The ten definitions above include four default models. Their order is
-`luna-6`, `sol-6.2`, `astra-6.3`, and `fable-5-2`.
+Slate ships eleven definitions. The four default models are
+`luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
 
 With `include` omitted, `sol-6.1`, `gpt-6-astra`, `astra-6.2`, `claude-opus-5.5`,
-`gemini-3.8-flash`, and `claude-sonnet-5.5` are outside the pool.
+`gemini-3.8-flash`, `claude-sonnet-5.5`, and `fable-5-2` are outside the pool.
 Slate refuses a dispatch that names one unless `router.models.include` names it.
-A main session on an older Sol, Astra, Opus, Sonnet, or Gemini route has no logical model by default.
-This rule includes `openai/gpt-6.2-astra`.
+Routes outside the default pool include `openai/gpt-6.2-astra` and `anthropic/claude-fable-5-2`.
+A main session on a route outside its pool has no matching logical model.
 Main-session recovery stops and asks for a model choice.
 Handoff adoption pauses.
 
-To use these models, set an explicit `include` that lists every wanted model.
+To enable a model outside the default pool, set `router.models.include` to a list of every model you want in the pool.
+For example, this configuration selects Sol 6.2 and Fable 5.2:
+
+```json
+{"router":{"models":{"include":["sol-6.2","fable-5-2"]}}}
+```
+
 The shipped routes for `sol-6.2` and `astra-6.3` require `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry.
 The shipped route for `astra-6.2` requires `openai/gpt-6.2-astra` in the pi model registry.
 
-Sonnet and Opus use this caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
+With the shipped route, an action that names `opus-5-6` needs the `anthropic/claude-opus-5-6` entry in Pi's model registry and an Anthropic credential.
+If the registry entry is missing, Slate stops the dispatch and reports why.
+If the credential is missing, Pi can reject the prompt after Slate starts the worker.
+Slate then reports a failed action and does not switch to another logical model.
+The orchestrator selects another suitable model.
+
+An `add` entry named `opus-5-6` is a configuration error.
+Use `replace` to change the shipped definition.
+A custom name on the same route gives two matches when both names are in the pool.
+The two matches can stop main-session recovery if the trusted session identity does not name either model.
+Use `exclude` or an `include` list without `opus-5-6` to remove the second match.
+
+Sonnet 5.5, Opus 5.5, and Opus 5.6 use this scope caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
 
 Luna uses these cautions in order:
 
@@ -173,6 +192,11 @@ Astra 6.3 ratings are project judgments dated 2026-12-18.
 They have no benchmark source.
 The project copies Astra 6.3 capability from Fable 5.2.
 It scales Astra 6.3 cost from Fable 5.2.
+
+Opus 5.6 ratings are project judgments dated 2026-12-22.
+The project copies the Opus 5.6 capability rating from Fable 5.2.
+The project scales the Opus 5.6 cost rating from Fable 5.2.
+The Opus 5.6 ratings and guidance have no benchmark source.
 
 The other shipped ratings use project judgments proportionally scaled on 2026-11-12.
 Fable 5.2 ratings are project judgments with no
