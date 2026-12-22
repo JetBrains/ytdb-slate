@@ -33,7 +33,7 @@ test("Linux tmux clients receive selected terminal requests through the real pan
 	const measured = JSON.parse(result.stdout) as { cases_ms: Record<string, number>; wall_ms: number };
 	assert.deepEqual(Object.keys(measured.cases_ms), [
 		"single-iTerm2", "single-WezTerm", "single-ghostty", "single-kitty", "single-foot", "single-Konsole", "single-vscode",
-		"protocol-tie", "two-protocols", "maximum-coverage", "fewer-protocols", "unidentified", "osc99-before-osc9",
+		"delayed-barrier", "protocol-tie", "two-protocols", "maximum-coverage", "fewer-protocols", "unidentified", "osc99-before-osc9",
 		"fixed-explicit-order", "inactive-all", "inactive-on-silent", "delayed-inactive-on-silent", "default-bell-both", "real-query-failure",
 		"unexpected-csi-rejected", "cleanup-command-failure", "cleanup-stopped-server", "cleanup-launch-error",
 	], "all terminal and negative-control cases ran once in order");
