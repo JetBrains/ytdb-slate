@@ -75,6 +75,12 @@ test("registered record results hide imitations returned by a blocking hook", { 
   assert.deepEqual(displayed, Array(2 * cases.length).fill("Record result unavailable."));
 });
 
+test("registered change description states the close order", t => {
+  const f = harness(t);
+  const tool = f.tools.get("slate_change") as Tool & { description: string };
+  assert.ok(tool.description.includes("Close in a later message, after every record write succeeds."));
+});
+
 test("registered record success content gives names and exact log layout facts", { timeout: 3000 }, async t => {
   const f = harness(t);
   await f.setMode("on");
