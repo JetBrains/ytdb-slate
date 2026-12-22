@@ -46,7 +46,7 @@ const INTERACTION_REQUIREMENTS: readonly string[] = Object.freeze([
 	"Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 	"Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 	"Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
-	"Make every request for a decision, approval, acceptance or information clear to a user who reads only that message. In plain words state the work, what happened, why you ask now, what is done and safe to keep, what each option means and causes, your recommendation with its reason, and how to reply. Name an identifier or workflow term only after its plain description, and explain it.",
+	"Make every request for a decision, approval, acceptance or information clear from that message alone. In plain words state what applies: the work, what happened, why you ask now, what is committed and safe to keep, what each option means and causes, any supported recommendation and why, and how to reply. Explain each identifier or workflow term in plain words before you name it.",
 ]);
 
 /** The shared exclusion guard for doctrine and hidden reminders. */
