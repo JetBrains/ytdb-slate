@@ -93,7 +93,7 @@ The five Linux checks follow. Install the Linux read-back prerequisites above an
 | pure-resolver checks | `bash verification/run-resolver-checks.sh --repo . --strict` |
 | unit tests + patch coverage | `npm test` |
 
-**Keep `--ignore-scripts` on the install.** The pinned pi SDK is a devDependency. `package-lock.json` carries one `hasInstallScript` entry for the `protobufjs` postinstall script. The published pi 1.10.0 package has no `npm-shrinkwrap.json`, so this repository's lockfile fixes its transitive versions. CI does not need the script and skips it. npm creates `node_modules/.bin` without the script, so the `pi` and `tsc` launchers remain available.
+**Keep `--ignore-scripts` on the install.** The pinned pi SDK is a devDependency. `package-lock.json` carries one `hasInstallScript` entry for the `protobufjs` postinstall script. The published pi 1.11.0 package has no `npm-shrinkwrap.json`, so this repository's lockfile fixes its transitive versions. CI does not need the script and skips it. npm creates `node_modules/.bin` without the script, so the `pi` and `tsc` launchers remain available.
 
 **How the harnesses find pi.** Three of the five Linux checks need a pi binary, and all three start with the same two steps:
 
@@ -148,9 +148,9 @@ Run all five Linux checks before you commit. After changing a narrow job or its 
   - **A mismatch between the pin and the installed pi** stops the run. The message carries the remedy `run 'npm ci --ignore-scripts'`, which is the install that CI runs. The rpc output shapes hold for one pi version only.
 - **The verification ladder stays outside CI on purpose** (issue SLA-24). It takes about 3 minutes, and most of that time is wall-clock wait in timing-sensitive rungs. It needs GNU coreutils, and it refuses to run as root. On a slow machine, or on a machine without the optional tools, it reports NOT RUN instead of PASS. A required check with that behaviour gives unreliable results, so the ladder stays a check for a person to read. Run it as § Verification ladder describes.
 
-### How extension-load failures surface (pi 1.10.0)
+### How extension-load failures surface (pi 1.11.0)
 
-The lists below describe extension-load behavior for ordinary startup in pinned pi 1.10.0. Check both the exit code and the diagnostic channels. `--list-models` can exit 0 even when it reports a load error.
+The lists below describe extension-load behavior for ordinary startup in pinned pi 1.11.0. Check both the exit code and the diagnostic channels. `--list-models` can exit 0 even when it reports a load error.
 
 pi **reports** each failure below on stderr with `Error: Failed to load extension "<path>": <detail>`. Each failure **exits 1**.
 
@@ -187,7 +187,7 @@ The following failures leave the exit code at 0. Their diagnostic channels diffe
 
 `verification/run-ladder.sh` is the deepest regression net in this repo. It is not the only net. § CI names the five Linux checks and the two narrow jobs that run on every pull request. The sections below add the package-content check, the writing checker's two nets and the writing-reminder integration check. The ladder is the only net that touches the global model-default machinery. It covers:
 
-- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.10.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
+- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
 - `extension/worker.ts`'s worker-session settings isolation, in rung `WK1`: a **worker-side per-dispatch model AND effort switch** — what every routed action performs — writes zero bytes to the global settings file and does not survive into a reopened session as a sticky default. A file-backed control uses explicit persistence to prove the read-only worker settings boundary has teeth. It is the only automated net for that guarantee, and the only rung that opens a worker session at all.
 
 The third main-session switch site is `extension/project-model-startup.ts`. It applies the private project model without the global-settings guard. Unit tests cover the plain setters and startup order. A recorded interactive run covers the switch and the global settings file. No ladder rung exercises this site.

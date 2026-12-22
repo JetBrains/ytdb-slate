@@ -373,13 +373,13 @@ test("effective command reads current preferences without policy or provider wor
   assert.match(notices[0]!, /Remembered compressor selection: none/);
 });
 
-test("project startup settings merge causally and select claude-fable-5-2 at high when unscoped", { timeout: 5000 }, async () => {
+test("project startup settings merge causally and select claude-opus-5-6 at xhigh when unscoped", { timeout: 5000 }, async () => {
   const settingsPath = join(process.cwd(), ".pi", "settings.json");
   const projectSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
   assert.deepEqual(projectSettings, {
     defaultProvider: "anthropic",
-    defaultModel: "claude-fable-5-2",
-    defaultThinkingLevel: "high",
+    defaultModel: "claude-opus-5-6",
+    defaultThinkingLevel: "xhigh",
     packages: ["../../main", "npm:pi-smart-fetch@0.3.23", "npm:pi-web-search@1.7.0", "npm:pi-mcp-adapter@7.0.1"],
   });
   const agentDir = join(scratch, "startup-agent");
@@ -395,18 +395,22 @@ test("project startup settings merge causally and select claude-fable-5-2 at hig
   const resolverModule = await import(join(packageRoot, "model-resolver.js"));
   const manager = settingsModule.SettingsManager.create(process.cwd(), agentDir, { projectTrusted: true });
   assert.equal(manager.getDefaultProvider(), "anthropic");
-  assert.equal(manager.getDefaultModel(), "claude-fable-5-2");
-  assert.equal(manager.getDefaultThinkingLevel(), "high");
+  assert.equal(manager.getDefaultModel(), "claude-opus-5-6");
+  assert.equal(manager.getDefaultThinkingLevel(), "xhigh");
   assert.deepEqual(manager.getProjectSettings().packages, projectSettings.packages);
   const astra = { provider: "openai", id: "gpt-6.2-astra" };
-  const fable = { provider: "anthropic", id: "claude-fable-5-2" };
+  const opus = { provider: "anthropic", id: "claude-opus-5-6" };
   const other = { provider: "openai", id: "scoped" };
   const runtime = {
-    getModel: (provider: string, id: string) => provider === fable.provider && id === fable.id ? fable
+    getModel: (provider: string, id: string) => provider === opus.provider && id === opus.id ? opus
       : provider === astra.provider && id === astra.id ? astra
       : provider === other.provider && id === other.id ? other : undefined,
     hasConfiguredAuth: () => true,
-    getModels: () => [astra, fable, other],
+    getModels: () => [astra, opus, other],
+    getProviders: () => [
+      { id: "openai", name: "OpenAI", getModels: () => [astra, other] },
+      { id: "anthropic", name: "Anthropic", getModels: () => [opus] },
+    ],
     getAvailableSnapshot: () => [other],
   };
   const selected = await resolverModule.findInitialModel({
@@ -414,8 +418,8 @@ test("project startup settings merge causally and select claude-fable-5-2 at hig
     defaultProvider: manager.getDefaultProvider(), defaultModelId: manager.getDefaultModel(),
     defaultThinkingLevel: manager.getDefaultThinkingLevel(), modelRuntime: runtime,
   });
-  assert.strictEqual(selected.model, fable);
-  assert.equal(selected.thinkingLevel, "high");
+  assert.strictEqual(selected.model, opus);
+  assert.equal(selected.thinkingLevel, "xhigh");
   const scoped = await resolverModule.findInitialModel({
     scopedModels: [{ model: other, thinkingLevel: "low" }], isContinuing: false,
     defaultProvider: manager.getDefaultProvider(), defaultModelId: manager.getDefaultModel(),
@@ -434,17 +438,17 @@ for (const { name, args, expected, resume } of [
   {
     name: "uses the project default in a fresh unscoped session",
     args: [],
-    expected: { provider: "anthropic", id: "claude-fable-5-2", thinkingLevel: "high" },
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
   },
   {
     name: "prefers the eligible project default over the first scoped model",
-    args: ["--models", "openai/gpt-6.2-astra,anthropic/claude-fable-5-2"],
-    expected: { provider: "anthropic", id: "claude-fable-5-2", thinkingLevel: "high" },
+    args: ["--models", "openai/gpt-6.2-astra,anthropic/claude-opus-5-6"],
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
   },
   {
     name: "selects the first scoped model when only a different provider offers the default ID in scope",
-    args: ["--models", "openai/gpt-6.2-astra,openai/claude-fable-5-2"],
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
+    args: ["--models", "openai/gpt-6.2-astra,openai/claude-opus-5-6"],
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
   },
   {
     name: "honors the explicit provider, model and thinking level over the project defaults",
@@ -455,7 +459,7 @@ for (const { name, args, expected, resume } of [
     name: "restores a usable saved model over the project default",
     args: [],
     resume: true,
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
   },
 ]) test(`real Pi startup ${name}`, { timeout: 15000 }, () => {
   const trackedSettings = JSON.parse(readFileSync(join(process.cwd(), ".pi", "settings.json"), "utf8"));
@@ -466,8 +470,8 @@ for (const { name, args, expected, resume } of [
   };
   assert.deepEqual(trackedDefaults, {
     defaultProvider: "anthropic",
-    defaultModel: "claude-fable-5-2",
-    defaultThinkingLevel: "high",
+    defaultModel: "claude-opus-5-6",
+    defaultThinkingLevel: "xhigh",
   });
   const cliScratch = mkdtempSync(join(tmpdir(), "slate-startup-cli-"));
   const projectDir = join(cliScratch, "project");
@@ -496,13 +500,13 @@ for (const { name, args, expected, resume } of [
           baseUrl: "http://127.0.0.1:9/v1",
           apiKey: "literal-offline-startup-key",
           api: "openai-completions",
-          models: [model("gpt-6.2-astra"), model("claude-fable-5-2"), model("explicit-startup-model")],
+          models: [model("gpt-6.2-astra"), model("claude-opus-5-6"), model("explicit-startup-model")],
         },
         anthropic: {
           baseUrl: "http://127.0.0.1:9/v1",
           apiKey: "literal-offline-startup-key",
           api: "anthropic-messages",
-          models: [model("claude-fable-5-2"), model("explicit-startup-model")],
+          models: [model("claude-opus-5-6"), model("explicit-startup-model")],
         },
       },
     }));
