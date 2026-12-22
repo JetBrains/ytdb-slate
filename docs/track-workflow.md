@@ -644,11 +644,10 @@ A later track builds on the accepted boundary before it.
 
 Start a change with `slate_change start` before the first implementation dispatch.
 Slate creates `slate-changes/<change>/research-log.md` without waiting for a retained trigger.
-It records the generated folder name and owning Pi session identifier in saved state.
+It records the folder name and owning Pi session identifier in saved state.
 Each code track creates its implementer report there at track start.
 Append a retained entry immediately when any trigger below fires.
-`slate_change close` clears the current change after delivery or abandonment.
-It deletes no files.
+Closing never deletes files.
 
 - a second non-obvious decision.
 - a surprise about repository behaviour.
@@ -919,15 +918,16 @@ Verify the completed history and owning-log accounting separately before root cl
 This sequence applies to any track count.
 Resolve or hand every open question to the user.
 Follow [user-notes.md](user-notes.md) for feedback and note accounting.
-Close with `slate_change close` after delivery and verified owning-log accounting.
-Abandonment at any stage requires `slate_change close`, even without delivery.
-Closing deletes nothing.
 Keep local records untracked under § Session handoff and the research log.
+
+::tw-change-close After delivery and verified owning-log accounting, or on abandonment at any stage, the orchestrator waits for success or complete recovery of every record write.
+It then sends `slate_change close` in a later message.
+
+Calls in one message can overlap.
+A closed change accepts no record write.
 
 ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
 On explicit request, provide the working records under `track-workflow.md::tw-record-request`.
-
-Only the user deletes an old change folder.
 
 No release occurs in this workflow.
 Packaging, publication, version changes, tags, and registry release require a separate explicit user request and the project release runbook.

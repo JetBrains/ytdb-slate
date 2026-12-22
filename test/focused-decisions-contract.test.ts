@@ -140,6 +140,10 @@ test("the document owners state the internal record and conversation duties exac
       "Record approval only after the stored design matches the approved content.",
       "Keep validation separate from final approval when both apply.",
     ]],
+    ["track-workflow", "tw-change-close", [
+      "After delivery and verified owning-log accounting, or on abandonment at any stage, the orchestrator waits for success or complete recovery of every record write.",
+      "It then sends `slate_change close` in a later message.",
+    ]],
     ["track-workflow", "tw-archive-offer", [
       "On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.",
       "On explicit request, provide the working records under `track-workflow.md::tw-record-request`.",

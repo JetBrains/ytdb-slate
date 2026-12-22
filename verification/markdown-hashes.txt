@@ -2,7 +2,7 @@
 
 0e9f07184e2d85c7fc94b85665e02ef0beb1c55a6fa999e6967b694b35ff4dad  .pi/review-perspectives/workflow-structure.md
 
-887cf0357739f4024f40fd4c525e6b35f7c2273a08c03453edb1610dbbd007db  .pi/sub-issue-split.md
+766f8daf65b7969419236d12e5ad0dcd6d88013961ee9a40f43f3640c5f814c3  .pi/sub-issue-split.md
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
@@ -24,7 +24,7 @@ d3ce1b4b1065330f50d4e1d91ee335401f59ba7e932e904e24ff40db5aba1b8c  docs/configura
 
 a8b27d7b43f4485659e6f09b64f60d3edb9e903369fb6a6a1b31abe054d4423c  docs/context-budget.md
 
-acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-packages.md
+145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
 94ed5a67b3b102ed4dfae95774b7138f085ff00369a403a78d3876991f783610  docs/design-format.md
 
@@ -36,7 +36,7 @@ acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-
 
 696736e80519d37ea4c209c367bffbd3d9106b0216cfcd7e7311d08497ec810a  docs/model-routing.md
 
-cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
+11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
 69dd2f92d755c2312c4ef2b16c9cd99f4ffafae6a3b70e33f8950f422d086ed8  docs/record-write-recovery.md
 
@@ -80,7 +80,7 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 
 d8dceb842b2cda4337de326a26916020cc98b9f41e13564348d9dccf2b6114ee  docs/safety-and-trust.md
 
-ad5952272833b2441bebf4c702ae695f3af0ba9772119b1cc42e529c3eb6c89a  docs/track-workflow.md
+2974cffb093f8cac4135d56a4af3bb9146358b7dce2802a462b26822df6b171d  docs/track-workflow.md
 
 150541bec07231953af096a6a23c2877dfcb9fa8da0b7be4983d61d3c99bad85  docs/user-notes.md
 

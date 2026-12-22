@@ -228,3 +228,4 @@ Complete the issue resolution steps before `slate_change close`, the command tha
 Before you run that command, record a result for each goal check due after the merge, including any deferred check.
 If a failed read blocks a goal check, record the user's decision to leave the check undone instead of a result.
 If all reads at an ancestor succeed but a sub-issue does not qualify in step 1, the goal check is not due for this merge.
+Follow `../docs/track-workflow.md::tw-change-close` to close the change.

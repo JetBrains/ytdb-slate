@@ -206,8 +206,9 @@ With draft publishing disabled, deliver accepted branch history in this sequence
    Keep all manual records and source chains.
    Only the user deletes the change folder.
 
-Abandonment at any stage ends with `slate_change close`.
-No delivery artifact is needed for abandonment, and the close deletes nothing.
+Every close follows `track-workflow.md::tw-change-close`.
+Abandonment at any stage needs no delivery artifact.
+A close deletes nothing.
 
 A publishing-disabled single-track change starts at step 2.
 A multi-track change repeats step 1 for each track, then runs steps 2 through 4.

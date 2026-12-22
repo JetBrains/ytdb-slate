@@ -3304,7 +3304,7 @@ Late areas add only specialists if Reviewer I ran.`),
 				{
 					id: "publishing-after-merge",
 					extract: regionUnit(/^## After the merge\n\n([\s\S]*?)(?=^Any cleanup)/gm),
-					expected: normalizeText(`For every merge method, verify that the source head the host merged equals the recorded accepted final head. Compare the source head, not the resulting target commit or its parents. If the host cannot report the merged head, pause and ask the user. A mismatch pauses delivery verification. Record the observed delivery result and accepted-head comparison only in the owning research log. Verify completed history and change accounting before root closure. Use the local change branch for delivery verification and resume, not the target branch or a host reference. Keep the local change branch and every branch holding accepted markers until root closure. Host branch deletion does not permit local deletion before closure. Report delivery state only when a decision needs it. Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log. Abandonment also ends with \`slate_change close\`, even without a delivery artifact. Closing deletes nothing. Keep the folder and reports. Only the user deletes the change folder.`),
+					expected: normalizeText(`For every merge method, verify that the source head the host merged equals the recorded accepted final head. Compare the source head, not the resulting target commit or its parents. If the host cannot report the merged head, pause and ask the user. A mismatch pauses delivery verification. Record the observed delivery result and accepted-head comparison only in the owning research log. Verify completed history and change accounting before root closure. Use the local change branch for delivery verification and resume, not the target branch or a host reference. Keep the local change branch and every branch holding accepted markers until root closure. Host branch deletion does not permit local deletion before closure. Report delivery state only when a decision needs it. Close only after delivery verification and owning-log reconciliation under \`track-workflow.md::tw-change-close\`. Abandonment always closes under \`track-workflow.md::tw-change-close\`, even without a delivery artifact. Closing deletes nothing. Keep the folder and reports. Only the user deletes the change folder.`),
 				},
 			];
 			const resolveTrackSizePublishing = (workflowSource = workflow, publishingSource = publishing) => [
@@ -4082,8 +4082,8 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				{ id: "repairs", source: recursive, start: "## Review-fix subtrees and repair limits", expected: protectedRepairSummary },
 				{ id: "aggregate", source: recursive, start: "## Whole-subtree acceptance", expected: "79f115f4850312b8ddad2e6c29c402e77c421caf50cb4b38258e953f775caa50" },
 				{ id: "issues", source: recursive, start: "## Packages, attribution, and issues", end: null, expected: "90f54deda3a1be019069dfe198b33c39772fce2467c64321b124bbbe7202ec2b" },
-				{ id: "sources", source: deliveryPackages, start: "## Durable accounting", expected: "432ea03fd73abdf2f77e0841be7f9837c50912aaf3dadb4fe18b7d977cbb786e" },
-				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "c3416d9d7600021d7ebef55d4f64fcd7f111d9cf90f21c495dd89d75b5f743d4" },
+				{ id: "sources", source: deliveryPackages, start: "## Durable accounting", expected: "a11224f30ca36e66b3d3a9fe29a9aef4bfd75036108ad864ed10e84739d8dc3b" },
+				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "2f169f4cd8fd8b41cb785404245de8eb2b9652ea539ed5e391f4072906f65491" },
 				{ id: "notes-accounting", source: userNotes, start: "### Final accounting preparation", expected: "34a1af81ea8c9cb69a4e6dcb948ad1492bc057c0caa05213fd15364d053b253f" },
 				{ id: "publishing-sync", source: publishing, start: "## Keeping the PR in sync", expected: "4d0b485020a5fef57f7a07b5e5e42adccb26c6482f0cff2bf7c04a513e72acf8" },
 				{ id: "public-roadmap", source: readFileSync(join(REPO, "docs", "roadmap.md"), "utf8"), start: "## Larger changes", expected: recordDigest(roadmapExpected) },
@@ -4098,7 +4098,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				}
 				: headingUnit(unit.start) }));
 			const repairEscalationDigest = "d634c167c3495ebe5367b091d7d272bb4f788cc95e0a7b7151fdc3b297ed7450";
-			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e";
+			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "4b3ca597ff6fdeee06ab427c11a636f47476becee4da09641621f8d8513401a9";
 			if (!ONLY) {
 			const acceptsRecursiveDelivery = (unit, source) => {
 				const resolved = unit.extract(source);
@@ -4266,9 +4266,9 @@ Use the local change branch for delivery verification and resume, not the target
 Keep the local change branch and every branch holding accepted markers until root closure.
 Host branch deletion does not permit local deletion before closure.
 Report delivery state only when a decision needs it.
-Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log.
+Close only after delivery verification and owning-log reconciliation under \`track-workflow.md::tw-change-close\`.
 
-Abandonment also ends with \`slate_change close\`, even without a delivery artifact.
+Abandonment always closes under \`track-workflow.md::tw-change-close\`, even without a delivery artifact.
 Closing deletes nothing. Keep the folder and reports.
 Only the user deletes the change folder.
 
@@ -4471,8 +4471,9 @@ Use [track-workflow.md](track-workflow.md) § Delivery history and accounting fo
    accepted history and every required conclusion before closing with \`slate_change close\`.
    Keep all manual records and source chains. Only the user deletes the change folder.
 
-Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is
-needed for abandonment, and the close deletes nothing.
+Every close follows \`track-workflow.md::tw-change-close\`.
+Abandonment at any stage needs no delivery artifact.
+A close deletes nothing.
 
 A publishing-disabled single-track change starts at step 2.
 A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`) },
@@ -4574,13 +4575,16 @@ Verify the completed history and owning-log accounting separately before root cl
 This sequence applies to any track count.
 Resolve or hand every open question to the user.
 Follow [user-notes.md](user-notes.md) for feedback and note accounting.
-Close with \`slate_change close\` after delivery and verified owning-log accounting.
-Abandonment at any stage requires \`slate_change close\`, even without delivery.
-Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.
+Keep local records untracked under § Session handoff and the research log.
+
+::tw-change-close After delivery and verified owning-log accounting, or on abandonment at any stage, the orchestrator waits for success or complete recovery of every record write.
+It then sends \`slate_change close\` in a later message.
+
+Calls in one message can overlap.
+A closed change accepts no record write.
+
 ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
 On explicit request, provide the working records under \`track-workflow.md::tw-record-request\`.
-
-Only the user deletes an old change folder.
 
 No release occurs in this workflow. Packaging, publication, version changes,
 tags, and registry release require a separate explicit user request and the
@@ -4962,12 +4966,12 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
   .map((label) => [index ? "marker" : "heading", label]);
 });
 
-const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "565edc3e596593f080854e9b465ac27c7512931c86d9785e3384752a4177bde0";
+const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "64cbf31a81ca1f93ba8c937450e6eb122e5a2e9582ea2d881b67a540db548b5b";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
-{ id: "delivery-packages", source: deliveryPackages, expected: "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e" },
+{ id: "delivery-packages", source: deliveryPackages, expected: "4b3ca597ff6fdeee06ab427c11a636f47476becee4da09641621f8d8513401a9" },
  ];
 const acceptsPeerDocuments = (units) => units.every(({ source, expected }) => recordDigest(source) === expected);
 const sampleDocuments = [
@@ -5656,7 +5660,7 @@ Keep reviewer input restrictions.`),
 					id: "research-log-lifecycle",
 					source: workflow,
 					extract: regionUnit(/^(Start a change with `slate_change start` before the first implementation[\s\S]*?)(?=^Open these sections:)/gm),
-					expected: normalizeText(`Start a change with \`slate_change start\` before the first implementation dispatch. Slate creates \`slate-changes/<change>/research-log.md\` without waiting for a retained trigger. It records the generated folder name and owning Pi session identifier in saved state. Each code track creates its implementer report there at track start. Append a retained entry immediately when any trigger below fires. \`slate_change close\` clears the current change after delivery or abandonment. It deletes no files. - a second non-obvious decision. - a surprise about repository behaviour. - a NAMED focus area. - a session boundary. - multiple tracks. - a plan-changing ruling. - a user request. - an unresolved question needed later.`),
+					expected: normalizeText(`Start a change with \`slate_change start\` before the first implementation dispatch. Slate creates \`slate-changes/<change>/research-log.md\` without waiting for a retained trigger. It records the folder name and owning Pi session identifier in saved state. Each code track creates its implementer report there at track start. Append a retained entry immediately when any trigger below fires. Closing never deletes files. - a second non-obvious decision. - a surprise about repository behaviour. - a NAMED focus area. - a session boundary. - multiple tracks. - a plan-changing ruling. - a user request. - an unresolved question needed later.`),
 				},
 				{
 					id: "reviewer-input-contract",
@@ -6800,7 +6804,7 @@ This document covers diagrams in user interactions, designs and maps.
 				["shortened", "## Color\nRed.", 1, false],
 				["changed", "## Color\nRed.\nGreen.", 1, false],
 			].map(([id, source, count, accepted]) => ({ id, passed: colorHeading(source).count === count && acceptsDefaultTemplate(source, colorHeading, count === 1 ? "Red. Blue." : "") === accepted }));
-			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is needed for abandonment, and the close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
+			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Every close follows \`track-workflow.md::tw-change-close\`. Abandonment at any stage needs no delivery artifact. A close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
 			const resolveDisabledAccounting = (source) => markedUnit("publishing-disabled-accounting")(source);
 			const acceptsDisabledAccounting = (source, extract = resolveDisabledAccounting, expected = expectedDisabledAccounting) => {
 				const resolved = extract(source);
@@ -6880,7 +6884,7 @@ Where a marker applies, it waits for required track acceptance and every request
 Complete machine gates, the package, and resolved blocking user notes before the marker.
 A single-track change asks only final change acceptance.
 Final change acceptance is always blocking.`),
-				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.`),
+				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Keep local records untracked under § Session handoff and the research log.`),
 			];
 			const reviewedReference = (file, headings, text) => ({ file, headings, text: normalizeText(text), uniqueOwner: true });
 			const expectedPackageReferenceContexts = [
