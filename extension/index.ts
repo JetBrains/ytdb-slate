@@ -60,7 +60,7 @@ import {
 } from "./state.ts";
 import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
-import { createThreadLookupTools, registerSlateTools } from "./tools.ts";
+import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
 import {
 	createWorkerExtensionResolver,
 	EMPTY_WORKER_EXTENSION_SET,
@@ -124,6 +124,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		handoff.endReset();
 		notifications.retire();
 		// Invalidate asynchronous recovery before replacing session-owned state.
 		const epoch = ++logicalSessionEpoch;
@@ -163,7 +164,7 @@ export default function (pi: ExtensionAPI) {
 		// withheld colliding unit surfaces the same way. First use is later, in a
 		// worker open or a doctrine build — after session_start finishes, so tools
 		// registered during session_start are captured (AD41).
-		resolveWorkerExtensionSet = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], warn);
+		resolveWorkerExtensionSet = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], warn, config.workflow?.inSessionHandoff === true);
 		// The seed reads the final model and thinking level. Do not treat the
 		// private project model switch as a user selection during the switch.
 		applyingPrivateProjectModel = true;
@@ -226,6 +227,7 @@ export default function (pi: ExtensionAPI) {
 		// operation that acquired it reaches its own completion path.
 		lifecycleRecoveryOwnership.retireLifecycle();
 		lookupTools.setEnabled(false);
+		handoffTool.setEnabled(false);
 		await manager.disposeAll(event.reason);
 	});
 
@@ -233,6 +235,7 @@ export default function (pi: ExtensionAPI) {
 	// → re-apply mode tools. Handoff must adopt before ownership is checked.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
 	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement);
+	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.
 	// /tree can select a copied parent entry after a successful fork. On reload
@@ -273,6 +276,7 @@ export default function (pi: ExtensionAPI) {
 		() => logicalSessionEpoch,
 		{ cancelled: notifications.cancelled, finished: notifications.recoveryFinished },
 		() => store.paused,
+		handoff.ownsNormalReset,
 	);
 	recovering = failover.recovering;
 	notifications.registerSettlement();
@@ -288,5 +292,6 @@ export default function (pi: ExtensionAPI) {
 		undefined,
 		undefined,
 		lookupTools,
+		handoffTool,
 	);
 }

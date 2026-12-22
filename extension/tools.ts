@@ -26,7 +26,8 @@ import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
 import { implementerReportName, trackIdentifier, TRACK_IDENTIFIER_MAX, TRACK_IDENTIFIER_PATTERN } from "./record-names.ts";
-import { THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
+import { HANDOFF_TOOL_NAME, THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
+import type { HandoffPurpose } from "./handoff.ts";
 
 const threadTypeGlosses = THREAD_TYPES.map((type) => `${type} ${THREAD_TYPE_GLOSSES[type]}`).join(", ");
 const judgementThreadTypes = JUDGEMENT_THREAD_TYPES.join(" and ");
@@ -132,6 +133,52 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 			if (decision === "off") return off;
 			if (decision === "allowed" && !pi.getActiveTools().includes(name)) return inactive;
 			return undefined;
+		},
+	};
+}
+
+export function createHandoffTool(
+	pi: ExtensionAPI,
+	accept: (ctx: ExtensionToolContext, callId: string, brief: string, purpose?: HandoffPurpose) => void,
+): ThreadLookupTools {
+	let enabled = false;
+	const parameters = Type.Object({
+		brief: Type.String({ description: "The brief to keep in the first message of the reset conversation." }),
+		purpose: Type.Optional(Type.Union([
+			Type.Literal("track-boundary"), Type.Literal("post-check"), Type.Literal("context-budget"), Type.Literal("user-request"),
+		])),
+	});
+	const owned = () => pi.getAllTools().find(tool => tool.name === HANDOFF_TOOL_NAME)?.parameters === parameters;
+	const off = "The Slate handoff tool requires orchestrator mode and workflow.inSessionHandoff.";
+	const inactive = "The Slate handoff tool is not active.";
+	const definition: ToolDefinition<typeof parameters> = {
+		name: HANDOFF_TOOL_NAME,
+		label: "Handoff",
+		description: "Reset the conversation in this session when this run ends. Keep the supplied brief.",
+		parameters,
+		async execute(callId, { brief, purpose }, _signal, _update, ctx) {
+			if (!enabled) throw new Error(off);
+			if (!owned() || !pi.getActiveTools().includes(HANDOFF_TOOL_NAME)) throw new Error(inactive);
+			accept(ctx, callId, brief, purpose);
+			return {
+				content: [{ type: "text", text: "Slate accepted the handoff. Stop now. The reset starts when this run ends. Acceptance does not prove a transfer." }],
+				details: {},
+				terminate: true,
+			};
+		},
+	};
+	return {
+		setEnabled(value) {
+			if (enabled === value) return;
+			enabled = value;
+			pi.registerTool({ ...definition, exposure: enabled ? "direct" : "hidden" });
+		},
+		allowedNames: () => enabled && owned() ? [HANDOFF_TOOL_NAME] : [],
+		withheld: name => name === HANDOFF_TOOL_NAME && owned(),
+		callRefusal(name) {
+			if (name !== HANDOFF_TOOL_NAME || !owned()) return;
+			if (!enabled) return off;
+			return pi.getActiveTools().includes(name) ? undefined : inactive;
 		},
 	};
 }

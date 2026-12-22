@@ -12,6 +12,7 @@ import {
 	SLATE_PACKAGE_ROOT,
 	SLATE_SOURCE_DIRECTORY,
 	SLATE_TOOL_NAMES,
+	workerReservedSlateTools,
 } from "../extension/worker-extensions.ts";
 
 function fakePi(path: string, baseDir?: string, names: readonly string[] = ["fixture_tool"]): ExtensionAPI {
@@ -145,6 +146,22 @@ test("reserved tools protect a slate copy whose package name is unreadable", () 
 		assert.deepEqual(resolved.units, [], "reserved slate tool names must withhold the local-file copy");
 		assert.equal(warnings.length, 1);
 		for (const name of [...SLATE_TOOL_NAMES, "codemode"]) assert.match(warnings[0] ?? "", new RegExp(`"${name}"`));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("worker resolution reserves handoff only while the Slate tool is enabled", () => {
+	const root = mkdtempSync(join(tmpdir(), "slate-worker-handoff."));
+	try {
+		const entry = join(root, "handoff.ts");
+		writeFileSync(entry, "// fixture\n");
+		const pi = fakePi(entry, root, ["handoff", "unrelated"]);
+		assert.deepEqual(resolveWorkerExtensions(pi, [".*"]).toolNames, ["handoff", "unrelated"]);
+		const warnings: string[] = [];
+		assert.deepEqual(resolveWorkerExtensions(pi, [".*"], notice => warnings.push(notice), true).units, []);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0]!, /"handoff"/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -381,4 +398,6 @@ test("the collision fallback pins slate's complete tool-name set", () => {
 	// pi keeps the first tool registration. Every current slate tool must collide
 	// so an unreadable duplicate contributes no worker candidate through that rule.
 	assert.deepEqual(SLATE_TOOL_NAMES, ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "thread_status", "thread_result"]);
+	assert.deepEqual(workerReservedSlateTools(false), SLATE_TOOL_NAMES);
+	assert.deepEqual(workerReservedSlateTools(true), [...SLATE_TOOL_NAMES, "handoff"]);
 });

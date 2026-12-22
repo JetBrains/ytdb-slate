@@ -5,12 +5,13 @@ import { createBaseModelTracker } from "../extension/base-model.ts";
 import { registerOrchestratorFailover, SAVED_DEFAULT_RESOURCE_KEY } from "../extension/failover.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 
-for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-paused"] as const) test(`continuation acknowledgement respects ${boundary}`, { timeout: 2000 }, async () => {
+for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-paused", "pending handoff", "handoff during recovery"] as const) test(`continuation acknowledgement respects ${boundary}`, { timeout: 2000 }, async () => {
   const handlers = new Map<string, any>();
   const notices: string[] = [];
   const messages: any[] = [];
   let effort: any = "max";
   let paused = boundary === "pre-send-paused";
+  let handoff = boundary === "pending handoff";
   let epoch = 0;
   const controller = new AbortController();
   const primary = { provider: "p1", id: "m1", reasoning: true, thinkingLevelMap: { max: "max" } };
@@ -28,9 +29,31 @@ for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-pa
   const base = createBaseModelTracker({ warn() {} });
   base.seed(primary, "max");
   const recovery = registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime,
-    () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }), () => epoch, undefined, () => paused);
+    () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }), () => epoch, undefined, () => paused, () => handoff);
   await handlers.get("turn_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
   await handlers.get("agent_settled")({}, ctx);
+  if (boundary === "pending handoff" || boundary === "handoff during recovery") {
+    if (boundary === "handoff during recovery") {
+      assert.equal(recovery.recovering(), true);
+      assert.equal(messages.length, 1);
+      handoff = true;
+      await handlers.get("agent_settled")({}, ctx);
+    }
+    assert.equal(recovery.recovering(), false);
+    const previousCount = boundary === "pending handoff" ? 0 : 1;
+    assert.equal(messages.length, previousCount);
+    const lease = runtime.ownership.acquire("handoff", SAVED_DEFAULT_RESOURCE_KEY);
+    assert.equal(lease.kind, "acquired");
+    if (lease.kind === "acquired") lease.lease.release();
+    handoff = false;
+    ctx.model = primary;
+    await handlers.get("agent_settled")({}, ctx);
+    assert.equal(messages.length, previousCount, "old error evidence cannot start another run");
+    await handlers.get("turn_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
+    await handlers.get("agent_settled")({}, ctx);
+    assert.equal(messages.length, previousCount + 1, "a new failure can recover");
+    return;
+  }
   if (boundary === "pre-send-paused") {
     assert.equal(messages.length, 0);
     assert.match(notices.join("\n"), /recovery stopped.*\/slate resume, then ask to continue/);

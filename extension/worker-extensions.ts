@@ -121,12 +121,14 @@ export const EMPTY_WORKER_EXTENSION_SET: WorkerExtensionSet = Object.freeze({
 
 /** Slate's own model-facing tools — a unit registering any of these is withheld (AD44/RG2). */
 export const THREAD_LOOKUP_NAMES = ["thread_status", "thread_result"] as const;
+export const HANDOFF_TOOL_NAME = "handoff";
 export const SLATE_TOOL_NAMES = ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...THREAD_LOOKUP_NAMES];
+export const workerReservedSlateTools = (handoffEnabled: boolean) => handoffEnabled ? [...SLATE_TOOL_NAMES, HANDOFF_TOOL_NAME] : SLATE_TOOL_NAMES;
 /** pi's built-in tools — a unit registering any of these would overwrite a worker's own (AD44/RG2). */
 export const PI_BUILTIN_TOOL_NAMES = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 /** Worker extensions cannot replace orchestrator tools, built-ins, or owned codemode. */
-const COLLISION_NAMES = new Set([...SLATE_TOOL_NAMES, ...PI_BUILTIN_TOOL_NAMES, "codemode"]);
+const collisionNames = (handoffEnabled: boolean) => new Set([...workerReservedSlateTools(handoffEnabled), ...PI_BUILTIN_TOOL_NAMES, "codemode"]);
 
 /** Slate's package identity. A unit test pins this constant to package.json. */
 export const SLATE_PACKAGE_NAME = "ytdb-slate";
@@ -337,6 +339,7 @@ export function resolveWorkerExtensions(
 	pi: ExtensionAPI,
 	patterns: string[],
 	warn: (msg: string) => void = () => {},
+	handoffEnabled = false,
 ): WorkerExtensionSet {
 	if (patterns.length === 0) return EMPTY_WORKER_EXTENSION_SET;
 
@@ -418,6 +421,7 @@ export function resolveWorkerExtensions(
 
 	// 4. BARRIERS — applied to EVERY unit before matching, regardless of patterns.
 	const surviving: WorkingUnit[] = [];
+	const reserved = collisionNames(handoffEnabled);
 	for (const unit of units) {
 		// (a) Self-exclusion uses precise path and package-identity rules.
 		// Read a manifest name only at a directory unit path. Never search parents
@@ -430,7 +434,7 @@ export function resolveWorkerExtensions(
 		if (isSlateSelfLoad(unit.path, unit.toolPaths, unitName === undefined ? [] : [unitName])) continue;
 		// (b) Name collision (AD44/RG2): checked across the WHOLE unit, not just a
 		// matched tool — any collision withholds the unit and warns.
-		const collisions = unit.tools.map((t) => t.name).filter((n) => COLLISION_NAMES.has(n));
+		const collisions = unit.tools.map((t) => t.name).filter((n) => reserved.has(n));
 		if (collisions.length > 0) {
 			warn(
 				`slate: worker extension ${sanitizeForNotify(unit.path)} withheld from workers — it registers ` +
@@ -484,10 +488,11 @@ export function createWorkerExtensionResolver(
 	pi: ExtensionAPI,
 	getPatterns: () => string[],
 	warn: (msg: string) => void = () => {},
+	handoffEnabled = false,
 ): () => WorkerExtensionSet {
 	let cached: WorkerExtensionSet | undefined;
 	return () => {
-		if (cached === undefined) cached = resolveWorkerExtensions(pi, getPatterns(), warn);
+		if (cached === undefined) cached = resolveWorkerExtensions(pi, getPatterns(), warn, handoffEnabled);
 		return cached;
 	};
 }

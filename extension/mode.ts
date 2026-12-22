@@ -440,6 +440,7 @@ export function registerSlateMode(
 	saveSummary: typeof saveStartupSummary = saveStartupSummary,
 	writeModel: typeof writeProjectModel = writeProjectModel,
 	lookupTools?: ThreadLookupTools,
+	handoffTool?: ThreadLookupTools,
 ): void {
 	let savedTools: string[] | undefined;
 	let uiCtx: ExtensionContext | undefined;
@@ -579,18 +580,19 @@ export function registerSlateMode(
 		const registered = pi.getAllTools();
 		const base = ORCHESTRATOR_TOOLS.filter(name => !isRecordTool(name) ||
 			registered.find(tool => tool.name === name)?.parameters === recordSchemas[name]);
-		return [...base, ...(lookupTools?.allowedNames() ?? [])];
+		return [...base, ...(lookupTools?.allowedNames() ?? []), ...(handoffTool?.allowedNames() ?? [])];
 	};
 
+	const withholdOutside = (name: string) => lookupTools?.withheld(name) || handoffTool?.withheld(name);
 	const outsideTools = (names: string[]) =>
-		names.filter(name => !CHANGE_TOOLS.has(name) && !lookupTools?.withheld(name));
+		names.filter(name => !CHANGE_TOOLS.has(name) && !withholdOutside(name));
 
 	const enforceToolLimit = (allowedTools: string[]) => {
 		const active = pi.getActiveTools();
 		if (savedTools) {
 			const seen = new Set(savedTools);
 			for (const name of active) {
-				if (!CHANGE_TOOLS.has(name) && !lookupTools?.withheld(name) && !allowedTools.includes(name) && !seen.has(name)) {
+				if (!CHANGE_TOOLS.has(name) && !withholdOutside(name) && !allowedTools.includes(name) && !seen.has(name)) {
 					savedTools.push(name);
 					seen.add(name);
 				}
@@ -602,6 +604,7 @@ export function registerSlateMode(
 	};
 
 	const setMode = (on: boolean, persist: boolean) => {
+		handoffTool?.setEnabled(on && getConfig().workflow?.inSessionHandoff === true);
 		if (on && !store.orchestratorMode) {
 			savedTools = outsideTools(pi.getActiveTools());
 			enforceToolLimit(getOrchestratorTools());
@@ -683,6 +686,7 @@ export function registerSlateMode(
 		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume | effective (no arg toggles)",
 		handler: async (args, ctx) => {
 			const trimmed = args?.trim() ?? "";
+			if (hooks.finishDeferredReset?.(ctx, trimmed)) return;
 			const [verb, ...rest] = trimmed.split(/\s+/);
 			const arg = verb?.toLowerCase();
 			const hard = arg === "handoff" && rest[0] === "--hard";
@@ -803,7 +807,7 @@ export function registerSlateMode(
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
-			const next = active.filter(name => !lookupTools?.withheld(name));
+			const next = active.filter(name => !withholdOutside(name));
 			if (next.length !== active.length) pi.setActiveTools(next);
 			return;
 		}
@@ -831,7 +835,7 @@ export function registerSlateMode(
 	});
 
 	pi.on("tool_call", (event) => {
-		const refusal = lookupTools?.callRefusal(event.toolName);
+		const refusal = lookupTools?.callRefusal(event.toolName) ?? handoffTool?.callRefusal(event.toolName);
 		if (refusal !== undefined) return { block: true, reason: refusal };
 		if (isRecordTool(event.toolName)) {
 			if (!store.orchestratorMode) return { block: true, reason: outsideMode().message };
@@ -1015,6 +1019,7 @@ export function registerSlateMode(
 				seededMode = true;
 			}
 		}
+		handoffTool?.setEnabled(store.orchestratorMode && getConfig().workflow?.inSessionHandoff === true);
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
 			const next = outsideTools(active);
