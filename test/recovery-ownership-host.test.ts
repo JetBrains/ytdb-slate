@@ -4277,7 +4277,16 @@ for (const scenario of [
 			const entry = sent[0]!;
 			assert.ok(entry.type === "custom_message");
 			assert.equal(entry.display, false);
-			assert.match(String(entry.content), /Purpose: user-request\.[\s\S]*Save and verify typed handoff entries in order:[\s\S]*active subtree log if present, then root log[\s\S]*after verified saves[\s\S]*failure brief[\s\S]*recovery stop[\s\S]*goal, thread states with episode ids, and next actions[\s\S]*Do not wait for workers\. Call handoff now with the brief and purpose user-request\.$/);
+			assert.equal(entry.content, [
+				"[slate] The user requested a handoff in this session. Purpose: user-request.",
+				...(requestFocus ? ["Handoff focus: Inspect records"] : []),
+				"Start no other user work. The owning orchestrator can use slate_log.",
+				"Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+				"Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+				"Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+				"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
+				"Do not wait for workers. Call handoff now with the brief and purpose user-request.",
+			].join("\n"));
 			assert.equal(String(entry.content).includes("Handoff focus: Inspect records"), !!requestFocus);
 			const delivery = requestActive ? 1 : 0;
 			assert.equal(requests[delivery]!.filter(message => message.includes("The user requested a handoff")).length, 1);

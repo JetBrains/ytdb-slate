@@ -14,9 +14,9 @@
  * with only pauseThresholdPercent leaves threshold compaction to Pi.
  * The contextBudget setting selects the token budget rule.
  *
- * /slate handoff [focus] → startHandoff(): captures the orchestrator's last
- * assistant message as the brief, appends a hidden `slate-handoff` custom
- * entry to the successor during newSession setup, and opens that session.
+ * With workflow.inSessionHandoff on, /slate handoff [focus] requests a reset
+ * in the current session. With it off, the command opens a replacement
+ * session and uses the last assistant message as the brief.
  *
  * Adoption: session replacement tears down this extension instance. The new
  * instance reads the successor-bound entry only when no `slate-state` entry
@@ -420,8 +420,10 @@ export function registerSlateHandoff(
 		"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
 	];
 	const handoffInstruction = (purpose: "user-request" | "context-budget") =>
-		`Do not wait for workers. Call handoff ${purpose === "user-request" ? "now" : "promptly"} with the brief and purpose ${purpose}.`;
-	const budgetNotice = "Slate asked the orchestrator to hand off in this session. To request a handoff, run /slate handoff [focus]. For a hard handoff, run /slate handoff --hard [focus].";
+		purpose === "user-request"
+			? "Do not wait for workers. Call handoff now with the brief and purpose user-request."
+			: "Call handoff promptly with the brief and purpose context-budget. Waiting for workers can add input beyond the budget.";
+	const budgetNotice = "The orchestrator should now hand off in this session. If it does not, run /slate handoff [focus]. If that does not help, run /slate handoff --hard [focus].";
 	const replacementNotice = "Run /slate handoff --context-budget [focus] to continue in a fresh session.";
 	const disregardPause = "(If slate has since been resumed or unpaused, disregard this message.)";
 	const pauseInstructions = (headline: string, inSession: boolean, intercept = false) =>
@@ -574,11 +576,11 @@ export function registerSlateHandoff(
 			return;
 		}
 		if (store.pauseReason === "adoption") {
-			reportReset(ctx, "slate: handoff is not available during a model adoption pause.");
+			reportReset(ctx, "slate: handoff is not available during a model adoption pause. Choose a permitted model and effort, then run /slate resume.");
 			return;
 		}
 		if (purpose && purpose !== "user-request") {
-			reportReset(ctx, "slate: the orchestrator passes this purpose to the handoff tool.");
+			reportReset(ctx, "slate: no request was sent. The orchestrator passes this purpose to the handoff tool. To request a handoff now, run /slate handoff [focus].");
 			return;
 		}
 		const sessionId = ctx.sessionManager.getSessionId();

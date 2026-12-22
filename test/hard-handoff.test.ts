@@ -392,7 +392,7 @@ test("hard handoff refuses disabled and adoption cases before side effects", { t
 	assert.match(enabled.notices[0]!, /adoption pause.*slate resume/);
 });
 
-test("plain handoff enters session replacement with the hard setting off and on", { timeout: 2000 }, async t => {
+test("plain handoff accepts a budget purpose for replacement and refuses other purposes with in-session handoff on", { timeout: 2000 }, async t => {
 	for (const enabled of [false, true]) {
 		const f = fixture(t, enabled);
 		if (!enabled) {
@@ -401,8 +401,9 @@ test("plain handoff enters session replacement with the hard setting off and on"
 			continue;
 		}
 		for (const option of ["track-boundary", "post-check", "context-budget"]) {
+			const before = f.notices.length;
 			await f.command(`handoff --${option} Focus`);
-			assert.match(f.notices.at(-1)!, /orchestrator passes this purpose to the handoff tool/);
+			assert.deepEqual(f.notices.slice(before), ["slate: no request was sent. The orchestrator passes this purpose to the handoff tool. To request a handoff now, run /slate handoff [focus]."], option);
 			assert.deepEqual([f.operations, f.messages, f.entries], [[], [], []]);
 		}
 		f.accept("brief");
@@ -436,7 +437,7 @@ test("a request is refused during either reset, replacement or adoption", { time
 	await hard.done();
 	f.store.pauseReason = "adoption";
 	await f.command("handoff");
-	assert.match(f.notices.at(-1)!, /not available during a model adoption pause/);
+	assert.equal(f.notices.at(-1), "slate: handoff is not available during a model adoption pause. Choose a permitted model and effort, then run /slate resume.");
 	f.store.pauseReason = "context-budget";
 	let reject!: (error: Error) => void;
 	f.replace(() => new Promise((_resolve, fail) => { reject = fail; }));
@@ -461,7 +462,7 @@ async function prepareRequestedReset(f: ReturnType<typeof fixture>, brief: strin
 	return { result, done, options };
 }
 
-for (const scenario of ["latest", "clear focus", "send failure", "failed repeat", "notice failure", "mode off", "session mismatch", "aborted retry", "failed retry", "normal consumes", "hard consumes"] as const) {
+for (const scenario of ["latest", "clear focus", "bare clears focus", "send failure", "failed repeat", "notice failure", "mode off", "session mismatch", "aborted retry", "failed retry", "normal consumes", "hard consumes"] as const) {
 	test(`handoff request focus: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
 		t.after(() => f.endReset());
@@ -470,6 +471,7 @@ for (const scenario of ["latest", "clear focus", "send failure", "failed repeat"
 		await f.command("handoff First focus");
 		if (scenario === "latest") await f.command("handoff --user-request Latest focus");
 		if (scenario === "clear focus") await f.command("handoff --user-request");
+		if (scenario === "bare clears focus") await f.command("handoff");
 		if (scenario === "failed repeat") {
 			f.broken("send");
 			await f.command("handoff Rejected focus");
@@ -523,12 +525,40 @@ for (const scenario of ["latest", "clear focus", "send failure", "failed repeat"
 	});
 }
 
+for (const kind of ["normal", "hard"] as const) {
+	test(`a verified ${kind} reset consumes a bare request before a later budget pause`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		t.after(() => f.endReset());
+		await f.command("handoff");
+		if (kind === "normal") {
+			const first = await prepareRequestedReset(f, "first brief");
+			await f.finish(first.result);
+			await first.done;
+			f.countRun();
+		} else {
+			const hard = await f.start();
+			await f.finish(await f.compact("manual", hard.options.customInstructions));
+			await hard.done();
+		}
+		assert.equal(f.store.paused, false);
+		f.store.paused = true;
+		f.store.pauseReason = "context-budget";
+		const { result, done } = await prepareRequestedReset(f, "budget brief");
+		assert.equal(result.compaction.summary, "A normal handoff reset the conversation in this same session.\n\nHandoff purpose: context-budget.\n\nHandoff brief:\nbudget brief");
+		f.endReset();
+		await done;
+	});
+}
+
 for (const source of ["command", "budget"]) {
 	for (const outcome of ["cancelled", "failed"]) {
 		test(`hard handoff reuses purpose after ${outcome} normal reset from ${source}`, { timeout: 2000 }, async t => {
 			const f = fixture(t);
 			t.after(() => f.endReset());
-			if (source === "command") await f.command("handoff Requested focus");
+			if (source === "command") {
+				f.purpose("context-budget");
+				await f.command("handoff Requested focus");
+			}
 			if (outcome === "cancelled") {
 				f.accept("normal brief");
 				await f.event("agent_settled", { aborted: true });

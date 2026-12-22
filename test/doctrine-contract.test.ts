@@ -1017,16 +1017,32 @@ Request /slate handoff [optional focus].`;
 test("the in-session pause addendum names the tool and only the applicable purpose", { timeout: 5000 }, async () => {
   const config = { workflow: { inSessionHandoff: true } };
   const running = await renderDoctrine(undefined, config);
+  const legacyRunning = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Stop saves on failure or unknown result. Explain it in the brief.
+Say "not written" only for proved no-write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.`;
   for (const reason of [undefined, "context-budget", "adoption"] as const) {
     const paused = await renderDoctrine(undefined, config, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
     assert.ok(paused.startsWith(running));
     const addendum = paused.slice(running.length);
     if (reason === "adoption") { assert.equal(addendum, ""); continue; }
-    assert.ok(addendum.length <= (reason === "context-budget" ? 591 : 574));
-    assert.ok(addendum.split("\n").length <= 13);
+    const legacy = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(legacy.startsWith(legacyRunning));
+    const legacyAddendum = legacy.slice(legacyRunning.length);
+    assert.ok(addendum.length <= Math.min(legacyAddendum.length, reason === "context-budget" ? 591 : 574));
+    assert.ok(addendum.split("\n").length <= Math.min(legacyAddendum.split("\n").length, 13));
     assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
-    assert.ok(addendum.endsWith(reason === "context-budget"
-      ? "Call handoff with the brief and purpose context-budget." : "Call handoff with the brief."));
+    assert.equal(addendum, expected + (reason === "context-budget"
+      ? "\nCall handoff promptly with the brief and purpose context-budget."
+      : "\nDo not wait for workers.\nCall handoff with the brief."), reason ?? "pause without a cause");
     if (!reason) assert.doesNotMatch(addendum, /context-budget/);
   }
 });

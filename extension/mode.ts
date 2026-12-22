@@ -11,8 +11,9 @@
  *     interactive sessions are seeded with the mode ON (unsaved until the
  *     first real state mutation).
  *
- * `/slate handoff [focus]` / `/slate resume` interact with the auto-pause
- * machinery in handoff.ts (context budget → paused → fresh-session handoff).
+ * With workflow.inSessionHandoff on, `/slate handoff [focus]` requests a reset
+ * in the current session. With it off, the command opens a replacement session.
+ * `/slate resume` can clear a pause without a handoff.
  */
 
 import { existsSync, lstatSync, readFileSync } from "node:fs";
@@ -403,8 +404,7 @@ Verify typed saves: subtree if present, then root. Root names any required subtr
 Stop saves on failure or unknown result. Explain it in the brief.
 Say "not written" only for proved no-write.
 Start the brief with the recovery stop and pending repair steps.
-Give goal, thread states with episode ids and next actions.
-Do not wait for workers.`;
+Give goal, thread states with episode ids and next actions.`;
 
 /**
  * Report one refused prompt on exactly ONE channel, and never throw.
@@ -855,8 +855,8 @@ export function registerSlateMode(
 			const budget = store.pauseReason === "context-budget";
 			if (config.workflow?.inSessionHandoff === true) {
 				parts.push(IN_SESSION_PAUSED_ADDENDUM + (budget
-					? "\nCall handoff with the brief and purpose context-budget."
-					: "\nCall handoff with the brief."));
+					? "\nCall handoff promptly with the brief and purpose context-budget."
+					: "\nDo not wait for workers.\nCall handoff with the brief."));
 			} else {
 				parts.push(budget ? PAUSED_ADDENDUM.replace("/slate handoff", "/slate handoff --context-budget") : PAUSED_ADDENDUM);
 			}
