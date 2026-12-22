@@ -37,7 +37,7 @@ The hard command accepts the four purpose options listed below.
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
 | Pi refuses because the history is too short to compact. | Work can proceed at a mandatory boundary. A hard handoff cannot reset the same short history. |
-| Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue. No second handoff is needed. |
+| Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |
 | A reset fails or is cancelled before completion. | Retry the handoff. Any existing pause stays in effect. |
 
 `/slate resume` ends a pause without a transfer.

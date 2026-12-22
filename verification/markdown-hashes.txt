@@ -22,7 +22,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 95331b328f037562e490e49dfd040b77218e2d8109cebe03d36e7768122c8de3  docs/configuration.md
 
-cd02ed81cc6c31e226b083db8c027f2a55973e6330fe00ace35d575f8fcabb45  docs/context-budget.md
+8332c8154593831420d238e0276d384e3abc69ee7f52f3dbb9ad94e65424c61b  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -78,9 +78,9 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-2844da9863e4d5b86a511c4b237b58bedaa4de3cde9e8de7fe7d320acb6c0cff  docs/safety-and-trust.md
+59e5b66051742a11684dbb1f05635fdfdeadef5c59fe19b1f030f0dea29d2f80  docs/safety-and-trust.md
 
-b0426145bd698f575809ac4c95a9692c24b6409bd01132780c6d585e80841691  docs/track-workflow.md
+e4c9f5babb89bd6a93b91504c76b391a283049d6c4d21dde2edbe1db0e3cee4d  docs/track-workflow.md
 
 150541bec07231953af096a6a23c2877dfcb9fa8da0b7be4983d61d3c99bad85  docs/user-notes.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-d3d4b9db21250259f2e0d43d26254ca7046db93a32f6a95ab866355e4ea03330  verification/README.md
+c3fb295ebe7aaa2e89046e577d17452f0c76648feae4d55f3e38832c660aaf7d  verification/README.md

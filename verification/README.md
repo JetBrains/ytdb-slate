@@ -1476,15 +1476,15 @@ With same-session reset disabled, the allowance stays 1,397 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 177,371 bytes with publishing off and 188,883 with publishing on.
-Publishing-off ordinary maximum limits are 213,480 bytes in phases 2–4 and 265,527 in phases 5–6.
-The nested research resume maxima are 222,532 bytes with publishing off and 234,044 with publishing on.
+Ordinary research maximum limits are 177,364 bytes with publishing off and 188,876 with publishing on.
+Publishing-off ordinary maximum limits are 213,473 bytes in phases 2–4 and 265,520 in phases 5–6.
+The nested research resume maxima are 222,525 bytes with publishing off and 234,037 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
-Publishing-off ordinary required limits are 93,595 bytes in phase 1, 129,704 in phases 2–4 and 153,868 in phases 5–6.
+Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 224,992 bytes.
-Publishing-off ordinary research measures 93,595 required and 177,371 maximum bytes.
-The separate child research reservation limits are 93,595 required and 177,371 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 224,985 bytes.
+Publishing-off ordinary research measures 93,588 required and 177,364 maximum bytes.
+The separate child research reservation limits are 93,588 required and 177,364 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.

@@ -520,7 +520,7 @@ If pi refuses the reset because the history is short, the orchestrator proceeds.
 On resume, it reuses recorded transfers and refusals.
 
 ::tw-boundary-proof With `workflow.inSessionHandoff` on, a verified reset in the same session completes the transfer, including a hard handoff.
-The orchestrator reads the reset message and the `handoff` entry that it saved before the call.
+The orchestrator reads the reset message and its `handoff` entry saved before the reset.
 It records the transfer for the boundary that this entry names.
 A purpose label, a saved entry or a tool acceptance alone proves no transfer.
 With the setting off, only a replacement session completes the transfer.
