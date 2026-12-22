@@ -356,9 +356,7 @@ Do not invent a problem, solution or decision to fill a part.
    State which relevant behavior stays the same under the proposal.
 8. Decisions.
    Give the current behavior for each decision.
-   State the behavior and consequence of each option.
-   Name any approved content each option changes.
-   Recommend one option and explain why.
+   Follow `track-workflow.md::tw-user-request`.
 
 ::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
 Explain what changed while leaving the stored design unchanged.
@@ -368,15 +366,25 @@ Use the safe write rules in [change-records.md](change-records.md).
 Record approval only after the stored design matches the approved content.
 Keep validation separate from final approval when both apply.
 
-Each question names the earlier content and gives the context needed for that decision.
 Put all open decisions in one section with separate choices for each decision.
 
+::tw-user-request When the orchestrator asks the user for a decision, approval, acceptance or information, the message answers these questions in plain words and any order.
+Omit a question only when it does not apply.
+Invent no option and state relevant unknowns.
+Put an identifier or workflow term only after its plain description, and explain the term at first use.
+A required track label may stand as a heading when the first sentence after it describes the work.
+1. Which work does the request concern?
+2. What happened, and why is the answer needed now?
+3. What is the current state, including committed work, whether that work is safe to keep and what does not work?
+4. What does each option mean, what approved content does it change, and what follows for product behavior, remaining work, later approvals and other planned work?
+5. If the evidence supports one, which option does the orchestrator recommend, and why?
+6. How does the user reply?
+
 Every message to the user must be complete on its own.
-State the substance before any identifier.
+State the substance before any identifier, except in a required track heading.
 State each item in words, including what was found, where it matters, and what follows.
 An index entry is exempt because an index is a list of pointers by design.
 The substance for each index entry lives in its referenced finding, packet, register entry, or final report.
-When asking for a decision, state each option and its consequence.
 Apply the self-contained message test: a reader who has read nothing except this message can act on it.
 The test governs claims, decisions, and options.
 It does not require the artifact under review to be inlined.

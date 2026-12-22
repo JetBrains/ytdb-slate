@@ -170,7 +170,7 @@ The summary names research logs as excluded from the other requirements.
 A high-level design remains governed even while it lives inside a research log.
 This document defines the precise scope of every rendering.
 
-The doctrine and the hidden writing reminder summarize `track-workflow.md::tw-explanation-rule`.
+The doctrine and the hidden writing reminder summarize `track-workflow.md::tw-explanation-rule` and `track-workflow.md::tw-user-request`.
 
 These requirements are not mechanical checker findings.
 The shipped checker has no rule for the reader's first language, vocabulary, idioms or bare-reference openers.
