@@ -234,7 +234,7 @@ export default function (pi: ExtensionAPI) {
 	// session_start ordering: restore → adopt successor → reconcile change owner
 	// → re-apply mode tools. Handoff must adopt before ownership is checked.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
-	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement, () => compressorRetryPolicy);
+	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement);
 	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.

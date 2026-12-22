@@ -32,7 +32,7 @@ function fixture(t: TestContext, enabled = true) {
 	let sessionId = "main";
 	let activeBranch = () => entries;
 	let isIdle = true;
-	const deferredCommands: string[] = [];
+	const deferredMarkers: string[] = [];
 	const messages: { content: string; customType: string; display: boolean; triggerTurn?: boolean }[] = [];
 	let replace: (request: () => Promise<unknown>) => Promise<unknown> = async () => { throw new Error("test replacement boundary"); };
 	const pi = {
@@ -52,11 +52,11 @@ function fixture(t: TestContext, enabled = true) {
 			if (broke.includes(customType)) throw new Error("write denied");
 			entries.push({ type: "custom", customType, data });
 		},
-		sendUserMessage(text: string, options: { expandPromptTemplates?: boolean }) {
-			assert.equal(options.expandPromptTemplates, true);
-			assert.match(text, /^\/slate slate-normal-handoff:/);
+		sendUserMessage(text: string, options?: { expandPromptTemplates?: boolean }) {
+			assert.equal(options?.expandPromptTemplates, undefined);
+			assert.match(text, /^slate-normal-handoff:/);
 			if (broke.includes("defer")) throw new Error("defer denied");
-			deferredCommands.push(text.slice("/slate ".length));
+			deferredMarkers.push(text);
 		},
 		sendMessage(message: { content: string; customType: string; display: boolean }, options: { triggerTurn?: boolean }) {
 			operations.push("send:" + message.customType);
@@ -76,7 +76,7 @@ function fixture(t: TestContext, enabled = true) {
 	const config = { workflow: { inSessionHandoff: enabled } };
 	let readConfig = () => config;
 	const handoff = registerSlateHandoff(pi, store, () => readConfig(), assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; },
-		() => ({ enabled: true, maxRetries: 1, baseDelayMs: 100 }));
+	);
 	registerSlateMode(pi, store, handoff, () => config, assert.fail);
 	const ctx = {
 		cwd, hasUI: true,
@@ -122,7 +122,11 @@ function fixture(t: TestContext, enabled = true) {
 		handlers.get("agent_start")![0]!({}, ctx);
 	};
 	return {
-		store, ctx, entries, notices, operations, event, compact, start, finish, accept, messages, deferredCommands,
+		store, ctx, entries, notices, operations, event, compact, start, finish, accept, messages,
+		marker: () => {
+			const text = deferredMarkers.shift();
+			return text && event("input", { text, source: "extension" });
+		},
 		ownsNormalReset: handoff.ownsNormalReset, countRun,
 		busy: () => { isIdle = false; },
 		config: (fn: typeof readConfig) => { readConfig = fn; },
@@ -165,9 +169,15 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 		if (scenario === "busy") f.busy();
 		if (scenario === "ran first") f.countRun();
 		if (scenario === "shutdown") f.endReset();
-		const started = f.deferredCommands[0] ? f.command(f.deferredCommands[0]) : undefined;
+		const started = f.marker();
 		await tick();
-		if (["abort", "user", "branch", "busy", "ran first", "shutdown", "defer failure"].includes(scenario)) {
+		if (scenario === "busy") {
+			assert.equal(f.pending(), undefined);
+			assert.equal(f.ownsNormalReset(), true);
+			f.endReset();
+			return;
+		}
+		if (["abort", "user", "branch", "ran first", "shutdown", "defer failure"].includes(scenario)) {
 			await started;
 			assert.equal(f.pending(), undefined);
 			assert.equal(f.ownsNormalReset(), false);
@@ -215,6 +225,8 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 		if (scenario === "newer") f.entries.push({ type: "compaction", id: "newer" });
 		if (scenario === "send failure") f.broken("send");
 		await tick();
+		await f.marker();
+		await tick();
 		assert.equal(f.ownsNormalReset(), false);
 		const expectedFailures = scenario === "save failures" ? 2 : scenario === "success" || scenario === "already ran" || scenario === "ran before verification" ? 0 : 1;
 		assert.deepEqual(f.messages.filter(message => message.customType === "slate-handoff-failure").map(message => message.triggerTurn), Array(expectedFailures).fill(false));
@@ -222,31 +234,31 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 	});
 }
 
-for (const scenario of ["stopped", "unreadable", "no edit", "other target", "replacement", "overflow", "later reply", "missing call", "nonretryable"] as const) {
+for (const scenario of ["stopped", "unreadable", "no edit", "other target", "replacement", "overflow", "later reply", "missing call", "early edit"] as const) {
 	test(`normal handoff retry evidence: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
 		f.accept("brief");
 		const call = f.entries[0]!;
 		f.entries.push({ type: "message", id: "attempt", message: {
 			role: "assistant", stopReason: "error",
-			errorMessage: scenario === "overflow" ? "503 service unavailable: context_length_exceeded"
-				: scenario === "nonretryable" ? "Invalid API key" : "503 service unavailable",
+			errorMessage: scenario === "overflow" ? "503 service unavailable: context_length_exceeded" : "503 service unavailable",
 		} });
+		if (scenario !== "early edit") await f.event("agent_end");
 		if (scenario !== "no edit") f.entries.push({
 			type: "context_edit", id: "omit", timestamp: new Date(0).toISOString(), targetId: scenario === "other target" ? call.id : "attempt",
 			replacement: scenario === "replacement" ? { role: "assistant", content: [] } : null,
 		});
+		if (scenario === "early edit") await f.event("agent_end");
 		if (scenario === "later reply") {
-			await f.event("turn_start", { timestamp: 100 });
 			f.entries.push({ type: "message", id: "reply", message: { role: "assistant", stopReason: "stop" } });
 		}
 		if (scenario === "missing call") f.branch(() => f.entries.slice(1));
 		if (scenario === "unreadable") f.branch(() => { throw new Error("branch read denied"); });
+		await f.event("agent_before_settle");
 		await f.event("agent_settled", { aborted: false });
 		assert.equal(f.ownsNormalReset(), true);
 		if (scenario === "unreadable") f.branch(() => f.entries);
-		assert.equal(f.deferredCommands.length, 1);
-		const started = f.command(f.deferredCommands[0]!);
+		const started = f.marker();
 		await tick();
 		const reason = scenario === "stopped" ? /the accepting run stopped/
 			: scenario === "unreadable" ? /could not read the session branch/
@@ -269,6 +281,8 @@ for (const scenario of ["stopped", "unreadable", "no edit", "other target", "rep
 			const result = await f.compact("manual", options.customInstructions);
 			await f.finish(result);
 			await started;
+			await tick();
+			await f.marker();
 			await tick();
 			assert.equal(f.ownsNormalReset(), false);
 			assert.deepEqual(f.messages.map(message => message.customType), ["slate-normal-handoff"]);

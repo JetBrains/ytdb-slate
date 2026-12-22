@@ -668,7 +668,6 @@ export function registerSlateMode(
 			reportPausedInput(ctx, store.pauseReason);
 			return { action: "handled" };
 		}
-		if (hooks.observeResetInput?.(event.text, event.source)) return { action: "handled" };
 		// Registered slash commands return before pi emits input. Extension and
 		// RPC messages are not prompts submitted in this terminal session.
 		if (summaryVisible && ctx.mode === "tui" && event.source === "interactive") {
@@ -687,11 +686,6 @@ export function registerSlateMode(
 		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume | effective (no arg toggles)",
 		handler: async (args, ctx) => {
 			const trimmed = args?.trim() ?? "";
-			const deferred = hooks.handleDeferredReset?.(ctx, trimmed);
-			if (deferred) {
-				await deferred;
-				return;
-			}
 			const [verb, ...rest] = trimmed.split(/\s+/);
 			const arg = verb?.toLowerCase();
 			const hard = arg === "handoff" && rest[0] === "--hard";

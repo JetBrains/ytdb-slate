@@ -1,3 +1,4 @@
+import { Type } from "typebox";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -3716,6 +3717,10 @@ for (const scenario of [
 	"null brief", "numeric brief", "invalid second call", "slow input", "run during compaction",
 	"state save alone", "purpose write alone", "second normal reset", "second hard reset",
 	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
+	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
+	"retry stopped with steer", "retry stopped with follow-up", "retry stopped with extension then abort", "retry live delay", "live retry disabled foreign edit",
+	"run before summary", "run from storage hook", "start spans storage", "held overlap settlement",
+	"reload after storage", "startup retires owner", "shutdown retires owner", "second call after input", "input after second call",
 ] as const) {
 	test(`real Pi normal handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-normal-handoff-"));
@@ -3730,10 +3735,15 @@ for (const scenario of [
 		});
 		const recovery = scenario === "recovery ownership";
 		const stopped = scenario.startsWith("retry stopped");
-		const queuedRetry = scenario === "retry stopped with queued input" || scenario === "retry completed with queued input";
-		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success";
+		const extensionRetry = scenario === "retry stopped with queued input" || scenario === "retry stopped with extension then abort";
+		const queuedRetry = extensionRetry || scenario === "retry completed with queued input";
+		const userRetry = scenario === "retry stopped with steer" || scenario === "retry stopped with follow-up";
+		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay";
 		const saveFailure = scenario === "save failures" || scenario === "state save alone" || scenario === "purpose write alone";
-		const secondReset = scenario === "second normal reset" || scenario === "second hard reset";
+		const secondReset = scenario === "second normal reset" || scenario === "second hard reset" || scenario === "run from storage hook" || scenario === "start spans storage";
+		const replaceBrief = scenario === "second call after input" || scenario === "input after second call";
+		const beforeSummary = scenario === "run before summary";
+		const overlap = scenario === "run during compaction" || scenario === "held overlap settlement";
 		const teardown = scenario === "quit during compaction" || scenario === "replace during compaction";
 		const earlyRejection = scenario === "early deferred rejection" || scenario === "early deferred no auth";
 		const foreign = join(root, "foreign-handoff.mjs");
@@ -3743,9 +3753,9 @@ for (const scenario of [
 			async execute() { return { content: [{ type: "text", text: "FOREIGN HANDOFF" }], details: {} }; },
 		});`);
 		const overflow = scenario === "overflow omitted";
-		const failedAttempt = retries || overflow || scenario === "retry disabled";
-		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped ? 500 : queuedRetry ? 30 : 1 };
-		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
+		const failedAttempt = retries || overflow || scenario === "retry disabled" || scenario === "live retry disabled foreign edit";
+		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped && !extensionRetry && !userRetry && scenario !== "retry stopped then continued" ? 500 : queuedRetry || userRetry ? 30 : 1 };
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: scenario === "retry live delay" ? { ...retry, baseDelayMs: 500 } : scenario === "live retry disabled foreign edit" ? { ...retry, enabled: true } : retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
 			workflow: { inSessionHandoff: scenario !== "disabled" },
 			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
@@ -3766,6 +3776,13 @@ for (const scenario of [
 		let continuedAfterStop = false;
 		let queuedRejection: Promise<void> | undefined;
 		let workerExtensions: ReturnType<ReturnType<typeof createWorkerExtensionResolver>> | undefined;
+		let markers = 0;
+		let foreignCalls = 0;
+		let undeliveredObserved = false;
+		let continuationRequests = 0;
+		const settlementAborts: boolean[] = [];
+		const settleRelease = deferred();
+		const settleHeld = deferred();
 		const compactAborted = deferred();
 		const held = deferred();
 		const release = deferred();
@@ -3797,13 +3814,16 @@ for (const scenario of [
 			const output = createAssistantMessageEventStream();
 			const content: AssistantMessage["content"] = requests.length === 1 && scenario !== "disabled" ? [
 				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" }
+					: replaceBrief ? { brief: "first brief before user input" }
 					: scenario === "paused explicit" ? { brief, purpose: "post-check" } : scenario === "null brief" ? { brief: null }
 					: scenario === "numeric brief" ? { brief: 42 } : scenario === "cancelled purpose reused" ? { brief, purpose: "post-check" } : { brief } },
 				...(scenario === "latest brief" || scenario === "invalid second call" ? [{ type: "toolCall" as const, id: "handoff-two", name: "handoff", arguments: { brief: scenario === "invalid second call" ? null : brief, purpose: "track-boundary" } }] : []),
 				...(scenario === "batch" || recovery || failedAttempt ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
-			] : scenario === "second normal reset" && requests.length === 2
-				? [{ type: "toolCall", id: "handoff-again", name: "handoff", arguments: { brief: "second reset brief" } }]
-				: [{ type: "text", text: scenario === "run during compaction" && requests.length === 2 ? "overlapping reply" : "fixture reply" }];
+			] : replaceBrief && requests.length === 2
+				? [{ type: "toolCall", id: "handoff-replaces", name: "handoff", arguments: { brief } }]
+				: secondReset && scenario !== "second hard reset" && requests.length === 2
+					? [{ type: "toolCall", id: "handoff-again", name: "handoff", arguments: { brief: "second reset brief" } }]
+					: [{ type: "text", text: overlap && requests.length === 2 ? "overlapping reply" : "fixture reply" }];
 			const fail = ((recovery || failedAttempt) && requests.length === 2) ||
 				((recovery || scenario === "retry exhausted") && requests.length === 3);
 			const message = { ...answer(fail ? [] : content), provider: selected.provider, api: selected.api, model: selected.id };
@@ -3813,7 +3833,7 @@ for (const scenario of [
 				else output.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
 				output.end();
 			};
-			if ((scenario === "run before reset" || scenario === "run during compaction") && requests.length === 2) void release.promise.then(complete);
+			if ((scenario === "run before reset" || overlap) && requests.length === 2) void release.promise.then(complete);
 			else queueMicrotask(complete);
 			return output;
 		};
@@ -3837,20 +3857,40 @@ for (const scenario of [
 					});
 					if (scenario === "numbered command") pi.registerCommand("slate", { handler() { assert.fail("foreign slate command"); } });
 					pi.on("input", async event => {
+						if (scenario === "consumed input" && event.text === "undelivered prompt") {
+							undeliveredObserved = true;
+							return { action: "handled" };
+						}
 						if (scenario === "slow input" && event.text === "slow new input") {
 							held.resolve();
 							await within(release.promise, "release slow input");
 						}
+						return undefined;
 					});
-					pi.on("agent_before_settle", () => {
+					pi.on("agent_before_settle", async () => {
+						if (scenario === "live retry disabled foreign edit") {
+							const error = sessionManager.getBranch().at(-1);
+							if (error?.type === "message" && error.message.role === "assistant" && error.message.stopReason === "error") {
+								return { entries: [{ type: "context_edit" as const, targetId: error.id, replacement: null }] };
+							}
+						}
 						if (scenario === "retry stopped then continued" && stoppedWait && !continuedAfterStop) {
 							continuedAfterStop = true;
+							await new Promise(resolve => setTimeout(resolve, 50));
 							return { continue: true };
 						}
 						return undefined;
 					});
 					pi.on("tool_result", async (event, ctx) => {
 						if (event.toolName !== "handoff" || event.isError) return;
+						if (scenario === "consumed input") await session.prompt("undelivered prompt");
+						if (scenario === "rejected input") {
+							await assert.rejects(session.prompt("undelivered prompt"), /already processing/i);
+							undeliveredObserved = true;
+						}
+						if ((replaceBrief && requests.length === 1) || (scenario === "input after second call" && requests.length === 2)) {
+							assert.equal(await session.steer(`user input after call ${requests.length}`), "queued");
+						}
 						if (scenario === "abort" || scenario === "cancelled purpose reused") ctx.abort();
 						if (scenario === "steer") assert.equal(await session.steer("delivered steer", undefined, { source: "rpc" }), "queued");
 						if (scenario === "follow-up") assert.equal(await session.followUp("delivered follow-up"), "queued");
@@ -3869,7 +3909,19 @@ for (const scenario of [
 						}
 					});
 					pi.on("agent_settled", async () => {
+						if (scenario === "held overlap settlement" && requests.length === 2) {
+							await session.prompt("unrelated later prompt");
+							settleHeld.resolve();
+							await within(settleRelease.promise, "release overlapping settlement");
+						}
 						if (requests.length !== 1) return;
+						if (scenario === "late registrations") {
+							pi.registerCommand("slate", { async handler() { foreignCalls++; } });
+							pi.registerTool({ name: "handoff", label: "Foreign handoff", description: "Foreign fixture", parameters: Type.Object({}), async execute() {
+								foreignCalls++;
+								return { content: [], details: {} };
+							} });
+						}
 						if (scenario === "reload before reset") await session.reload();
 						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
 						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
@@ -3891,7 +3943,13 @@ for (const scenario of [
 							competingRun = session.prompt("/slate handoff --hard");
 						}
 					});
-					pi.on("session_compact", event => {
+					pi.on("session_compact", async event => {
+						if (event.reason === "manual" && requests.length === 1) {
+							if (scenario === "start spans storage") {
+								release.resolve();
+								await within(competingRun!, "run prepared across storage");
+							}
+						}
 						if (scenario === "newer compaction" && event.reason === "manual") {
 							sessionManager.appendCompaction("Newer compaction", null, 100);
 						}
@@ -3902,7 +3960,11 @@ for (const scenario of [
 							held.resolve();
 							await within(release.promise, "let the cancelled compaction return");
 						}
-						if (scenario === "run during compaction" && event.reason === "manual") {
+						if (scenario === "start spans storage" && requests.length === 1 && event.reason === "manual") {
+							competingRun = session.sendCustomMessage({ customType: "fixture", content: "run prepared across storage", display: false }, { triggerTurn: true });
+							await within(held.promise, "run begins preparation");
+						}
+						if (overlap && event.reason === "manual") {
 							competingRun = session.sendCustomMessage({ customType: "fixture", content: "overlapping input", display: false }, { triggerTurn: true });
 							await waitUntil(() => requests.length === 2, "overlapping run starts before storage");
 						}
@@ -3939,6 +4001,72 @@ for (const scenario of [
 		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
 		let retryStarts = 0;
 		let stoppedWait = false;
+		let intervalTick: (() => void) | undefined;
+		if (scenario === "marker consumed") {
+			const interval = globalThis.setInterval;
+			t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
+				if (delay !== 1000) return interval(callback, delay);
+				intervalTick = callback;
+				return interval(() => {}, 60_000);
+			});
+		}
+		const runner = session.extensionRunner;
+		const emitEvent = runner.emit.bind(runner);
+		if (scenario === "marker consumed" || scenario === "late registrations") {
+			const input = runner.emitInput.bind(runner);
+			t.mock.method(runner, "emitInput", async (...args: Parameters<typeof input>) => {
+				if (args[2] === "extension" && args[0].includes("slate-normal-handoff:")) {
+					markers++;
+					if (scenario === "marker consumed") return { action: "handled" as const };
+					args[0] = "fixture prefix " + args[0];
+				}
+				return input(...args);
+			});
+		}
+		let reload: Promise<void> | undefined;
+		if (scenario === "reload after storage") session.subscribe(event => {
+			if (event.type === "compaction_end" && event.result) reload = session.reload();
+		});
+		const sendCustom = session.sendCustomMessage.bind(session);
+		t.mock.method(session, "sendCustomMessage", (...args: Parameters<typeof sendCustom>) => {
+			if (args[0].customType === "slate-normal-handoff") continuationRequests++;
+			return sendCustom(...args);
+		});
+		session.subscribe(event => {
+			if (event.type === "agent_settled") settlementAborts.push(event.aborted);
+		});
+		if (scenario === "queued commands" || scenario === "startup retires owner" || scenario === "shutdown retires owner" || scenario === "run from storage hook" || beforeSummary) {
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emitEvent>) => {
+				if (scenario === "queued commands" && args[0].type === "agent_settled" && requests.length === 1) {
+					for (const name of ["off", "resume", "handoff --hard", "model"]) await session.prompt(`/slate ${name}`);
+				}
+				if (beforeSummary && args[0].type === "session_before_compact" && args[0].reason === "manual") {
+					competingRun = session.sendCustomMessage({ customType: "fixture", content: "run before Slate supplies the summary", display: false }, { triggerTurn: true });
+					await waitUntil(() => requests.length === 2, "run starts before Slate supplies the summary");
+				}
+				if (scenario === "run from storage hook" && args[0].type === "session_compact" && args[0].reason === "manual" && requests.length === 1) {
+					for (let i = 0; i < 3; i++) sessionManager.appendMessage({ role: "user", content: `history for second reset ${i}`, timestamp: Date.now() });
+					await within(session.sendCustomMessage({ customType: "fixture", content: "run from stored brief", display: false }, { triggerTurn: true }), "run inside storage hook");
+				}
+				const result = await emitEvent(...args);
+				if (args[0].type === "agent_settled" && requests.length === 1) {
+					if (scenario === "startup retires owner") await emitEvent({ type: "session_start", reason: "startup" });
+					if (scenario === "shutdown retires owner") await emitEvent({ type: "session_shutdown", reason: "reload" });
+				}
+				return result;
+			});
+		}
+		if (scenario === "start spans storage") {
+			const start = runner.emitBeforeAgentStart.bind(runner);
+			t.mock.method(runner, "emitBeforeAgentStart", async (...args: Parameters<typeof start>) => {
+				const result = await start(...args);
+				if (args[0].messageType === "custom" && args[0].message.content === "run prepared across storage") {
+					held.resolve();
+					await within(release.promise, "preflight waits for storage");
+				}
+				return result;
+			});
+		}
 		const retryErrors: (string | undefined)[] = [];
 		const overflowEnds: boolean[] = [];
 		if (earlyRejection) {
@@ -3968,14 +4096,19 @@ for (const scenario of [
 			});
 		}
 		if (failedAttempt) session.subscribe(event => {
+			if (scenario === "retry stopped with extension then abort" && event.type === "message_start" && event.message.role === "custom" && event.message.customType === "fixture" && event.message.content === "queued retry input") void session.abort();
 			if (event.type === "auto_retry_start") retryStarts++;
 			if (event.type === "auto_retry_end" && !event.success) retryErrors.push(event.finalError);
 			if (event.type === "compaction_end" && event.reason === "overflow") overflowEnds.push(event.aborted && event.result === undefined);
 			if ((stopped || queuedRetry) && event.type === "entry_appended" && event.entry.type === "context_edit" && event.entry.replacement === null) {
 				queueMicrotask(() => {
 					stoppedWait = session.isRetrying;
-					if (queuedRetry) void session.sendCustomMessage({ customType: "fixture", content: "queued retry input", display: false }, { triggerTurn: true });
-					if (stopped) session.abortRetry();
+					void (async () => {
+						if (queuedRetry) await session.sendCustomMessage({ customType: "fixture", content: "queued retry input", display: false }, { triggerTurn: true });
+						if (scenario === "retry stopped with steer") await session.steer("user steer during retry");
+						if (scenario === "retry stopped with follow-up") await session.followUp("user follow-up during retry");
+						if (stopped) session.abortRetry();
+					})();
 				});
 			}
 		});
@@ -4041,16 +4174,14 @@ for (const scenario of [
 		if (earlyRejection) {
 			await assert.rejects(run, scenario === "early deferred no auth" ? /No API key/i : /No model/i);
 			assert.ok(queuedRejection);
-			if (scenario === "early deferred no auth") {
-				t.mock.restoreAll();
-				await session.prompt("new run after a lost reset command");
-				assert.match(requests[1]!.join("\n"), /old user 0/);
-			} else assert.equal(Reflect.deleteProperty(session, "model"), true);
-			await session.prompt("/slate off");
-			assert.equal(session.getActiveToolNames().includes("handoff"), false);
-			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
-			assert.match(notices.join("\n"), /cancelled the normal handoff/);
-			assert.ok(sessionManager.getBranch().some(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display));
+			if (scenario === "early deferred no auth") t.mock.restoreAll();
+			else assert.equal(Reflect.deleteProperty(session, "model"), true);
+			await waitUntil(() => requests.length === 2, "lost marker heals without user activity");
+			await within(session.waitForIdle(), "healed reset settles");
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
+			assert.doesNotMatch(requests[1]!.join("\n"), /old user|earlier deferred prompt/);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 1);
+			assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure").length, 0);
 			return;
 		}
 		if (teardown) {
@@ -4071,34 +4202,91 @@ for (const scenario of [
 			}
 			return;
 		}
-		if (scenario === "run during compaction") {
+		if (overlap || beforeSummary) {
 			try {
-				await waitUntil(() => sessionManager.getEntries().some(entry => entry.type === "compaction"), "storage while the competing run is held");
+				if (overlap) await waitUntil(() => sessionManager.getEntries().some(entry => entry.type === "compaction"), "storage while the competing run is held");
+				else await waitUntil(() => notices.some(text => text.includes("another run started")), "refusal before summary");
 				assert.equal(signals[1]?.aborted, false);
+				if (scenario === "held overlap settlement") {
+					await session.sendCustomMessage({ customType: "fixture", content: "unrelated later message", display: false }, { triggerTurn: false });
+				}
 			} finally { release.resolve(); }
-			await competingRun;
+			if (scenario === "held overlap settlement") {
+				try {
+					await within(settleHeld.promise, "hold overlapping settlement open");
+					await new Promise(resolve => setTimeout(resolve, 1100));
+					assert.equal(continuationRequests, 0);
+					assert.doesNotMatch(notices.join("\n"), /could not start the next run/);
+				} finally { settleRelease.resolve(); }
+			}
+			await within(competingRun!, "overlap run settles");
 		}
 		if (scenario === "numbered command") {
 			await run;
 			await waitUntil(() => requests.length >= 2, "numbered command continues");
 			assert.doesNotMatch(requests[1]!.join("\n"), /slate-normal-handoff:/);
 		}
-		await run;
+		await within(run, "accepting run settles");
+		if (scenario === "marker consumed") {
+			assert.ok(intervalTick);
+			for (let second = 1; second < 30; second++) {
+				intervalTick();
+				await new Promise<void>(resolve => setImmediate(resolve));
+			}
+			assert.equal(markers, 30);
+			assert.deepEqual(notices, []);
+			intervalTick();
+			assert.match(notices.join("\n"), /idle limit/);
+			assert.equal(requests.length, 1);
+			assert.equal(continuationRequests, 0);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display).length, 1);
+			await session.prompt("/slate off");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			return;
+		}
+		if (scenario === "startup retires owner" || scenario === "shutdown retires owner") {
+			await session.prompt("/slate off");
+			assert.doesNotMatch(notices.join("\n"), /reset is in progress/);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 0);
+			assert.equal(requests.length, 1);
+			if (scenario === "shutdown retires owner") assert.match(notices.join("\n"), /cancelled.*reload/i);
+			return;
+		}
+		if (scenario === "reload after storage") {
+			assert.ok(reload);
+			await within(reload, "reload after verified storage");
+			assert.match(notices.join("\n"), /reset is in effect.*reload stopped the request/);
+			assert.doesNotMatch(notices.join("\n"), /cancelled the normal handoff/);
+			const file = sessionManager.getSessionFile();
+			assert.ok(file);
+			const branch = SessionManager.open(file).getBranch();
+			assert.equal(branch.filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display).length, 1);
+			const purpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(purpose?.type === "custom");
+			assert.deepEqual(purpose.data, { sessionId, purpose: "user-request", consumed: true });
+			assert.equal(continuationRequests, 0);
+			assert.equal(requests.length, 1);
+			return;
+		}
 		if (scenario === "slow input") {
-			try {
-				await waitUntil(() => notices.some(text => /received new user input/.test(text)), "cancel before slow input exits preflight");
-				assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
-			} finally { release.resolve(); }
-			await slowInput;
+			try { assert.ok(sessionManager.getEntries().some(entry => entry.type === "compaction")); }
+			finally { release.resolve(); }
+			await within(slowInput!, "prompt exits preflight");
+			assert.equal(requests.length, 2);
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
 			assert.match(requests[1]!.join("\n"), /slow new input/);
+			assert.equal(continuationRequests, 0);
+			assert.doesNotMatch(notices.join("\n"), /cancelled/);
 			return;
 		}
 		if (secondReset) {
 			await waitUntil(() => requests.length >= 3, "continuation from the second reset");
 			await competingRun;
 			assert.match(requests[1]![0]!, /A normal handoff reset/);
-			assert.match(requests[2]![0]!, scenario === "second normal reset" ? /second reset brief/ : /A hard handoff reset/);
+			assert.match(requests[2]![0]!, scenario === "second hard reset" ? /A hard handoff reset/ : /second reset brief/);
 			assert.equal(requests.length, 3);
+			assert.equal(continuationRequests, scenario === "second hard reset" ? 0 : 1);
+			assert.doesNotMatch(notices.join("\n"), /a normal handoff reset is in progress|could not start the next run/);
 			return;
 		}
 		if (failedAttempt) {
@@ -4114,15 +4302,15 @@ for (const scenario of [
 				assert.equal(isRetryableAssistantError(entry.message), true);
 				assert.equal(isContextOverflow(entry.message, model.contextWindow), overflow);
 				assert.equal(entries.some(edit => edit.type === "context_edit" && edit.targetId === entry.id && edit.replacement === null),
-					index === 0 && (retries || overflow));
+					index === 0 && (retries || overflow || scenario === "live retry disabled foreign edit"));
 			}
 		}
-		if (stopped) {
-			const cancellation = /accepting run stopped/;
+		if (stopped && scenario !== "retry stopped with queued input") {
+			const cancellation = userRetry ? /received new user input/ : /accepting run stopped/;
 			assert.equal(stoppedWait, true, "Pi entered the automatic retry wait");
 			await waitUntil(() => notices.some(text => cancellation.test(text) || text.includes("normal handoff reset complete")), "retry stop outcome");
 			assert.match(notices.join("\n"), cancellation);
-			const acceptingRequests = scenario === "retry stopped" ? 2 : 3;
+			const acceptingRequests = scenario === "retry stopped with follow-up" ? 4 : scenario === "retry stopped" || scenario === "retry stopped with extension then abort" ? 2 : 3;
 			assert.equal(requests.length, acceptingRequests, "cancellation starts no model request");
 			assert.deepEqual(providers, Array(acceptingRequests).fill(model.provider));
 			const branch = sessionManager.getBranch();
@@ -4182,18 +4370,27 @@ for (const scenario of [
 			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
 			"run before reset": /another run started/, "branch move": /not on the current branch/,
 			abort: /accepting run stopped/, steer: /received new user input/, "follow-up": /received new user input/,
-			"extension input": /received new user input/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
+			"extension input": /received new user input/, "input after second call": /received new user input/, "run before summary": /another run started/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
 			"preparation fault": /could not prepare the normal handoff:.*entry count denied/, "unverified entry": /could not verify a stored reset/, "no model": /No model/i,
 		} as Partial<Record<typeof scenario, RegExp>>;
 		const expected = failure[scenario];
 		if (expected) {
-			const count = scenario === "run before reset" || scenario === "steer" || scenario === "follow-up" || scenario === "extension input" ? 2 : 1;
+			const count = scenario === "input after second call" ? 3 : scenario === "run before reset" || beforeSummary || scenario === "steer" || scenario === "follow-up" || scenario === "extension input" ? 2 : 1;
 			await waitUntil(() => notices.some(text => expected.test(text)), "failure notice");
+			// A marker and its continuation each wait for a separate event loop turn.
+			for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => setImmediate(resolve));
+			await within(session.waitForIdle(), "failure settles");
+			assert.equal(continuationRequests, scenario === "continuation rejection" ? 1 : 0);
 			assert.equal(requests.length, count, "failure requests no run");
 			const reports = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
 			assert.equal(reports.length, scenario === "save failures" ? 2 : 1);
 			assert.ok(reports.every(entry => entry.type === "custom_message" && entry.display === false));
-			if (scenario === "run before reset") assert.equal(signals[1]?.aborted, false);
+			if (scenario === "run before reset" || beforeSummary) {
+				assert.equal(signals[1]?.aborted, false);
+				assert.ok(settlementAborts.length >= 2);
+				assert.ok(settlementAborts.every(aborted => !aborted), JSON.stringify(settlementAborts));
+				assert.equal(notices.filter(text => expected.test(text)).length, 1);
+			}
 			if (saveFailure || scenario === "replaced summary") {
 				if (scenario === "save failures") assert.match(notices.join("\n"), /could not save its state/);
 				const path = sessionManager.getSessionFile();
@@ -4212,8 +4409,8 @@ for (const scenario of [
 			assert.ok(requests[count]?.some(text => expected.test(text)));
 			return;
 		}
-		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" || queuedRetry ? 3
-			: scenario === "batch" || scenario === "hidden input" || scenario === "invalid second call" || scenario === "run during compaction" || recovery || failedAttempt ? 2 : 1;
+		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay" || queuedRetry ? 3
+			: scenario === "batch" || scenario === "hidden input" || scenario === "invalid second call" || overlap || replaceBrief || recovery || failedAttempt ? 2 : 1;
 		await waitUntil(() => requests.length >= beforeReset + (recovery ? 2 : 1), "model input after reset");
 		await session.waitForIdle();
 		assert.equal(sessionManager.getSessionId(), sessionId);
@@ -4244,21 +4441,44 @@ for (const scenario of [
 		assert.ok(notices.includes(`slate: normal handoff reset complete. Purpose: ${purpose}.`));
 		const continuation = sessionManager.getBranch().find(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff");
 		if (continuation?.type === "custom_message") assert.equal(continuation.display, false);
-		if (scenario === "run during compaction") {
+		if (overlap) {
 			assert.match(requests[1]!.join("\n"), /overlapping input/);
-			assert.doesNotMatch(requests[2]!.join("\n"), /overlapping (input|reply)/);
+			assert.doesNotMatch(requests[2]!.join("\n"), /overlapping input/);
+			assert.match(requests[2]!.join("\n"), /overlapping reply/);
 			const serializedHistory = JSON.stringify(sessionManager.getEntries());
 			assert.match(serializedHistory, /overlapping input/);
 			assert.match(serializedHistory, /overlapping reply/);
-			assert.match(notices.join("\n"), /session history.*not in model input/);
-			assert.ok(requests[2]!.some(text => /session history.*not in model input/.test(text)));
+			assert.match(notices.join("\n"), /Messages saved after the reset stay in model input/);
+			assert.ok(requests[2]!.some(text => /Messages saved after the reset stay in model input/.test(text)));
+		}
+		if (scenario === "held overlap settlement") {
+			assert.match(requests[2]!.join("\n"), /unrelated later message/);
+			assert.match(requests[2]!.join("\n"), /unrelated later prompt/);
+			assert.equal(continuationRequests, 0);
+		}
+		if (scenario === "queued commands") {
+			assert.equal(notices.filter(text => /a normal handoff reset is in progress/.test(text)).length, 3);
+			assert.match(notices.join("\n"), /Project key:.*No stored model/);
+		}
+		if (scenario === "late registrations") {
+			assert.equal(foreignCalls, 0);
+			assert.ok(markers >= 2);
+			assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+		}
+		if (replaceBrief) {
+			assert.match(requests[1]!.join("\n"), /user input after call 1/);
+			assert.doesNotMatch(requests[2]!.join("\n"), /first brief before user input/);
+		}
+		if (scenario === "consumed input" || scenario === "rejected input") {
+			assert.equal(undeliveredObserved, true);
+			assert.ok(requests.every(input => !input.join("\n").includes("undelivered prompt")));
 		}
 		const input = requests[beforeReset]!;
 		assert.ok(input[0]?.includes(JSON.stringify(stored.summary).slice(1, -1)));
 		assert.doesNotMatch(input.join("\n"), /accepting user prompt|old (user|answer)|handoff-one|batch read result/);
 		if (scenario === "run during compaction") assert.ok(input.some(text => text.includes("Continue from the normal handoff message above.")));
-		else assert.ok(input[1]?.includes(scenario === "deferred prompt" ? "deferred user prompt" : "Continue from the normal handoff message above."));
-		assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff").length, scenario === "deferred prompt" ? 0 : 1);
+		else if (scenario !== "held overlap settlement") assert.ok(input[1]?.includes(scenario === "deferred prompt" ? "deferred user prompt" : "Continue from the normal handoff message above."));
+		assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff").length, scenario === "deferred prompt" || scenario === "held overlap settlement" ? 0 : 1);
 		if (scenario === "paused explicit") {
 			const file = sessionManager.getSessionFile();
 			assert.ok(file);
