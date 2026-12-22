@@ -739,11 +739,10 @@ Do not report unavailable checks as successful delivery.
 
 ## Default routing and compression
 
-The default ordinary pool is `luna-6`, `sol-6.2`, `astra-6.3`, and `fable-5-2`, in that order.
-Slate refuses a dispatch naming `gemini-3.8-flash`, `claude-sonnet-5.5`, or `astra-6.2` unless `router.models.include` names it.
-A main session on a Sonnet or Gemini route has no logical model by default.
-The same applies to older Sol, Astra, and Opus routes.
-Main recovery stops and asks for a model choice. Handoff adoption pauses.
+The default ordinary pool is `luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
+The [shipped definitions](model-routing.md#shipped-definitions) list routes and models outside the pool.
+The routing guide shows how to enable Fable 5.2.
+The guide also explains what happens when a route is missing or matches more than one logical model.
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.

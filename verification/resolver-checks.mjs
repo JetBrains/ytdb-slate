@@ -1444,7 +1444,7 @@ try {
 	const tailNumbers = (text) => [...text.matchAll(/\n(\d+)\. /g)].map((match) => Number(match[1])).filter((value) => value > 10);
 	await section("doctrine-logical", async () => {
 		const text = await doctrineFor();
-		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.3 | 84 | 17 |") && !text.includes("| astra-6.2 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
+		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.3 | 84 | 17 |") && text.includes("| opus-5-6 | 84 | 15 |") && !text.includes("| fable-5-2 |") && !text.includes("| astra-6.2 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
 	});
 	await section("doctrine-untrusted", async () => {
 		const trusted = await doctrineFor();
@@ -1648,10 +1648,10 @@ try {
 			return [create(), undefined, create({ router: { compressor: { models: [] } } }), create(replace(19401 - create(replace(1)).promptText().length)), create(projectRoster)];
 		};
 		const samePolicy = { router: { models: {
-			include: ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"],
-			exclude: ["astra-6.2"],
-			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
-			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+			include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
+			exclude: ["astra-6.2", "fable-5-2"],
+			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
+			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
 		} } };
 		const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(logicalRuntime.createLogicalRuntime, prefix);
 		oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
@@ -2093,7 +2093,7 @@ try {
 	} else {
 		await section("logical-policy", async () => {
 			const defaults = logicalResolver.resolveLogicalModelPolicy({ trusted: true });
-			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["fable-5-2", 84, 75]];
+			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["opus-5-6", 84, 15]];
 			check("logical-defaults", JSON.stringify(defaults.policy?.ordinary.map((row) => [row.model, row.capabilityRating, row.costRating])) === JSON.stringify(exactRatings) && defaults.policy?.compressor.length === 1 && defaults.policy.compressor[0]?.model === "sol-6.2" && defaults.policy.compressor[0]?.effort === "low", "the pure resolver exposes four fixed-rating defaults and the sole Sol-low compressor", defaults);
 			const configured = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1"], add: [{ model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }], exclude: ["sol-6.1"] } } } });
 			const repeatedEffort = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "sol-6.1", effort: "high" }] } } } });
@@ -2120,8 +2120,8 @@ try {
 
 				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
-				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
+				"| astra-6.3 | 84 | 17 | Do not select Astra 6.3 as the default implementer. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+				"| opus-5-6 | 84 | 15 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements. |",
 			];
 			const shippedPhrases = [
 				["luna-6", "never primary research, implementation, design, or review"],
@@ -2129,7 +2129,7 @@ try {
 				["gemini-3.8-flash", "generally prefer over Luna when available"],
 				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
 			];
-			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2", "gemini-3.8-flash"];
+			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6", "gemini-3.8-flash"];
 			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: makeInclude() } } } });
 			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
 			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
@@ -2169,8 +2169,8 @@ try {
 			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
 			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "f638283a42aef15f5728e4df4eeb46255b0c0833420a2c9f515fe3fc0e8d5c7f"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "03ad180e62a632a77fa1c6d69d06ccf5678dd8ce47f2df8a33dbe2770239f241";
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "47d92baaf03a9c5191d7aa913685c3880eaba13524ede87cd22e3924a13b5e25"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "4347a4df17146a5ac3f18a4df33ab9087d37d96097b84282ac41f6fdb602051d";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });

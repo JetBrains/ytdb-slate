@@ -112,8 +112,9 @@ test("logical doctrine uses the cached static runtime policy without physical ro
   assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
   assert.match(doctrine, /\| sol-6\.2 \| 73 \| 9 \| default thread choice \|/);
   assert.match(doctrine, /Apply a more specific active guideline when it states an exception to a general preference\./);
-  assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\. \/ Do not select Astra 6\.3 as the default implementer\. \/ First choice for a bounded read-only investigation with repair instructions after two failed fix rounds\. \|/);
-  assert.doesNotMatch(doctrine, /\| (sol-6\.1|gpt-6-astra|astra-6\.2|claude-opus-5\.5) \|/);
+  assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Do not select Astra 6\.3 as the default implementer\. \|/);
+  assert.match(doctrine, /\| opus-5-6 \| 84 \| 15 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\./);
+  assert.doesNotMatch(doctrine, /\| (sol-6\.1|gpt-6-astra|astra-6\.2|claude-opus-5\.5|fable-5-2) \|/);
   assert.doesNotMatch(doctrine, /preferredProvider|permission openai\/|registry prices|context window|`effort`/);
   assert.match(doctrine, /orchestrator selects the model for a no-area track under the same ordinary guidance/);
 });
@@ -199,10 +200,10 @@ test("every declared doctrine composition fits the original production hook", { 
     return [runtime(), null, runtime({ router: { compressor: { models: [] } } }), runtime(replace(19401 - runtime(replace(1)).promptText()!.length)), runtime(projectRoster)];
   };
   const samePolicy = { router: { models: {
-    include: ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"],
-    exclude: ["astra-6.2"],
-    replace: SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
-    add: SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+    include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
+    exclude: ["astra-6.2", "fable-5-2"],
+    replace: SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
+    add: SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
   } } };
   const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(createLogicalRuntime, prefix);
   oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });

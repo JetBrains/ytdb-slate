@@ -24,6 +24,12 @@ export type LogicalFieldSource = {
 	basis: "Project judgment copied from Fable 5.2 without a benchmark source"
 		| "Project judgment scaled from Fable 5.2 without a benchmark source"
 		| "Project judgment copied from Astra 6.2 without a benchmark source";
+} | {
+	publisher: "Slate project";
+	decided: "2026-12-22";
+	basis: "Project judgment copied from Fable 5.2 without a benchmark source"
+		| "Project judgment scaled from Fable 5.2 without a benchmark source"
+		| "Direct project decision without a benchmark source";
 };
 
 export interface LogicalModelSource {
@@ -133,7 +139,7 @@ const SHIPPED_DEFINITIONS: LogicalModelDefinition[] = [
 	{
 		model: "fable-5-2", capabilityRating: 84, effort: "high", costRating: 75,
 		preferredProvider: "anthropic", providers: providers("anthropic", "claude-fable-5-2"),
-		guidelines: ["Do not select Fable 5.2 for routine work.", "If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply."], cautions: [], source: source(true),
+		guidelines: ["Do not select Fable 5.2 for routine work."], cautions: [], source: source(true),
 	},
 	{
 		model: "sol-6.2", capabilityRating: 73, effort: "high", costRating: 9,
@@ -149,13 +155,20 @@ const SHIPPED_DEFINITIONS: LogicalModelDefinition[] = [
 	{
 		model: "astra-6.3", capabilityRating: 84, effort: "high", costRating: 17,
 		preferredProvider: "openai", providers: providers("openai", "gpt-6.3-astra"),
-		guidelines: ["Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review.", "Do not select Astra 6.3 as the default implementer.", "First choice for a bounded read-only investigation with repair instructions after two failed fix rounds."], cautions: ["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."],
+		guidelines: ["Do not select Astra 6.3 as the default implementer."], cautions: ["As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.", "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.", "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.", "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."],
 		source: { capabilityRating: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment copied from Fable 5.2 without a benchmark source" }, costRating: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment scaled from Fable 5.2 without a benchmark source" }, guidelines: { publisher: "Slate project", decided: "2026-12-18", basis: "Project judgment copied from Astra 6.2 without a benchmark source" } },
+	},
+	{
+		model: "opus-5-6", capabilityRating: 84, effort: "high", costRating: 15,
+		preferredProvider: "anthropic", providers: providers("anthropic", "claude-opus-5-6"),
+		guidelines: ["Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review.", "Do not select Opus 5.6 as the default implementer.", "If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply."],
+		cautions: [SONNET_OPUS_CAUTION],
+		source: { capabilityRating: { publisher: "Slate project", decided: "2026-12-22", basis: "Project judgment copied from Fable 5.2 without a benchmark source" }, costRating: { publisher: "Slate project", decided: "2026-12-22", basis: "Project judgment scaled from Fable 5.2 without a benchmark source" }, guidelines: { publisher: "Slate project", decided: "2026-12-22", basis: "Direct project decision without a benchmark source" } },
 	},
 ];
 
 export const DEFAULT_LOGICAL_MODEL_NAMES: readonly string[] = deepFreeze([
-	"luna-6", "sol-6.2", "astra-6.3", "fable-5-2",
+	"luna-6", "sol-6.2", "astra-6.3", "opus-5-6",
 ]);
 
 export const SHIPPED_LOGICAL_MODELS: readonly LogicalModelDefinition[] = deepFreeze(SHIPPED_DEFINITIONS);
@@ -165,7 +178,7 @@ export const SHIPPED_COMPRESSOR_MODELS: readonly LogicalCompressorEntry[] = deep
 ]);
 
 export const LOGICAL_MODEL_SOURCE_NOTES = deepFreeze({
-	ratings: "The project set ratings for Sol 6.2 and Astra 6.2 on 2026-11-18 without benchmark sources. Sol 6.2 capability is scaled from Sol 6.1 and its cost is copied from Sol 6.1. Astra 6.2 capability is a direct project decision and its cost is scaled from gpt-6-astra. The project set Astra 6.3 ratings on 2026-12-18 without benchmark sources. Astra 6.3 capability is copied from Fable 5.2 and its cost is scaled from Fable 5.2. The other shipped ratings use project judgments proportionally scaled on 2026-11-12. Fable 5.2 ratings are project judgments with no benchmark source. Earlier Sol 6.1 and Sonnet 5.5 judgments had no new benchmark evidence. DeepSWE v1.1 by DataCurve and reviewed supporting evidence informed the other earlier judgments",
+	ratings: "The project set ratings for Sol 6.2 and Astra 6.2 on 2026-11-18 without benchmark sources. Sol 6.2 capability is scaled from Sol 6.1 and its cost is copied from Sol 6.1. Astra 6.2 capability is a direct project decision and its cost is scaled from gpt-6-astra. The project set Astra 6.3 ratings on 2026-12-18 without benchmark sources. Astra 6.3 capability is copied from Fable 5.2 and its cost is scaled from Fable 5.2. The project set Opus 5.6 ratings on 2026-12-22 without benchmark sources. Opus 5.6 capability is copied from Fable 5.2 and its cost is scaled from Fable 5.2. The other shipped ratings use project judgments proportionally scaled on 2026-11-12. Fable 5.2 ratings are project judgments with no benchmark source. Earlier Sol 6.1 and Sonnet 5.5 judgments had no new benchmark evidence. DeepSWE v1.1 by DataCurve and reviewed supporting evidence informed the other earlier judgments",
 	guidance: "Project-authored advisory guidance informed by DeepSWE v1.1 focus analysis and approved project inference",
 	source: "https://deepswe.datacurve.ai/artifacts/v1.1/leaderboard-live.json",
 	retrieved: "2026-09-11",

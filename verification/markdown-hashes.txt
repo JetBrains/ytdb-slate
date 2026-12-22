@@ -20,7 +20,7 @@ b2727cfec5f4d9b3c27fb32d522431967e008d98709a047e1b8372e6b418eb42  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-79f3b4e412e24610f7ca8d76f1c6ef0473354aaa30e0785fcee2f7cacf049e48  docs/configuration.md
+d3ce1b4b1065330f50d4e1d91ee335401f59ba7e932e904e24ff40db5aba1b8c  docs/configuration.md
 
 d79c69e1a909fa85bed6d792978a2d9aa9a36486c424a65941ed778d5f61cc3a  docs/context-budget.md
 
@@ -34,7 +34,7 @@ acb4cac075544633dffe949940438527293fc23d384ff12487e8033d864281b8  docs/delivery-
 
 28ddb41d5d2dbab3b08e8760aecfee686758c4f1a10e914f573d294458187a22  docs/maps.md
 
-9264f6bf2bb20b6d32a4f641f039e3b40efa95346217fcabe0cebd43d4da2463  docs/model-routing.md
+c4b77ad24016dd4540ba730f59348dd3eab56d752bbf25bb82589b098b025dfe  docs/model-routing.md
 
 cef81278be61acabecfd17c4d6ec53cd1514da7ef8551a670351eee80b44e724  docs/pr-publishing.md
 
