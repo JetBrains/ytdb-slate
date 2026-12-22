@@ -43,7 +43,11 @@ class Server:
         self.environment = {"PATH": os.environ["PATH"], "HOME": str(root),
                             "LANG": "C.UTF-8", "TERM": "xterm-256color"}
         config = root / "tmux.conf"
-        config.write_text("set -g status off\nset -g mouse off\nset -g allow-passthrough on\n")
+        # A rename redraws even the disabled status line. The redraw sends cursor codes to every client.
+        config.write_text(
+            "set -g status off\nset -g mouse off\nset -g allow-passthrough on\n"
+            "set -gw automatic-rename off\n"
+        )
         self.command = [tmux, "-S", self.socket, "-f", str(config)]
         pane_program = root / "pane.py"
         pane_program.write_text("import os, pathlib, sys, tty\n"
@@ -75,12 +79,14 @@ class Server:
 
     def new_pane(self, *args):
         pid = int(self.run(*args, "-P", "-F", "#{pane_pid}", self.pane_command).strip())
-        assert os.getpgid(pid) == pid, "test pane must own its process group"
         self.pane_groups.append(pid)
+        # tmux can report the pid before the pane calls setsid().
+        # The ready file proves the pane has called it. Cleanup needs the pid even if the wait fails.
         deadline = time.monotonic() + 2
         while not (self.root / f"ready-{pid}").exists() and time.monotonic() < deadline:
             time.sleep(.01)
         assert (self.root / f"ready-{pid}").exists(), "pane acknowledgment reader did not become ready"
+        assert os.getpgid(pid) == pid, "test pane must own its process group"
 
     def run(self, *args):
         result = subprocess.run(self.command + list(args), env=self.environment,
@@ -227,7 +233,7 @@ def restorations(client, final=False):
         blocks.append(ESC + b"[?69h" + base + ESC + b"[1;24r" + ESC + b"[s" + ESC + b"[1;1H")
     if final:
         cursor = ESC + b"[?25l" + ESC + b"[?12l" + ESC + b"[?25h"
-        # Idle tmux can append one complete cursor block after the final restoration.
+        # An empty redraw can send a cursor block after the final restoration.
         return [block + suffix for block in blocks for suffix in [b"", cursor]]
     return blocks
 
@@ -238,7 +244,7 @@ def client_stream_matches(client, sequences, bell=False):
     offsets = {0}
     for index, sequence in enumerate(sequences):
         if index == len(sequences) - 1:
-            # The status-query barrier can restore the visible cursor before its marker.
+            # An empty redraw can send a cursor block before the barrier marker.
             offsets |= {offset + len(cursor) for offset in offsets
                         if client["data"].startswith(cursor, offset)}
         blocks = [cursor] if bell and index == 0 else restorations(client, final=index == len(sequences) - 1)
@@ -270,7 +276,8 @@ def oracle(protocols, nonce, writes):
 
 
 def run_case(root, label, names, protocols, permission="on", inactive=False, bell=False,
-             failure=False, explicit=False, unexpected_csi=False, delivery_delay=False):
+             failure=False, explicit=False, unexpected_csi=False, delivery_delay=False,
+             barrier_delay=False):
     start = time.monotonic()
     deadline = start + 10
     root = root / label
@@ -330,6 +337,9 @@ def run_case(root, label, names, protocols, permission="on", inactive=False, bel
                     assert len(set(protocols) & SUPPORT[NAMES.index(name)]) <= 1, "two notifications reach one identified client"
             if inactive and permission == "on":
                 sequences = []
+        if barrier_delay:
+            # Give tmux time for its 500 ms window name check.
+            server.pump(.555, deadline)
         marker = server.transport_barrier(deadline)
         expected = sequences + [marker]
         for client in server.clients:
@@ -394,6 +404,7 @@ def main():
         cases = [(f"single-{name}", [name + ("(1.2.3)" if i % 2 else " 1.2.3")], [AUTOMATIC[i]], {})
                  for i, name in enumerate(NAMES)]
         cases.extend([
+            ("delayed-barrier", ["iTerm2 1.2.3"], ["osc9"], {"barrier_delay": True}),
             ("protocol-tie", ["Konsole", "kitty"], ["osc777"], {}),
             ("two-protocols", ["iTerm2", "Konsole"], ["osc777", "osc9"], {}),
             ("maximum-coverage", ["iTerm2", "kitty"], ["osc9"], {}),
