@@ -119,13 +119,10 @@ Luna uses these cautions in order:
 
 1. `May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.`
 2. `Do not use Luna to handle complex texts.`
-3. `May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call.`
-4. `May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task.`
-5. `For a permitted append other than an implementer report append, anchor one single-block edit on the exact current last line, then read back the tail.`
-6. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
-7. `May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count.`
-8. `For an append with cat, name exactly one source file in the command.`
-9. `In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record.`
+3. `May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.`
+4. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
+5. `May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.`
+6. `In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes.`
 
 Sol 6.1 uses these cautions in order:
 
@@ -141,20 +138,23 @@ Sol 6.2 uses these cautions in order:
 1. `When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.`
 2. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
 3. `For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.`
-4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit.`
+4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences.`
 5. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
-6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code.`
-7. `As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task.`
-8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt.`
+6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof.`
+7. `As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.`
+8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.`
 9. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 
-Astra 6.2 and Astra 6.3 use these cautions in order:
+Astra 6.2 uses these cautions in order:
 
 1. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
 2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 4. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
+
+Astra 6.3 uses the same cautions in the same order with one more caution in second place:
+`May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.`
 
 Flash uses this caution: `Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.`
 
@@ -361,7 +361,7 @@ header, formatting, and every ordinary row after sanitation. Slate rejects a
 policy above 19,400 portable characters or 105 lines. Equality is accepted.
 Nothing is truncated. The error identifies a responsible model or field.
 Portable measurement removes each installed documentation-directory prefix and
-keeps each filename. The whole-doctrine verification ceiling of 27,273 portable
+keeps each filename. The whole-doctrine verification ceiling of 27,664 portable
 characters is separate. [context-budget.md](context-budget.md) publishes the
 current measured fixtures.
 

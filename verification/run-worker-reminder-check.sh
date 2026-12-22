@@ -229,14 +229,14 @@ START_NS="$(date +%s%N)"
 		PI_CODING_AGENT_DIR="$AGENT" PI_OFFLINE=1 \
 		HTTP_PROXY="$DEAD_PROXY" HTTPS_PROXY="$DEAD_PROXY" ALL_PROXY="$DEAD_PROXY" NO_PROXY="" \
 		SLATE_WORKER_REMINDER_EVIDENCE="$EVIDENCE" SLATE_WORKER_REMINDER_PROJECT="$PROJECT" SLATE_WORKER_REMINDER_PROFILE="$PROFILE" SLATE_WORKER_REMINDER_STARTUP="$STARTUP_HISTORY" \
-		node - "$RPC_IN" "$PI" "$REPO" "$CANARY" "${STARTUP_ARGS[@]}" <<'RPC'
+		node - "$RPC_IN" "$PI" "$REPO" "$CANARY" "$AGENT/sessions/host" "${STARTUP_ARGS[@]}" <<'RPC'
 const { readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { constants } = require("node:os");
-const [input, pi, repo, canary, ...extensions] = process.argv.slice(2);
+const [input, pi, repo, canary, sessionDir, ...extensions] = process.argv.slice(2);
 const child = spawn("timeout", ["--kill-after=5", "60", pi, "--no-extensions", "-e", repo, "-e", canary,
-  ...extensions, "--mode", "rpc", "-a", "--provider", "slate-worker-reminder-fake", "--model", "worker-reminder-model"],
+  ...extensions, "--session-dir", sessionDir, "--mode", "rpc", "-a", "--provider", "slate-worker-reminder-fake", "--model", "worker-reminder-model"],
   { stdio: ["pipe", "pipe", "inherit"] });
 child.stdout.pipe(process.stdout, { end: false });
 let accepted = false, settled = false, closed = false, failure = false;
@@ -468,7 +468,7 @@ const extraChecks = unsuccessfulCompaction ?
     workerEntries.findIndex(e => e.type === "custom_message" && e.customType === "canary-earlier") < customIndexes[1] :
   profile === "model" ? savedCompactions.length === 0 && (!modelExtra ||
     JSON.stringify(badTurn?.content?.map(p => [p.type, p.name, p.id, p.arguments])) ===
-      JSON.stringify([["toolCall", "read", "worker-read-extra", {path: `${project}/beta.txt`}]])) :
+      JSON.stringify([["toolCall", "read", "worker-read-extra", {path: "beta.txt"}]])) :
   profile === "handler" ? !handlerExtra || (trace.values[2]?.idle === false &&
     workerCalls.slice(0, 3).every(c => !c.context.messages.some(m => m.content === handler)) &&
     textOf(assistantEntries[2]?.message?.content) === ordinaryAnswer && expectedAnswer !== ordinaryAnswer &&
@@ -503,12 +503,12 @@ const result={
   workerRequests:workerCalls.length===expectedStops.length&&assistantEntries.length===expectedStops.length&&firstToolCalls.length===2&&
     [firstToolCalls, assistantEntries[1]?.message?.content?.filter(part => part.type === "toolCall")].every((batch, i) =>
       JSON.stringify(batch?.map(call => [call.name, call.id, call.arguments])) === JSON.stringify(i === 0 ? [
-        ["read", "worker-read-alpha", {path: `${project}/alpha.txt`}], ["read", "worker-read-beta", {path: `${project}/beta.txt`}],
-      ] : [["read", "worker-read-again", {path: `${project}/alpha.txt`}]])) &&
+        ["read", "worker-read-alpha", {path: "alpha.txt"}], ["read", "worker-read-beta", {path: "beta.txt"}],
+      ] : [["read", "worker-read-again", {path: "alpha.txt"}]])) &&
     extraReadRounds.every(round => {
       const content = assistantEntries[round - 1]?.message?.content;
       return content?.length === 1 && JSON.stringify(content.map(p => [p.type, p.name, p.id, p.arguments])) ===
-        JSON.stringify([["toolCall", "read", roundId(round), {path: `${project}/alpha.txt`}]]);
+        JSON.stringify([["toolCall", "read", roundId(round), {path: "alpha.txt"}]]);
     }) && assistantEntries.map(e => e.message.stopReason).join(",")===expectedStops.join(",") &&
     (overflowFailed || textOf(assistantEntries.at(-1)?.message?.content)===expectedAnswer),
   toolResultsClean:cleanToolResults,

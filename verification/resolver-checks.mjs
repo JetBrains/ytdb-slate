@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 27273,
+	maximalChars: 27664,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -932,6 +932,7 @@ try {
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
 			"- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+			"- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
 		];
 		const exactReminder = [
 			`${writingTitle}:`,
@@ -1050,10 +1051,10 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2415,2885,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2795,3265,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
-			["the 3030-byte bound keeps five percent reserve", worstReminderBytes <= 3030 && hasReminderReserve(worstReminderBytes, 3030), { bytes: worstReminderBytes, bound: 3030, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 3030 - worstReminderBytes }],
-			["one byte below the approved bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 3029)],
+			["the 3429-byte bound keeps five percent reserve", worstReminderBytes <= 3429 && hasReminderReserve(worstReminderBytes, 3429), { bytes: worstReminderBytes, bound: 3429, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 3429 - worstReminderBytes }],
+			["one byte below the measured reserve bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 3428)],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
 			["no absolute path makes size install-dependent", !absolutePathShape.test(worstReminderContent), absolutePathShape.exec(worstReminderContent)],
 			["header, section labels, and exclusion each render once", occurrences(worstReminderContent, "[slate] Reminder:") === 1 && occurrences(worstReminderContent, "Recent writing findings:") === 1 && occurrences(worstReminderContent, `${writingTitle}:`) === 1 && occurrences(worstReminderContent, "Design requirements:") === 1 && occurrences(worstReminderContent, exactScope) === 1, worstReminderContent],
@@ -1512,14 +1513,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13090, lines: 78, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13160, lines: 79, paths: 6 },
-			extensions: { portable: 14437, lines: 88, paths: 5 }, allTails: { portable: 14507, lines: 89, paths: 6 },
-			followUp: { portable: 14511, lines: 89, paths: 5 }, routing: { portable: 14490, lines: 89, paths: 5 },
-			draftFollowUp: { portable: 14581, lines: 90, paths: 6 }, draftRouting: { portable: 14556, lines: 90, paths: 6 },
-			followUpRouting: { portable: 14564, lines: 90, paths: 5 }, maximal: { portable: 14630, lines: 91, paths: 6 },
-			maximalOpen: { portable: 14828, lines: 92, paths: 6 }, maximalLinked: { portable: 15058, lines: 94, paths: 6 },
-			dogfood: { portable: 15246, lines: 116, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13473, lines: 79, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13543, lines: 80, paths: 6 },
+			extensions: { portable: 14820, lines: 89, paths: 5 }, allTails: { portable: 14890, lines: 90, paths: 6 },
+			followUp: { portable: 14894, lines: 90, paths: 5 }, routing: { portable: 14873, lines: 90, paths: 5 },
+			draftFollowUp: { portable: 14964, lines: 91, paths: 6 }, draftRouting: { portable: 14939, lines: 91, paths: 6 },
+			followUpRouting: { portable: 14947, lines: 91, paths: 5 }, maximal: { portable: 15013, lines: 92, paths: 6 },
+			maximalOpen: { portable: 15211, lines: 93, paths: 6 }, maximalLinked: { portable: 15441, lines: 95, paths: 6 },
+			dogfood: { portable: 15629, lines: 117, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1590,11 +1591,11 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 22 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27273 && portable(wholeAbove) === 27274 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27122 && portable(featureOffTight) === 27196 && portable(routingWithoutDrafts) === 27105 && portable(routingWithFollowUp) === 27179 && portable(routing) === 27171 && portable(deferred) === 27245 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 92 && featureOffTight.split("\n").length === 93 && routingWithoutDrafts.split("\n").length === 92 && routingWithFollowUp.split("\n").length === 93 && routing.split("\n").length === 93 && deferred.split("\n").length === 94, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32732 && over.split("\n").length === 177 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27505 && portable(featureOffTight) === 27579 && portable(routingWithoutDrafts) === 27488 && portable(routingWithFollowUp) === 27562 && portable(routing) === 27554 && portable(deferred) === 27628 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33115 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1667,7 +1668,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 1014;
+		const fullPromptAllowance = 1397;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -1691,7 +1692,7 @@ try {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
 				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
-				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 1013)[0];
+				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 1396)[0];
 				if (index === 4) fixedCount++;
 				else count++;
 			}
@@ -1730,7 +1731,7 @@ try {
 		return { count, fixedCount, failures, controls: [
 			["equality, one character, and installed prefix", compare(before, normalized, false).every(Boolean) && !compare(before, `${normalized}x`, false)[0] && compare(before, atAllowance, true).every(Boolean) && !compare(before, `${atAllowance}x`, true)[0] && !compare(before, `${normalized}${prefix}`, true)[1]],
 			["substituted reference commits", identityControls.every(Boolean), identityControls],
-			["one character less than the approved allowance rejects a trusted matrix pair", rejectsSmallerAllowance],
+			["one character less than the measured allowance rejects a trusted matrix pair", rejectsSmallerAllowance],
 			["candidate-derived hook, runtime, and paths", provenanceControls.every(Boolean), provenanceControls],
 			["changed exported source bytes", exportControl],
 			["fixed project input exposes logical prompt growth", compare(fixedBefore, fixedCurrent, true).every(Boolean) && !compare(fixedBefore, fixedAfter, true)[0]],
@@ -2116,11 +2117,11 @@ try {
 			const promptRows = [
 				"| logical model | capability rating | cost rating | guidelines | cautions |",
 				"| --- | ---: | ---: | --- | --- |",
-				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call. / May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task. / For a permitted append other than an implementer report append, anchor one single-block edit on the exact current last line, then read back the tail. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count. / For an append with cat, name exactly one source file in the command. / In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record. |",
+				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure. / In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes. |",
 
-				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
+				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof. / As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-				"| astra-6.3 | 84 | 17 | Do not select Astra 6.3 as the default implementer. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+				"| astra-6.3 | 84 | 17 | Do not select Astra 6.3 as the default implementer. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
 				"| opus-5-6 | 84 | 15 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements. |",
 			];
 			const shippedPhrases = [
@@ -2169,8 +2170,8 @@ try {
 			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
 			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "47d92baaf03a9c5191d7aa913685c3880eaba13524ede87cd22e3924a13b5e25"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "4347a4df17146a5ac3f18a4df33ab9087d37d96097b84282ac41f6fdb602051d";
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "5b9285a68e1fc74e405a6ad0c990685f40580c0db1e31e9240db6641882803e9"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "05115f96762243e20051eec0df040b9e296c6c6134285b27f462f4ee030ecafe";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
@@ -4096,7 +4097,7 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 					return regionUnit(/^## Packages, attribution, and issues([\s\S]*)(?![\s\S])/gm)(parts[0] + marker + visibleTail);
 				}
 				: headingUnit(unit.start) }));
-			const repairEscalationDigest = "9f61738c4c77d9e59406480fdaa58485ce66fb2a921e634ed26c45c4cc1ee99b";
+			const repairEscalationDigest = "d634c167c3495ebe5367b091d7d272bb4f788cc95e0a7b7151fdc3b297ed7450";
 			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e";
 			if (!ONLY) {
 			const acceptsRecursiveDelivery = (unit, source) => {
@@ -4962,7 +4963,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "3eadd12ed73af8e85ea815d083b7c30a2ac467695428e04c6fbd53e349e3513b";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "565edc3e596593f080854e9b465ac27c7512931c86d9785e3384752a4177bde0";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },

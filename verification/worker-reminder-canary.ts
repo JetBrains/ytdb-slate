@@ -102,6 +102,12 @@ function completedStream(output: AssistantMessage) {
 	return stream;
 }
 
+// Count a fixed project path so the simulated size does not depend on the temporary folder path.
+function countedBytes(value: unknown) {
+	return Buffer.byteLength(JSON.stringify(value, (key, item: unknown) =>
+		key === "cwd" && PROJECT && typeof item === "string" ? item.replaceAll(PROJECT, "/canary/project") : item));
+}
+
 function snapshot(context: TranscriptContext) {
 	return {
 		tools: getCurrentTools(context.messages).map((tool) => tool.name),
@@ -114,7 +120,7 @@ function snapshot(context: TranscriptContext) {
 				toolName: value.toolName,
 				toolCallId: value.toolCallId,
 				display: value.display,
-				bytes: Buffer.byteLength(JSON.stringify(item)),
+				bytes: countedBytes(item),
 			};
 		}),
 	};
@@ -158,8 +164,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 			},
 		}], "toolUse"));
 	}
-	// Approximate tokens from the actual provider messages, not the run label.
-	const tokens = (value: unknown) => Math.ceil(Buffer.byteLength(JSON.stringify(value)) / 4);
+	const tokens = (value: unknown) => Math.ceil(countedBytes(value) / 4);
 	const reply = (content: AssistantMessage["content"], stop: "toolUse" | "stop", normalInput: number) =>
 		completedStream(message(model, content, stop, THRESHOLD ? tokens(context.messages) : normalInput, THRESHOLD ? tokens(content) : 1));
 	if (kind === "summary") {
@@ -170,13 +175,13 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	}
 	if (kind === "worker" && prior === 0) {
 		return reply([
-			{ type: "toolCall", id: "worker-read-alpha", name: "read", arguments: { path: `${PROJECT}/alpha.txt` } },
-			{ type: "toolCall", id: "worker-read-beta", name: "read", arguments: { path: `${PROJECT}/beta.txt` } },
+			{ type: "toolCall", id: "worker-read-alpha", name: "read", arguments: { path: "alpha.txt" } },
+			{ type: "toolCall", id: "worker-read-beta", name: "read", arguments: { path: "beta.txt" } },
 		], "toolUse", 200);
 	}
 	if (kind === "worker" && prior === 1) {
 		return reply([
-			{ type: "toolCall", id: "worker-read-again", name: "read", arguments: { path: `${PROJECT}/alpha.txt` } },
+			{ type: "toolCall", id: "worker-read-again", name: "read", arguments: { path: "alpha.txt" } },
 		], "toolUse", 210);
 	}
 	if (kind === "worker" && LENGTH_CADENCE) {
@@ -184,13 +189,13 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 			return completedStream(message(model, [{ type: "text", text: "CANARY_TRUNCATED_51c824" }], "length", tokens(context.messages), 3));
 		}
 		if (prior === 3 || prior === 4) {
-			return reply([{ type: "toolCall", id: `worker-read-round-${prior + 1}`, name: "read", arguments: { path: `${PROJECT}/alpha.txt` } }], "toolUse", 220);
+			return reply([{ type: "toolCall", id: `worker-read-round-${prior + 1}`, name: "read", arguments: { path: "alpha.txt" } }], "toolUse", 220);
 		}
 		if (prior === 5) return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", 220);
 	}
 	if (kind === "worker" && PROFILE === "default" && prior >= 2 && prior <= 6) {
 		if (prior === 6) return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", 220);
-		return reply([{ type: "toolCall", id: `worker-read-round-${prior + 1}`, name: "read", arguments: { path: `${PROJECT}/alpha.txt` } }], "toolUse", 220);
+		return reply([{ type: "toolCall", id: `worker-read-round-${prior + 1}`, name: "read", arguments: { path: "alpha.txt" } }], "toolUse", 220);
 	}
 	if (kind === "worker" && prior >= 2 && OVERFLOW && !LENGTH_CADENCE) {
 		const input = tokens(context.messages);
@@ -203,7 +208,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 		return reply([{ type: "text", text: WORKER_SUCCESS }], "stop", input);
 	}
 	if (kind === "worker" && prior === 2 && PROFILE === "model" && texts.some(text => text.startsWith(REMINDER_TEXT + "\n\n"))) {
-		return reply([{ type: "toolCall", id: "worker-read-extra", name: "read", arguments: { path: `${PROJECT}/beta.txt` } }], "toolUse", 220);
+		return reply([{ type: "toolCall", id: "worker-read-extra", name: "read", arguments: { path: "beta.txt" } }], "toolUse", 220);
 	}
 	if (kind === "worker" && prior === 3 && PROFILE === "handler" && texts.includes(HANDLER_GUIDANCE)) {
 		return reply([{ type: "text", text: HANDLER_SUCCESS }], "stop", 200);
