@@ -14,9 +14,12 @@ test("worker reminder RPC requires settlement and a clean exit", { skip: windows
 	const scratch = mkdtempSync(join(tmpdir(), "slate-reminder-controller-"));
 	t.after(() => rmSync(scratch, { recursive: true, force: true }));
 	const input = join(scratch, "input");
+	const sessionDir = join(scratch, "host sessions");
 	writeFileSync(input, '{"id":"turn","type":"prompt"}\n');
 	writeFileSync(join(scratch, "timeout"), `#!/usr/bin/env node
 const mode = process.env.CANARY_EXIT;
+const sessionFlag = process.argv.indexOf("--session-dir");
+if (sessionFlag !== -1) console.error("session folder: " + process.argv[sessionFlag + 1]);
 console.log(JSON.stringify({ id: "turn", type: "response", success: true }));
 if (mode === "unsettled") process.exit(0);
 console.log(JSON.stringify({ type: "agent_settled" }));
@@ -28,7 +31,7 @@ process.stdin.on("end", () => {
 `, { mode: 0o700 });
 
 	for (const [mode, status] of [["clean", 0], ["unsettled", 1], ["SIGTERM", 143], ["SIGKILL", 137]] as const) {
-		const run: SpawnSyncReturns<string> = spawnSync(process.execPath, ["-", input, "fake-pi", "repo", "canary"], {
+		const run: SpawnSyncReturns<string> = spawnSync(process.execPath, ["-", input, "fake-pi", "repo", "canary", sessionDir], {
 			input: controller,
 			encoding: "utf8",
 			timeout: 5_000,
@@ -37,6 +40,7 @@ process.stdin.on("end", () => {
 		assert.ifError(run.error);
 		assert.equal(run.signal, null);
 		assert.equal(run.status, status, mode + ": " + run.stderr);
+		assert.ok(run.stderr.split("\n").includes("session folder: " + sessionDir), run.stderr);
 		if (mode === "unsettled") assert.doesNotMatch(run.stdout, /agent_settled/);
 		else {
 			assert.match(run.stdout, /agent_settled/);
