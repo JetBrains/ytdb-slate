@@ -1,41 +1,36 @@
-# ytdb-slate 0.23.0
+# ytdb-slate 0.24.0
 
-This release adds baseline maps and implementation maps to the Slate workflow. It ships Astra 6.3 as a default logical model. It requires pi 1.10.0 or later.
+This release ships Opus 5.6 as a default logical model. It adds a handoff that continues in the same session. It requires pi 1.10.0 or later. Use pi 1.11.0 to get Opus 5.6.
 
 ## Highlights
 
-- The workflow now has two maps. A baseline map describes the affected code before a change. An implementation map describes the delivered code. Each map names the source commit that it describes. Reviewers check the facts of a map separately from the design.
-- The orchestrator now explains the design, the current behavior and the delivered behavior in its own words. The orchestrator is the main session that plans the work and talks to you. It gives you the internal design file or map file only when you ask for that file.
-- The orchestrator now chooses the clearest form for each explanation. The forms are text, tables, diagrams and pseudocode. The instructions name nine Mermaid diagram types that pi can show.
-- Slate ships a new command, `safe-record-write`. New changes use it to write design, map and plan records. The command creates a file only when no file exists at the path. It keeps a copy of a record before a replacement and compares the complete content.
-- Worker threads now receive the writing guidance. A worker thread performs one action for the orchestrator. The guidance arrives inside a hidden tool reminder. `writing.remindTurns` sets the interval for the orchestrator and for worker threads.
-- The `◆ slate orchestrator` status label now opens the folder of the open change. The label is a link only when the terminal supports hyperlinks.
-- The workflow now keeps the first implementation, each review fix and each correction in separate commits. Checks cover each fix and the combined result.
-- A worker thread can now write a lasting local file outside `slate-changes/`. The task must quote your request and use the path that you named. This rule gives no permission to publish the file.
-- Astra 6.3 replaces Astra 6.2 in the default routing. A logical model is a model name in Slate routing. The default logical models are now `luna-6`, `sol-6.2`, `astra-6.3` and `fable-5-2`. The shipped guidance and cautions for these four models are revised.
-- `slate.json` accepts a new temporary key, `workflow.asyncThreadScheduling`. The default is `false`. The key has no effect in this release.
-- The README now sends defect reports and feature requests to the YouTrack project SLA. Community discussion moves from Zulip to GitHub Discussions.
+- Opus 5.6 replaces Fable 5.2 in the default routing. A logical model is a model name in Slate routing. The default logical models are now `luna-6`, `sol-6.2`, `astra-6.3` and `opus-5-6`. Slate recommends Opus 5.6 to review risks that require a design. Slate also recommends it to investigate repeated implementation failures.
+- You can now continue in the same session after a handoff. A normal handoff moves the work to a new session. The new command `/slate handoff --hard` replaces the earlier messages in the model input with a summary. The session keeps its file, Slate records, model settings and cost totals. The earlier messages stay on disk. Set `workflow.inSessionHandoff` to `true` to use this command. The default is `false`, and the key is temporary.
+- Two new tools look up a worker thread by its identifier, such as `t1`. A worker thread performs one action for the orchestrator. The orchestrator is the main session that plans the work and talks to you. `thread_status` returns the state of the thread. `thread_result` returns its finished result. Set `workflow.asyncThreadScheduling` to `true` to use both tools. The `thread` tool still waits until its action ends.
+- The orchestrator now writes the research log and the status file of a change directly. It uses the new tools `slate_log` and `slate_status`. Earlier versions used a worker thread for each write. Both tools check the stored content and report a failed write. The orchestrator now has instructions to close a change only after every write succeeds.
+- The orchestrator has new instructions for explanations. It starts with the normal behavior and then gives facts, examples, causes, limits and decisions. You can ask for a shorter explanation.
+- The orchestrator has new instructions for questions. Each question must state the current situation, the meaning of each option and how to reply.
+- Reviewers have clearer instructions for checks that write files. A reviewer creates a temporary Git clone for such a check and does not edit the reviewed directory. A reviewer who checks a fix gives no verdict when a required test run is missing.
+- The shipped cautions for `luna-6`, `sol-6.2` and `astra-6.3` are revised. A caution describes a known mistake of a model and how to prevent it.
 
 ## Fixes
 
-- Slate no longer sends the **Input needed** notification after a run that only starts worker threads. The rule applies when the last assistant message calls only `thread` and the run shows no text. Slate keeps the notification when it cannot confirm both conditions.
-- When recovery discards a later attempt of a worker action, Slate can keep the last completed answer of that action.
+- Worker threads now have exact instructions for deleting temporary files after a record check. The instructions tell them to keep preserved copies and other records.
 
 ## Breaking changes
 
-1. Slate now requires pi 1.10.0 or later. Slate shows no warning on an older version. Action: Update pi to 1.10.0 or later before you update Slate.
-2. `astra-6.2` is no longer a default logical model. Slate refuses a dispatch that names `astra-6.2`. A main session on `openai/gpt-6.2-astra` has no logical model, so recovery asks for a model choice and handoff adoption pauses. A handoff transfers the work to a new session. Action: Check that your pi model list offers `openai/gpt-6.3-astra`. To keep Astra 6.2, set `router.models.include` to a list that names every model you want, including `astra-6.2`.
-3. A custom model named `astra-6.3` in `router.models.add` now conflicts with the shipped model. Action: Move that entry to `router.models.replace`. If another custom model uses the route `openai/gpt-6.3-astra`, set a `router.models.include` list without the shipped `astra-6.3`.
-4. The shipped routing guidance is longer. The limit for the routing policy stays at 19,400 characters. A project policy with long custom guidance can now exceed that limit, and Slate then blocks the policy. Action: If Slate reports that the policy is too long, shorten your custom guidance or cautions.
+1. `fable-5-2` is no longer a default logical model. Slate refuses a dispatch that names `fable-5-2`. A main session on `anthropic/claude-fable-5-2` has no logical model, so recovery asks for a model choice and handoff adoption pauses. Action: Check that your pi model list offers `anthropic/claude-opus-5-6` and that pi has an Anthropic credential. Pi 1.11.0 includes this model, and pi 1.10.0 does not. To keep Fable 5.2, set `router.models.include` to a list that names every model you want, including `fable-5-2`.
+2. A custom model named `opus-5-6` in `router.models.add` now conflicts with the shipped model. Action: Move that entry to `router.models.replace`. If another custom model uses the route `anthropic/claude-opus-5-6`, add `opus-5-6` to `router.models.exclude`.
+3. Slate now reserves the tool names `slate_log`, `slate_status`, `thread_status` and `thread_result` in worker threads. Slate rejects a worker extension that defines one of these names. Action: Rename the tool in your extension.
 
 ## Compatibility
 
-The default of `writing.remindTurns` changes from `4` to `5`. Set `"writing": { "remindTurns": 4 }` in `slate.json` to keep the earlier interval.
+`workflow.inSessionHandoff` is the only new configuration key. `workflow.asyncThreadScheduling` had no effect in 0.23.0 and now enables the two lookup tools. Its default stays `false`. No configuration key was removed or renamed.
 
-No configuration key was removed or renamed. `workflow.asyncThreadScheduling` is the only new key.
+The text `--hard` directly after `/slate handoff` is now an option. Earlier versions treated it as part of the focus text.
 
-A change that was open before the update keeps its earlier record rules. Slate moves such a change to the new record rules only after you permit it.
+If your own workflow instructions tell a worker thread to write the research log or the status file, change them. The orchestrator now writes both with `slate_log` and `slate_status`.
 
 ## SDK compatibility
 
-Slate was tested with the pi software development kit (SDK) at version 1.10.0. Pi 1.10.0 is the minimum supported version.
+Slate was tested with the pi software development kit (SDK) at version 1.11.0. The automated tests also passed with version 1.10.0. Pi 1.10.0 is the minimum supported version.
