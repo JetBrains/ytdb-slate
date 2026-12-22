@@ -435,7 +435,7 @@ Only a successful action publishes a remembered provider or compressor selection
 Failure, cancellation, interruption, and unknown outcomes publish nothing.
 Action admission order defines preference freshness. A later-started success wins
 over an earlier-started success. Preference reset invalidates publication from
-every earlier admission. Reopening, replacement, and handoff clear preferences.
+every earlier admission. Reopening or replacing a session, including by replacement handoff, clears preferences.
 
 Main recovery reverse-maps the active physical route. Zero logical matches stop
 and request a user model choice. Several matches also stop unless the session has

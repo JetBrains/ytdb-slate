@@ -109,7 +109,7 @@ Slate independently implements the thread-weaving architecture from the Random L
 | `/slate model save` | Save the current main-session model and thinking level for this project. |
 | `/slate model clear` | Remove the stored choice for this project. |
 | `/slate effective` | Show the effective logical-model policy and remembered route selections. |
-| `/slate handoff [focus]` | Prepare a new-session handoff, with an optional focus. |
+| `/slate handoff [focus]` | Continue work in a replacement session or request a reset in the same session, with an optional focus. See [handoff routes](docs/safety-and-trust.md#fresh-session-entry). |
 | `/slate resume` | Clear a context-budget pause and accept user prompts again. |
 
 ## Configuration

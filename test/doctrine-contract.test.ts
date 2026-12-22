@@ -221,9 +221,9 @@ test("every declared doctrine composition fits the original production hook", { 
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
   const fullPromptAllowance = 1397;
-  const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
+  const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-    return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
+    return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
       ...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === reduction)];
   };
   const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -245,7 +245,10 @@ test("every declared doctrine composition fits the original production hook", { 
     for (const index of runtime === 3 ? [3, 4] : [runtime]) {
       const before = await renderDoctrine(oldRuntimes[index], config, trusted, paused, undefined, extensions, change, reference.register);
       const after = await renderDoctrine(newRuntimes[index], config, trusted, paused, undefined, extensions, change);
+      const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
+      const reset = await renderDoctrine(newRuntimes[index], resetConfig, trusted, paused, undefined, extensions, change);
       assert.deepEqual(comparison(before, after, trusted), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
+      assert.deepEqual(comparison(before, reset, trusted, 1430), [true, true, true, true], JSON.stringify({ inSessionHandoff: true, options, trusted, runtime: index, change, paused, perspective, optional }));
       if (index === 4) fixedCount++;
       else count++;
     }
@@ -695,6 +698,16 @@ test("rule 8 renders exact feature-off and enabled publishing tails", { timeout:
   assert.ok(combined.includes(`Follow ${PR_PUBLISHING_DOC}.`));
 });
 
+test("rule 8 adds only the trusted same-session handoff clause", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const before = await renderDoctrine();
+  const anchor = `Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.`;
+  assert.ok(before.includes(anchor));
+  assert.equal(await renderDoctrine(undefined, config), before.replace(anchor, anchor + " At due handoffs, call `handoff`."));
+  assert.equal(await renderDoctrine(undefined, { workflow: { inSessionHandoff: false } }), before);
+  assert.equal(await renderDoctrine(undefined, config, false), await renderDoctrine(undefined, {}, false));
+});
+
 test("routing-recommendation doctrine is trusted, opt-in, and feature-off inert", { timeout: 5000 }, async () => {
   const pointer = "Show routing advice only when records support it.";
   const absent = await renderDoctrine();
@@ -996,6 +1009,55 @@ test("budget pause instructions name their purpose without growing the paused do
   assert.match(budget, /\/slate handoff --context-budget \[optional\s+focus\]/);
   assert.equal(budget.length - legacy.length, " --context-budget".length);
   assert.doesNotMatch(legacy, /--context-budget|context budget exceeded/);
+  const running = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Brief after verified saves. If failed or unverified, stop saves and give a failure brief.
+Report failed or incomplete preparation. Say "not written" only for proved no-write.
+Unknown: report an unverified write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.
+Request /slate handoff [optional focus].`;
+  assert.equal(legacy, running + expected);
+  assert.equal(budget, running + expected.replace("/slate handoff", "/slate handoff --context-budget"));
+});
+
+test("the in-session pause addendum names the tool and only the applicable purpose", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const running = await renderDoctrine(undefined, config);
+  const legacyRunning = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Stop saves on failure or unknown result. Explain it in the brief.
+Say "not written" only for proved no-write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.`;
+  for (const reason of [undefined, "context-budget", "adoption"] as const) {
+    const paused = await renderDoctrine(undefined, config, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(paused.startsWith(running));
+    const addendum = paused.slice(running.length);
+    if (reason === "adoption") { assert.equal(addendum, ""); continue; }
+    const legacy = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(legacy.startsWith(legacyRunning));
+    const legacyAddendum = legacy.slice(legacyRunning.length);
+    assert.ok(addendum.length <= Math.min(legacyAddendum.length, reason === "context-budget" ? 591 : 574));
+    assert.ok(addendum.split("\n").length <= Math.min(legacyAddendum.split("\n").length, 13));
+    assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
+    assert.equal(addendum, expected + (reason === "context-budget"
+      ? "\nCall handoff promptly with the brief and purpose context-budget."
+      : "\nDo not wait for workers.\nCall handoff with the brief."), reason ?? "pause without a cause");
+    if (!reason) assert.doesNotMatch(addendum, /context-budget/);
+  }
 });
 
 test("turning slate off clears both the pause and its cause", { timeout: 5000 }, async () => {
