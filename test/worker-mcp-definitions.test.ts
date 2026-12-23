@@ -114,11 +114,10 @@ test("worker MCP ignores untrusted project definitions and warns about permitted
 	assert.equal(warnings.length, 2);
 	assert.deepEqual((await prepareWorkerMcpPermissions(f.context(), false, home, null, warn)).serverNames, []);
 	assert.equal(warnings.length, 4, "a closed project setting does not hide composition warnings");
-	const failed = await prepareWorkerMcpPermissions({
+	await assert.rejects(prepareWorkerMcpPermissions({
 		cwd: f.context().cwd, isProjectTrusted: () => { throw Error(secret); },
-	}, true, home, undefined, warn);
-	assert.deepEqual(failed.serverNames, []);
-	assert.equal(warnings.at(-1), "slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.");
+	}, true, home, undefined, warn), { message: secret });
+	assert.equal(warnings.length, 4);
 });
 
 const rows = [

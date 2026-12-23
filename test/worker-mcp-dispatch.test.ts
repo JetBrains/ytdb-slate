@@ -159,7 +159,7 @@ function assertReport(result: Awaited<ReturnType<ToolDefinition["execute"]>>, wa
 
 type Manner = "builtin" | "setting" | "flag" | "replacement" | "host" | "project" | "project-flag" | "late";
 
-async function mainSession(t: TestContext, f: Awaited<ReturnType<typeof harness>>, manner: Manner = "builtin", trusted = true) {
+async function mainSession(t: TestContext, f: Awaited<ReturnType<typeof harness>>, manner: Manner = "builtin", trusted = true, slate = slateExtension) {
   const warnings: string[] = [];
   const starts: string[] = [];
   const replace: ExtensionFactory = pi => { pi.registerCommand("mcp", { handler: async () => {} }); };
@@ -184,7 +184,7 @@ async function mainSession(t: TestContext, f: Awaited<ReturnType<typeof harness>
         disabledBuiltinExtensions: cli.noMcp ? ["mcp"] : undefined,
         extensionFactories: [
           ...(manner === "host" ? [createMcpExtension()] : [{ name: "mcp", builtin: true, replaceable: true, factory: createMcpExtension() }]),
-          ...(manner === "replacement" ? [replace] : []), slateExtension, capture,
+          ...(manner === "replacement" ? [replace] : []), slate, capture,
         ],
       },
     });
@@ -387,8 +387,28 @@ test("real main MCP startup closes access on an unexpected composition failure",
   await assertRefused(main);
   assert.deepEqual(f.observations(), emptyObservations);
   assert.equal(injected, 1);
-  assert.equal(main.warnings.filter(row => row.includes("Could not prepare worker MCP definitions at session start")).length, 1);
+  assert.deepEqual(main.warnings.filter(message => message.startsWith("slate: Could not prepare worker MCP")), [
+    "slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.",
+  ]);
   assert.doesNotMatch(main.warnings.join("\n"), /secret-composition-marker/);
+});
+
+test("real main MCP detection failure closes access without blocking ordinary dispatch", { timeout: sessionTimeout }, async t => {
+  const f = await harness(t);
+  f.files({ mcpServers: { local: f.local("local") } });
+  setList(f.agentDir, { local: ["*"] });
+  const main = await mainSession(t, f, "flag", true, pi => slateExtension({
+    ...pi,
+    getCommands() { throw Error("fabricated detection fault"); },
+  }));
+  await main.enable();
+  f.finish();
+  assert.match(await main.dispatch(), /STATUS: OK/);
+  await assertRefused(main);
+  assert.deepEqual(main.warnings.filter(message => message.startsWith("slate: Could not prepare worker MCP")), [
+    "slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.",
+  ]);
+  assert.deepEqual(f.observations(), emptyObservations);
 });
 
 test("real main invalid Slate settings block dispatch without a server request", { timeout: sessionTimeout }, async t => {
@@ -399,6 +419,26 @@ test("real main invalid Slate settings block dispatch without a server request",
   await assert.rejects(main.dispatch(), /router must be an object/);
   assert.ok(main.warnings.some(row => row.includes("policy is blocked")));
   assert.deepEqual(f.observations(), emptyObservations);
+});
+
+test("real main MCP blocks a change in a number that JSON serialization cannot preserve", { timeout: sessionTimeout }, async t => {
+  for (const [initial, revised] of [["1e400", "null"], ["-1e400", '"-Infinity"'], ["-0", "0"]] as const) {
+    await t.test(`${initial} to ${revised}`, async t => {
+      const f = await harness(t);
+      const local = f.local("local", { auth: { unused: "fixture-number" } });
+      const config = (value: string) => JSON.stringify({ mcpServers: { local } }).replace('"fixture-number"', value);
+      f.files(config(initial));
+      setList(f.agentDir, { local: ["*"] });
+      const main = await mainSession(t, f, "flag");
+      await main.enable();
+      assert.deepEqual(await main.guide(), ["local"]);
+      const effects = effectsSince(f);
+      f.files(config(revised));
+      f.finish();
+      assert.match(await main.dispatch(["local"]), /STATUS: OK/);
+      effects([]);
+    });
+  }
 });
 
 test("real main MCP blocks changed definitions until reload", { timeout: sessionTimeout }, async t => {

@@ -17,8 +17,8 @@ export type WorkerMcpDefinitions =
 	| { status: "failed"; outcomes: [{ category: "failed" }] };
 
 const failed = (): WorkerMcpDefinitions => ({ status: "failed", outcomes: [{ category: "failed" }] });
-const ready = (config: LoadedMcpConfig, outcomes: (Problem | Unavailable)[] = []): WorkerMcpDefinitions =>
-	({ status: "ready", config, outcomes });
+const ready = (config: LoadedMcpConfig, outcomes: (Problem | Unavailable)[] = []) =>
+	({ status: "ready" as const, config, outcomes });
 const record = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 const overrideFields = new Set(["enabled", "exposure", "toolExposure"]);
@@ -50,7 +50,7 @@ function checkEntry(api: ExtensionAPI, name: string, candidate: unknown): McpSer
 	return accepted.config;
 }
 
-function compose(api: ExtensionAPI, ctx: Context, agentDir: string): WorkerMcpDefinitions {
+function compose(api: ExtensionAPI, ctx: Context, agentDir: string) {
 	const entries = new Map<string, McpServerEntry>();
 	const outcomes: Problem[] = [];
 	let autoEnableCodemode: boolean | undefined;
@@ -160,6 +160,15 @@ export function selectWorkerMcpDefinitions(
 
 const directUnlessHidden = (exposure?: McpExposure): McpExposure => exposure === "hidden" ? "hidden" : "direct";
 
+function definitionText(config: McpServerConfig): string {
+	// Tag numbers and strings separately. Keep the sign of zero and preserve field order.
+	return JSON.stringify(config, (_key, value: unknown) => {
+		if (typeof value === "string") return `s:${value}`;
+		if (typeof value === "number") return Object.is(value, -0) ? "n:-0" : `n:${value}`;
+		return value;
+	});
+}
+
 export function workerMcpDefinition(entry: McpServerEntry) {
 	const config = {
 		...entry.config,
@@ -169,19 +178,16 @@ export function workerMcpDefinition(entry: McpServerEntry) {
 			[name, directUnlessHidden(exposure)])), null),
 	};
 	// The worker configuration follows from the complete composed configuration.
-	return { entry: { ...entry, config }, signature: JSON.stringify(entry.config) };
+	return { entry: { ...entry, config }, signature: definitionText(entry.config) };
 }
 
 export async function prepareWorkerMcpPermissions(
 	ctx: Context, builtin: boolean, home: WorkerMcpList, project: WorkerMcpList, warn: (message: string) => void,
 ): Promise<WorkerMcpPermissions> {
 	if (!builtin && !home) return NO_WORKER_MCP;
-	const check = await prepareWorkerMcpDefinitions(ctx.cwd);
-	const result = check(ctx);
-	if (result.status === "failed") {
-		warn("slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.");
-		return NO_WORKER_MCP;
-	}
+	const agentDir = getAgentDir();
+	const api = await prepareEntryCheck(ctx.cwd, agentDir);
+	const result = compose(api, ctx, agentDir);
 	if (!builtin) {
 		for (const { server } of result.outcomes) {
 			if (server === undefined) warn("slate: Skipped a worker MCP server file at session start.");
@@ -202,7 +208,7 @@ export async function prepareWorkerMcpPermissions(
 		const projectEntries = project?.get(name);
 		if ((home && !homeEntries?.length) || (project && !projectEntries?.length)) continue;
 		grants.set(name, {
-			definition: JSON.stringify(config),
+			definition: definitionText(config),
 			allowsTool: tool => (homeEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true)
 				&& (projectEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true),
 		});

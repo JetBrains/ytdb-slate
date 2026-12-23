@@ -38,7 +38,7 @@ import { createChangeFolder } from "./artifact-names.ts";
 import { createChangeDirectory } from "./slate-files.ts";
 import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadSessionConfig, permitsSlateConfig } from "./config.ts";
-import { hasBuiltinMcp } from "./worker-mcp.ts";
+import { hasBuiltinMcp, NO_WORKER_MCP } from "./worker-mcp.ts";
 import { prepareWorkerMcpPermissions } from "./worker-mcp-definitions.ts";
 import { commitCodemodeLimit, sanitizeMaxConcurrent } from "./concurrency.ts";
 import { createNativeNotificationChannel, stopNativeNotificationHelpers } from "./notification-native.ts";
@@ -139,7 +139,13 @@ export default function (pi: ExtensionAPI) {
 		const warn = (msg: string) => (ctx.hasUI ? ctx.ui.notify(msg, "warning") : console.warn(msg));
 		const { config, homeMcp, projectMcp } = loadSessionConfig(ctx.cwd, trusted, warn);
 		const mcpWarnings: string[] = [];
-		const workerMcp = await prepareWorkerMcpPermissions(ctx, hasBuiltinMcp(pi), homeMcp, projectMcp, msg => mcpWarnings.push(msg));
+		let workerMcp = NO_WORKER_MCP;
+		try {
+			workerMcp = await prepareWorkerMcpPermissions(ctx, hasBuiltinMcp(pi), homeMcp, projectMcp, msg => mcpWarnings.push(msg));
+		} catch {
+			mcpWarnings.length = 0;
+			mcpWarnings.push("slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.");
+		}
 		if (epoch !== logicalSessionEpoch || !lifecycleRecoveryOwnership.isCurrentLifecycle()) return;
 		for (const msg of mcpWarnings) warn(msg);
 		try {
