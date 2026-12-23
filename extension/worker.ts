@@ -597,8 +597,9 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner));
-	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs, scripts.owns);
+		owner => scriptHost?.releaseOwner(owner), warn);
+	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
+		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
 	let codemodeName: string | undefined;
 	let codemodeFactory: ExtensionFactory | undefined;
@@ -616,7 +617,7 @@ export async function openWorkerSession(opts: {
 				if (!scriptHost) throw new Error("Pi worker script host is unavailable");
 				return scriptHost.context(owner, signal);
 			},
-			attachEvidence: (owner, id, pending) => scriptHost?.attachEvidence(owner, id, pending),
+			attachEvidence: (owner, id) => scriptHost?.attachEvidence(owner, id),
 		});
 		if (typeof factory !== "function") throw new Error("Invalid worker codemode component factory");
 		codemodeName = codemode.WORKER_CODEMODE_COMPONENT_NAME;
@@ -796,6 +797,8 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
+	const reportSettlementError = (operation: string, error: unknown) =>
+		warn(`slate: worker settlement ${operation} failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
 	const workerSession = Object.assign(session, {
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
 		workerScripts: ownedCodemode ? scripts : undefined,
@@ -818,12 +821,12 @@ export async function openWorkerSession(opts: {
 		settleManagedOperations(): Promise<void> {
 			if (settlementPromise !== undefined) return settlementPromise;
 			settlementPromise = Promise.resolve().then(async () => {
-				try { await session.abort(); } catch { /* classification uses captured messages */ }
+				try { await session.abort(); } catch (error) { reportSettlementError("abort", error); }
 				try { await startupPromise; } catch { /* startup failure remains independently visible */ }
 				while (activeManagedOperations.size > 0) {
 					await Promise.allSettled([...activeManagedOperations]);
 				}
-				try { await session.waitForIdle(); } catch { /* shutdown still runs */ }
+				try { await session.waitForIdle(); } catch (error) { reportSettlementError("idle wait", error); }
 				try { await Promise.all([nestedLifecycle.join(), scripts.join()]); } finally { nestedLifecycle.clearWarning(); }
 			});
 			workerSession.closeManagedOperations();
@@ -898,7 +901,7 @@ export async function openWorkerSession(opts: {
 		// Worker extension registrations flush during AgentSession construction.
 		// Compare the realized union only after createAgentSession returns and
 		// before extension startup can select a route or issue the first request.
-		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed));
+		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn);
 		inheritHostProviderRegistrations(ctx.modelRegistry, session.modelRuntime);
 	} catch (error) {
 		await workerSession.shutdownWorker();

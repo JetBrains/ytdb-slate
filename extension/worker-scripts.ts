@@ -6,6 +6,17 @@ export const SCRIPT_RESULT_TYPE = "slate-worker-script-result";
 const BLOCKING_MS = 10_000;
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "stop";
+const SCRIPT_REPLY = Symbol("worker script reply");
+type ScriptReplyEvidence = { owner: string; pending: boolean };
+type OwnedReply = Result & { [SCRIPT_REPLY]?: ScriptReplyEvidence };
+
+export function scriptReplyEvidence(result: unknown): ScriptReplyEvidence | undefined {
+	return (result as OwnedReply | undefined)?.[SCRIPT_REPLY];
+}
+
+function ownedReply(result: Result, owner: string, pending: boolean): OwnedReply {
+	return { ...result, [SCRIPT_REPLY]: { owner, pending } };
+}
 export type ScriptFact = { number: number; result: Result; outcome: "success" | "failure" | "cancelled"; cause?: CancelCause };
 
 export function scriptReply(text: string, isError = false): Result {
@@ -24,6 +35,8 @@ export function frameScriptText(content: Result["content"], token: () => string 
 	];
 }
 
+type NestedCall = { id: string; name: string };
+
 type Script = {
 	number: number;
 	epoch: number;
@@ -32,7 +45,7 @@ type Script = {
 	cause?: CancelCause;
 	done: Promise<Result>;
 	result?: Result;
-	nested: number;
+	nested: Set<NestedCall>;
 	exposed: boolean;
 };
 
@@ -46,9 +59,11 @@ export function createWorkerScripts(
 		return () => clearTimeout(timer);
 	},
 	releaseOwner?: (owner: string) => void,
+	warn?: (message: string) => void,
 ) {
 	const prefix = `slate-script-${randomUUID()}-`;
 	const scripts = new Map<string, Script>();
+	const factsAwaitingReply = new Map<string, ScriptFact>();
 	let next = 0;
 	let epoch = 0;
 	let stopped = false;
@@ -59,7 +74,7 @@ export function createWorkerScripts(
 		listeners = new Set();
 		for (const listener of pending) listener();
 	};
-	const unsettled = (script: Script) => script.result === undefined || script.nested > 0;
+	const unsettled = (script: Script) => script.result === undefined || script.nested.size > 0;
 	const prune = (owner: string, script: Script) => {
 		if (script.channel === "closed" && !unsettled(script)) {
 			scripts.delete(owner);
@@ -72,9 +87,16 @@ export function createWorkerScripts(
 		prune(owner, script);
 	};
 	const cancel = (script: Script, cause: CancelCause) => {
-		if (!script.cause && !script.result) {
-			script.cause = cause;
-			script.controller.abort();
+		if (!script.result) script.cause ??= cause;
+		if (unsettled(script)) script.controller.abort();
+	};
+	const publish = (owner: string, fact: ScriptFact, received?: Result) => {
+		factsAwaitingReply.delete(owner);
+		try { record(received ? { ...fact, result: received } : fact); }
+		catch {
+			const reason = "worker script result could not be recorded";
+			failure ??= reason;
+			warn?.(`slate: ${reason}.`);
 		}
 	};
 	const waiting = () => [...scripts.values()].some(script => unsettled(script) || script.channel !== "closed");
@@ -100,19 +122,21 @@ export function createWorkerScripts(
 				signal?.addEventListener("abort", done, { once: true });
 			});
 		},
-		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string, background: boolean) => void): Promise<Result> {
+		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void): Promise<Result> {
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
 			const number = ++next;
 			const owner = `${prefix}${number}`;
-			const script: Script = { number, epoch, controller: new AbortController(), channel: "call", nested: 0, exposed: false,
+			const script: Script = { number, epoch, controller: new AbortController(), channel: "call", nested: new Set(), exposed: false,
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
 					.then(result => {
 						script.result = result;
-						try { record({ number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause }); }
-						catch { failure ??= "worker script result could not be recorded"; }
+						const fact: ScriptFact = { number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause };
+						if (atReturn && !stopped && (script.channel === "call" || script.channel === "cancel")) {
+							factsAwaitingReply.set(owner, fact);
+						} else publish(owner, fact);
 						prune(owner, script);
 						return result;
 					}),
@@ -133,12 +157,12 @@ export function createWorkerScripts(
 						resolve(scriptReply(`Script ${number} is still running.`));
 					});
 				});
-				try { atReturn?.(owner, script.channel === "background"); }
+				try { atReturn?.(owner); }
 				finally {
 					if (script.channel === "call") close(owner, script);
 					else if (!atReturn) script.exposed = true;
 				}
-				return reply;
+				return atReturn ? ownedReply(reply, owner, script.channel === "background") : reply;
 			} finally {
 				clear?.();
 				signal?.removeEventListener("abort", abort);
@@ -148,7 +172,11 @@ export function createWorkerScripts(
 			const script = scripts.get(owner);
 			if (script?.channel === "background") script.exposed = true;
 		},
-		async cancel(number: number): Promise<Result> {
+		recordReply(owner: string, result: Result) {
+			const fact = factsAwaitingReply.get(owner);
+			if (fact) publish(owner, fact, result);
+		},
+		async cancel(number: number, owned = false): Promise<Result> {
 			const owner = `${prefix}${number}`;
 			const script = scripts.get(owner);
 			if (stopped || script?.channel !== "background" || !script.exposed || script.result || script.cause) {
@@ -158,40 +186,48 @@ export function createWorkerScripts(
 			cancel(script, "worker");
 			const result = await script.done;
 			close(owner, script);
-			return stopped ? scriptReply("Slate worker tool admission is closed.", true) : { ...result, isError: false };
+			if (stopped) return scriptReply("Slate worker tool admission is closed.", true);
+			const reply = { ...result, isError: false };
+			return owned ? ownedReply(reply, owner, false) : reply;
 		},
-		admit(parent: string) {
+		admit(parent: string, call: NestedCall = { id: parent, name: "(unknown)" }) {
 			const owner = parent.split("/", 1)[0]!;
 			const script = scripts.get(owner);
 			if (stopped || !script || script.cause || script.result || script.epoch !== epoch) return;
-			script.nested++;
+			script.nested.add(call);
 			return {
 				signal: script.controller.signal,
-				end() { script.nested--; prune(owner, script); },
+				end() { script.nested.delete(call); prune(owner, script); },
 			};
 		},
-		deliver(send: (content: Result["content"]) => void): boolean {
+		pendingNested: () => [...scripts.values()].flatMap(script => [...script.nested]),
+		deliver(send: (content: Result["content"]) => Promise<void> | void): false | Promise<boolean> {
 			if (stopped) return false;
 			const ready = [...scripts].filter(([, s]) => s.channel === "background" && s.result !== undefined);
 			if (!ready.length) return false;
 			for (const [owner, script] of ready) close(owner, script);
-			try {
-				send(ready.flatMap(([, s]) => [
-					{ type: "text" as const, text: `Script ${s.number} ${s.result!.isError ? "failed" : "finished"}.\n` },
-					...frameScriptText(s.result!.content),
-				]).concat({ type: "text", text: "Report only after all scripts finish and their results arrive." }));
-				return true;
-			} catch {
-				deliveryFailed();
-				return false;
-			}
+			return (async () => {
+				try {
+					await send(ready.flatMap(([, s]) => [
+						{ type: "text" as const, text: `Script ${s.number} ${s.result!.isError ? "failed" : "finished"}.\n` },
+						...frameScriptText(s.result!.content),
+					]).concat({ type: "text", text: "Report only after all scripts finish and their results arrive." }));
+					return true;
+				} catch {
+					deliveryFailed();
+					return false;
+				}
+			})();
 		},
 		endRun() {
-			epoch++;
+			const ended = epoch++;
 			for (const [owner, s] of scripts) {
-				if (s.channel !== "background") continue;
-				deliveryFailed();
-				close(owner, s);
+				if (s.epoch !== ended) continue;
+				cancel(s, "stop");
+				if (s.channel === "background") {
+					deliveryFailed();
+					close(owner, s);
+				}
 			}
 		},
 		stop() {
@@ -204,6 +240,7 @@ export function createWorkerScripts(
 		},
 		async join() {
 			while ([...scripts.values()].some(unsettled)) await new Promise<void>(resolve => listeners.add(resolve));
+			for (const [owner, fact] of factsAwaitingReply) publish(owner, fact);
 		},
 	};
 }

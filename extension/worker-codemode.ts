@@ -10,7 +10,7 @@ const OWNED_SOURCE = `<inline:${WORKER_CODEMODE_COMPONENT_NAME}>`;
 export function createWorkerCodemodeComponent(warn: (message: string) => void, background?: {
 	scripts: WorkerScripts;
 	context: (owner: string, signal: AbortSignal) => ExtensionToolContext;
-	attachEvidence: (owner: string, id: string, pending: boolean) => void;
+	attachEvidence: (owner: string, id: string) => void;
 }): ExtensionFactory {
 	return (pi) => {
 		// Keep call identifiers for retained script call functions throughout this session.
@@ -24,7 +24,7 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 					return execute(id, args, scriptSignal, partial => {
 						if (inCall()) update?.(partial);
 					}, background.context(owner, scriptSignal));
-				}, signal, (owner, pending) => background.attachEvidence(owner, id, pending)) as ReturnType<typeof execute>,
+				}, signal, owner => background.attachEvidence(owner, id)) as ReturnType<typeof execute>,
 			});
 		};
 		const api = Object.create(pi) as ExtensionAPI;
@@ -32,11 +32,12 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 		createCodemodeExtension({ mode: "on", models: false })(api);
 		if (background) pi.registerTool({
 			name: "codemode_cancel",
+			exposure: "model-only",
 			label: "Cancel script",
 			description: "Direct worker call. Cancel a running codemode script by its returned number and get its partial result.",
 			parameters: Type.Object({ number: Type.Integer({ minimum: 1 }) }),
 			execute: (_id, args) => Number.isSafeInteger(args.number)
-				? background.scripts.cancel(args.number) : Promise.resolve(scriptReply("Use a returned script number.", true)),
+				? background.scripts.cancel(args.number, true) : Promise.resolve(scriptReply("Use a returned script number.", true)),
 		});
 		pi.on("tool_call", (event) => {
 			const nested = event.parentToolCallId !== undefined || event.toolCallId.startsWith("/");

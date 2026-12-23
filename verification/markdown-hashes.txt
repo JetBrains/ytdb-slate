@@ -20,7 +20,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-57bc116c8c1afcb9090a731e0af43c24d59d8e5f4a1cf55bc4caa527df5c6125  docs/configuration.md
+1565fc8562662b13e57a1c406e38e9516ee3c2a809cbcb8a82f68a14937e9762  docs/configuration.md
 
 a5f3895fdae2de44739e848c00f873505e65fa8dba51d4ca279e0e4179a0b8f4  docs/context-budget.md
 
@@ -28,7 +28,7 @@ a5f3895fdae2de44739e848c00f873505e65fa8dba51d4ca279e0e4179a0b8f4  docs/context-b
 
 94ed5a67b3b102ed4dfae95774b7138f085ff00369a403a78d3876991f783610  docs/design-format.md
 
-224d5d0ca0c2876d41bfb4288ce57ec1ac46fbfaf1a40c81281365c8374433ac  docs/design-principles.md
+8eb58fe654b4dcc45a4c68ce6a9a6c8ef855daaaa8ca9411fc0a13daa3d7375f  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-507a3496a6a3dbfb9ea69c6dbd6ae5e221a752d400b18e126dc91fce2d7531db  docs/safety-and-trust.md
+dc66b927fbbe519aacca9c9e4d9f1346ebd170f6e842ff9d6d60526345af1dac  docs/safety-and-trust.md
 
 e4c9f5babb89bd6a93b91504c76b391a283049d6c4d21dde2edbe1db0e3cee4d  docs/track-workflow.md
 

@@ -305,6 +305,14 @@ Pi reevaluates capacity on its next admission or release.
 `codemode` runs JavaScript that can call tools. The call waits up to 10 seconds.
 A longer script returns a number. Its result enters a hidden message at the end of a turn.
 The hidden message enters the model context but not the normal terminal view.
+For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
+The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
+Nested tool events use a parent identifier that differs from the `codemode` call identifier.
+Extensions must not rely on the form of the parent identifier.
+
+A selected extension that first registers `codemode` or `codemode_cancel` at worker startup makes startup fail.
+The action fails if Slate cannot deliver a script result or a script has not settled when the action ends.
+
 Call `codemode_cancel` directly with a running script's number to stop the script and receive its partial result.
 Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
 A process group is a set of processes that receive one signal together. Processes outside that group can survive.

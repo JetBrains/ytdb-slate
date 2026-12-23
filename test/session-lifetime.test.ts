@@ -47,7 +47,7 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     get delegatedRequests() { return delegatedRequests; },
     agent: {
       hasQueuedMessages: () => false,
-      finishTurn() {}, steer() {}, followUp() {},
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;

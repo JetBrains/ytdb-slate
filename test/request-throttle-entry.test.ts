@@ -61,7 +61,7 @@ function workerSessionStub(initialModel?: unknown) {
     finishPrompt() { promptRelease.resolve(); },
     agent: {
       hasQueuedMessages: () => false,
-      finishTurn() {}, steer() {}, followUp() {},
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;

@@ -6,7 +6,12 @@ export const NESTED_SETTLEMENT_WARNING_PREFIX = "slate: nested tool call has not
 export const WORKER_NESTED_CLOSED_REASON = "Slate worker tool admission is closed.";
 
 /** Own nested admission and terminal evidence for one worker session. */
-export function createWorkerNestedLifecycle(warn: (message: string) => void, warningMs = NESTED_SETTLEMENT_WARNING_MS, scriptOwns = (_parent: string) => false) {
+export function createWorkerNestedLifecycle(
+	warn: (message: string) => void,
+	warningMs = NESTED_SETTLEMENT_WARNING_MS,
+	scriptOwns = (_parent: string) => false,
+	scriptCalls: () => { id: string; name: string }[] = () => [],
+) {
 	let open = true;
 	const calls = new Map<string, { unadmitted: number; admitted: number; name: string }>();
 	let pending = 0;
@@ -44,10 +49,12 @@ export function createWorkerNestedLifecycle(warn: (message: string) => void, war
 		close() { open = false; },
 		startWarning() {
 			timer = setTimeout(() => {
-				if (pending === 0) return;
 				const names = [...calls].filter(([, entry]) => entry.admitted > 0).map(([id, entry]) =>
 					`identifier "${sanitizeForNotify(id)}", tool "${sanitizeForNotify(entry.name)}", count ${entry.admitted}`);
-				warn(`${NESTED_SETTLEMENT_WARNING_PREFIX}${names.join(" | ")}. Settlement is still waiting.`);
+				for (const { id, name } of scriptCalls()) {
+					names.push(`identifier "${sanitizeForNotify(id)}", tool "${sanitizeForNotify(name)}", count 1`);
+				}
+				if (names.length) warn(`${NESTED_SETTLEMENT_WARNING_PREFIX}${names.join(" | ")}. Settlement is still waiting.`);
 			}, warningMs);
 		},
 		join(): Promise<void> {

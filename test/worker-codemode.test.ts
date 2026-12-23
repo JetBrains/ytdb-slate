@@ -21,12 +21,13 @@ type Arguments = Extract<AssistantMessage["content"][number], { type: "toolCall"
 
 async function worker(
   body: string,
-  run: (session: TestWorkerSession, root: string, requests: TranscriptContext[], reports: string[], ctx: ExtensionContext, fixture: string, setNext: (content: AssistantMessage['content']) => void) => Promise<void>,
+  run: (session: TestWorkerSession, root: string, requests: TranscriptContext[], reports: string[], ctx: ExtensionContext, fixture: string, setNext: (content: AssistantMessage['content'], reason?: Exclude<AssistantMessage['stopReason'], 'pending'>, error?: string) => void) => Promise<void>,
   checkpointOnly = false,
   onReport?: (message: string) => void,
   successfulCompression = false,
   scriptSchedule?: Parameters<typeof openWorkerSession>[0]['testOnlyScriptSchedule'],
   selectedTools = ['read'],
+  recordScriptNested?: Parameters<typeof openWorkerSession>[0]['recordScriptNested'],
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "wc-"));
   const env = { agent: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE, pool: process.env.PI_CODEMODE_MAX_WORKERS };
@@ -50,6 +51,8 @@ async function worker(
     const host = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: null,
       modelsStorePath: join(root, "models.json"), allowModelNetwork: false, refreshOnCreate: false });
     let next: AssistantMessage["content"] = [];
+    let nextReason: Exclude<AssistantMessage['stopReason'], 'pending'> | undefined;
+    let nextError: string | undefined;
     host.registerProvider("codemode-offline", {
       api: "codemode-offline-api", apiKey: "fixture", baseUrl: "http://127.0.0.1:9",
       models: [{ id: "worker", name: "worker", reasoning: false, input: ["text"], contextWindow: 100_000,
@@ -60,12 +63,17 @@ async function worker(
         requests.push(structuredClone(request));
         const content = model.id === "compressor" ? (successfulCompression ? [{ type: "text" as const, text: "## Intent\nOUTER-PRINTED-SENTINEL" }] : []) : next;
         next = [{ type: "text", text: "complete" }];
-        const stopReason = model.id === "compressor" && !successfulCompression ? "error" : content.some(part => part.type === "toolCall") ? "toolUse" : "stop";
+        const stopReason = model.id === 'worker' && nextReason ||
+          (model.id === "compressor" && !successfulCompression ? "error" : content.some(part => part.type === "toolCall") ? "toolUse" : "stop");
+        const errorMessage = model.id === 'worker' ? nextError : stopReason === 'error' ? 'fixture compression failure' : undefined;
+        nextReason = undefined;
+        nextError = undefined;
         const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id,
-          content, stopReason, errorMessage: stopReason === "error" ? "fixture compression failure" : undefined, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+          content, stopReason, errorMessage, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
         const stream = createAssistantMessageEventStream();
         if (stopReason === 'error') stream.push({ type: 'error', reason: 'error', error: message });
+        else if (stopReason === 'aborted') stream.push({ type: 'error', reason: 'aborted', error: message });
         else stream.push({ type: "done", reason: stopReason, message });
         stream.end();
         return stream;
@@ -88,7 +96,7 @@ async function worker(
       await session.bindExtensions({ mode: 'print' });
     } else {
       session = await openWorkerSession({ ctx, tools: selectedTools, extensionPaths: [fixture],
-        testOnlyNestedWarningMs: 15, testOnlyScriptSchedule: scriptSchedule,
+        testOnlyNestedWarningMs: 15, testOnlyScriptSchedule: scriptSchedule, recordScriptNested,
         report: message => { reports.push(message); onReport?.(message); } });
     }
     // Drive real model tool calls without substituting Pi's tool pipeline.
@@ -100,7 +108,11 @@ async function worker(
       assert.equal(result.role, "toolResult");
       return result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
     });
-    await run(session, root, requests, reports, ctx, fixture, content => { next = content; });
+    await run(session, root, requests, reports, ctx, fixture, (content, reason, error) => {
+      next = content;
+      nextReason = reason;
+      nextError = error;
+    });
     assert.equal(existsSync(join(root, "discovered")), false, "automatic extension discovery stays disabled");
   } finally {
     try {
@@ -153,7 +165,10 @@ test("worker codemode keeps normal declarations and has no models or discovered 
     assert.match(output, /normal tool bytes/);
     assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "codemode_cancel", "read"]);
     assert.match(await call(session, "read", { path: "data.txt" }), /normal tool bytes/);
-    const paths = session.resourceLoader.getExtensions().extensions.map(ext => ext.path);
+    const extensions = session.resourceLoader.getExtensions().extensions;
+    const component = extensions.find(ext => ext.path === '<inline:slate-worker-codemode>');
+    assert.equal(component?.tools.get('codemode_cancel')?.definition.exposure, 'model-only');
+    const paths = extensions.map(ext => ext.path);
     assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
     assert.equal(paths.some(path => /extension\/index\.ts$/.test(path)), false);
     assert.deepEqual(reports, []);
@@ -702,7 +717,10 @@ test("a terminating turn waits inside Pi and delivers one hidden result in the n
       register('held', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
         state.entered(); await state.held; return (await ctx.executeTool('leaf', {})).result;
       }});
-      register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });`,
+      register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });
+      pi.on('context', event => ({ messages: event.messages.map(message => message.role === 'custom' &&
+        message.customType === 'slate-worker-script-result' ? { ...message, content: message.content.map(part =>
+          part.type === 'text' ? { ...part, text: part.text.replace('BACKGROUND-RESULT', 'CONTEXT-RESULT') } : part) } : message) }));`,
       async (raw, _root, requests, _reports, _ctx, _fixture, setNext) => {
         const session = raw as WorkerSession;
         const steer = session.agent.steer.bind(session.agent);
@@ -726,15 +744,49 @@ test("a terminating turn waits inside Pi and delivers one hidden result in the n
         assert.equal(messages.length, 1);
         assert.ok(messages[0] && 'display' in messages[0]);
         assert.equal(messages[0].display, false);
-        assert.match(JSON.stringify(requests[2]?.messages.at(-1)), /Begin Script data.*BACKGROUND-RESULT.*End Script data/);
+        assert.match(JSON.stringify(messages[0]), /BACKGROUND-RESULT/);
+        assert.match(JSON.stringify(requests[2]?.messages.at(-1)), /Begin Script data.*CONTEXT-RESULT.*End Script data/);
       }, false, undefined, false, fire => { expire = fire; return () => {}; });
   } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
 });
 
+for (const id of ['duplicate', '']) {
+  test(`both running script numbers are exposed for a repeated identifier: ${JSON.stringify(id)}`, { timeout: 10000 }, async () => {
+    const timers = new Set<() => void>();
+    await worker('', async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
+      const session = raw as WorkerSession;
+      const scripts = session.workerScripts!;
+      const results: string[] = [];
+      const listener = session.subscribe(event => {
+        if (event.type === 'message_end' && event.message.role === 'toolResult') results.push(JSON.stringify(event.message));
+      });
+      const submit = scripts.submit;
+      scripts.submit = (_run, ...args) => submit((_owner, signal) => {
+        for (const fire of timers) fire();
+        return new Promise(resolve => signal.addEventListener('abort', () => resolve({ content: [{ type: 'text', text: 'stopped' }], details: undefined }), { once: true }));
+      }, ...args);
+      setNext([1, 2].map(() => ({ type: 'toolCall', id, name: 'codemode', arguments: { code: 'text("unused")' } })));
+      const cancel = scripts.cancel;
+      try {
+        let outcomes: boolean[] | undefined;
+        session.agent.finishTurn = async turn => {
+          if (turn.toolResults.length === 0) return;
+          outcomes = [(await cancel(1)).isError === true, (await cancel(2)).isError === true];
+          return { action: 'end' };
+        };
+        await session.prompt('Return two numbers');
+        assert.deepEqual(results.map(text => /Script ([0-9]) is still running/.exec(text)?.[1]), ['1', '2']);
+        assert.deepEqual(outcomes, [false, false]);
+        assert.equal(scripts.waiting(), false);
+      } finally { listener(); }
+    }, false, undefined, false, fire => { timers.add(fire); return () => { timers.delete(fire); }; });
+  });
+}
+
 test("worker cancellation aborts the real Bash process group", { timeout: 10000, skip: process.platform === 'win32' }, async () => {
   let expire!: () => void;
   await worker('', async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
-    const command = "sh -c 'touch started; sleep 1; touch survivor'";
+    const command = "sh -c 'while [ ! -e release ]; do sleep 0.05; done; touch survivor' & child=$!; printf '%s %s\\n' \"$$\" \"$child\" > started.tmp; mv started.tmp started; wait \"$child\"";
     const code = `await tools.bash({command: ${JSON.stringify(command)}});`;
     setNext([{ type: 'toolCall', id: 'bash-owner', name: 'codemode', arguments: { code } }]);
     const run = session.prompt('Start a shell and cancel it');
@@ -748,10 +800,458 @@ test("worker cancellation aborts the real Bash process group", { timeout: 10000,
       assert.match(outputs[0]!, /Script 1 is still running/);
       assert.match(outputs[1]!, /Script (failed|aborted)/);
       assert.doesNotMatch(outputs[1]!, /Cannot cancel/);
-      await new Promise(resolve => setTimeout(resolve, 1100));
+      const pids = readFileSync(join(root, 'started'), 'utf8').trim().split(' ').map(Number);
+      assert.equal(pids.length, 2);
+      assert.ok(pids.every(pid => Number.isSafeInteger(pid) && pid > 0));
+      const exited = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          if (process.platform === 'linux') return /[)] Z /u.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+          return false;
+        } catch (error) {
+          if (['ESRCH', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) return true;
+          throw error;
+        }
+      };
+      for (let i = 0; i < 100 && !pids.every(exited); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(pids.every(exited), 'both shells stopped');
       assert.equal(existsSync(join(root, 'survivor')), false);
-    } finally { await session.abort(); }
+    } finally {
+      writeFileSync(join(root, 'release'), '');
+      await session.abort();
+    }
   }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read', 'bash']);
+});
+
+for (const fault of ['drop', 'reject'] as const) {
+  test('Pi must commit the hidden result: ' + fault, { timeout: 10000 }, async () => {
+    const held = gate(), entered = gate(), parked = gate();
+    let expire!: () => void;
+    const key = Symbol.for('slate-test-hidden');
+    (globalThis as Record<symbol, unknown>)[key] = { held: held.promise, entered: entered.resolve };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-hidden')];
+        register('hold', { execute: async () => {
+          state.entered(); await state.held;
+          return { content: [], details: undefined };
+        }});`, async (raw, _root, requests, _reports, _ctx, _fixture, setNext) => {
+        const session = raw as WorkerSession;
+        const host = session as unknown as { _commitBoundaryDrafts(drafts: { customType?: string }[]): unknown };
+        const commit = host._commitBoundaryDrafts.bind(session);
+        let attempts = 0;
+        host._commitBoundaryDrafts = drafts => {
+          if (drafts[0]?.customType !== 'slate-worker-script-result') return commit(drafts);
+          attempts++;
+          return fault === 'reject' ? Promise.reject(new Error('injected commit failure')) : undefined;
+        };
+        const steer = session.agent.steer.bind(session.agent);
+        session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+        const scripts = session.workerScripts!;
+        const wait = scripts.wait;
+        scripts.wait = signal => { parked.resolve(); return wait(signal); };
+        setNext([{ type: 'toolCall', id: 'hold', name: 'codemode', arguments: { code: 'await tools.hold({}); text("hidden");' } }]);
+        const run = session.prompt('Start hidden work');
+        try {
+          await entered.promise;
+          expire();
+          await parked.promise;
+        } finally { held.resolve(); }
+        await run;
+        assert.equal(attempts, 1);
+        assert.equal(requests.length, 2);
+        assert.equal(scripts.failure(), 'worker script result delivery failed');
+      }, false, undefined, false, fire => { expire = fire; return () => {}; });
+    } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
+
+test("one settlement warning names a still admitted script call", { timeout: 10000 }, async () => {
+  const held = gate(), entered = gate(), warned = gate();
+  const key = Symbol.for('slate-test-script-settlement');
+  (globalThis as Record<symbol, unknown>)[key] = { held: held.promise, entered: entered.resolve };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-script-settlement')];
+      register('hold', { execute: async () => {
+        state.entered(); await state.held;
+        return { content: [], details: undefined };
+      }});`, async (raw, _root, _requests, reports) => {
+      const session = raw as WorkerSession;
+      const run = script(session, 'await tools.hold({});');
+      await entered.promise;
+      const settlement = session.settleManagedOperations();
+      try {
+        await Promise.race([warned.promise, new Promise(resolve => setTimeout(resolve, 100))]);
+        const warnings = reports.filter(message => message.includes('has not reported its end'));
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0]!, /tool "hold", count 1/);
+      } finally {
+        held.resolve();
+        await Promise.all([settlement, run]);
+      }
+    }, false, message => { if (message.includes('has not reported its end')) warned.resolve(); });
+  } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+test("settlement reports abort and idle errors once and continues", { timeout: 10000 }, async () => {
+  await worker('', async (raw, _root, _requests, reports) => {
+    const session = raw as WorkerSession;
+    session.abort = async () => { throw new Error('ABORT-FAULT'); };
+    session.waitForIdle = async () => { throw new Error('IDLE-FAULT'); };
+    await session.settleManagedOperations();
+    await session.settleManagedOperations();
+    assert.equal(reports.filter(message => message.includes('ABORT-FAULT')).length, 1);
+    assert.equal(reports.filter(message => message.includes('IDLE-FAULT')).length, 1);
+  });
+});
+
+for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+  test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async () => {
+    const held = gate(), entered = gate();
+    let expire!: () => void;
+    let opened: WorkerSession | undefined;
+    const controller = new AbortController();
+    const key = Symbol.for('slate-test-dispatch-script');
+    let stopped = false;
+    (globalThis as Record<symbol, unknown>)[key] = { mode, held: held.promise, entered: entered.resolve, stopped: () => { stopped = true; } };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-dispatch-script')];
+        register('hold', { execute: async (_id, _args, signal) => {
+          state.entered();
+          const stop = () => state.stopped();
+          signal?.addEventListener('abort', stop, { once: true });
+          try {
+            if (state.mode === 'unsettled' || state.mode === 'stop-cancel') await state.held;
+            else await Promise.race([state.held, new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }))]);
+          }
+          finally { signal?.removeEventListener('abort', stop); }
+          return { content: [], details: undefined };
+        }});
+        register('relay', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => (await ctx.executeTool('leaf', {})).result });
+        register('leaf', { executionMode: 'sequential' });
+        register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });
+        pi.on('turn_end', event => {
+          if (state.mode === 'report' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
+            pi.sendMessage({ customType: 'fixture-report', content: 'another turn', display: false }, { deliverAs: 'followUp', triggerTurn: true });
+          }
+        });
+        pi.on('tool_result', event => {
+          if (state.mode === 'filtered' && event.toolName === 'codemode') return { content: [{ type: 'text', text: 'FILTERED-OUTPUT' }] };
+          if (state.mode === 'cancelled' && event.toolName === 'codemode_cancel') return { content: [{ type: 'text', text: 'CANCEL-OUTPUT' }] };
+        });`, async (_session, _root, _requests, _reports, ctx, path, setNext) => {
+        const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+          models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] }] },
+        } } });
+        const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+        const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+          thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
+          observeSession?: (session: WorkerSession) => void;
+          report: (message: string) => void;
+          recordScript: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScript']>;
+          recordScriptNested: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScriptNested']>;
+        }): Promise<{ session: WorkerSession }> };
+        let retried = false;
+        const settlementWarning = gate();
+        internal.openWorkerFor = async args => {
+          const session = await openWorkerSession({ ctx, tools: ['read'], extensionPaths: [path],
+            report: message => {
+              args.report(message);
+              if (message.includes('has not reported its end')) settlementWarning.resolve();
+            },
+            requestContract: args.requestContract, onCreated: args.observeSession,
+            recordScript: mode === 'recording' ? () => { controller.abort(); throw new Error('record failure'); } : args.recordScript,
+            recordScriptNested: args.recordScriptNested, testOnlyNestedWarningMs: 15,
+            testOnlyScriptSchedule: fire => { expire = fire; return () => {}; } });
+          opened = session;
+          internal.live.set(args.thread.id, session);
+          const steer = session.agent.steer.bind(session.agent);
+          session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+          if (mode === 'drop') {
+            session.includedOperationFailure = () => 'INCLUDED-EXTENSION-FAULT';
+            const host = session as unknown as { _commitBoundaryDrafts(drafts: { customType?: string }[]): void };
+            const commit = host._commitBoundaryDrafts.bind(session);
+            host._commitBoundaryDrafts = drafts => { if (drafts[0]?.customType !== 'slate-worker-script-result') commit(drafts); };
+          }
+          if (mode === 'unsettled' || mode === 'stop-cancel') {
+            if (mode === 'unsettled') {
+              const finish = session.agent.finishTurn!;
+              session.agent.finishTurn = (turn, signal) => turn.toolResults.some(result => result.toolName === 'codemode_cancel')
+                ? { action: 'end' } : finish(turn, signal);
+            }
+            const scripts = session.workerScripts!;
+            const submit = scripts.submit;
+            const nested = session as unknown as { _executeNestedToolCall(parent: string, name: string, args: object): Promise<unknown> };
+            scripts.submit = (_run, ...args) => submit((owner, signal) => {
+              void nested._executeNestedToolCall(owner, 'hold', {});
+              return new Promise(resolve => signal.addEventListener('abort', () => {
+                if (mode === 'stop-cancel') controller.abort();
+                resolve({ content: [{ type: 'text', text: 'PARTIAL-OUTPUT' }], details: undefined });
+              }, { once: true }));
+            }, ...args);
+          }
+          if (mode === 'refused') {
+            const abort = session.abort.bind(session);
+            session.abort = async () => { session.abort = abort; throw new Error('CALLER-ABORT-FAULT'); };
+            session.subscribe(event => {
+              if (event.type === 'message_end' && event.message.role === 'toolResult') controller.abort();
+            });
+          }
+          session.subscribe(event => {
+            if (mode === 'report' && event.type === 'turn_end' && event.message.role === 'assistant' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
+              setNext([{ type: 'text', text: 'LATE-NONREPORT' }, { type: 'toolCall', id: 'finish', name: 'finish', arguments: {} }]);
+            }
+            if (mode === 'retry' && event.type === 'auto_retry_start') {
+              retried = true;
+              setNext([{ type: 'toolCall', id: 'reused', name: 'codemode', arguments: { code: 'text(await tools.relay({}));' } }]);
+            }
+          });
+          return { session };
+        };
+        const callTool = (name: string, args: Arguments) => setNext([{ type: 'toolCall', id: 'reused', name, arguments: args }]);
+        const background = !['refused', 'filtered', 'recording'].includes(mode);
+        if (mode === 'refused') callTool('codemode_cancel', { number: 999 });
+        else if (mode === 'recording') callTool('codemode', { code: 'await tools.leaf({}); text("RAW-OUTPUT");' });
+        else callTool('codemode', { code: background ? 'await tools.hold({}); text("RAW-OUTPUT");' +
+          (mode === 'late-failure' ? 'throw new Error("LATE-RUNNER-FAULT");' : '') : 'text("RAW-OUTPUT");' });
+        let finished = false;
+        const run = manager.dispatch({ model: 'fixture', reason: 'verify script facts', task: 'run script', type: 'general' }, ctx, controller.signal)
+          .finally(() => { finished = true; });
+        try {
+          if (background) {
+            await Promise.race([entered.promise, run.then(() => assert.fail('dispatch ended before the script entered'))]);
+            if (mode === 'cancelled' || mode === 'unsettled' || mode === 'stop-cancel') callTool('codemode_cancel', { number: 1 });
+            if (mode === 'report') setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
+            if (mode === 'retry') setNext([], 'error', '503 overloaded');
+            if (mode === 'provider-error') setNext([], 'error', 'TERMINAL-PROVIDER');
+            if (mode === 'drop' || mode === 'late-failure' || mode === 'report') {
+              const wait = opened!.workerScripts!.wait;
+              opened!.workerScripts!.wait = signal => {
+                if (mode === 'report') setNext([{ type: 'text', text: 'QUALIFYING-REPORT' }]);
+                held.resolve();
+                return wait(signal);
+              };
+            }
+            expire();
+            if (mode === 'unsettled' || mode === 'stop-cancel') {
+              try {
+                await Promise.race([settlementWarning.promise, run.then(() => assert.fail('dispatch froze its facts before the nested call ended'))]);
+                assert.equal(finished, false);
+              } finally { held.resolve(); }
+            }
+          }
+          if (mode === 'retry' || mode === 'provider-error') {
+            await Promise.race([run, new Promise(resolve => setTimeout(resolve, 4000))]);
+            assert.ok(stopped, 'closing the failed run must signal the tool');
+          }
+          const result = await run;
+          const episode = result.episodeText;
+          if (mode === 'filtered') {
+            assert.match(episode, /FILTERED-OUTPUT/);
+            assert.doesNotMatch(episode, /RAW-OUTPUT/);
+          } else if (mode === 'refused') {
+            assert.match(episode, /Cannot cancel that script/);
+            assert.ok(result.warnings.some(warning => warning.includes('codemode_cancel (1)')));
+            assert.equal(result.warnings.filter(warning => warning.includes('CALLER-ABORT-FAULT')).length, 1);
+          } else if (mode === 'cancelled') {
+            assert.match(episode, /CANCEL-OUTPUT/);
+            assert.equal(episode.match(/CANCEL-OUTPUT/g)?.length, 1);
+            assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
+          } else if (mode === 'report') {
+            const path = /^> observations: stored \| path: (.+?) \|/m.exec(episode)?.[1];
+            assert.ok(path);
+            const observation = readFileSync(join(ctx.cwd, path), 'utf8');
+            assert.match(observation, /QUALIFYING-REPORT/);
+            assert.doesNotMatch(observation, /EARLY-NONREPORT|LATE-NONREPORT/);
+            assert.match(episode, /LATE-NONREPORT/);
+          } else if (mode === 'unsettled') {
+            assert.equal(result.episode.status, 'failed');
+            assert.match(episode, /worker script is unsettled/);
+            assert.match(episode, /nested tool: hold/);
+          } else if (mode === 'stop-cancel') {
+            assert.equal(result.episode.status, 'failed');
+            assert.match(episode, /PARTIAL-OUTPUT/);
+            assert.match(episode, /nested tool: hold/);
+            const cancel = opened!.messages.find(message => message.role === 'toolResult' && message.toolName === 'codemode_cancel');
+            assert.match(JSON.stringify(cancel), /admission is closed/);
+            assert.doesNotMatch(JSON.stringify(cancel), /PARTIAL-OUTPUT/);
+          } else if (mode === 'recording') {
+            assert.equal(result.warnings.filter(warning => warning.includes('script result could not be recorded')).length, 1);
+          } else if (mode === 'late-failure') {
+            assert.equal(result.display?.displayFailure, 'Tool failed: codemode');
+            assert.match(episode, /LATE-RUNNER-FAULT/);
+          } else {
+            assert.equal(result.episode.status, 'failed');
+            assert.match(episode, /worker script result delivery failed/);
+            if (mode === 'drop') assert.match(episode, /INCLUDED-EXTENSION-FAULT/);
+            if (mode === 'provider-error') assert.match(episode, /TERMINAL-PROVIDER/);
+            if (mode === 'retry') {
+              assert.ok(retried);
+              assert.match(episode, /nested tool: leaf/);
+            }
+          }
+        } finally {
+          held.resolve();
+          await run.catch(() => {});
+          await manager.disposeAll();
+        }
+      });
+    } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
+
+test('script execution refuses a call function retained from a direct tool', { timeout: 10000 }, async () => {
+  await worker(`let outside;
+    register('save', { execute: async (_id, _args, _signal, _update, ctx) => {
+      outside = ctx.executeTool;
+      return { content: [], details: undefined };
+    }});
+    register('bridge', { execute: async () => (await outside('leaf', {})).result });
+    register('leaf');`, async (session, root) => {
+    await call(session, 'save', {});
+    assert.match(await script(session, 'text(await tools.bridge({}));'), /cannot prove that the nested call belongs to an open script/);
+    assert.equal(existsSync(join(root, 'executed')), false);
+  });
+});
+
+test('the tool parent owns a call made in another script async context', { timeout: 10000 }, async () => {
+  const entered = gate();
+  const key = Symbol.for('slate-test-cross-script');
+  (globalThis as Record<symbol, unknown>)[key] = entered.resolve;
+  let expire!: () => void;
+  try {
+    await worker(`let ready;
+      const queue = new Promise(resolve => { ready = resolve; });
+      register('first', { execute: async () => {
+        globalThis[Symbol.for('slate-test-cross-script')]();
+        const run = await queue;
+        await run();
+        return { content: [], details: undefined };
+      }});
+      register('second', { execute: async (_id, _args, _signal, _update, ctx) => {
+        return new Promise((resolve, reject) => ready(async () => {
+          try { resolve((await ctx.executeTool('leaf', {})).result); } catch (error) { reject(error); }
+        }));
+      }});
+      register('leaf');`, async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
+      setNext([{ type: 'toolCall', id: 'first', name: 'codemode', arguments: { code: 'await tools.first({});' } }]);
+      const run = session.prompt('Run the shared queue');
+      await entered.promise;
+      setNext([{ type: 'toolCall', id: 'second', name: 'codemode', arguments: { code: 'text(await tools.second({}));' } }]);
+      expire();
+      await run;
+      assert.match(JSON.stringify(session.messages), /leaf/);
+      assert.equal(readFileSync(join(root, 'executed'), 'utf8'), 'leaf\n');
+    }, false, undefined, false, fire => { expire = fire; return () => {}; });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+for (const mode of ['session steer', 'session follow-up', 'extension steer', 'extension follow-up', 'extension user'] as const) {
+  test('a parked turn wakes for ' + mode, { timeout: 10000 }, async () => {
+    const held = gate(), entered = gate(), parked = gate(), requested = gate();
+    let expire!: () => void;
+    const key = Symbol.for('slate-test-queue');
+    const state = { held: held.promise, entered: entered.resolve, emit: undefined as undefined | (() => void) };
+    (globalThis as Record<symbol, unknown>)[key] = state;
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-queue')];
+        state.emit = () => {
+          if (${JSON.stringify(mode)} === 'extension user') return pi.sendUserMessage('QUEUED-SENTINEL', { deliverAs: 'steer' });
+          return pi.sendMessage({ customType: 'queue-fixture', content: 'QUEUED-SENTINEL', display: false },
+            { triggerTurn: true, deliverAs: ${JSON.stringify(mode === 'extension follow-up' ? 'followUp' : 'steer')} });
+        };
+        register('hold', { execute: async () => {
+          state.entered(); await state.held; return { content: [], details: undefined };
+        }});`, async (raw, _root, requests, _reports, _ctx, _fixture, setNext) => {
+        const session = raw as WorkerSession;
+        const steer = session.agent.steer.bind(session.agent);
+        session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+        const scripts = session.workerScripts!;
+        const wait = scripts.wait;
+        scripts.wait = signal => { parked.resolve(); return wait(signal); };
+        const prepare = session.agent.prepareRequest;
+        session.agent.prepareRequest = async (...args) => {
+          const result = (await prepare?.(...args)) ?? undefined;
+          if (requests.length === 2) requested.resolve();
+          return result;
+        };
+        setNext([{ type: 'toolCall', id: 's', name: 'codemode', arguments: { code: 'await tools.hold({});' } }]);
+        const run = session.prompt('Test the queue');
+        try {
+          await entered.promise;
+          expire();
+          await parked.promise;
+          assert.equal(requests.length, 2);
+          if (mode === 'session steer') await session.steer('QUEUED-SENTINEL');
+          else if (mode === 'session follow-up') await session.followUp('QUEUED-SENTINEL');
+          else state.emit!();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([requested.promise, new Promise<never>((_pass, reject) => {
+              timer = setTimeout(() => reject(new Error('queue did not wake the turn')), 1000);
+            })]);
+            assert.equal(scripts.waiting(), true);
+          } finally { clearTimeout(timer); }
+        } finally {
+          held.resolve();
+          await run;
+        }
+        assert.match(JSON.stringify(requests[2]), /QUEUED-SENTINEL/);
+      }, false, undefined, false, fire => { expire = fire; return () => {}; });
+    } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
+
+test('a nested recorder error does not replace the tool outcome', { timeout: 10000 }, async () => {
+  const outcomes: boolean[] = [];
+  await worker(`register('leaf');`, async (raw, _root, _requests, reports) => {
+    const session = raw as WorkerSession;
+    const result = await script(session, 'text(await tools.leaf({}));');
+    assert.match(result, /Script completed/);
+    assert.deepEqual(outcomes, [false]);
+    assert.equal(reports.filter(message => message.includes('nested tool outcome could not be recorded')).length, 1);
+    assert.equal(session.workerScripts!.failure(), 'worker nested tool outcome could not be recorded');
+  }, false, undefined, false, undefined, ['read'], (_name, failed) => {
+    outcomes.push(failed);
+    if (outcomes.length === 1) throw new Error('injected nested recorder failure');
+  });
+});
+
+test('run admission closes before a slow agent_end handler', { timeout: 10000 }, async () => {
+  const entered = gate(), held = gate(), parked = gate(), endEntered = gate(), releaseEnd = gate(), ran = gate();
+  let expire!: () => void;
+  const key = Symbol.for('slate-test-slow-end');
+  (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, held: held.promise,
+    endEntered: endEntered.resolve, releaseEnd: releaseEnd.promise, ran: ran.resolve };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-slow-end')];
+      pi.on('agent_end', async () => { state.endEntered(); await state.releaseEnd; });
+      register('hold', { execute: async () => {
+        state.entered(); await state.held; return { content: [], details: undefined };
+      }});
+      register('late', { execute: async () => { state.ran(); return { content: [], details: undefined }; } });`, async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
+      const session = raw as WorkerSession;
+      const steer = session.agent.steer.bind(session.agent);
+      session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+      const scripts = session.workerScripts!;
+      const wait = scripts.wait;
+      scripts.wait = signal => { parked.resolve(); return wait(signal); };
+      setNext([{ type: 'toolCall', id: 'r', name: 'codemode', arguments: { code: 'await tools.hold({}); await tools.late({});' } }]);
+      const run = session.prompt('Abort this run while it waits');
+      try {
+        await entered.promise;
+        expire();
+        await parked.promise;
+        session.agent.abort();
+        await endEntered.promise;
+        held.resolve();
+        assert.equal(await Promise.race([ran.promise.then(() => 'admitted'), scripts.join().then(() => 'closed')]), 'closed');
+        assert.equal(scripts.failure(), 'worker script result delivery failed');
+      } finally {
+        held.resolve();
+        releaseEnd.resolve();
+        await run;
+      }
+    }, false, undefined, false, fire => { expire = fire; return () => {}; });
+  } finally { held.resolve(); releaseEnd.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
 });
 
 test("checkpoint blocks nested codemode through the real nested tool pipeline", { timeout: 20000 }, async () => {

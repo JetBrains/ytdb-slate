@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+const unexpectedDeliveries: unknown[] = [];
+function noDelivery(scripts: ReturnType<typeof createWorkerScripts>) {
+	assert.equal(scripts.deliver(content => { unexpectedDeliveries.push(content); }), false);
+	assert.deepEqual(unexpectedDeliveries, []);
+}
+
 import { createWorkerScripts, frameScriptText, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 
 function deferred<T>() {
@@ -37,7 +43,7 @@ test("a ready result beats the interval, and a late failure has one hidden chann
 	first.runner.resolve(scriptReply("first output"));
 	assert.deepEqual(await first.reply, scriptReply("first output"));
 	assert.equal(timers.size, 0);
-	assert.equal(scripts.deliver(() => assert.fail()), false);
+	noDelivery(scripts);
 	const second = start();
 	await second.scope;
 	expire();
@@ -46,8 +52,10 @@ test("a ready result beats the interval, and a late failure has one hidden chann
 	second.runner.reject(new Error("start failure"));
 	await wait;
 	assert.equal((await scripts.cancel(2)).isError, true);
-	assert.equal(scripts.deliver(content => assert.match(JSON.stringify(content), /Script 2 failed.*Script failed: start failure/)), true);
-	assert.equal(scripts.deliver(() => assert.fail()), false);
+	const delivered: string[] = [];
+	assert.equal(await scripts.deliver(content => { delivered.push(JSON.stringify(content)); }), true);
+	assert.match(delivered[0]!, /Script 2 failed.*Script failed: start failure/);
+	noDelivery(scripts);
 	assert.deepEqual(facts.map(fact => fact.outcome), ["success", "failure"]);
 });
 
@@ -87,7 +95,7 @@ test("delivery closes a ready batch before any repeat, even on failure", { timeo
 	for (const job of runners) job.runner.resolve(scriptReply("retained output"));
 	await scripts.join();
 	const attempts: string[] = [];
-	assert.equal(scripts.deliver(content => {
+	assert.equal(await scripts.deliver(content => {
 		attempts.push(JSON.stringify(content));
 		throw new Error("send failed");
 	}), false);
@@ -95,7 +103,7 @@ test("delivery closes a ready batch before any repeat, even on failure", { timeo
 	assert.match(attempts[0]!, /Script 1 finished.*Script 2 finished/);
 	assert.equal(scripts.failure(), "worker script result delivery failed");
 	assert.equal(scripts.waiting(), false);
-	assert.equal(scripts.deliver(() => assert.fail()), false);
+	noDelivery(scripts);
 	assert.equal(facts.length, 2);
 });
 
@@ -116,7 +124,7 @@ test("queue wakes and agent abort release a pending wait", { timeout: 2000 }, as
 	job.runner.resolve(scriptReply("done"));
 	await scripts.join();
 	assert.equal(scripts.waiting(), true);
-	assert.equal(scripts.deliver(() => {}), true);
+	assert.equal(await scripts.deliver(() => {}), true);
 	assert.equal(scripts.waiting(), false);
 });
 
@@ -134,7 +142,7 @@ test("settling a cancelled nested call wakes without a delivery", { timeout: 200
 	const wait = scripts.wait();
 	nested.end();
 	await wait;
-	assert.equal(scripts.deliver(() => assert.fail()), false);
+	noDelivery(scripts);
 	assert.equal(scripts.waiting(), false);
 	assert.equal(scripts.failure(), undefined);
 });
@@ -156,7 +164,70 @@ test("closing a run refuses old owners, and stopping prevents delivery", { timeo
 	assert.equal(scripts.canReport(), false);
 	for (const active of [job, next]) active.runner.resolve(scriptReply("late result"));
 	await scripts.join();
-	assert.equal(scripts.deliver(() => assert.fail()), false);
+	noDelivery(scripts);
+});
+
+test("terminal stop signals detached calls and preserves the recorded runner outcome", { timeout: 2000 }, async () => {
+	const { scripts, facts, start } = fixture();
+	const job = start();
+	const nested = scripts.admit(await job.scope)!;
+	job.runner.resolve(scriptReply("done"));
+	await job.reply;
+	scripts.stop();
+	assert.equal(nested.signal.aborted, true);
+	nested.end();
+	await scripts.join();
+	assert.deepEqual(facts.map(fact => fact.outcome), ["success"]);
+});
+
+test("closing a run stops its background work and retains delivery failure", { timeout: 2000 }, async () => {
+	const { scripts, facts, start, expire } = fixture();
+	const job = start();
+	await job.scope;
+	expire();
+	await job.reply;
+	scripts.endRun();
+	assert.equal(job.aborted(), true);
+	job.runner.resolve(scriptReply("stopped"));
+	await scripts.join();
+	assert.deepEqual(facts.map(fact => fact.cause), ["stop"]);
+	assert.equal(scripts.failure(), "worker script result delivery failed");
+});
+
+test("the production timer returns a number at 10,000 ms, not at 9,999 ms", { timeout: 2000 }, async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const scripts = createWorkerScripts(() => {});
+	const runner = deferred<ReturnType<typeof scriptReply>>();
+	let replied = false;
+	const reply = scripts.submit(() => runner.promise).then(result => { replied = true; return result; });
+	t.mock.timers.tick(9999);
+	await new Promise<void>(resolve => setImmediate(resolve));
+	assert.equal(replied, false);
+	t.mock.timers.tick(1);
+	assert.deepEqual(await reply, scriptReply("Script 1 is still running."));
+	runner.resolve(scriptReply("done"));
+	await scripts.join();
+});
+
+test("terminal stop suppresses a pending cancel reply and joins its nested call", { timeout: 2000 }, async () => {
+	const { scripts, facts, start, expire } = fixture();
+	const job = start();
+	const nested = scripts.admit(await job.scope)!;
+	expire();
+	await job.reply;
+	const cancel = scripts.cancel(1);
+	scripts.stop();
+	let finished = false;
+	const join = scripts.join().then(() => { finished = true; });
+	job.runner.resolve(scriptReply("not delivered", true));
+	assert.deepEqual(await cancel, scriptReply("Slate worker tool admission is closed.", true));
+	assert.equal(finished, false);
+	assert.equal(scripts.failure(), "worker script is unsettled");
+	noDelivery(scripts);
+	nested.end();
+	await join;
+	assert.deepEqual(facts.map(fact => [fact.outcome, fact.cause]), [["cancelled", "worker"]]);
+	assert.match(JSON.stringify(facts[0]), /not delivered/);
 });
 
 test("data framing rejects a token that the output already contains", () => {

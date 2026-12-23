@@ -382,7 +382,7 @@ The optional `workerExtensions` key selects host extensions to load into workers
 Home or trusted project settings supply the key in `slate.json`.
 See the [configuration reference](configuration.md).
 Slate loads three internal worker components, even with an empty extension allowlist: reminder, nested-call lifecycle, and codemode.
-The lifecycle component joins admitted nested tool calls during settlement.
+Slate joins every admitted nested tool call during settlement.
 Codemode is a Pi tool that runs JavaScript that calls other tools.
 If it cannot load, the worker runs without it and reports a warning.
 These components supply no dispatch tools.
@@ -406,12 +406,13 @@ Three load-time barriers limit which host extensions can load:
    The built-ins are `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls`.
    Slate reserves `codemode` and `codemode_cancel` for its own worker tools.
    Slate withholds load units that register either name.
-   The built-in tool lists do not limit the two tools.
-   Worker extensions can deactivate them without a warning.
    Slate checks only tool names.
    Pi 1.10.0 reports duplicates and keeps the first across extensions.
    Within one extension it silently replaces the first.
    Pi allows an extension tool to replace a same-named built-in.
+
+The built-in tool lists do not limit `codemode` or `codemode_cancel`.
+Worker extensions can deactivate them without a warning.
 
 Exclusion happens before loading the unit.
 Loading an extension activates its event handlers, tools, and flags.

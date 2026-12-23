@@ -53,8 +53,8 @@ import {
 	type WorkerRequestContract,
 	type WorkerSession,
 } from "./worker.ts";
-import { EMPTY_WORKER_EXTENSION_SET, OWNED_SCRIPT_TOOLS, type WorkerExtensionSet } from "./worker-extensions.ts";
-import type { ScriptFact } from "./worker-scripts.ts";
+import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
+import { scriptReplyEvidence, type ScriptFact } from "./worker-scripts.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
@@ -701,7 +701,9 @@ export class ThreadManager {
 						args.observeSession?.(created);
 						if (this.teardownStarted || args.requestContract?.invalidationSignal.aborted === true) {
 							created.closeManagedOperations();
-							void created.abort().catch(() => {});
+							void created.abort().catch((error: unknown) => {
+								args.report(`slate: worker startup abort failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+							});
 							return;
 						}
 						this.live.set(args.thread.id, created);
@@ -983,6 +985,7 @@ export class ThreadManager {
 		registerShutdown?.(closeOwnedWorker);
 		let unsubscribe: (() => void) | undefined;
 		let onAbort: (() => void) | undefined;
+		let callerAbort: Promise<void> | undefined;
 		let messagesBefore = 0;
 		let startupLeaf: string | null | undefined;
 		let actionMessageFailure: unknown;
@@ -1005,7 +1008,7 @@ export class ThreadManager {
 			if (startupFailureOrder === undefined) startupFailureOrder = ++observationOrder;
 		};
 		const isStartupWarning = (message: string) => /worker extension (?:startup failed|failed to load)/u.test(message);
-		const isLifecycleWarning = (message: string) => /worker (?:extension (?:startup|shutdown) failed|session disposal failed|extension failed to load)/u.test(message);
+		const isLifecycleWarning = (message: string) => /worker (?:extension (?:startup|shutdown) failed|session disposal failed|extension failed to load|settlement (?:abort|idle wait) failed|(?:startup|caller) abort failed|(?:script result|nested tool outcome) could not be recorded)/u.test(message);
 		const appendLifecycleWarnings = (message: string): string => {
 			const reports: string[] = [];
 			if (lifecycleWarnings.length > 0) reports.push(`Lifecycle failures: ${lifecycleWarnings.join(" ")}`);
@@ -1138,7 +1141,7 @@ export class ThreadManager {
 				const scripts = (session ?? startupSession)?.workerScripts;
 				if (typeof event.parentToolCallId === "string") {
 					if (!scripts?.owns(event.parentToolCallId)) recordNested(tool.toolName, tool.isError);
-				} else if (!scripts || !OWNED_SCRIPT_TOOLS.includes(tool.toolName)) {
+				} else if (!scriptReplyEvidence(tool.result)) {
 					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
 					if (tool.isError) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				}
@@ -1237,7 +1240,9 @@ export class ThreadManager {
 				requestContract.invalidate();
 				const ownedSession = session ?? startupSession;
 				ownedSession?.closeManagedOperations?.();
-				void ownedSession?.abort().catch(() => {});
+				if (ownedSession) callerAbort = Promise.resolve().then(() => ownedSession.abort()).catch((error: unknown) => {
+					routeWarn(`slate: worker caller abort failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+				});
 			};
 			if (signal?.aborted === true) onAbort();
 			else signal?.addEventListener("abort", onAbort, { once: true });
@@ -1264,7 +1269,10 @@ export class ThreadManager {
 					recordScript: ({ number, outcome, result, cause }) => {
 						sawScript = true;
 						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result);
-						if (outcome === "failure") toolErrors.set("codemode", (toolErrors.get("codemode") ?? 0) + 1);
+						if (outcome === "failure") {
+							display.toolFailed("codemode");
+							toolErrors.set("codemode", (toolErrors.get("codemode") ?? 0) + 1);
+						}
 					},
 					recordScriptNested: recordNested,
 					observeSession: (created) => {
@@ -1484,10 +1492,7 @@ export class ThreadManager {
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
 			await ownedSession?.settleManagedOperations?.();
-			if (scriptFailure !== undefined && !signal?.aborted) {
-				status = "failed";
-				diagnostics = diagnostics ? `${diagnostics}. ${scriptFailure}` : scriptFailure;
-			}
+			await callerAbort;
 			if (session === undefined) session = startupSession;
 			if (lastExecution === undefined) lastExecution = requestContract.latestAccepted();
 			settlementRefusal = captureRefusal();
@@ -1500,10 +1505,11 @@ export class ThreadManager {
 			frozenCompletedFacts = completedFacts.freeze();
 			// Only the settled, frozen action gets a stored outcome. The early
 			// outcome above decides retry and recovery, not durable success.
+			const terminal = terminalCandidates[0];
+			const terminalFailure = terminal?.errorMessage ?? (terminal ? `worker stopReason: ${terminal.stopReason}` : undefined);
+			const includedFailure = ownedSession?.includedOperationFailure?.();
 			if (workerCallStarted && status === "ok") {
-				const terminal = terminalCandidates[0];
-				const failure = ownedSession?.includedOperationFailure?.() ??
-					(terminal?.errorMessage ?? (terminal ? `worker stopReason: ${terminal.stopReason}` : undefined));
+				const failure = includedFailure ?? terminalFailure;
 				if (failure !== undefined) {
 					status = "failed";
 					diagnostics = failure;
@@ -1512,6 +1518,15 @@ export class ThreadManager {
 					if (settled.status === "failed") {
 						status = "failed";
 						diagnostics = settled.diagnostics;
+					}
+				}
+			}
+			const settledScriptFailure = scriptFailure ?? ownedSession?.workerScripts?.failure();
+			if (settledScriptFailure !== undefined && !signal?.aborted) {
+				status = "failed";
+				for (const cause of [terminalFailure, includedFailure, settledScriptFailure]) {
+					if (cause !== undefined && !diagnostics?.includes(cause)) {
+						diagnostics = diagnostics ? `${diagnostics}. ${cause}` : cause;
 					}
 				}
 			}

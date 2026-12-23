@@ -1,22 +1,25 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentSession, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { OWNED_SCRIPT_TOOLS, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
-import { SCRIPT_RESULT_TYPE, scriptReply, type WorkerScripts } from "./worker-scripts.ts";
+import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, type WorkerScripts } from "./worker-scripts.ts";
 
 type ExecuteNested = (parent: string, ...args: Parameters<ExtensionToolContext["executeTool"]>) => ReturnType<ExtensionToolContext["executeTool"]>;
 type PiScriptHost = {
 	_executeNestedToolCall: ExecuteNested;
-	_nestedToolCalls?: { scopes: Map<string, unknown> };
-	_commitBoundaryDrafts(drafts: [{ type: "custom_message"; customType: string; content: ReturnType<typeof scriptReply>["content"]; display: false }]): void;
+	_nestedToolCalls?: { scopes: Map<string, { nextId: number }> };
+	_commitBoundaryDrafts(drafts: [{ type: "custom_message"; customType: string; content: ReturnType<typeof scriptReply>["content"]; display: false }]): void | Promise<void>;
 };
 
 /** Join Pi 1.11.0's tool and turn boundaries without replacing its runner. */
-export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void) {
+export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void, warn?: (message: string) => void) {
 	const host = session as unknown as PiScriptHost;
 	const agent = session.agent;
+	type Event = Parameters<Parameters<typeof agent.subscribe>[0]>[0];
+	const runEvents = agent as unknown as { processEvents(event: Event): Promise<void> };
 	const finishTurn = agent.finishTurn;
 	if (typeof host._executeNestedToolCall !== "function" || typeof host._commitBoundaryDrafts !== "function" ||
 		typeof finishTurn !== "function" || typeof agent.hasQueuedMessages !== "function" ||
+		typeof runEvents.processEvents !== "function" ||
 		typeof session.extensionRunner.createToolContext !== "function") {
 		throw new Error("Pi worker script host is missing a tool or turn boundary");
 	}
@@ -30,30 +33,54 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		return runner.scopes;
 	};
 	const executionOwner = new AsyncLocalStorage<string>();
+	const recordNested = (name: string, failed: boolean) => {
+		try { nestedFact(name, failed); }
+		catch {
+			scripts.fail("worker nested tool outcome could not be recorded");
+			warn?.("slate: worker nested tool outcome could not be recorded.");
+		}
+	};
+	const processEvents = runEvents.processEvents.bind(agent);
+	const returned = new WeakMap<object, NonNullable<ReturnType<typeof scriptReplyEvidence>>>();
+	runEvents.processEvents = async event => {
+		// Pi clears nested scopes before emitting its public agent_end event.
+		if (event.type === "agent_end") scripts.endRun();
+		if (event.type === "tool_execution_end") {
+			const evidence = scriptReplyEvidence(event.result);
+			if (evidence) {
+				// Pi keeps this array on the matching message, in model order.
+				event.result.content = [...event.result.content];
+				returned.set(event.result.content, evidence);
+			}
+		}
+		await processEvents(event);
+	};
 	const execute = host._executeNestedToolCall.bind(host);
 	host._executeNestedToolCall = async (parent, name, args, options) => {
-		if (!scripts.owns(parent)) return execute(parent, name, args, options);
+		const owned = scripts.owns(parent);
+		if (!owned && executionOwner.getStore() === undefined) return execute(parent, name, args, options);
 		let refusal: string | undefined;
-		if (executionOwner.getStore() !== parent.split("/", 1)[0]) refusal = "Slate cannot prove that the nested call belongs to an open script.";
+		if (!owned) refusal = "Slate cannot prove that the nested call belongs to an open script.";
 		else if (OWNED_SCRIPT_TOOLS.includes(name)) refusal = `Slate blocks nested ${name} calls. Call tools from the current script.`;
 		else if (SLATE_TOOL_NAMES.includes(name)) refusal = `Slate scripts cannot call the Slate tool "${name}".`;
 		// After Pi clears a parent's scope, a forwarding call could wait behind that parent.
 		else if (!scripts.direct(parent) && !scopeMap()?.has(parent)) refusal = "Slate cannot prove that the nested call's parent is open.";
-		const admission = refusal ? undefined : scripts.admit(parent);
+		const admission = refusal ? undefined : scripts.admit(parent, { id: `${parent}/${scopeMap()?.get(parent)?.nextId ?? 1}`, name });
 		if (!admission) {
-			if (!scripts.stopped()) nestedFact(name, true);
+			if (!scripts.stopped()) recordNested(name, true);
 			return { toolCall: { id: `${parent}/0`, type: "toolCall", name, arguments: {} },
-				result: scriptReply(refusal ?? "Slate worker script admission is closed.", true), isError: true };
+				result: scriptReply(refusal ?? "Slate cannot prove that the nested call belongs to an open script.", true), isError: true };
 		}
+		let failed = true;
 		try {
 			const signal = options?.signal ? AbortSignal.any([options.signal, admission.signal]) : admission.signal;
-			const result = await execute(parent, name, args, { ...options, signal });
-			nestedFact(name, result.isError);
+			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }));
+			failed = result.isError;
 			return result;
-		} catch (error) {
-			nestedFact(name, true);
-			throw error;
-		} finally { admission.end(); }
+		} finally {
+			try { recordNested(name, failed); }
+			finally { admission.end(); }
+		}
 	};
 
 	const hasQueue = () => agent.hasQueuedMessages() || session.pendingMessageCount > 0;
@@ -61,19 +88,21 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	const followUp = agent.followUp.bind(agent);
 	agent.steer = message => { steer(message); scripts.wake(); };
 	agent.followUp = message => { followUp(message); scripts.wake(); };
-	const returned = new Map<string, string>();
 	let topLevelEnds = 0;
 	let allTerminate = true;
 	session.subscribe(event => {
-		if (event.type === "agent_end") { returned.clear(); scripts.endRun(); }
-		if (event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === "codemode") {
-			const owner = returned.get(event.message.toolCallId);
-			if (owner !== undefined) {
-				returned.delete(event.message.toolCallId);
-				scripts.expose(owner);
+		if (event.type === "agent_end") {
+			topLevelEnds = 0;
+			allTerminate = true;
+		}
+		if (event.type === "message_end" && event.message.role === "toolResult") {
+			const evidence = returned.get(event.message.content);
+			if (evidence) {
+				returned.delete(event.message.content);
+				if (evidence.pending) scripts.expose(evidence.owner);
+				else scripts.recordReply(evidence.owner, { ...event.message, details: event.message.details });
 			}
 		}
-		if (event.type === "queue_update") scripts.wake();
 		if (event.type === "tool_execution_end" && event.parentToolCallId === undefined) {
 			topLevelEnds++;
 			allTerminate &&= event.result.terminate === true;
@@ -84,15 +113,22 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		topLevelEnds = 0;
 		allTerminate = true;
 		const prior = (await finishTurn.call(agent, turn, signal)) ?? undefined;
-		if (prior?.action === "end" || turn.message.stopReason === "error" || turn.message.stopReason === "aborted") {
-			scripts.endRun();
-			return prior;
-		}
+		if (prior?.action === "end" || turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return prior;
 		while (!signal?.aborted && !scripts.stopped()) {
-			const delivered = scripts.deliver(content => host._commitBoundaryDrafts([
-				{ type: "custom_message", customType: SCRIPT_RESULT_TYPE, content, display: false },
-			]));
-			if (delivered) return { action: "continue" };
+			const delivery = scripts.deliver(async content => {
+				const before = session.sessionManager.getLeafId();
+				await host._commitBoundaryDrafts([
+					{ type: "custom_message", customType: SCRIPT_RESULT_TYPE, content, display: false },
+				]);
+				const entry = session.sessionManager.getLeafEntry();
+				if (entry?.type !== "custom_message" || entry.id === before || entry.parentId !== before ||
+					entry.customType !== SCRIPT_RESULT_TYPE || entry.display !== false ||
+					JSON.stringify(entry.content) !== JSON.stringify(content)) throw new Error("Pi did not commit the script result");
+			});
+			if (delivery !== false) {
+				if (await delivery) return { action: "continue" };
+				continue;
+			}
 			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
 			await scripts.wait(signal);
 		}
@@ -106,8 +142,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			const executeTool: ExtensionToolContext["executeTool"] = (...args) => executionOwner.run(owner, () => context.executeTool(...args));
 			return Object.defineProperty(Object.create(context) as ExtensionToolContext, "executeTool", { value: executeTool });
 		},
-		attachEvidence(owner: string, id: string, pending: boolean) {
-			if (pending) returned.set(id, owner);
+		attachEvidence(owner: string, id: string) {
 			const scopes = scopeMap();
 			const scope = scopes?.get(owner);
 			if (scope !== undefined && scopes && !scripts.owns(id) && !scopes.has(id)) scopes.set(id, scope);

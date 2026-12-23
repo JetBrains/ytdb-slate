@@ -124,7 +124,7 @@ test("real worker assembly delivers the charter only to review thread types", { 
     subscribe() {},
     _commitBoundaryDrafts() {},
     _executeNestedToolCall() {},
-    agent: { state: { tools: [] }, hasQueuedMessages: () => false, finishTurn() {}, steer() {}, followUp() {} },
+    agent: { state: { tools: [] }, hasQueuedMessages: () => false, finishTurn() {}, steer() {}, followUp() {}, async processEvents() {} },
   } as unknown as WorkerSession;
   codingAgentStub.createAgentSession = async (options) => {
     opened.push(options);
