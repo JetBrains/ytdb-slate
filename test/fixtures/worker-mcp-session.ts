@@ -239,6 +239,11 @@ export async function fixture(t: TestContext) {
 			} });
 			assert.ok(session.extensionRunner.getCommand("mcp"));
 			await session.prompt("/mcp");
+			// Wait for pi's background GET before reusing this listener for another session.
+			for (const { path } of http.filter(item => item.method === "tools/list")) {
+				await waitForMcp(() => http.some(item => item.path === path && item.method === "GET"),
+					`Pi did not finish the background GET for ${path}`);
+			}
 			tools = session.getActiveToolNames();
 		} finally {
 			await runtime.dispose();
