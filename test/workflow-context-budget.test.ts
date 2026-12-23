@@ -807,6 +807,8 @@ const handoffRuleApproval = [
   "The handoff rule approval permits no other increase.",
 ];
 
+const defaultServerApproval = "On 2026-12-23 the user approved only the whole-doctrine ceiling of 27,853 portable characters for the case with one default server.";
+
 function table(rows: string[], costs: string[], entries: string[], measures: [number, number], limit: [number, number]): string {
   return [
     "<!-- workflow-phase:start -->",
@@ -1057,6 +1059,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     assert.equal(publication.split(explanationRuleApproval.join("\n")).length - 1, 1, "exact explanation rule approval");
     assert.equal(publication.split(userRequestRuleApproval.join("\n")).length - 1, 1, "exact user request rule approval");
     assert.equal(publication.split(handoffRuleApproval.join("\n")).length - 1, 1, "exact handoff rule approval");
+    assert.equal(publication.split(defaultServerApproval).length - 1, 1, "exact default server approval");
   }
   const maintenance = maintenanceText().split("\n");
   assert.ok(maintenance.includes(

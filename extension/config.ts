@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { SlateConfig } from "./state.ts";
 import { bindNotificationSettings } from "./notification-config.ts";
+import { readWorkerMcpList } from "./worker-mcp.ts";
 
 // Only loader-produced home-only views can cross an untrusted-project boundary.
 // JSON fields, prototypes, and copies cannot manufacture this permission.
@@ -67,15 +68,24 @@ function readSource(file: string, root: string, warn: (message: string) => void)
 }
 
 /** Read once per parent session. Pi project trust remains a separate decision. */
-export function loadConfig(cwd: string, projectTrusted: boolean, warn: (message: string) => void): SlateConfig {
+export function loadSessionConfig(cwd: string, projectTrusted: boolean, warn: (message: string) => void) {
 	const agentDir = getAgentDir();
 	const home = readSource(join(agentDir, "slate.json"), agentDir, warn);
 	// Do not even inspect the untrusted project file.
 	const project = projectTrusted ? readSource(join(cwd, CONFIG_DIR_NAME, "slate.json"), cwd, warn) : undefined;
-	const config = mergeConfig(home.config, project?.config ?? {}) as SlateConfig;
-	bindNotificationSettings(config, home.config.notifications, project?.config.notifications, warn);
+	const { workerMcp: homeValue, ...homeConfig } = home.config;
+	const projectSource = project?.config ?? {};
+	const { workerMcp: projectValue, ...projectConfig } = projectSource;
+	const homeMcp = home.invalid ? null : readWorkerMcpList(Object.hasOwn(home.config, "workerMcp") ? homeValue : undefined, warn);
+	const projectMcp = project?.invalid ? null : readWorkerMcpList(Object.hasOwn(projectSource, "workerMcp") ? projectValue : undefined, warn);
+	const config = mergeConfig(homeConfig, projectConfig) as SlateConfig;
+	bindNotificationSettings(config, homeConfig.notifications, projectConfig.notifications, warn);
 	// A valid override cannot erase another permitted source's failure.
 	if (home.invalid || project?.invalid) config.router = null;
 	if (!projectTrusted && home.present) homeOnlyConfigs.add(config);
-	return config;
+	return { config, homeMcp, projectMcp };
+}
+
+export function loadConfig(cwd: string, projectTrusted: boolean, warn: (message: string) => void): SlateConfig {
+	return loadSessionConfig(cwd, projectTrusted, warn).config;
 }

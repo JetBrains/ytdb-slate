@@ -79,6 +79,7 @@ import {
 	type WritingChecker,
 } from "./writing.ts";
 import type { WorkerExtensionSet, WorkerExtensionUnit } from "./worker-extensions.ts";
+import { NO_WORKER_MCP, renderWorkerMcpGuidance, type WorkerMcpPermissions } from "./worker-mcp.ts";
 import type { ThreadLookupTools } from "./tools.ts";
 import { preferencePath, readProjectModel, readStartupSummary, renderStartupSummary, saveStartupSummary, SUMMARY_WIDGET_KEY, writeProjectModel } from "./startup-summary.ts";
 
@@ -283,9 +284,10 @@ function buildDoctrine(
 	trusted: boolean,
 	extensions: WorkerExtensionSet,
 	runtime: Readonly<LogicalRuntime> | undefined,
-	currentChange?: string,
-	sourceChange?: string,
-	legacyLog = false,
+	currentChange: string | undefined,
+	sourceChange: string | undefined,
+	legacyLog: boolean,
+	workerMcp: WorkerMcpPermissions,
 ): string {
 	// Rule 8 tail: publishing uses one draft pull request per change.
 	// Otherwise durable records live in the research log. The completion
@@ -356,6 +358,10 @@ Plan. Workers execute.
 		(n) => (trusted ? buildWritingRule(n) : ""),
 		(n) => (trusted ? buildDesignRule(n) : ""),
 		(n) => (trusted ? `\n${n}. Follow these interaction requirements:\n${renderInteractionRequirements("   ")}` : ""),
+		(n) => {
+			const guidance = renderWorkerMcpGuidance(workerMcp);
+			return guidance === undefined ? "" : `\n${n}. ${guidance}`;
+		},
 	])}`;
 }
 
@@ -458,6 +464,7 @@ export function registerSlateMode(
 	writeModel: typeof writeProjectModel = writeProjectModel,
 	lookupTools?: ThreadLookupTools,
 	handoffTool?: ThreadLookupTools,
+	getWorkerMcp: () => WorkerMcpPermissions = () => NO_WORKER_MCP,
 ): void {
 	let savedTools: string[] | undefined;
 	let uiCtx: ExtensionContext | undefined;
@@ -848,7 +855,7 @@ export function registerSlateMode(
 			buildDoctrine(ctx.cwd, config, trusted, getExtensions(), getRuntime(), store.currentChange, store.sourceChange, (() => {
 				try { const entry = lstatSync(join(ctx.cwd, "research-log.md")); return entry.isFile() && !entry.isSymbolicLink(); }
 				catch { return false; }
-			})()),
+			})(), getWorkerMcp()),
 			...loadDoctrineExtra(ctx.cwd, config, trusted).map((d) => `\n\n${d}`),
 			...docs.map((d) => `\n\n${d}`),
 		];

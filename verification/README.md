@@ -1234,6 +1234,7 @@ exact current production renders are:
 | same policy plus draft and routing recommendations, source and legacy log | 6 | 27554 | 94 |
 | same boundary composition plus deferred issues | 6 | 27628 | 95 |
 | same boundary composition with same-session reset | 6 | 27661 | 95 |
+| same boundary composition with same-session reset and one default server with a 64-character name | 6 | 27853 | 96 |
 | trusted shipped-default doctrine with same-session reset | 5 | 13506 | 79 |
 | canonical maximal baseline with same-session reset | 6 | 15046 | 92 |
 | maximal baseline with source, legacy root log and same-session reset | 6 | 15474 | 95 |
@@ -1257,7 +1258,7 @@ The measurement does not bound tools from personal server settings.
 The canonical 15,013-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
 a direct source folder, and a legacy root log, it measures 15,441 characters.
-Its required five-percent value is 16,214. The 27,664 whole-doctrine ceiling
+Its required five-percent value is 16,214. The 27,853 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
@@ -1270,15 +1271,19 @@ portable characters or 105 lines is valid. A section at 19,401 characters or
 106 lines is rejected before work. The four routing-enabled boundary
 compositions and the 27,505-character and 27,579-character feature-off
 compatibility controls include the current change, direct source, and legacy
-root log. They prove that an exact-boundary policy fits the 27,664-character
-whole-doctrine ceiling. The 27,661-character control enables same-session reset and has three characters of headroom.
-A valid third worker unit with a 30-character label and all three workflow
-options measures 27,664. A 31-character label measures 27,665 and fails. These controls are
-not reserve-bearing canonical baselines.
+root log. The reserve applies to the canonical baselines, not the boundary controls.
+
+The same-session reset control measures 27,661 portable characters.
+One default MCP server with a 64-character name adds 192 portable characters and one line.
+That control meets the 27,853-character whole-doctrine ceiling exactly.
+
+Two controls use the same server with all three workflow options enabled and same-session reset disabled.
+A third worker unit with a 27-character label measures 27,853.
+A 28-character label measures 27,854. The check rejects that size.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-33,115 portable characters exceed the ceiling by 5,451 characters.
+33,115 portable characters exceed the ceiling by 5,262 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1291,7 +1296,7 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The logical limits remain 19,400 characters and 105 lines. The all-tail limit
-remains 24,600 characters. The whole-doctrine ceiling is 27,664 characters.
+remains 24,600 characters. The whole-doctrine ceiling is 27,853 characters.
 
 See [What the always-loaded doctrine costs the budget](../docs/context-budget.md#what-the-always-loaded-doctrine-costs-the-budget)
 for the shipped model policy section limits. A fifth default model needs a new user approval.
@@ -1475,6 +1480,9 @@ The full doctrine may add 1,430 portable characters with same-session reset enab
 With same-session reset disabled, the allowance stays 1,397 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
+
+On 2026-12-23 the user approved only the whole-doctrine ceiling of 27,853 portable characters for the case with one default server.
+
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 177,364 bytes with publishing off and 188,876 with publishing on.
 Publishing-off ordinary maximum limits are 213,473 bytes in phases 2–4 and 265,520 in phases 5–6.

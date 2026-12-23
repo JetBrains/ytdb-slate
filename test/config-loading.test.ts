@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { loadConfig, mergeConfig, permitsSlateConfig } from "../extension/config.ts";
+import { DefaultResourceLoader, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
+import { loadConfig, loadSessionConfig, mergeConfig, permitsSlateConfig } from "../extension/config.ts";
 import slateExtension from "../extension/index.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { loadPromptDocs } from "../extension/prompt-docs.ts";
@@ -12,6 +13,13 @@ import { TRACK_WORKFLOW_DOC } from "../extension/paths.ts";
 import { sanitizeCacheKeyEnabled, sanitizeWorkflowConfig, warnRemovedCacheKeyShards, type SlateSnapshot } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { sanitizeRequestThrottle, REQUEST_THROTTLE_DEFAULTS } from "../extension/request-throttle.ts";
+import {
+  matchesWorkerMcpEntry,
+  renderWorkerMcpGuidance,
+  selectWorkerMcpServers,
+  createWorkerMcpPermissions,
+  readWorkerMcpList,
+} from "../extension/worker-mcp.ts";
 
 function fixture(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), "slate-config-"));
@@ -31,11 +39,102 @@ function fixture(t: test.TestContext) {
   const warnings: string[] = [];
   return { root, agent, cwd, home, project, warnings,
     load: (trusted = true) => loadConfig(cwd, trusted, (message) => warnings.push(message)),
+    loadSession: (trusted = true) => loadSessionConfig(cwd, trusted, message => warnings.push(message)),
     put: (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value)),
   };
 }
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test("worker MCP validates home and trusted project lists independently", t => {
+  const f = fixture(t);
+  f.put(f.project, { workerMcp: { tracker: ["project-only"], ignored: "not a list" } });
+  assert.equal(f.loadSession(false).projectMcp, undefined);
+  assert.equal(f.loadSession(false).homeMcp, undefined);
+  assert.equal(f.warnings.length, 0);
+  f.put(f.home, { workerMcp: { tracker: [false, "home-only"] } });
+  const { homeMcp, projectMcp } = f.loadSession();
+  assert.deepEqual(homeMcp?.get("tracker"), ["home-only"]);
+  assert.deepEqual(projectMcp?.get("tracker"), ["project-only"]);
+  assert.deepEqual(projectMcp?.get("ignored"), []);
+  assert.match(f.warnings[0]!, /ignored tool entry/);
+  assert.match(f.warnings[1]!, /must be a list/);
+  for (const [file, key] of [[f.home, "homeMcp"], [f.project, "projectMcp"]] as const) {
+    for (const workerMcp of [null, 1, false, "", []]) {
+      f.put(file === f.home ? f.project : f.home, { workerMcp: { tracker: ["*"] } });
+      f.put(file, { workerMcp });
+      const start = f.warnings.length;
+      assert.equal(f.loadSession()[key], null);
+      const warnings = f.warnings.slice(start);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0]!, /workerMcp must map server names/);
+    }
+    f.put(file, { workerMcp: {} });
+    assert.equal(f.loadSession()[key]?.size, 0);
+  }
+});
+
+test("worker MCP server names use exact spelling and validate every character", () => {
+  const invalid = ["", "bad*", "bad name", "a".repeat(65), "bad\n", "bad.", "é"];
+  const names = ["0", "alpha_beta", "alpha-beta", "__proto__", "a", "Z", "constructor", "a".repeat(64)];
+  const warnings: string[] = [];
+  const list = readWorkerMcpList(Object.fromEntries([...names, ...invalid].map(name => [name, ["*"]])),
+    warning => warnings.push(warning));
+  assert.deepEqual([...(list?.keys() ?? [])], names);
+  const permission = createWorkerMcpPermissions(new Map(names.map(name => [name, {
+    definition: "", allowsTool: () => true,
+  }])));
+  assert.deepEqual(selectWorkerMcpServers(permission, ["alpha_beta", "alpha-beta", "alpha_beta"]), ["alpha_beta", "alpha-beta"]);
+  for (const name of ["alpha-Beta", "alpha--beta", "alpha*beta", "toString", ...invalid]) {
+    assert.throws(() => selectWorkerMcpServers(permission, [name]), /not available at session start.*No worker started/);
+  }
+  assert.equal(warnings.filter(warning => warning.includes("invalid server name")).length, invalid.length);
+  assert.ok(Object.isFrozen(permission.serverNames));
+  assert.ok(Object.isFrozen(permission.grantFor("__proto__")));
+});
+
+test("worker MCP guidance lists all requestable names and grows by each name and separator", () => {
+  const long = Array.from({ length: 200 }, (_, i) => `server_${String(i).padStart(57, "0")}`);
+  for (const [names, size] of [[[], undefined], [["a"], 124], [[long[0]!], 187],
+    [[long[0]!, "a"], 190], [long, 187 + 199 * 66]] as const) {
+    const permission = createWorkerMcpPermissions(new Map(names.map(name => [name, {
+      definition: "PRIVATE_TOOL_PATTERN*", allowsTool: () => true,
+    }])));
+    const guidance = renderWorkerMcpGuidance(permission);
+    assert.equal(guidance?.length, size);
+    if (names.length) assert.equal(guidance,
+      `Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: ${names.join(", ")}.`);
+  }
+});
+
+test("worker MCP compares whole original tool names with only star as a wildcard", (t) => {
+  const f = fixture(t);
+  f.put(f.home, { workerMcp: { tracker: ["get", "get*", "*[x](.)+?$^|{}\\*", "pre*mid**end", "a*a", "a*b*bc", "a*c*"], all: ["*"] } });
+  const list = f.loadSession().homeMcp!;
+  const entries = list.get("tracker")!;
+  const hits = (tool: string) => entries.filter((entry) => matchesWorkerMcpEntry(entry, tool));
+  assert.deepEqual(hits("get"), ["get", "get*"]);
+  assert.deepEqual(hits("get\ninfo"), ["get*"]);
+  assert.deepEqual(hits("Get"), []);
+  assert.deepEqual(hits("forget"), []);
+  assert.deepEqual(hits("pre\nmidend"), ["pre*mid**end"]);
+  for (const name of ["Premidend", "preMidend", "xpremidend", "premidendx", "premidend\n"]) {
+    assert.equal(matchesWorkerMcpEntry("pre*mid**end", name), false, JSON.stringify(name));
+  }
+  assert.equal(matchesWorkerMcpEntry("pre*end", "preEND"), false);
+  assert.equal(matchesWorkerMcpEntry("pre*end", "preend\n"), false);
+  assert.deepEqual(hits("preEnd"), []);
+  assert.deepEqual(hits("premidending"), []);
+  assert.deepEqual(hits("a"), []);
+  assert.deepEqual(hits("abc"), ["a*c*"]);
+  assert.deepEqual(hits("abbbc"), ["a*b*bc", "a*c*"]);
+  assert.deepEqual(hits("aaa"), ["a*a"]);
+  assert.deepEqual(hits("a\n[x](.)+?$^|{}\\z"), ["*[x](.)+?$^|{}\\*"]);
+  assert.deepEqual(hits("a\nx.+z"), []);
+  assert.equal(matchesWorkerMcpEntry("exact", "exact\n"), false);
+  assert.equal(matchesWorkerMcpEntry(list.get("all")![0]!, "\n"), true);
+  assert.equal(matchesWorkerMcpEntry(list.get("all")![0]!, ""), true);
+});
 
 test("missing sources preserve defaults and do not authorize standalone untrusted config", (t) => {
   const f = fixture(t);
@@ -109,19 +208,24 @@ test("home paths keep agent ownership while project paths keep cwd ownership", (
   assert.equal(f.load().doctrineExtraPath, null);
 });
 
-test("every invalid permitted source warns by path and blocks routing after merge", (t) => {
+test("every invalid permitted source warns by path and blocks routing after merge", async (t) => {
   const f = fixture(t);
+  f.put(join(f.agent, "mcp.json"), { mcpServers: { local: { command: "unused" } } });
   for (const file of [f.home, f.project]) {
     const other = file === f.home ? f.project : f.home;
-    for (const kind of ["json", "null", "array", "scalar", "directory", "dangling", "loop"]) {
+    for (const kind of ["json", "empty", "null", "array", "scalar", "directory", "dangling", "loop"]) {
       rmSync(file, { recursive: true, force: true });
-      f.put(other, { router: { models: { include: ["sol-6.1"] } } });
+      f.put(other, { workerMcp: { local: ["*"] }, router: { models: { include: ["sol-6.1"] } } });
       if (kind === "directory") mkdirSync(file);
       else if (kind === "dangling") symlinkSync(join(f.root, "missing"), file);
       else if (kind === "loop") symlinkSync(file, file);
-      else writeFileSync(file, kind === "json" ? "{ broken" : kind === "null" ? "null" : kind === "array" ? "[]" : "3");
+      else writeFileSync(file, kind === "json" ? "{ broken" : kind === "empty" ? "" : kind === "null" ? "null" : kind === "array" ? "[]" : "3");
       f.warnings.length = 0;
-      const config = f.load();
+      const { config, homeMcp, projectMcp } = f.loadSession();
+      const permission = await prepareWorkerMcpPermissions({ cwd: f.cwd, isProjectTrusted: () => true },
+        true, homeMcp, projectMcp, assert.fail);
+      assert.deepEqual(permission.serverNames, [], `${file}: ${kind}`);
+      assert.equal(file === f.home ? homeMcp : projectMcp, null);
       assert.equal(config.router, null, `${file}: ${kind}`);
       assert.equal(f.warnings.length, 1);
       assert.ok(f.warnings[0]!.includes(file));
@@ -193,6 +297,7 @@ class Api {
   setActiveTools(_names: string[]) {}
   getAllTools(): { name: string; parameters?: unknown }[] { return []; }
   getThinkingLevel() { return undefined; }
+  getCommands() { return [{ name: "mcp:1", sourceInfo: { path: "builtin:mcp" } }]; }
   appendEntry() {}
   sendMessage(message: any) { this.messages.push(message); }
   async emit(name: string, event: any, ctx: ExtensionContext) {
@@ -200,6 +305,151 @@ class Api {
     for (const handler of this.handlers.get(name) ?? []) results.push(await handler(event, ctx));
     return results;
   }
+}
+
+test("main startup warns about invalid worker MCP settings and lists only requestable servers", { timeout: 10000 }, async (t) => {
+  const f = fixture(t);
+  const api = new Api();
+  const notifications: unknown[][] = [];
+  const ctx = {
+    cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true, isIdle: () => true,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {},
+    ui: { notify: (...args: unknown[]) => notifications.push(args), setWidget() {}, setStatus() {} },
+  } as unknown as ExtensionContext;
+  slateExtension(api as unknown as ExtensionAPI);
+  t.after(async () => { await api.emit("session_shutdown", {}, ctx); }, { timeout: 3000 });
+  f.put(f.project, { orchestratorModeDefault: true });
+  await api.emit("session_start", {}, ctx);
+  const baseline = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+  assert.ok(baseline.some((result) => typeof result?.systemPrompt === "string"));
+  f.put(join(f.agent, "mcp.json"), { mcpServers: { tracker: { command: "unused" } } });
+  f.put(f.project, {
+    orchestratorModeDefault: true,
+    workerMcp: { tracker: ["read", 5], "bad*": ["read"] },
+  });
+  await api.emit("session_start", {}, ctx);
+  assert.ok(notifications.some(([message, level]) => /invalid server name/.test(String(message)) && level === "warning"));
+  assert.ok(notifications.some(([message, level]) => /ignored tool entry 2 for "tracker"/.test(String(message)) && level === "warning"));
+  const guidance = "\n15. Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: tracker.";
+  assert.deepEqual(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx),
+    baseline.map((result) => result?.systemPrompt === undefined ? result : { ...result, systemPrompt: result.systemPrompt + guidance }));
+  f.put(f.project, { orchestratorModeDefault: true, workerMcp: { tracker: [null, ""], empty: [] } });
+  await api.emit("session_start", {}, ctx);
+  assert.deepEqual(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx), baseline);
+});
+
+test("superseded worker MCP preparation cannot warn or replace the newer permission", { timeout: 10000 }, async t => {
+  for (const supersede of ["session_start", "session_shutdown"] as const) {
+    await t.test(supersede, { timeout: 5000 }, async t => {
+      const f = fixture(t);
+      const api = new Api();
+      const ctx = {
+        cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true, isIdle: () => true,
+        sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {},
+        ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
+      } as unknown as ExtensionContext;
+      f.put(f.project, { orchestratorModeDefault: true });
+      slateExtension(api as unknown as ExtensionAPI);
+      t.after(() => api.emit("session_shutdown", { reason: "reload" }, ctx), { timeout: 3000 });
+      const reload = DefaultResourceLoader.prototype.reload;
+      const signal = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>(done => { resolve = done; });
+        return { promise, resolve };
+      };
+      const entered = signal();
+      const release = signal();
+      let enteredFlag = false;
+      t.mock.method(DefaultResourceLoader.prototype, "reload", async function (this: DefaultResourceLoader, ...args: Parameters<typeof reload>) {
+        if (Reflect.get(this, "systemPromptSource") === "" && !enteredFlag) {
+          enteredFlag = true;
+          entered.resolve();
+          await release.promise;
+          throw Error("fabricated obsolete loader fault");
+        }
+        return reload.apply(this, args);
+      });
+      const startup = api.handlers.get("session_start")![0]!;
+      const stale = startup({}, ctx);
+      try {
+        await entered.promise;
+        f.put(join(f.agent, "mcp.json"), { mcpServers: { newer: { command: "unused" } } });
+        await api.emit(supersede, { reason: "reload" }, ctx);
+      } finally {
+        release.resolve();
+        await stale;
+      }
+      assert.deepEqual(f.warnings, []);
+      if (supersede === "session_start") {
+        const results = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+        assert.match(JSON.stringify(results), /servers the action needs: newer\./);
+      }
+    });
+  }
+});
+
+for (const { label, workerMcp, refusal } of [
+  {
+    label: "no definition",
+    workerMcp: undefined,
+    refusal: true,
+  },
+  {
+    label: "different server",
+    workerMcp: { other: ["read"] },
+    refusal: true,
+  },
+  {
+    label: "permitted server",
+    workerMcp: { tracker: ["read"] },
+    refusal: undefined,
+  },
+]) {
+  test(`main startup installs the worker MCP dispatch permissions: ${label}`, { timeout: 3000 }, async (t) => {
+    const f = fixture(t);
+    f.put(f.project, {
+      workerMcp,
+      router: { models: { include: [], add: [{
+        model: "fixture", capabilityRating: 50, effort: "off", costRating: 50,
+        preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [],
+      }] } },
+    });
+    const api = new Api();
+    const tools: ToolDefinition[] = [];
+    api.registerTool = (tool) => { tools.push(tool); };
+    const ctx = {
+      cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true, isIdle: () => true,
+      sessionManager: { getBranch: () => [], getEntries: () => [], getSessionId: () => "mcp-dispatch" },
+      modelRegistry: {
+        find: () => ({ provider: "test", id: "worker", reasoning: false, contextWindow: 10000 }),
+        getApiKeyAndHeaders: async () => ({ ok: true }),
+      },
+      ui: { notify() {}, setWidget() {}, setStatus() {} },
+    } as unknown as ExtensionToolContext;
+    const open = t.mock.method(ThreadManager.prototype as unknown as { openWorkerFor(): never },
+      "openWorkerFor", () => assert.fail("opened a worker"));
+    slateExtension(api as unknown as ExtensionAPI);
+    t.after(async () => { await api.emit("session_shutdown", {}, ctx); }, { timeout: 3000 });
+    if (workerMcp) f.put(join(f.agent, "mcp.json"), { mcpServers: { tracker: { command: "unused" } } });
+    await api.emit("session_start", {}, ctx);
+    const thread = tools.find((tool) => tool.name === "thread")!;
+    const args = { task: "read a document", type: "general", model: "fixture", reason: "test fixture", mcpServers: ["tracker"] };
+    const execute = async () => thread.execute("call", thread.prepareArguments!(args), undefined, undefined, ctx);
+    if (refusal) {
+      await assert.rejects(execute, /cannot request MCP server "tracker".*not available at session start.*Check the MCP status in pi.*Reload/);
+    } else {
+      const accepted = new Error("Reached dispatch with a validated request");
+      const run = t.mock.method(ThreadManager.prototype as unknown as {
+        runDispatch(thread: unknown, options: { mcpServers: readonly string[] }): never;
+      }, "runDispatch", (_thread: unknown, options: { mcpServers: readonly string[] }) => {
+        assert.deepEqual(options.mcpServers, ["tracker"]);
+        throw accepted;
+      });
+      await assert.rejects(execute, { message: accepted.message });
+      assert.equal(run.mock.callCount(), 1);
+    }
+    assert.equal(open.mock.callCount(), 0);
+  });
 }
 
 test("tool decisions read live workflow settings and preserve mode behavior", { timeout: 10000 }, async (t) => {
@@ -478,6 +728,30 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
   assert.deepEqual(metrics(homeEnabled), { portable: 13473, paths: 5, lines: 79 });
+
+  const published = readFileSync(new URL("../docs/context-budget.md", import.meta.url), "utf8");
+  const long = "b".repeat(64);
+  const cases = [
+    { names: ["a"], portable: 13602 },
+    { names: [long], portable: 13665 },
+    { names: [long, "a", "z_2"], portable: 13673 },
+  ];
+  for (const { names, portable } of cases) {
+    f.put(join(f.agent, "mcp.json"), { mcpServers: Object.fromEntries(names.map(name => [name, { command: "unused" }])) });
+    const actual = await render(true);
+    assert.equal(actual, trusted + "\n15. Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: " + names.join(", ") + ".");
+    assert.deepEqual(metrics(actual), { portable, paths: 5, lines: 80 });
+    f.put(join(f.cwd, ".pi", "mcp.json"), { mcpServers: { project_only: { command: "unused" } } });
+    assert.equal(await render(false), actual, "untrusted project does not change default access to user servers");
+    rmSync(join(f.cwd, ".pi", "mcp.json"));
+  }
+  rmSync(f.home);
+  f.put(f.project, { workerMcp: {} });
+  const withoutHomeWithServers = await render(false);
+  assert.match(withoutHomeWithServers, /servers the action needs: b{64}, a, z_2\./);
+  assert.doesNotMatch(withoutHomeWithServers, /Every `thread` call must name logical/);
+  assert.ok(published.includes("With one requestable server, the trusted shipped-default doctrine uses 13,602\nportable characters for a one-character name and 13,665 for a 64-character name."));
+  assert.ok(published.includes("Both cases use 80 lines and five paths. Each further name adds its length plus\ntwo separator characters."));
 });
 
 test("real entry shares home routing, doctrine, writing cadence and startup settings in untrusted sessions", { timeout: 10000 }, async (t) => {

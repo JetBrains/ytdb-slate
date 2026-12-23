@@ -55,6 +55,7 @@ import {
 } from "./worker.ts";
 import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
+import { NO_WORKER_MCP, selectWorkerMcpServers, type WorkerMcpPermissions } from "./worker-mcp.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
 import { loadImplementationReviewGuidance, validateReviewPerspectives, type ReviewFileReader } from "./review-perspectives.ts";
@@ -119,9 +120,12 @@ export interface DispatchOptions {
 	effort?: unknown;
 	reason?: string; // sanitized dispatch rationale, required and at most 200 characters
 	tools?: string[];
+	mcpServers?: unknown;
 	/** Optional built-in implementation-review selection. Never persisted. */
 	reviewPerspectives?: unknown;
 }
+
+type AcceptedDispatchOptions = Omit<DispatchOptions, "mcpServers"> & { mcpServers: readonly string[] };
 
 /**
  * An apply-time rejection: the world moved between the early validation and the
@@ -365,6 +369,7 @@ export class ThreadManager {
 	/** Captured by value so an older dispatch never writes into a replacement session's folder. */
 	private readonly runtimeFolder: string;
 	private readonly readReviewFile: ReviewFileReader;
+	readonly workerMcp: WorkerMcpPermissions;
 
 	constructor(
 		store: SlateStore,
@@ -376,8 +381,10 @@ export class ThreadManager {
 		// Shared cache key and request throttle for this parent session.
 		sessionScope: ThreadSessionScope = {},
 		readReviewFile?: ReviewFileReader,
+		workerMcp = NO_WORKER_MCP,
 	) {
 		this.store = store;
+		this.workerMcp = workerMcp;
 		this.independentEnabled = config.workflow?.asyncThreadScheduling === true;
 		this.runtimeFolder = store.runtimeFolder;
 		this.config = config;
@@ -517,6 +524,13 @@ export class ThreadManager {
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		// An object rest element can make Node 22 call the excluded getter again.
+		const request = Object.hasOwn(opts, "mcpServers") ? opts.mcpServers : undefined;
+		const actionOptions = Object.fromEntries(Reflect.ownKeys(opts).flatMap((key) =>
+			key !== "mcpServers" && Object.prototype.propertyIsEnumerable.call(opts, key)
+				? [[key, Reflect.get(opts, key)]] : [],
+		)) as Omit<DispatchOptions, "mcpServers">;
+		const mcpServers = selectWorkerMcpServers(this.workerMcp, request);
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
@@ -530,7 +544,7 @@ export class ThreadManager {
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
 		const type = parseThreadType(opts.type, true)!
 		const contextEpisodeIds = normalizeContextEpisodeIds(opts.contextEpisodeIds);
-		const accepted: DispatchOptions = { ...opts, reason, type, contextEpisodeIds };
+		const accepted: AcceptedDispatchOptions = { ...actionOptions, reason, type, contextEpisodeIds, mcpServers };
 		const prompt = this.buildPrompt(accepted, ctx.cwd);
 		const reviewGuidance = selected === undefined ? undefined : loadImplementationReviewGuidance(selected, this.readReviewFile);
 		const folderGuidance = changeGuidance(capturedChange, isJudgementThreadType(type));
@@ -640,6 +654,7 @@ export class ThreadManager {
 		ctx: ExtensionContext;
 		open: SessionOpenDecision;
 		tools: string[] | undefined;
+		mcpServers: readonly string[];
 		report: (message: string) => void;
 		reportCleanup?: WorkerCleanupReport;
 		requestContract: WorkerRequestContract;
@@ -682,6 +697,8 @@ export class ThreadManager {
 					runtimeFolder: this.runtimeFolder,
 					model: args.open.model,
 					tools: args.tools,
+					mcpServers: args.mcpServers,
+					workerMcpPermissions: this.workerMcp,
 					promptDocs: this.config.workerPromptDocs,
 					config: this.config,
 					extensionPaths: extensions.paths,
@@ -808,7 +825,7 @@ export class ThreadManager {
 
 	private async runDispatch(
 		thread: ThreadRecord,
-		opts: DispatchOptions,
+		opts: AcceptedDispatchOptions,
 		prompt: string,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
@@ -908,7 +925,7 @@ export class ThreadManager {
 
 	private async runDispatchInner(
 		thread: ThreadRecord,
-		opts: DispatchOptions,
+		opts: AcceptedDispatchOptions,
 		prompt: string,
 		episodeId: string,
 		ctx: ExtensionContext,
@@ -1233,6 +1250,7 @@ export class ThreadManager {
 					ctx,
 					open,
 					tools: thread.tools,
+					mcpServers: opts.mcpServers,
 					report: routeWarn,
 					reportCleanup: independent ? (operation, error) => this.warnIndependent(thread, ctx, operation, error) : undefined,
 					requestContract,
@@ -1549,6 +1567,32 @@ export class ThreadManager {
 			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
+		const reportUnavailableMcpTools = () => {
+			const summary = "A permitted MCP tool is unavailable.";
+			const counts = new Map<string, number>();
+			for (const { server, tool, reason } of session?.workerMcp?.unavailableTools() ?? []) {
+				const count = (counts.get(server) ?? 0) + 1;
+				counts.set(server, count);
+				if (count > 5) continue;
+				let prefix = "";
+				let length = 0;
+				for (const char of tool) {
+					if (length++ === 80) break;
+					prefix += char;
+				}
+				const quoted = JSON.stringify(prefix).replace(/[^\x20-\x7e]/g,
+					char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+				const marker = length > 80 ? " (shortened)" : "";
+				routeWarn(`slate: MCP server ${server} tool ${quoted}${marker} is unavailable: ${reason}.`, summary);
+			}
+			for (const [server, count] of counts) {
+				const more = count - 5;
+				if (more > 0) {
+					routeWarn(`slate: MCP server ${server} has ${more} more unavailable permitted tool${more === 1 ? "" : "s"}.`, summary);
+				}
+			}
+		};
+
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
 		const listedTools = failedTools.slice(0, 5).map((name) => `${headerField(name, 80) ?? "(unknown)"} (${toolErrors.get(name)})`);
@@ -1612,8 +1656,9 @@ export class ThreadManager {
 				if (!independent && saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
-				emit(true, "failed");
 				await closeOwnedWorker();
+				reportUnavailableMcpTools();
+				emit(true, "failed");
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
 			}
@@ -1637,6 +1682,7 @@ export class ThreadManager {
 			let saveError: unknown;
 			try { this.saveAction(thread, ctx, independent, "save terminal state"); } catch (error) { saveError = error; }
 			await closeOwnedWorker();
+			reportUnavailableMcpTools();
 			if (saveError !== undefined) {
 				emit(true, "failed");
 				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
@@ -1786,6 +1832,7 @@ export class ThreadManager {
 			await closeOwnedWorker();
 			const safeEpisodeId = sanitizeForNotify(episodeId, 80);
 			lines.push(`✗ slate could not store episode ${safeEpisodeId}.`);
+			reportUnavailableMcpTools();
 			emit(true, "failed");
 			const persistenceMessage = storageDetail !== undefined
 				? status === "failed"
@@ -1836,11 +1883,13 @@ export class ThreadManager {
 			await closeOwnedWorker();
 		}
 		if (saveError !== undefined) {
+			reportUnavailableMcpTools();
 			emit(true, "failed");
 			throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
 		}
 
 		if (status === "failed") display.failed(diagnostics, compressed.text);
+		reportUnavailableMcpTools();
 		emit(true, status);
 		return { episodeText: compressed.text, episode, thread, usage, warnings, display: display.details() };
 	}

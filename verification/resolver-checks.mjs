@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 27664,
+	maximalChars: 27853,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -1590,15 +1590,42 @@ try {
 		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workflow: { followUpIssues: true, routingRecommendations: true } }, change);
 		const routing = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, routingRecommendations: true } }, change);
 		const deferred = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
-		const reset = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true, inSessionHandoff: true } }, change);
+		const workflow = { draftPRs: true, followUpIssues: true, routingRecommendations: true };
+		const resetConfig = { workflow: { ...workflow, inSessionHandoff: true } };
+		const reset = await doctrine(capped, () => atChars, true, resetConfig, change);
+		const { prepareWorkerMcpPermissions } = await jiti.import(`${REPO}/extension/worker-mcp-definitions.ts`);
+		const serverName = "s".repeat(64);
+		const agentDir = join(WORK, "doctrine-mcp-agent");
+		file(join("doctrine-mcp-agent", "mcp.json"), JSON.stringify({ mcpServers: { [serverName]: { command: "fixture" } } }));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		let permission;
+		try {
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+			permission = await prepareWorkerMcpPermissions({ cwd: join(WORK, "doctrine-legacy-fixture"), isProjectTrusted: () => true }, true, undefined, undefined, (message) => { throw new Error(message); });
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		}
+		const registerWithMcp = (...args) => mode.registerSlateMode(...args, undefined, undefined, undefined, undefined, undefined, () => permission);
+		const resetWithMcp = await doctrine(capped, () => atChars, true, resetConfig, change, registerWithMcp);
 		const overExtensions = { units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: 88 }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] };
 		const over = await doctrine(overExtensions, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
+		const resetRows = [
+			["same boundary composition with same-session reset", reset],
+			["same boundary composition with same-session reset and one default server with a 64-character name", resetWithMcp],
+		];
 		const publishedResetSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
-			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition with same-session reset \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
-			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
+			const rows = readFileSync(join(REPO, file), "utf8").split(/\r?\n/);
+			return { file, matches: resetRows.map(([label, text]) => {
+				const prefix = `| ${label} | `;
+				const matches = rows.filter((row) => row.startsWith(prefix));
+				const size = file === "docs/context-budget.md" ? portable(text).toLocaleString("en-US") : portable(text);
+				const paths = text.split(docsDirectory).length - 1;
+				return matches.length === 1 && matches[0] === `${prefix}${paths} | ${size} | ${text.split("\n").length} |`;
+			}) };
 		});
-		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow }, change, registerWithMcp);
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
 		const wholeAt = await whole(labelAt);
@@ -1608,12 +1635,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 27 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27853 && portable(wholeAbove) === 27854 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
 			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27505 && portable(featureOffTight) === 27579 && portable(routingWithoutDrafts) === 27488 && portable(routingWithFollowUp) === 27562 && portable(routing) === 27554 && portable(deferred) === 27628 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
 			["verified reset composition fits the whole-doctrine ceiling", portable(reset) === 27661 && reset.split("\n").length === 95 && portable(reset) <= DOCTRINE_LIMITS.maximalChars, portable(reset)],
-			["published reset sizes match the live render", publishedResetSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(reset)), publishedResetSizes],
+			["reset with one default MCP server matches the measured composition", permission.serverNames.length === 1 && permission.serverNames[0] === serverName && portable(resetWithMcp) === 27853 && resetWithMcp.split("\n").length === 96 && resetWithMcp.split("\n").filter((line) => !line.includes(serverName)).join("\n") === reset, { servers: permission.serverNames, portable: portable(resetWithMcp), lines: resetWithMcp.split("\n").length }],
+			["published reset rows match the live renders", publishedResetSizes.every(({ matches }) => matches.every(Boolean)), publishedResetSizes],
 			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33115 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
@@ -7527,7 +7555,7 @@ The accounting covers:`),
 	// still the difference between "the fix is wired" and "the fix compiles".
 	await section("wiring", async () => {
 		const src = readFileSync(join(REPO, "extension", "index.ts"), "utf8");
-		check("wiring", /loadConfig\(ctx\.cwd, trusted, warn\)/.test(src) && /trusted: permitsSlateConfig\(config, trusted\)/.test(src) && /createLogicalRuntime\(\{/.test(src) && /projectConfig: config/.test(src) && /for \(const error of logicalRuntime\.criticalErrors\)/.test(src), "session start passes permitted merged config into one logical runtime and reports every critical error", src.match(/createLogicalRuntime\([\s\S]{0,500}/)?.[0]);
+		check("wiring", /const \{ config, homeMcp, projectMcp \} = loadSessionConfig\(ctx\.cwd, trusted, warn\)/.test(src) && /trusted: permitsSlateConfig\(config, trusted\)/.test(src) && /createLogicalRuntime\(\{/.test(src) && /projectConfig: config/.test(src) && /for \(const error of logicalRuntime\.criticalErrors\)/.test(src), "session start passes permitted merged config into one logical runtime and reports every critical error", src.match(/createLogicalRuntime\([\s\S]{0,500}/)?.[0]);
 	});
 
 	// =========================================================================

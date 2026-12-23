@@ -6,7 +6,7 @@
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-a4c1be0cd476fbc8ab8a4cbcaf15eee18f11a10093cd66e3a98f8edb8b4fb59f  AGENTS.md
+2e828667cfcd6f9d84f82091d2a8e6b8d2770a3f72e5a308bf3b2f7e6eca6980  AGENTS.md
 
 b9ab9577e9a66cea9a4b6c25f85e2ca177d62fd3d0ec9527e567f65e7b5c2f82  CHANGELOG.md
 
@@ -22,7 +22,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 95331b328f037562e490e49dfd040b77218e2d8109cebe03d36e7768122c8de3  docs/configuration.md
 
-8332c8154593831420d238e0276d384e3abc69ee7f52f3dbb9ad94e65424c61b  docs/context-budget.md
+4a38b03ff603c937ec47c8ca491f2a674bf5a670d0d1a6366717e9cbe055e0ba  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -34,7 +34,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 28ddb41d5d2dbab3b08e8760aecfee686758c4f1a10e914f573d294458187a22  docs/maps.md
 
-a866837ef8445b2f7bff9042c6e1643e4f2c3307f5e37b4b10abe4a35a9d2fb5  docs/model-routing.md
+7c32792996920798b097acf449507d9b9dd87eab11e81a568ae5fc37a952772d  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-c3fb295ebe7aaa2e89046e577d17452f0c76648feae4d55f3e38832c660aaf7d  verification/README.md
+932f673603a2cfe225b08a058f1180092f72da5140941d5658f94747b7634fbd  verification/README.md

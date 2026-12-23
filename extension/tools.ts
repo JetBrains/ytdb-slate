@@ -24,6 +24,7 @@ import {
 import { MAX_CONTEXT_EPISODES, type DispatchProgress, type ThreadManager } from "./threads.ts";
 import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
+import { assertWorkerMcpRequest } from "./worker-mcp.ts";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
 import { implementerReportName, trackIdentifier, TRACK_IDENTIFIER_MAX, TRACK_IDENTIFIER_PATTERN } from "./record-names.ts";
 import { THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
@@ -395,6 +396,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		model: Type.String({ description: "Required logical model name from the active Slate policy." }),
 		reason: Type.String({ description: "Required short reason for this logical model choice.", maxLength: 200 }),
 		tools: Type.Optional(Type.Array(Type.String(), { description: "Worker tool allowlist (new threads only)" })),
+		mcpServers: Type.Optional(Type.Array(Type.String(), {
+			description: "Exact Model Context Protocol (MCP) server names, not tool names. Omit or pass an empty list for no servers. When built-in MCP is active, enabled servers from pi's files are available by default. Otherwise a home workerMcp list is required. Both home and trusted project workerMcp lists restrict access.",
+		})),
 		reviewPerspectives: Type.Optional(Type.Array(
 			Type.String({ description: `Names: ${REVIEW_PERSPECTIVES.map((role) => role.name).join(", ")}` }),
 			{ description: "Built-in implementation review only, type reviewer. Reviewer I and Test-quality and structure reviewer each run alone. Other specialists may merge only with matching scope and evidence." },
@@ -435,6 +439,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
+				if (Object.hasOwn(original, "mcpServers")) assertWorkerMcpRequest(original.mcpServers);
 			}
 			return args as Static<typeof parameters>;
 		},
@@ -520,6 +525,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					model: params.model,
 					reason: params.reason,
 					tools: params.tools,
+					mcpServers: Object.hasOwn(raw, "mcpServers") ? raw.mcpServers : undefined,
 					reviewPerspectives: raw.reviewPerspectives,
 				},
 				ctx,
