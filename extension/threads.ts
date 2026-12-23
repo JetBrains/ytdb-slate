@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { ActionDisplayProgress } from "./render.ts";
+import { ActionDisplayProgress, type DisplayDetails, type RowStatus } from "./render.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
 import { allocateActionTemporary, finishActionTemporary, retainedActionTemporary, type ActionTemporary } from "./action-temporary.ts";
 import { readFileSync } from "node:fs";
@@ -109,6 +109,8 @@ export interface DispatchOptions {
 	/** Removed public field. Kept only so direct callers receive the migration error. */
 	threadId?: unknown;
 	name?: string;
+	description?: string;
+	onErrorDisplay?: (details: DisplayDetails) => void;
 	type?: ThreadType;
 	task: string;
 	contextEpisodeIds?: unknown;
@@ -140,6 +142,8 @@ export interface UsageStats {
 }
 
 export interface DispatchProgress {
+	displayStatus?: RowStatus;
+	displayStatusReason?: string;
 	displayActivity?: string;
 	displayFailure?: string;
 	displayWarning?: boolean;
@@ -297,7 +301,7 @@ class Semaphore {
 	constructor(limit: number) {
 		this.limit = limit;
 	}
-	async acquire(signal?: AbortSignal, onStop?: () => void): Promise<void> {
+	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<void> {
 		if (this.active < this.limit) {
 			this.active++;
 			return;
@@ -316,6 +320,7 @@ class Semaphore {
 			};
 			this.waiters.push(transfer);
 			signal?.addEventListener("abort", stop, { once: true });
+			onWait?.();
 		});
 	}
 	release(): void {
@@ -516,7 +521,10 @@ export class ThreadManager {
 		if (typeof opts.model !== "string" || opts.model.trim() === "") throw new Error("model must name one logical model from the active policy.");
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
-		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		if (this.teardownStarted) {
+			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
+			throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		}
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
@@ -527,7 +535,10 @@ export class ThreadManager {
 		const capturedOwner = this.store.changeOwnerSessionId;
 		const validation = await runtime.validateRoute(ctx, initialRoute);
 		if (!validation.ok) throw new Error(`Logical model "${sanitizeForNotify(opts.model, 80)}" cannot start: ${validation.reason}`);
-		if (this.teardownStarted) throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
+		if (this.teardownStarted) {
+			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
+			throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
+		}
 		const type = parseThreadType(opts.type, true)!
 		const contextEpisodeIds = normalizeContextEpisodeIds(opts.contextEpisodeIds);
 		const accepted: DispatchOptions = { ...opts, reason, type, contextEpisodeIds };
@@ -589,6 +600,7 @@ export class ThreadManager {
 			id,
 			sessionId,
 			name: (prepared ? prepared.name : opts.name?.trim()) || id,
+			...(opts.description === undefined ? {} : { description: opts.description }),
 			status: "queued",
 			type,
 			tools,
@@ -845,13 +857,23 @@ export class ThreadManager {
 		};
 		const checkStop = () => {
 			if (!this.teardownStarted && !signal?.aborted) return;
+			display.status = "cancelled";
 			if (!independent) this.cancelBeforeStart(thread);
 			throw new Error(String(signal?.reason ?? TEARDOWN_STOP_REASON));
 		};
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			await this.semaphore.acquire(independent ? signal : undefined, () => retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON)));
+			await this.semaphore.acquire(independent ? signal : undefined,
+				() => retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON)), () => {
+					try {
+						onProgress?.({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
+							lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 } });
+					} catch (error) {
+						const warning = `slate: progress callback failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}`;
+						display.warn(warning);
+					}
+				});
 			acquired = true;
 			checkStop();
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
@@ -902,7 +924,14 @@ export class ThreadManager {
 				finishFinalizer();
 			}
 		}
-		if (failure) throw failure.error;
+		if (failure) {
+			display.status = display.status === "cancelled" ? "cancelled" : "failed";
+			for (const warning of cleanupWarnings) display.warn(warning);
+			const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
+			opts.onErrorDisplay?.({ threadName: thread.name, ...display.details(), displayFailureReason: reason,
+				warnings: [...warnings, ...cleanupWarnings] });
+			throw failure.error;
+		}
 		return result!;
 	}
 
@@ -964,7 +993,7 @@ export class ThreadManager {
 			}
 			try {
 				onProgress?.({ threadId: thread.id, threadName: thread.name, lines, usage, done, status,
-					...display.details() });
+					...display.details(), displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status });
 			} catch (error) {
 				reportProgressFailure(error);
 			}
@@ -989,6 +1018,8 @@ export class ThreadManager {
 		let cancellationObservation: { kind: "caller" | "session owner" | "session teardown"; order: number } | undefined;
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
+		let failureBeforeStop: string | undefined;
+		const failuresBeforeStop = new WeakSet<WorkerAssistantMsg>();
 		const reportedStartupDetails: string[] = [];
 		const startupWarningPrefix = "slate: worker extension startup failed — ";
 		const lifecycleWarnings: string[] = [];
@@ -1169,7 +1200,10 @@ export class ThreadManager {
 					if (replaced !== -1) terminalCandidates.splice(replaced, 1);
 					overflowContinuation = undefined;
 				}
-				if (msg.stopReason === "error" || msg.stopReason === "aborted") terminalCandidates.push(msg);
+				if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+					terminalCandidates.push(msg);
+					if (!signal?.aborted && !this.teardownStarted) failuresBeforeStop.add(msg);
+				}
 				const emittedText = completedFacts.addAssistant(msg.content, msg.stopReason);
 				if (/\S/u.test(emittedText)) completedWorkerText = emittedText;
 				usage.turns++;
@@ -1197,6 +1231,7 @@ export class ThreadManager {
 		};
 
 		thread.status = "running";
+		display.status = "running";
 		thread.updatedAt = Date.now();
 		try {
 			this.saveAction(thread, ctx, independent, "save running state");
@@ -1312,6 +1347,7 @@ export class ThreadManager {
 				workerCallStarted = true;
 				await promptRun;
 			} catch (error) {
+				if (!signal?.aborted && !this.teardownStarted) failureBeforeStop = error instanceof Error ? error.message : String(error);
 				thrown = { error };
 			}
 			lastExecution = requestContract.latestAccepted();
@@ -1433,6 +1469,7 @@ export class ThreadManager {
 			// behaviour of becoming a FAILED episode, because by then the action was
 			// attempted; a DispatchAbort is raised only from the pre-prompt routing
 			// phase, where nothing has been spent, so it must not manufacture work.
+			if (!signal?.aborted && !this.teardownStarted) failureBeforeStop ??= error instanceof Error ? error.message : String(error);
 			if (this.teardownStarted) observeCancellation("session teardown");
 			if (error instanceof DispatchAbort) {
 				aborted = signal?.aborted === true
@@ -1457,6 +1494,7 @@ export class ThreadManager {
 		} finally {
 			ordinarySucceededBeforeSettlement = workerCallStarted && status === "ok";
 			const ownedSession = session ?? startupSession;
+			if (!signal?.aborted && !this.teardownStarted) failureBeforeStop ??= ownedSession?.includedOperationFailure?.();
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
 			await ownedSession?.settleManagedOperations?.();
@@ -1488,6 +1526,13 @@ export class ThreadManager {
 				}
 			}
 			stoppedAtSettlement = independent && signal?.aborted === true;
+			const stopped = signal?.aborted === true || this.teardownStarted;
+			const terminalBeforeStop = terminalCandidates.find(message => failuresBeforeStop.has(message));
+			const priorReason = reportedRefusal ?? failureBeforeStop ??
+				(terminalBeforeStop && (terminalBeforeStop.errorMessage ?? `worker stopReason: ${terminalBeforeStop.stopReason}`));
+			const separateFailure = (startupFailureOrder !== undefined && !startupCancellation()) || priorReason !== undefined;
+			if (stopped && separateFailure) display.statusReason = priorReason ?? startupFailureDetail;
+			display.status = stopped && !separateFailure ? "cancelled" : status === "failed" || aborted ? "failed" : "successful";
 			captureExecutionReports = false;
 			unsubscribe?.();
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
@@ -1549,6 +1594,7 @@ export class ThreadManager {
 			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
+		if (status === "failed" && display.status !== "cancelled") display.status = "failed";
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
 		const listedTools = failedTools.slice(0, 5).map((name) => `${headerField(name, 80) ?? "(unknown)"} (${toolErrors.get(name)})`);

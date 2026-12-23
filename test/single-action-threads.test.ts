@@ -555,10 +555,12 @@ test("production dispatch excludes hidden action messages at the compressor boun
   const root = mkdtempSync(join(tmpdir(), "slate-action-compression-"));
   const key = Symbol.for(`slate-action-compression:${process.pid}`);
   const calls: Array<{ messages: unknown[]; task: string }> = [];
+  let controller: AbortController;
   const bridge = {
     ...episodeModule,
     async compressEpisode(opts: episodeModule.CompressEpisodeOptions) {
       calls.push({ messages: structuredClone(opts.messages), task: opts.task });
+      controller.abort();
       const text = "# Episode\n\n## Intent\n" + opts.task;
       const file = join(root, `${opts.episodeId}.md`);
       writeFileSync(file, text);
@@ -595,6 +597,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
         subscribe() { return () => {}; }, setThinkingLevel() {}, async abort() {}, dispose() {},
         async sendCustomMessage(message: object) { session.messages.push({ role: "custom", ...message }); },
         async prompt(prompt: string) {
+          assert.doesNotMatch(prompt, /DISPLAY ONLY/);
           const user = { role: "user", content: prompt };
           // A history rewrite can move retained context into the action slice.
           if (rewritten) session.messages.unshift(user);
@@ -608,7 +611,11 @@ test("production dispatch excludes hidden action messages at the compressor boun
         internal.live.set(args.thread.id, session);
         return { session };
       };
-      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", contextEpisodeIds }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, undefined);
+      controller = new AbortController();
+      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", description: "DISPLAY ONLY", contextEpisodeIds }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      assert.equal(result.display?.displayStatus, "successful");
+      assert.equal(result.thread.status, "successful");
+      assert.equal(result.thread.description, "DISPLAY ONLY");
       assert.ok(calls.length > 0, JSON.stringify(result));
       const captured = calls.at(-1)!;
       assert.equal(captured.task, "compress action");
@@ -847,9 +854,15 @@ test("removed fields are absent from the schema and rejected before creation", a
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "freshContext"), false);
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "effort"), false);
   const ctx = { cwd: process.cwd() } as ExtensionContext;
-  await assert.rejects(threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", thread: "t1" }, undefined, undefined, ctx), /field was removed/);
-  await assert.rejects(threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", freshContext: [] }, undefined, undefined, ctx), /field was removed/);
-  await assert.rejects(threadTool.execute("x", { ...TEST_ROUTE, effort: "low", type: "general", task: "x" }, undefined, undefined, ctx), /effort.*removed/);
+  for (const [extra, text] of [
+    [{ thread: "t1" }, 'The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".'],
+    [{ freshContext: [] }, 'The "freshContext" field was removed. Pass earlier episode ids through "context".'],
+    [{ effort: "low" }, 'The "effort" field was removed. Select a logical model. Its policy fixes the effort.'],
+  ] as const) {
+    const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", ...extra }, undefined, undefined, ctx);
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.content, [{ type: "text", text }]);
+  }
   await assert.rejects(manager.dispatch({ ...TEST_ROUTE, threadId: "t1", type: "general", task: "x" }, ctx, undefined), /field was removed/);
   await assert.rejects(manager.dispatch({ ...TEST_ROUTE, freshContext: [], type: "general", task: "x" }, ctx, undefined), /field was removed/);
   assert.equal(store.threads.size, 0);
@@ -1763,7 +1776,7 @@ test("successful folder retention warnings appear only in developer-mode collaps
   manager.dispatch = async () => result;
   registerSlateTools(pi, store, () => manager);
   assert.ok(threadTool);
-  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence" },
+  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence", description: "Keep evidence." },
     undefined, undefined, { cwd: process.cwd() } as ExtensionToolContext);
   assert.ok(toolResult.content.some((block) => block.type === "text" && block.text.includes(retention)));
   const before = JSON.stringify(toolResult);
@@ -2479,7 +2492,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
       report(message: string): void;
       reportCleanup?: Parameters<typeof hooks.closing>[0];
     }): Promise<{ session: typeof session }>;
-    semaphore: { active: number; waiters: unknown[]; release(): void };
+    semaphore: { active: number; waiters: unknown[]; acquire(): Promise<void>; release(): void };
     actionFinalizers: Map<string, Promise<void>>;
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
@@ -2498,7 +2511,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     await hooks.opening();
     return { session };
   };
-  const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action" };
+  const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -3018,7 +3031,7 @@ for (const scenario of ["success", "success with async scheduling", "success wit
       closing.release();
       const output = await result;
       const status = mode === "success" ? "ok" : "failed";
-      assert.partialDeepStrictEqual(output.details, { episodeId: "t1.e1", status });
+      assert.partialDeepStrictEqual(output.details, { episodeId: "t1.e1", status, displayStatus: status === "ok" ? "successful" : "failed" });
       assert.partialDeepStrictEqual(updates.at(-1), { done: true, threadId: "t1", status });
       assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
         mode === "success" ? /STATUS: OK[\s\S]*worker output/ : /STATUS: FAILED[\s\S]*worker refused the task/);
@@ -3028,11 +3041,65 @@ for (const scenario of ["success", "success with async scheduling", "success wit
     } else {
       if (mode === "abort before") {
         const first = await Promise.race([task.entered.then(() => "worker entered"),
-          result.then(() => "tool returned", () => "tool rejected")]);
-        assert.equal(first, "tool rejected");
+          result.then(output => output.isError ? "tool returned an error" : "tool succeeded")]);
+        assert.equal(first, "tool returned an error");
       }
-      await assert.rejects(result, mode === "abort before" ? /cancelled before the action started/ : /cancelled by the caller/);
+      const output = await result;
+      assert.equal(output.isError, true);
+      assert.deepEqual(output.content, [{ type: "text", text: mode === "abort before"
+        ? "Thread t1 was cancelled before the action started. No thread or episode was recorded."
+        : "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+      assert.partialDeepStrictEqual(output.details, { displayStatus: "cancelled" });
       assert.equal(f.entries(), mode === "abort before" ? 0 : 1);
+    }
+  });
+}
+
+test("thread rows report a real wait and restore the saved description", { timeout: 3_000 }, async (t) => {
+  const f = startFixture(t);
+  for (const full of [false, true]) {
+    const updates: string[] = [];
+    if (full) await f.internals.semaphore.acquire();
+    const action = f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, undefined, p => {
+      updates.push(p.displayStatus!);
+      if (p.displayStatus === "waiting") f.internals.semaphore.release();
+    }));
+    const result = await action;
+    assert.equal(updates[0], full ? "waiting" : "running");
+    assert.equal(updates.includes("waiting"), full);
+    assert.equal(updates.at(-1), "successful");
+    const restored = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+    restored.adoptSnapshot(f.store.snapshot(), f.ctx);
+    assert.equal(restored.threads.get(result.thread.id)?.description, f.opts.description);
+  }
+});
+
+for (const ending of ["startup", "partial", "separate failure", "worker error", "storage"] as const) {
+  test(`thread row retains its selected status after ${ending}`, { timeout: 3_000 }, async (t) => {
+    const stop = new AbortController();
+    const f = startFixture(t, false, undefined, 1, (_kind, data) => {
+      if (ending === "storage" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "successful") throw new Error("store fixture");
+    });
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    if (ending === "startup") f.hooks.opening = async () => stop.abort();
+    f.prompt.run = async () => {
+      if (ending === "partial" || ending === "storage") f.answer("Completed work.");
+      if (ending === "separate failure" || ending === "worker error") f.answer("", "Operation aborted");
+      if (ending === "partial" || ending === "separate failure") stop.abort();
+    };
+    const output = await f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, stop.signal, undefined, f.ctx as ExtensionToolContext)));
+    const cancelled = ending === "startup" || ending === "partial";
+    const expected = cancelled ? "cancelled" : "failed";
+    assert.partialDeepStrictEqual(output.details, { displayStatus: expected });
+    assert.equal(output.isError === true, ending === "startup" || ending === "storage" || ending === "separate failure");
+    if (ending === "storage") assert.deepEqual(output.content, [{ type: "text", text: "Slate stored episode t1.e1, but could not save its thread record: store fixture." }]);
+    if (ending === "partial") assert.equal(f.store.threads.get("t1")?.status, "failed");
+    for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
+      const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
+      assert.match(view[0]!.trimEnd(), new RegExp(` ${expected}$`));
+      if (cancelled) assert.match(view[1]!, /Stopped by the user or by the end of the session\./);
+      if (ending === "separate failure") assert.match(view[1]!, /Operation aborted/);
     }
   });
 }

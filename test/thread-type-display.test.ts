@@ -498,7 +498,7 @@ test("thread tool populates type details for progress and completion", async () 
 
   const result = await threadTool.execute(
     "call",
-    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect" },
+    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect", description: "Inspect the result." },
     undefined,
     (update: {
       content?: Array<{ type: string; text?: string }>;
@@ -541,14 +541,14 @@ test("dispatch result lines show status without episode or type details", () => 
       { expanded: false },
       theme,
     );
-    assert.equal(firstLine(completed), `✓ ${type} done`);
+    assert.equal(firstLine(completed), `✓ ${type} successful`);
 
     const expanded = renderThreadResult(
       { content: [{ type: "text", text: "episode" }], details: { ...details, done: true } },
       { expanded: true },
       theme,
     );
-    assert.equal(firstLine(expanded), `✓ ${type} done`);
+    assert.equal(firstLine(expanded), `✓ ${type} successful`);
   }
 });
 
@@ -573,8 +573,8 @@ test("result rendering normalizes unknown, absent, and malformed stored types", 
       theme,
     );
     assert.equal(firstLine(progress), "⏳ safe running");
-    assert.equal(firstLine(collapsed), "✓ safe done");
-    assert.equal(firstLine(expanded), "✓ safe done");
+    assert.equal(firstLine(collapsed), "✓ safe successful");
+    assert.equal(firstLine(expanded), "✓ safe successful");
   }
 });
 

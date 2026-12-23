@@ -117,6 +117,7 @@ export interface ThreadRecord {
 	id: string; // "t1", "t2", ...
 	sessionId?: string;
 	name: string;
+	description?: string;
 	status: "queued" | "running" | "successful" | "failed" | "cancelled";
 	/** Immutable thread type. */
 	type: ThreadType;
@@ -288,6 +289,19 @@ export function splitModelSpec(value: unknown): { provider: string; id: string }
 	if (!isModelSpec(value)) return undefined;
 	const slash = value.indexOf("/");
 	return { provider: value.slice(0, slash), id: value.slice(slash + 1) };
+}
+
+/** Normalize descriptions and steps to one visible line. */
+export function displayLabel(value: unknown): string {
+	if (typeof value !== "string") return "";
+	const label = value.replace(/[\n\r\t\v\f\u0085\u2028\u2029]/gu, " ")
+		.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, "").trim();
+	return /[^\p{White_Space}\p{Mark}]/u.test(label) ? label : "";
+}
+
+export function threadDescription(value: unknown): string | undefined {
+	if (typeof value !== "string" || value.length > 400 || [...value].length > 200) return undefined;
+	return displayLabel(value) || undefined;
 }
 
 const REASON_LINE_SEPARATORS = /[\p{Zl}\p{Zp}]/gu;
@@ -503,6 +517,7 @@ export const ADOPTED_THREAD_FIELDS = {
 	id: true,
 	sessionId: true,
 	name: true,
+	description: true,
 	status: true,
 	type: true,
 	model: true,
@@ -631,6 +646,7 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		id,
 		sessionId: keep("sessionId", t.sessionId, str(t.sessionId) || undefined),
 		name,
+		...(t.description === undefined ? {} : { description: keep("description", t.description, threadDescription(t.description)) }),
 		status: adoptedStatus,
 		type,
 		model: keep("model", t.model, str(t.model)),

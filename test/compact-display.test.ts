@@ -8,7 +8,8 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { registerSlateTools } from "../extension/tools.ts";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { RECORD_WRITE_REASONS } from "../extension/record-admission.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { sanitizeThreadDevMode, SlateStore } from "../extension/state.ts";
@@ -377,12 +378,12 @@ test("expanded streaming shows all progress and full calls while compact context
   assert.ok(call.includes(task));
   assert.match(call, /"type": "reviewer"/);
   assert.match(call, /"model": "fixture"/);
-  const result = { content: [{ type: "text", text: "partial content" }], details: { lines: Array.from({ length: 20 }, (_, n) => "line-" + n), displayActivity: "Tool: read" } };
+  const result = { content: [{ type: "text", text: "partial content" }], details: { done: false, lines: Array.from({ length: 20 }, (_, n) => "line-" + n), displayActivity: "Tool: read" } };
   const expanded = output(renderCompactResult("thread", result, { expanded: true, isPartial: true }, theme));
   assert.match(expanded, /running/); assert.match(expanded, /line-0/); assert.match(expanded, /line-19/);
   const final = output(renderCompactResult("thread", result, { expanded: false, isPartial: true }, theme, { isPartial: false }));
-  assert.match(final, /done/); assert.doesNotMatch(final, /running|line-/);
-  assert.match(output(renderCompactResult("thread", { details: { done: true } }, { expanded: false, isPartial: true }, theme)), /done/);
+  assert.equal(final, "thread");
+  assert.match(output(renderCompactResult("thread", { details: { done: true, status: "ok" } }, { expanded: false, isPartial: true }, theme)), /successful/);
   assert.match(output(renderCompactResult("threads", { details: { count: 10, failedCount: 2 } }, { expanded: false }, theme)), /10 threads, 2 failed/);
   assert.doesNotMatch(output(renderCompactResult("threads", { details: { count: 0, failedCount: 0 } }, { expanded: false }, theme)), /failed/);
   assert.match(output(renderCompactCall("slate_change", { action: "close" }, theme)), /slate_change close/);
@@ -408,9 +409,49 @@ function registeredTools(manager?: ThreadManager) {
   const pi = { registerTool(tool: Parameters<ExtensionAPI["registerTool"]>[0]) { registered.set(tool.name, tool); }, registerCommand() {}, on() {}, appendEntry() {} } as unknown as ExtensionAPI;
   const store = new SlateStore(pi);
   registerSlateTools(pi, store, () => manager ?? ({ liveFailoverModel: () => undefined, getConfig: () => ({}) }) as unknown as ThreadManager);
+  createThreadLookupTools(pi, store, () => manager!).setEnabled(true);
+  createHandoffTool(pi, () => {}).setEnabled(true);
   registerSlateMode(pi, store, { startHandoff: async () => {}, effectiveContextBudget: (n: number) => n }, () => ({}), () => EMPTY_WORKER_EXTENSION_SET);
   return { registered, store };
 }
+
+test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a joined character", () => {
+  initTheme(undefined, false);
+  const { registered } = registeredTools();
+  const joined = "क्".repeat(90) + "क";
+  const args = { description: joined, name: joined, task: joined, title: joined, content: joined,
+    id: joined, brief: joined, action: "append", type: "implementation" };
+  const result = { content: [{ type: "text" as const, text: joined + hostile }],
+    details: { threadName: joined, displayStatus: "failed", displayFailureReason: joined, warnings: [joined] }, isError: true };
+  assert.equal(registered.size, 9);
+  for (const width of [40, 80, 1]) {
+    assert.ok(new Text(joined, 0, 0).render(width).some(line => visibleWidth(line) > width));
+    for (const [name, definition] of registered) for (const expanded of [false, true]) {
+      const host = new ToolExecutionComponent(name, "id", args, {}, definition, { requestRender() {} } as never, "/tmp");
+      host.setExpanded(expanded);
+      host.updateResult(result, false);
+      const lines = host.render(width);
+      assert.ok(lines.length);
+      for (const line of lines) assert.ok(visibleWidth(line) <= width, `${name} at ${width} columns, expanded=${expanded}`);
+      assert.doesNotMatch(lines.join("\n").replace(/\x1b\[[0-9;]*m/g, ""), forbidden);
+      assert.strictEqual(host.render(width), lines);
+    }
+  }
+});
+
+test("Pi cancellation and validation errors show the reason without the appended arguments", () => {
+  for (const expanded of [false, true]) {
+    const stopped = output(renderCompactResult("thread", { content: [{ type: "text", text: "Operation aborted" }] }, { expanded }, theme, { isError: true }));
+    assert.match(stopped, /^✗ thread cancelled\n  Stopped by the user or by the end of the session\./);
+    const invalid = output(renderCompactResult("thread", { content: [{ type: "text",
+      text: 'Validation failed for tool "thread":\n- description: missing\n\nReceived arguments:\n{"task":"nested arguments"}' }] }, { expanded }, theme, { isError: true }));
+    assert.match(invalid, /^✗ thread failed[\s\S]*description: missing/);
+    assert.doesNotMatch(invalid, /Received arguments|nested arguments/);
+    assert.equal(output(renderCompactCall("thread", { name: "old name" }, theme, { expanded })).split("\n")[0], "thread old name");
+    const label = { description: " Plan\twork\u2028now\u200b ", name: "other" };
+    assert.equal(output(renderCompactCall("thread", label, theme, { expanded })).split("\n")[0], "thread Plan work now");
+  }
+});
 
 test("host renderer boundary never falls back to raw malformed arguments", () => {
   initTheme(undefined, false);
@@ -444,7 +485,7 @@ test("hostile successful, running and failed displays keep exact one-line fields
   const name = "safe\nforged\tname";
   for (const tool of tools) {
     for (const status of ["ok", "running", "failed"] as const) {
-      const result = { details: { threadName: name, status: status === "running" ? "ok" : status,
+      const result = { details: { threadName: name, done: status !== "running", status: status === "running" ? "ok" : status,
         displayActivity: "Tool: read\nnext\t" + hostile,
         displayFailureReason: status === "failed" ? "Renew credentials.\n" + hostile : "",
         displayWarning: true, displayWarningSummary: "Check results.\n" + hostile } };
@@ -452,7 +493,7 @@ test("hostile successful, running and failed displays keep exact one-line fields
       assert.doesNotMatch(text, forbidden);
       const label = tool === "thread" ? "safe forged name" : tool;
       const header = tool === "episode" && status !== "running" ? "✓ Episode loaded"
-        : `${status === "failed" ? "✗" : status === "running" ? "⏳" : "✓"} ${label} ${status === "ok" ? "done" : status}`;
+        : `${status === "failed" ? "✗" : status === "running" ? "⏳" : "✓"} ${label} ${status === "ok" ? (tool === "thread" ? "successful" : "done") : status}`;
       assert.equal(text.split("\n")[0], header);
       if (status === "running") assert.equal(text.split("\n")[1], "  Tool: read next " + protectDisplay(hostile, true));
       if (status === "failed" && tool !== "episode") assert.ok(text.includes("  Renew credentials. " + protectDisplay(hostile, true)));
@@ -560,7 +601,7 @@ test("expanded running validates only its displayed line tail", () => {
       return Reflect.get(target, key, receiver);
     },
   });
-  const text = output(renderCompactResult("thread", { details: { lines } }, { expanded: true, isPartial: true }, theme));
+  const text = output(renderCompactResult("thread", { details: { lines, done: false } }, { expanded: true, isPartial: true }, theme));
   assert.match(text, /running/);
   assert.match(text, /"earlierLines": 9950/);
 });
@@ -584,7 +625,7 @@ test("registered thread forwards failed terminal progress and final display meta
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
-  const result = await tool.execute("call", { type: "reviewer", task: "inspect", model: "fixture", reason: "test" }, undefined, (update) => {
+  const result = await tool.execute("call", { type: "reviewer", task: "inspect", description: "Inspect work.", model: "fixture", reason: "test" }, undefined, (update) => {
     updates++;
     assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));

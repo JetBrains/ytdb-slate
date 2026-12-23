@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
+import { defaultRow, renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
 import {
 	displayThreadType,
 	isModelSpec,
@@ -13,6 +13,7 @@ import {
 	parseThreadType,
 	resolveEpisodeFile,
 	renderThreadId,
+	threadDescription as normalizeThreadDescription,
 	sanitizeDispatchReason,
 	THREAD_TYPE_GLOSSES,
 	THREAD_TYPES,
@@ -75,6 +76,7 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 			for (const name of THREAD_LOOKUP_NAMES) {
 				const definition: ToolDefinition<ReturnType<typeof parameters>> = {
 					name,
+					...defaultRow(name),
 					label: name === "thread_status" ? "Thread status" : "Thread result",
 					exposure: "direct",
 					description: name === "thread_status"
@@ -154,6 +156,7 @@ export function createHandoffTool(
 	const inactive = "The Slate handoff tool is not active.";
 	const definition: ToolDefinition<typeof parameters> = {
 		name: HANDOFF_TOOL_NAME,
+		...defaultRow(HANDOFF_TOOL_NAME),
 		label: "Handoff",
 		description: "Reset the conversation in this session when this run ends. Keep the supplied brief.",
 		parameters,
@@ -389,6 +392,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			description: THREAD_TYPE_PARAMETER_DESCRIPTION,
 		}),
 		task: Type.String({ description: "The single bounded action to execute" }),
+		description: Type.String({ description: "Short task description for the user.", maxLength: 200 }),
 		context: Type.Optional(
 			Type.Array(Type.String(), { description: "Earlier episode ids to load in caller order", maxItems: MAX_CONTEXT_EPISODES }),
 		),
@@ -400,6 +404,23 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			{ description: "Built-in implementation review only, type reviewer. Reviewer I and Test-quality and structure reviewer each run alone. Other specialists may merge only with matching scope and evidence." },
 		)),
 	});
+	type Execute = ToolDefinition<typeof parameters>["execute"];
+	const preserveThreadErrors = (run: (
+		...args: [...Parameters<Execute>, (details: DisplayDetails) => void]
+	) => ReturnType<Execute>): Execute => async (...args) => {
+		let errorDisplay: DisplayDetails = {};
+		try { return await run(...args, details => { errorDisplay = details; }); }
+		catch (error) {
+			const text = error instanceof Error ? error.message : String(error);
+			const name = args[1]?.name;
+			return { content: [{ type: "text", text }], isError: true, details: {
+				threadName: typeof name === "string" ? name : undefined,
+				displayFailureReason: text,
+				...errorDisplay,
+				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
+			} satisfies DisplayDetails };
+		}
+	};
 	const threadDescription = [
 		"Dispatch one bounded action in a new worker thread and receive an episode",
 		"(a compressed, structured record of its work).",
@@ -417,6 +438,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	].join(" ");
 	pi.registerTool({
 		name: "thread",
+		renderShell: "self",
 		label: "Thread",
 		description: threadDescription,
 		prepareLoadout() {
@@ -439,7 +461,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			return args as Static<typeof parameters>;
 		},
 
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		execute: preserveThreadErrors(async (_toolCallId, params, signal, onUpdate, ctx, onErrorDisplay) => {
 			const raw = params as unknown as Record<string, unknown>;
 			if (Object.prototype.hasOwnProperty.call(raw, "thread")) {
 				throw new Error('The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".');
@@ -455,6 +477,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (type === "implementer" && store.currentChange && params.trackNumber === undefined) {
 				throw new Error("An implementer on an open change requires trackNumber for its report.");
 			}
+			const description = normalizeThreadDescription(params.description);
+			if (description === undefined) throw new Error("description must be visible text of at most 200 characters.");
 			const displayedType = (threadId: string) => displayThreadType(store.threads.get(threadId)?.type ?? type);
 			// Presentation fields are internal display metadata, not a supported consumer contract.
 			const onProgress = (p: DispatchProgress) => {
@@ -473,6 +497,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 						usage: p.usage,
 						done: p.done,
 						status: p.status,
+						...(p.displayStatus === undefined ? {} : { displayStatus: p.displayStatus }),
+						...(p.displayStatusReason === undefined ? {} : { displayStatusReason: p.displayStatusReason }),
 						displayActivity: p.displayActivity,
 						displayFailure: p.displayFailure,
 						displayWarning: p.displayWarning,
@@ -514,6 +540,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			const result = await getManager().dispatch(
 				{
 					name: params.name,
+					description,
+					onErrorDisplay,
 					type,
 					task: reportTask,
 					contextEpisodeIds: params.context,
@@ -562,7 +590,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					done: true,
 				} satisfies DisplayDetails,
 			};
-		},
+		}),
 
 		renderCall(args, theme, context) {
 			return renderThreadCall(args, theme, context);
@@ -608,6 +636,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	};
 	pi.registerTool({
 		name: "threads",
+		renderShell: "self",
 		label: "Threads",
 		renderCall: (args, theme, context) => renderCompactCall("threads", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("threads", result, options, theme, context),
@@ -631,6 +660,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 
 	pi.registerTool({
 		name: "episode",
+		renderShell: "self",
 		label: "Episode",
 		renderCall: (args, theme, context) => renderCompactCall("episode", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("episode", result, options, theme, context),

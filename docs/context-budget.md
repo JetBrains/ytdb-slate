@@ -149,11 +149,12 @@ reminder fires. Later requests resend it with the rest of the conversation.
 ## What always-loaded tool definitions cost the budget
 
 The registered `thread` tool description is 973 UTF-8 bytes. Its serialized
-parameter schema is 2,137 bytes from `JSON.stringify(parameters)`. The schema
-requires logical `model` and `reason`. It includes the bounded `context` list,
+parameter schema is 2,252 bytes from `JSON.stringify(parameters)`. The schema
+requires a logical `model`, a `reason` and a task `description` for the user.
+The description has a 200-character limit. The schema includes the bounded `context` list,
 the optional implementer `trackNumber` with canonical dotted identifiers,
 the built-in `reviewPerspectives` list, and the 200-character reason limit.
-The two values total 3,110 bytes before provider
+The two values total 3,225 bytes before provider
 framing. The figure excludes the tool name, prompt text, and outer serialization.
 
 ## Compaction policy

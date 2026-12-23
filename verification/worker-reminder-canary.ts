@@ -158,6 +158,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 				name: "worker-reminder-canary",
 				type: "general",
 				task: WORKER_TASK,
+				description: "Check worker reminders.",
 				model: "worker-reminder-canary",
 				reason: "exercise the worker reminder path",
 				tools: ["read"],

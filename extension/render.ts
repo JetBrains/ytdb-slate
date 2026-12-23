@@ -3,12 +3,13 @@
  * text and full arguments. Display protection does not alter tool evidence.
  */
 
-import { Text } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
-	fg: (color: "error" | "toolTitle" | "warning" | "success", text: string) => string;
+	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted", text: string) => string;
 	bold: (text: string) => string;
 };
 type DisplayContext = {
@@ -17,12 +18,18 @@ type DisplayContext = {
 	isError?: boolean;
 	argsComplete?: boolean;
 	executionStarted?: boolean;
+	keyHint?: (key: "app.tools.expand", description: string) => string;
 };
 type DisplayOptions = { expanded: boolean; isPartial?: boolean; threadDevMode?: boolean };
+
+export const CANCELLED_REASON = "Stopped by the user or by the end of the session.";
+export type RowStatus = "waiting" | "running" | "successful" | "failed" | "cancelled";
 
 // These helpers and presentation fields are internal display metadata, not a supported consumer contract.
 export interface DisplayDetails {
 	[key: string]: unknown;
+	displayStatus?: RowStatus;
+	displayStatusReason?: string;
 	done?: boolean;
 	status?: "ok" | "failed";
 	lines?: string[];
@@ -75,13 +82,31 @@ function contentText(value: unknown): string {
 function inspection(value: unknown): string {
 	return protectDisplay(JSON.stringify(value, null, 2) ?? "(none)");
 }
+// Pi can wrap a joined character onto a line that is still wider than the screen.
+class RowText extends Text {
+	private fitted?: { source: readonly string[]; width: number; lines: string[] };
+	constructor(text: string) { super(text, 0, 0); }
+	override render(width: number): string[] {
+		if (width < 1) return [];
+		const source = super.render(width);
+		if (this.fitted?.source === source && this.fitted.width === width) return this.fitted.lines;
+		const lines = source.map(line => {
+			if (visibleWidth(line) <= width) return line;
+			const clipped = truncateToWidth(line, width, "…");
+			return visibleWidth(clipped) <= width ? clipped : ".";
+		});
+		this.fitted = { source, width, lines };
+		return lines;
+	}
+}
+
 function failedDisplay(tool: string, theme: ThemeLike): Text {
-	return new Text(theme.fg("error", `✗ ${tool}: invalid display data`), 0, 0);
+	return new RowText(theme.fg("error", `✗ ${tool}: invalid display data`));
 }
 
 function callText(tool: string, label: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	const title = theme.fg("toolTitle", theme.bold(tool)) + (label ? ` ${label}` : "");
-	return new Text(context?.expanded ? `${title}\n${inspection(args)}` : title, 0, 0);
+	return new RowText(context?.expanded ? `${title}\n${inspection(args)}` : title);
 }
 
 export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
@@ -92,7 +117,7 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 			(data.context !== undefined && (!Array.isArray(data.context) || data.context.some((item) => typeof item !== "string")))) {
 			return failedDisplay(tool, theme);
 		}
-		const label = tool === "thread" ? short(data.name, 60) : tool === "slate_change" ? short(data.action, 20) : "";
+		const label = tool === "thread" ? threadDescription(data.description) || short(data.name, 60) : tool === "slate_change" ? short(data.action, 20) : "";
 		return callText(tool, label, args, theme, context);
 	} catch {
 		return failedDisplay(tool, theme);
@@ -106,12 +131,22 @@ export function renderCompactResult(
 		const data = object(result);
 		if (!validDetails(data.details)) return failedDisplay(tool, theme);
 		const details = object(data.details);
-		const failed = context?.isError === true || data.isError === true || (tool !== "episode" && details.status === "failed");
+		const error = context?.isError === true || data.isError === true;
+		const errorText = error ? contentText(result) : undefined;
+		const abortedBeforeSlate = details.displayStatus === undefined && errorText === "Operation aborted";
+		const cancelled = tool === "thread" && (details.displayStatus === "cancelled" || abortedBeforeSlate);
+		const failed = cancelled || error || (tool !== "episode" && details.status === "failed") ||
+			(tool === "thread" && details.displayStatus === "failed");
 		const partial = !failed && details.done !== true && (context?.isPartial ?? options.isPartial) === true;
 		const expanded = context?.expanded ?? options.expanded;
 		const name = tool === "thread" ? short(details.threadName, 60) || tool : tool;
-		const status = failed ? "failed" : partial ? "running" : "done";
-		let text = theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`);
+		const status = cancelled ? "cancelled" : failed ? "failed" : tool !== "thread" ? (partial ? "running" : "done") :
+			details.displayStatus === "waiting" ? "waiting" : details.displayStatus === "running" || (partial && details.done === false) ? "running" :
+				details.displayStatus === "successful" || (details.done === true && details.status === "ok") ? "successful" : "";
+		const reason = cancelled ? CANCELLED_REASON : short(details.displayStatusReason) || short(details.displayFailureReason);
+		const errorReason = tool === "thread" && details.displayStatus === undefined
+			? errorText?.split("\n\nReceived arguments:\n", 1)[0] : undefined;
+		let text = status ? theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`) : name;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
@@ -121,16 +156,16 @@ export function renderCompactResult(
 			if (tail?.some((line) => typeof line !== "string")) return failedDisplay(tool, theme);
 			const inspected = tail
 				? { ...details, lines: tail, earlierLines: Math.max(0, (lines as unknown[]).length - 50) } : data.details;
-			text += `\n${protectDisplay(contentText(result))}\nDetails:\n${inspection(inspected)}`;
+			if (tool === "thread" && reason) text += `\n  ${reason}`;
+			text += `\n${protectDisplay(errorReason ?? errorText ?? contentText(result))}\nDetails:\n${inspection(inspected)}`;
 		} else {
 			if (partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
 			const showDiagnostics = tool !== "thread" || options.threadDevMode === true || failed;
 			const failure = showDiagnostics ? short(details.displayFailure) : "";
 			if (failure) text += `\n  ${failure}`;
-			const reason = short(details.displayFailureReason);
 			if (failed && reason) text += `\n  ${reason}`;
 			if (failed && !failure && !reason) {
-				const summary = details.status === "failed" ? "" : short(contentText(result));
+				const summary = details.status === "failed" ? "" : short(errorReason ?? errorText ?? contentText(result));
 				text += `\n  ${summary || "Action failed. Expand for details."}`;
 			}
 			if (tool === "episode" && !failed && details.status === "failed") text += "\n  Stored action failed. Expand for details.";
@@ -143,7 +178,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return new Text(text, 0, 0);
+		return new RowText(text);
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -162,6 +197,7 @@ function recordCallFallback(tool: string, theme: ThemeLike, context?: DisplayCon
 
 export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: unknown) => boolean) {
 	return {
+		renderShell: "self" as const,
 		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
 			try {
 				if (!valid(args)) return recordCallFallback(tool, theme, context);
@@ -185,18 +221,47 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 					const part = Array.isArray(content) && content.length === 1 ? object(content[0]) : {};
 					const text = part.type === "text" ? part.text : undefined;
 					const line = typeof text === "string" ? recordFailureLines.find(line => text.startsWith(line)) : undefined;
-					return new Text(theme.fg("error", line ?? unavailableRecordResult), 0, 0);
+					return new RowText(theme.fg("error", line ?? unavailableRecordResult));
 				}
 				const name = object(data.details).name;
 				if (tool === "slate_status" ? name === STATUS_NAME : name === RESEARCH_LOG_NAME ||
 					(typeof name === "string" && name.startsWith("track-") && name.endsWith(`-${RESEARCH_LOG_NAME}`) &&
 						name === trackLogName(name.slice(6, -1 - RESEARCH_LOG_NAME.length)))) {
-					return new Text(theme.fg("success", `✓ ${name}`), 0, 0);
+					return new RowText(theme.fg("success", `✓ ${name}`));
 				}
 			} catch {
 				// Invalid result data has no safe display fields.
 			}
-			return new Text(theme.fg("error", unavailableRecordResult), 0, 0);
+			return new RowText(theme.fg("error", unavailableRecordResult));
+		},
+	};
+}
+
+export function defaultRow(tool: string) {
+	return {
+		renderShell: "self" as const,
+		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				const entries = Object.entries(object(args));
+				const expanded = context?.expanded === true;
+				const formatted = entries.map(([key, value]) => expanded
+					? `  ${short(key)}: ${protectDisplay(typeof value === "string" ? value : inspection(value)).replaceAll("\n", "\n    ")}`
+					: `${short(key)}=${JSON.stringify(value)}`).join(expanded ? "\n" : " ");
+				const title = theme.fg("toolTitle", theme.bold(tool));
+				const preview = formatted.length > 100 ? formatted.slice(0, 97) + "..." : formatted;
+				return new RowText(formatted ? title + (expanded ? "\n" : " ") + theme.fg("muted", protectDisplay(expanded ? formatted : preview)) : title);
+			} catch { return failedDisplay(tool, theme); }
+		},
+		renderResult(result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				const lines = protectDisplay(contentText(result)).split("\n");
+				const expanded = context?.expanded ?? options.expanded;
+				const output = (expanded ? lines : lines.slice(0, 10)).join("\n");
+				const remaining = lines.length - 10;
+				const hint = !expanded && remaining > 0 ? context?.keyHint?.("app.tools.expand", "to expand") ?? "expand for details" : "";
+				return new RowText(theme.fg("toolOutput", output) + (!expanded && remaining > 0
+					? theme.fg("muted", `\n... (${remaining} more lines, ${hint})`) : ""));
+			} catch { return failedDisplay(tool, theme); }
 		},
 	};
 }
@@ -210,6 +275,8 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 
 /** Constant-size display state, independent of the retained evidence list. */
 export class ActionDisplayProgress {
+	status?: RowStatus;
+	statusReason?: string;
 	activity = "";
 	failure = "";
 	warning = false;
@@ -235,7 +302,9 @@ export class ActionDisplayProgress {
 		}
 	}
 	details(): DisplayDetails {
-		return { displayActivity: this.activity, displayFailure: this.failure,
+		return { ...(this.status === undefined ? {} : { displayStatus: this.status }),
+			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
+			displayActivity: this.activity, displayFailure: this.failure,
 			displayFailureReason: this.failureReason, displayWarning: this.warning,
 			displayWarningSummary: this.warningSummary };
 	}

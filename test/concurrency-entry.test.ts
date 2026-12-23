@@ -88,7 +88,9 @@ test("startup commits the validated limit at manager publication", { timeout: 20
   }
   async function manager(api: Api, ctx: ExtensionContext) {
     selected = undefined;
-    await assert.rejects(api.tools.get("thread").execute("fixture", { model: "fixture", reason: "fixture", type: "general", task: "fixture" }, undefined, undefined, ctx), error => error === dispatched);
+    const result = await api.tools.get("thread").execute("fixture", { model: "fixture", reason: "fixture", type: "general", task: "fixture", description: "Check manager." }, undefined, undefined, ctx);
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.content, [{ type: "text", text: dispatched.message }]);
     assert.ok(selected);
     return selected as ThreadManager;
   }

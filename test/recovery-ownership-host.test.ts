@@ -70,7 +70,7 @@ async function waitUntil(predicate: () => boolean, label: string, ms = 2_000): P
 }
 
 for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
-`real Pi sends the baseline thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
+`real Pi sends the pinned thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-thread-declaration-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
@@ -227,9 +227,9 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			}
 		} finally { await session.dispose(); }
 	}
-	// Pi 1.10.0 sends the same thread declaration in all three modes.
-	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
-	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+	// Pi sends the same thread declaration in all three modes.
+	const digest = "abd982fedf585d456c3d87a588246fdf9fc4894df479963b08c5db598a88ffe4";
+	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
 		for (const [value, tools, excludeTools, expected] of [
