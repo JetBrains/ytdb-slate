@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { ModelRegistry, ModelRuntime, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
 import { loadConfig } from "../extension/config.ts";
@@ -14,7 +13,7 @@ import { SlateStore } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import type { openWorkerSession } from "../extension/worker.ts";
-import { emptyObservations, fixture, sessionTimeout, waitForMcp } from "./fixtures/worker-mcp-session.ts";
+import { emptyObservations, fixture, observeMcpDisconnect, sessionTimeout, waitForMcp } from "./fixtures/worker-mcp-session.ts";
 
 const provider = "dispatch-fixture";
 const probe = "mcp__local__probe";
@@ -227,6 +226,7 @@ test("dispatch quotes an unmapped original tool name in the caller result", { ti
 });
 
 test("dispatch reports a tool demoted on reconnect and does not declare it again", { timeout: sessionTimeout }, async t => {
+  const disconnected = await observeMcpDisconnect(t);
   const f = await harness(t);
   f.call(probe);
   f.call(probe, {}, async () => {
@@ -234,11 +234,9 @@ test("dispatch reports a tool demoted on reconnect and does not declare it again
     assert.ok(pid);
     writeFileSync(f.replacement, "");
     process.kill(pid, "SIGTERM");
-    for (let i = 0; i < 100 && f.liveChildren().includes(pid); i++) await delay(20);
+    await waitForMcp(() => disconnected() && !f.liveChildren().includes(pid), "Pi did not observe the first server exit");
     assert.deepEqual(f.liveChildren(), []);
   });
-  // The transport can observe the old process exit after the second probe starts.
-  // This permitted call completes the reconnect if the second probe did not.
   f.call("mcp__local__echo_ok_a466c7a5");
   f.call("forward", { target: probe });
   f.call("mcp__local__added");

@@ -37,6 +37,31 @@ export async function waitForMcp(predicate: () => boolean, label: string) {
 	}
 }
 
+export type Connection = {
+	state: string;
+	handleClientClose(client: unknown, transport: unknown): void;
+	refreshTools(client: unknown): Promise<void>;
+};
+
+export async function mcpConnectionPrototype() {
+	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
+	const { McpServerConnection } = await import(new URL("./extensions/mcp/runtime.js", sdk).href) as {
+		McpServerConnection: { prototype: Connection };
+	};
+	return McpServerConnection.prototype;
+}
+
+export async function observeMcpDisconnect(t: TestContext) {
+	const prototype = await mcpConnectionPrototype();
+	const close = prototype.handleClientClose;
+	let disconnected = false;
+	t.mock.method(prototype, "handleClientClose", function(this: Connection, client: unknown, transport: unknown) {
+		close.call(this, client, transport);
+		disconnected ||= this.state === "disconnected";
+	});
+	return () => disconnected;
+}
+
 export async function fixture(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "slate-mcp-session-"));
 	const cwd = join(root, "project");

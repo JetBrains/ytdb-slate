@@ -11,26 +11,14 @@ import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-wo
 import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
 import { loadConfig } from "../extension/config.ts";
 import { openWorkerSession } from "../extension/worker.ts";
-import { fixture, noticeMarker, sessionTimeout, waitForMcp } from "./fixtures/worker-mcp-session.ts";
+import {
+	fixture, mcpConnectionPrototype, noticeMarker, observeMcpDisconnect, sessionTimeout, waitForMcp, type Connection,
+} from "./fixtures/worker-mcp-session.ts";
 
 const probe = "mcp__local__probe";
 const other = "mcp__local__other";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-type Connection = {
-	state: string;
-	handleClientClose(client: unknown, transport: unknown): void;
-	refreshTools(client: unknown): Promise<void>;
-};
-
-async function mcpConnectionPrototype() {
-	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-	const { McpServerConnection } = await import(new URL("./extensions/mcp/runtime.js", sdk).href) as {
-		McpServerConnection: { prototype: Connection };
-	};
-	return McpServerConnection.prototype;
-}
-
 async function worker(t: TestContext, opts: {
 	fixture?: Fixture;
 	project?: string;
@@ -325,6 +313,7 @@ for (const auto of [true, false]) {
 }
 
 test("worker MCP restricts the replacement tool list", { timeout: sessionTimeout }, async t => {
+	const disconnected = await observeMcpDisconnect(t);
 	const f = await worker(t, { request: ["local"], tools: ["*"] });
 	try {
 		assert.equal((await f.call(probe)).isError, false);
@@ -332,7 +321,7 @@ test("worker MCP restricts the replacement tool list", { timeout: sessionTimeout
 		assert.ok(pid);
 		writeFileSync(f.replacement, "");
 		process.kill(pid, "SIGTERM");
-		for (let i = 0; i < 100 && f.liveChildren().includes(pid); i++) await delay(20);
+		await waitForMcp(() => disconnected() && !f.liveChildren().includes(pid), "Pi did not observe the first server exit");
 		assert.deepEqual(f.liveChildren(), []);
 		await f.call(probe);
 		assert.deepEqual(starts(f), ["local", "local"]);
