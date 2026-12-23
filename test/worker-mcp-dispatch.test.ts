@@ -572,13 +572,13 @@ for (const revoke of ["empty home list", "disabled built-in"] as const) {
     const dispatch = await independent(t, main);
     const effects = effectsSince(f);
     const entered = deferred();
-    const stopped = deferred();
+    let stopped = false;
     const release = deferred();
     f.finish(async () => {
       const signal = f.callSignal();
       assert.ok(signal);
-      if (signal.aborted) stopped.resolve();
-      else signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      stopped = signal.aborted;
+      signal.addEventListener("abort", () => { stopped = true; }, { once: true });
       entered.resolve();
       await release.promise;
     });
@@ -589,7 +589,8 @@ for (const revoke of ["empty home list", "disabled built-in"] as const) {
       if (revoke === "empty home list") setList(f.agentDir, {});
       else writeFileSync(join(f.agentDir, "settings.json"), '{"extensions":["-builtin:mcp"]}');
       const reload = main.runtime.session.reload();
-      await Promise.race([stopped.promise, reload.then(() => assert.fail("Reload did not stop the action"))]);
+      void reload.catch(() => {});
+      await waitForMcp(() => stopped, "Reload did not stop the background action");
       release.resolve();
       await reload;
       const result = await action.terminal;
