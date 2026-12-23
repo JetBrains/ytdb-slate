@@ -3306,7 +3306,12 @@ for (const finish of ["success", "stop", "teardown"] as const) {
       const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
       row.setExpanded(true);
       row.updateResult(saved, false);
-      assert.equal(row.render(120).join("\n").split(warning).length - 1, 1);
+      const view = row.render(120).join("\n");
+      assert.equal(view.split(warning).length - 1, 1);
+      if (finish !== "success") {
+        assert.match(view, /Stopped by the user or by the end of the session\./u);
+        assert.doesNotMatch(view, /cancelled before the action started|No thread or episode was recorded/u);
+      }
     }
   });
 }
@@ -3477,6 +3482,47 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
       assert.equal(view[0]!.trimEnd().split(" ").at(-1), expected);
       assert.equal(view[1]!.trim(), reason);
       if (scenario === "settled included operation" && expanded) assert.equal(view[2]!.trim(), "cancelled by the caller");
+    }
+  });
+}
+
+for (const ending of ["plain", "retained work", "save", "episode store", "teardown"] as const) {
+  test(`cancelled row separates the stop from further errors: ${ending}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, false, undefined, 1, (_kind, data) => {
+      if (ending === "save" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "cancelled") throw new Error("disk full");
+    });
+    const stop = new AbortController();
+    const gate = f.gate();
+    if (ending === "episode store") {
+      mkdirSync(join(f.ctx.cwd, ".pi", "slate", f.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    }
+    f.prompt.run = async () => {
+      if (ending === "retained work" || ending === "episode store") f.answer("Completed work.");
+      await gate.hold();
+    };
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    const result = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, stop.signal, undefined, f.ctx as ExtensionToolContext)));
+    await gate.entered;
+    const teardown = ending === "teardown" ? f.manager.disposeAll() : undefined;
+    if (!teardown) stop.abort();
+    gate.release();
+    const output = await result;
+    await teardown;
+    assert.partialDeepStrictEqual(output.details, { displayStatus: "cancelled" });
+    const reason = ending === "teardown" ? "cancelled during session teardown" : "cancelled by the caller";
+    const saveError = `Thread t1 was ${reason}, and Slate could not save that terminal state: disk full.`;
+    const storageError = /Slate could not store episode t1\.e1:/u;
+    if (ending === "save") assert.deepEqual(output.content, [{ type: "text", text: saveError }]);
+    else if (ending === "episode store") assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", storageError);
+    else if (ending !== "retained work") assert.deepEqual(output.content, [{ type: "text", text: `Thread t1 was ${reason}. No episode was recorded.` }]);
+    for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
+      const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(160);
+      assert.equal(view[1]!.trim(), "Stopped by the user or by the end of the session.");
+      assert.doesNotMatch(view.join("\n"), /No episode was recorded|aborted by orchestrator|^\s*cancelled by the caller\s*$/mu);
+      if (expanded && ending === "save") assert.equal(view[2]!.trim(), saveError);
+      else if (expanded && ending === "episode store") assert.match(view[2]!, storageError);
+      else assert.doesNotMatch(view.join("\n"), /disk full|could not store episode|cancelled during session teardown/u);
     }
   });
 }

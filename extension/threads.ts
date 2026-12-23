@@ -134,6 +134,9 @@ export interface DispatchOptions {
  */
 class DispatchAbort extends Error {}
 
+/** A stop without a separate error for the row. */
+class DispatchStop extends DispatchAbort {}
+
 export interface UsageStats {
 	turns: number;
 	input: number;
@@ -321,7 +324,7 @@ class Semaphore {
 			};
 			const stop = () => {
 				this.waiters.splice(this.waiters.indexOf(transfer), 1);
-				reject(new Error(String(signal?.reason ?? OWNER_STOP_REASON)));
+				reject(new DispatchStop(String(signal?.reason ?? OWNER_STOP_REASON)));
 				onStop?.();
 			};
 			this.waiters.push(transfer);
@@ -674,7 +677,7 @@ export class ThreadManager {
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
 		if (this.teardownStarted) {
-			throw new DispatchAbort(`slate: worker startup for thread ${args.thread.id} was cancelled during session teardown`);
+			throw new DispatchStop(`slate: worker startup for thread ${args.thread.id} was cancelled during session teardown`);
 		}
 		// Publish the action owner before openWorkerSession reaches any awaited
 		// extension load or startup work. Teardown can now invalidate that owner even
@@ -737,7 +740,7 @@ export class ThreadManager {
 				session.closeManagedOperations();
 				await session.settleManagedOperations();
 				const cause = this.teardownStarted ? "session teardown" : "action cancellation";
-				throw new DispatchAbort(`slate: worker startup for thread ${args.thread.id} was cancelled during ${cause}`);
+				throw new DispatchStop(`slate: worker startup for thread ${args.thread.id} was cancelled during ${cause}`);
 			}
 			// A freshly opened session starts on its configured model — drop any stale
 			// failover marker (possible if a previous live session was disposed mid-dispatch
@@ -821,7 +824,7 @@ export class ThreadManager {
 		} catch {
 			/* the in-memory removal remains authoritative */
 		}
-		throw new Error(`Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`);
+		throw new DispatchStop(`Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`);
 	}
 
 	private async runDispatch(
@@ -852,7 +855,7 @@ export class ThreadManager {
 		let captureErrorAnswer = () => {};
 		const display = new ActionDisplayProgress();
 		let result: DispatchResult | undefined;
-		let failure: { error: unknown } | undefined;
+		let failure: { error: unknown; stopOnly?: boolean } | undefined;
 		const warnings: string[] = [];
 		const cleanupWarnings: string[] = [];
 		const lines: string[] = [];
@@ -883,7 +886,7 @@ export class ThreadManager {
 			if (!this.teardownStarted && !signal?.aborted) return;
 			display.status = "cancelled";
 			if (!independent) this.cancelBeforeStart(thread);
-			throw new Error(String(signal?.reason ?? TEARDOWN_STOP_REASON));
+			throw new DispatchStop(String(signal?.reason ?? TEARDOWN_STOP_REASON));
 		};
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
@@ -906,7 +909,7 @@ export class ThreadManager {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
 		} catch (error) {
-			failure = { error };
+			failure = { error, stopOnly: error instanceof DispatchStop };
 			if (independent) retainEarlyOutcome(signal?.aborted ? String(signal.reason ?? OWNER_STOP_REASON) : sanitizeForNotify(error instanceof Error ? error.message : String(error), 200));
 		} finally {
 			try {
@@ -954,6 +957,7 @@ export class ThreadManager {
 			const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
 			opts.onErrorDisplay?.({ threadId: thread.id, threadName: thread.name, type: thread.type,
 				episodeId: thread.episodeId, displaySelectedModel: opts.model, ...display.details(), displayReason: reason, displayFailureReason: reason,
+				...(display.status === "cancelled" && !failure.stopOnly ? { displayAdditionalError: reason } : {}),
 				warnings: [...warnings, ...cleanupWarnings] });
 			throw failure.error;
 		}
@@ -1280,7 +1284,7 @@ export class ThreadManager {
 			emit(false);
 			if (!logicalRoute || !admission || !this.logicalRuntime) throw new DispatchAbort("Logical route admission was lost before worker startup.");
 			const queuedValidation = await this.logicalRuntime.validateRoute(ctx, logicalRoute);
-			if (independent && signal?.aborted) throw new DispatchAbort(cancellationReason());
+			if (independent && signal?.aborted) throw new DispatchStop(cancellationReason());
 			if (!queuedValidation.ok) throw new DispatchAbort(`Logical worker startup stopped before billed work: ${queuedValidation.reason}`);
 			const open = planSessionOpen(logicalRoute);
 			requestContract.expect(logicalRoute);
@@ -1328,8 +1332,8 @@ export class ThreadManager {
 				throw error;
 			}
 			if (actionMessageFailure !== undefined) throw new Error("Worker action-folder message could not be delivered.", { cause: actionMessageFailure });
-			if (signal?.aborted === true) throw new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.");
-			if (this.live.get(thread.id) !== session) throw new DispatchAbort("Logical worker startup was cancelled during session teardown.");
+			if (signal?.aborted === true) throw new DispatchStop(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.");
+			if (this.live.get(thread.id) !== session) throw new DispatchStop("Logical worker startup was cancelled during session teardown.");
 			// Worker startup crosses this same request owner. A refusal recorded there
 			// ends the action HERE, so no ordinary request follows the refused one.
 			// The action owns the startup work of its own worker session, so that work
@@ -1504,7 +1508,7 @@ export class ThreadManager {
 			if (this.teardownStarted) observeCancellation("session teardown");
 			if (error instanceof DispatchAbort) {
 				aborted = signal?.aborted === true
-					? new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.")
+					? new DispatchStop(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.")
 					: error;
 			} else {
 				status = "failed";
@@ -1595,7 +1599,8 @@ export class ThreadManager {
 			} finally {
 				await closeOwnedWorker();
 			}
-			throw new Error(appendLifecycleWarnings(aborted.message));
+			const message = appendLifecycleWarnings(aborted.message);
+			throw aborted instanceof DispatchStop ? new DispatchStop(message) : new Error(message);
 		}
 
 		const cancelledAfterStart = workerCallStarted &&
@@ -1626,7 +1631,7 @@ export class ThreadManager {
 			if (cancellationSaveError !== undefined) {
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}, and Slate could not save that terminal state: ${sanitizeForNotify(cancellationSaveError instanceof Error ? cancellationSaveError.message : String(cancellationSaveError), 200)}.`));
 			}
-			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
+			throw new DispatchStop(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
 		if (status === "failed" && display.status !== "cancelled") display.status = "failed";

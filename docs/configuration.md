@@ -196,7 +196,7 @@ Slate warns once per interactive session if a thread starts while pi uses the re
 The notice recommends setting pi's `tuiMode` to `fullscreen`.
 The notice does not appear in the row or the tool result.
 
-Progress events and saved results of `thread` carry fields for the row that programs must not rely on.
+Programs must not rely on fields whose names start with `display` in `thread` progress events or saved results.
 The live preview can show commands and other text from tool calls.
 Slate saves the end of the final answer but does not save the preview.
 

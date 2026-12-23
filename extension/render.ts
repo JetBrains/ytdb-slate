@@ -41,6 +41,7 @@ export interface DisplayDetails {
 	displayPreview?: string;
 	displayAnswer?: string;
 	displayReason?: string;
+	displayAdditionalError?: string;
 	displaySelectedModel?: string;
 	displayTotalCost?: string;
 	count?: number;
@@ -175,11 +176,12 @@ class RowText extends Text {
 			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
 				.map(line => width === 1 ? "|" : fitRowLine(line, width, "|"))
 			: this.indent
-				? this.sourceText.split("\n").flatMap(text => new Text(text, 0, 0).render(width).flatMap((line, index) => {
-					if (index === 0) return [fitRowLine(line, width)];
-					if (width === 1) return [" "];
-					return new Text(line.trimEnd(), 0, 0).render(width - 1).map(part => fitRowLine(part, width, " "));
-				}))
+				? this.sourceText.split("\n").flatMap(text => {
+					const wraps = visibleWidth(text.replaceAll("\t", "   ")) > width;
+					const wrapWidth = wraps ? Math.max(1, width - 1) : width;
+					return new Text(text, 0, 0).render(wrapWidth).map((line, index) =>
+						index === 0 ? fitRowLine(line, width) : width === 1 ? " " : fitRowLine(line, width, " "));
+				})
 				: super.render(width).map(line => fitRowLine(line, width));
 		this.fitted = { width, lines };
 		return lines;
@@ -244,7 +246,9 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		});
 		if (available.length) warnings.push(available.join(" · "));
 	}
-	const reported = status !== "cancelled" || statusReason ? [reason, statusReason, fullReason] : [reason];
+	const reported = status === "cancelled"
+		? [reason, statusReason, statusReason ? fullReason : "", fullLine(details.displayAdditionalError)]
+		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
 	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
 	return new ThreadRow(title, reasons.join("\n"), marked, warnings);

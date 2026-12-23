@@ -501,18 +501,50 @@ test("wrapped thread call and compact error cannot start in the status column", 
   initTheme(undefined, false);
   const { registered } = registeredTools();
   for (const width of [40, 80]) for (const token of ["✓ n successful", "⏳", "⚠", "✗", "thread ID:", "|"]) {
-    const label = "x".repeat(width - 9) + " " + token;
+    const label = "x".repeat(width - 10) + " " + token;
     for (const expanded of [false, true]) for (const args of [{ description: label }, { name: label }]) {
       const shortName = args.name !== undefined && width === 80;
-      const effectiveArgs = shortName ? { name: "界".repeat(35) + "a " + token } : args;
+      const effectiveArgs = shortName ? { name: "界".repeat(35) + " " + token } : args;
       const row = new ToolExecutionComponent("thread", "id", effectiveArgs, {}, registered.get("thread")!, { requestRender() {} } as never, "/tmp");
       row.setExpanded(expanded);
       const call = row.render(width).map(stripTerminalSequences);
       assert.ok(call.some(line => line.startsWith("  " + token)), JSON.stringify({ width, token, call }));
       if (!expanded) {
-        row.updateResult({ content: [{ type: "text", text: "x".repeat(width - 4) + " " + token }], isError: true }, false);
-        assert.ok(row.render(width).map(stripTerminalSequences).some(line => line.startsWith("  " + token)));
+        row.updateResult({ content: [{ type: "text", text: "x".repeat(width - 5) + " " + token }], isError: true }, false);
+        const result = row.render(width).slice(call.length).map(stripTerminalSequences);
+        assert.ok(result.some(line => line.startsWith("  " + token)), JSON.stringify({ width, token, result }));
       }
+    }
+  }
+});
+
+test("Slate wraps each thread reason at the continuation width", () => {
+  const english = "Review the selected work and check every saved reason before you proceed. ";
+  const englishPath = "Review the selected report and record the exception from the last request. ";
+  const fixtures = [
+    ...[300, 450, 600].map(length => [78, (english + englishPath).repeat(5).slice(0, length).trimEnd()] as const),
+    [40, "선택한 작업을 검토하고 저장된 이유를 확인하세요. ".repeat(14).trimEnd()],
+    [40, "/project/" + "directory/".repeat(22) + "file.ts"],
+  ] as const;
+  for (const [width, reason] of fixtures) {
+    const row = renderCompactResult("thread", { details: { displayStatus: "failed", displayReason: reason } }, { expanded: true }, theme);
+    const expected = new Text("  " + reason, 0, 0).render(width - 1)
+      .map((line, index) => (index ? " " : "") + line.trimEnd());
+    assert.ok(expected.length > 2);
+    const drawn = row.render(width);
+    assert.deepEqual(drawn.slice(1).map(line => line.trimEnd()), expected, JSON.stringify({ width, reason }));
+    assert.ok(drawn.every(line => visibleWidth(line) <= width));
+    assert.strictEqual(row.render(width), drawn);
+  }
+  for (const width of [1, 2, 3, 78]) {
+    const colored = { ...theme, fg: (_: string, text: string) => "\x1b[31m" + text + "\x1b[0m" };
+    const part = width === 78 ? "x".repeat(width - 7) : "x".repeat(8);
+    for (const expanded of [false, true]) {
+      const lines = renderCompactCall("thread", { description: part }, colored, { expanded }).render(width);
+      assert.ok(lines.every(line => visibleWidth(line) <= width));
+      assert.ok(lines[0]?.includes("\x1b[31m"));
+      assert.ok(lines.slice(1).every(line => line.startsWith(" ")));
+      assert.equal(lines.length === 1, width === 78);
     }
   }
 });
@@ -594,8 +626,9 @@ test("thread matches only Pi stop text and falls back to the call name", () => {
       ["Aborted after 2 retry attempts\n", false], ["Worker: Operation aborted", false]] as const) {
       const result = { content: [{ type: "text", text: message }], isError: true };
       const context = { args: { name: "named\u009b" } };
-      assert.equal(output(renderCompactResult("thread", result, { expanded }, theme, context)).split("\n")[0],
-        `✗ named ${stopped ? "cancelled" : "failed"}`);
+      const lines = output(renderCompactResult("thread", result, { expanded }, theme, context)).split("\n");
+      assert.equal(lines[0], `✗ named ${stopped ? "cancelled" : "failed"}`);
+      if (stopped) assert.deepEqual(lines.slice(1), ["  Stopped by the user or by the end of the session."]);
       assert.equal(output(renderCompactResult("thread", { ...result, details: { displayStatus: "failed" } }, { expanded }, theme, context)).split("\n")[0],
         "✗ named failed");
     }
