@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 export interface RuleLocation {
@@ -10,7 +10,6 @@ export interface RuleLocation {
 export interface WorkflowRule extends RuleLocation {
   readonly id: string;
   readonly body: Buffer;
-  readonly dependencies: readonly string[];
 }
 
 // Document scope: docs/design-principles.md::dp-workflow-scope.
@@ -23,8 +22,6 @@ const PROJECT_FILES = new Set([
 ]);
 
 const ID = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*";
-const ID_TOKEN = new RegExp(`^${ID}(?![\\s\\S])`);
-export const validRuleId = (id: string): boolean => ID_TOKEN.test(id);
 const ITEM = String.raw`(?:[-+*]|[0-9]{1,9}[.)])`;
 const CANDIDATE = /^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/;
 
@@ -97,7 +94,7 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
   const closeCompact = (end: number) => {
     const { at, id, prefix, first } = compact!;
     const rest = lines.slice(at.line, end).map(line => bodyLine(line, prefix)).join("");
-    rules.set(id, { ...at, id, body: Buffer.from(first + "\n" + rest, "latin1"), dependencies: [] });
+    rules.set(id, { ...at, id, body: Buffer.from(first + "\n" + rest, "latin1") });
     compact = undefined;
   };
   const requireUnique = (at: RuleLocation, id: string) => {
@@ -125,107 +122,12 @@ function parseDocument(path: string, bytes: Buffer, rules: Map<string, WorkflowR
   if (compact) closeCompact(lines.length);
 }
 
-function validateDependencies(rules: ReadonlyMap<string, WorkflowRule>): void {
-  for (const rule of rules.values()) {
-    for (const id of rule.dependencies) {
-      if (!rules.has(id)) fault(rule, `Missing dependency target ${id} for ${rule.id}`);
-    }
-  }
-  const complete = new Set<string>();
-  const active = new Set<string>();
-  for (const root of rules.values()) {
-    if (complete.has(root.id)) continue;
-    const stack = [{ rule: root, next: 0 }];
-    active.add(root.id);
-    while (stack.length) {
-      const frame = stack[stack.length - 1]!;
-      const id = frame.rule.dependencies[frame.next++];
-      if (id === undefined) {
-        complete.add(frame.rule.id);
-        active.delete(frame.rule.id);
-        stack.pop();
-      } else if (active.has(id)) {
-        const path = [...active];
-        fault(frame.rule, `Dependency cycle: ${[...path.slice(path.indexOf(id)), id].join(" -> ")}`);
-      } else if (!complete.has(id)) {
-        active.add(id);
-        stack.push({ rule: rules.get(id)!, next: 0 });
-      }
-    }
-  }
-}
-
-function directoryExists(path: string): boolean {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (entry && !entry.isDirectory()) throw new Error(`${path}: expected a directory, not a link or other entry`);
-  return entry !== undefined;
-}
-
-export function readRuleStore(root: string) {
-  const parent = join(root, "verification");
-  const store = join(parent, "rule-hashes");
-  const hasParent = directoryExists(parent);
-  const hasStore = hasParent && directoryExists(store);
-  const names = new Set(hasStore ? readdirSync(store).sort() : []);
-  return { parent, store, hasParent, hasStore, names };
-}
-
-function readDependencyList(root: string, path: string, owner: string): string[] {
-  const full = join(root, path);
-  if (!lstatSync(full).isFile()) fault({ path, line: 1 }, "Expected a regular dependency file, not a link or other entry");
-  const lines = readFileSync(full, "latin1").replaceAll("\r\n", "\n").split("\n");
-  const final = lines.pop();
-  if (final !== "") fault({ path, line: lines.length + 1 }, `Missing final line break in dependency list for ${owner}`);
-  if (!lines.length) fault({ path, line: 1 }, `Empty dependency list for ${owner}`);
-  const seen = new Set<string>();
-  for (const [index, id] of lines.entries()) {
-    const at = { path, line: index + 1 };
-    if (!validRuleId(id)) fault(at, `Invalid dependency identifier for ${owner}: ${JSON.stringify(id)}`);
-    if (seen.has(id)) fault(at, `Repeated dependency entry ${id} for ${owner}`);
-    seen.add(id);
-  }
-  return lines;
-}
-
-export function readWorkflowRuleSources(root: string) {
-  const indexed = indexedPaths(root);
-  const paths = documentPaths(indexed);
-  const indexedNames = new Set(indexed);
-  const parsed = new Map<string, WorkflowRule>();
-  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), parsed);
-  const resolveDependencies = (names: ReadonlySet<string>) => {
-    const rules = new Map(parsed);
-    const remaining = new Set(names);
-    const unusedLists: string[] = [];
-    const lists = [...names].filter(name => name.toLowerCase().endsWith(".deps"));
-    const listPath = (name: string) => `verification/rule-hashes/${name}`;
-    for (const name of lists) {
-      const path = listPath(name);
-      if (!indexedNames.has(Buffer.from(path).toString("latin1"))) {
-        fault({ path, line: 1 }, "Dependency list is not in the Git index");
-      }
-    }
-    for (const name of lists) {
-      const path = listPath(name);
-      const id = name.startsWith("rule-") && name.endsWith(".deps") ? name.slice(5, -5) : "";
-      const rule = validRuleId(id) ? rules.get(id) : undefined;
-      if (!rule) unusedLists.push(path);
-      else {
-        rules.set(id, { ...rule, dependencies: readDependencyList(root, path, id) });
-        remaining.delete(name);
-      }
-    }
-    validateDependencies(rules);
-    return { rules, remaining, unusedLists };
-  };
-  return { documents: [...paths.values()], resolveDependencies };
-}
-
 export function readWorkflowRules(root: string): {
   readonly documents: readonly string[];
   readonly rules: ReadonlyMap<string, WorkflowRule>;
 } {
-  const { documents, resolveDependencies } = readWorkflowRuleSources(root);
-  const { rules } = resolveDependencies(readRuleStore(root).names);
-  return { documents, rules };
+  const paths = documentPaths(indexedPaths(root));
+  const rules = new Map<string, WorkflowRule>();
+  for (const [raw, path] of paths) parseDocument(path, readDocument(root, raw, path), rules);
+  return { documents: [...paths.values()], rules };
 }

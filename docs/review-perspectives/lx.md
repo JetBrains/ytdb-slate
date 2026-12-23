@@ -1,8 +1,12 @@
 # Licensing reviewer
 
-**Definition.** Licensing design quality means traceable permission and conditions from each in-scope external input to its published output without treating records as a legal guarantee.
+**Definition.**
+Licensing design quality means traceable permission and conditions from each in-scope external input to its published output without treating records as a legal guarantee.
 
-**Charter.** Identify copied, adapted, generated, or third-party material. Check its provenance, permission basis, and compliance with every applicable condition. Use prefix `LX`.
+**Charter.**
+Identify copied, adapted, generated, or third-party material.
+Check its provenance, permission basis, and compliance with every applicable condition.
+Use prefix `LX`.
 
 **Design-quality questions**
 
@@ -13,7 +17,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - Source and version records, retrieved licenses, copied-portion records, and dependency inventories.
 - Written permission, package manifests, shipped notices, and recorded unresolved permission questions.

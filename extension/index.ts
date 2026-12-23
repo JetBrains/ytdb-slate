@@ -60,7 +60,7 @@ import {
 } from "./state.ts";
 import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
-import { registerSlateTools } from "./tools.ts";
+import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
 import {
 	createWorkerExtensionResolver,
 	EMPTY_WORKER_EXTENSION_SET,
@@ -114,6 +114,7 @@ export default function (pi: ExtensionAPI) {
 	let manager = new ThreadManager(store, {}, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 
 	registerSlateTools(pi, store, () => manager);
+	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 
 	// The base-model tracker's only event ingest. Registered once, reads the LIVE
 	// tracker, and pairs each event with the thinking level pi has already clamped
@@ -123,6 +124,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		handoff.endReset();
 		notifications.retire();
 		// Invalidate asynchronous recovery before replacing session-owned state.
 		const epoch = ++logicalSessionEpoch;
@@ -212,29 +214,35 @@ export default function (pi: ExtensionAPI) {
 		commitCodemodeLimit(config.maxConcurrent);
 		manager = nextManager;
 		store.restore(ctx);
+		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);
 		notifications.start(config, ctx);
 	});
 
-	pi.on("session_shutdown", async (event) => {
+	pi.on("session_shutdown", async (event, ctx) => {
+		handoff.endReset(event.reason === "reload" ? ctx : undefined);
 		if (event.reason === "quit") stopNativeNotificationHelpers();
 		notifications.retire();
 		// Pi creates a new extension factory for replacement sessions. Mark every
 		// callback from this factory obsolete, but keep each active lease until the
 		// operation that acquired it reaches its own completion path.
 		lifecycleRecoveryOwnership.retireLifecycle();
-		await manager.disposeAll();
+		lookupTools.setEnabled(false);
+		handoffTool.setEnabled(false);
+		await manager.disposeAll(event.reason);
 	});
 
 	// session_start ordering: restore → adopt successor → reconcile change owner
 	// → re-apply mode tools. Handoff must adopt before ownership is checked.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
 	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement);
+	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.
 	// /tree can select a copied parent entry after a successful fork. On reload
 	// that entry still belongs to the parent and must never become writable here.
 	pi.on("session_start", (_event, ctx) => {
 		if (!store.currentChange || store.changeOwnerSessionId === ctx.sessionManager.getSessionId()) return;
+		store.recordAdmission.invalidate();
 		const source = store.currentChange; // validated during restore or handoff adoption
 		try {
 			const next = createChangeFolder();
@@ -268,6 +276,7 @@ export default function (pi: ExtensionAPI) {
 		() => logicalSessionEpoch,
 		{ cancelled: notifications.cancelled, finished: notifications.recoveryFinished },
 		() => store.paused,
+		handoff.ownsNormalReset,
 	);
 	recovering = failover.recovering;
 	notifications.registerSettlement();
@@ -279,5 +288,10 @@ export default function (pi: ExtensionAPI) {
 		() => manager.getConfig(),
 		() => resolveWorkerExtensionSet(),
 		() => logicalRuntime,
+		undefined,
+		undefined,
+		undefined,
+		lookupTools,
+		handoffTool,
 	);
 }

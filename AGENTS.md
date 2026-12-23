@@ -30,7 +30,7 @@ This repo runs slate on itself:
 
 - **There is no build step, but there is a typecheck.** pi loads raw TypeScript through jiti, and it uses `extension/index.ts` as it is. No tool compiles the sources before pi runs them. jiti removes the types, and it does not check them. The typecheck is therefore the only check of the types, and it has no other purpose. `npm run typecheck` runs `tsc --noEmit -p tsconfig.json`, and it writes no output: no artifact, no `dist/` directory, and no input for a later step.
 
-The typecheck also reads `verification/markdown-hashes.ts`, `verification/update-markdown-hashes.ts` and `verification/update-rule-hashes.ts` directly, and reads `verification/workflow-rule-reader.ts` and `verification/rule-hashes.ts` through imports. The `npm test` roster includes the Markdown document hash check and its negative fixture tests (§ Markdown document hashes).
+The typecheck also reads `verification/markdown-hashes.ts` and `verification/update-markdown-hashes.ts` directly, and reads `verification/workflow-rule-reader.ts` and `verification/workflow-rule-references.ts` through test imports. The `npm test` roster includes the Markdown document hash check and its negative fixture tests (§ Markdown document hashes).
 
 The typecheck reads `extension/**/*.ts`, `.pi/extensions/require-main-worktree.ts`, `test/**/*.ts`, `verification/probe.ts`, `verification/ci-canary.ts`, `verification/worker-reminder-canary.ts` and `verification/required-case-*.ts`. Test imports also bring `verification/logical-model-import-check.ts` into the checked graph. It skips `verification/*.mjs`, because that code is JavaScript without type annotations. `tsconfig.json` sets `strict`, `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports` and `erasableSyntaxOnly`. The last flag carries a second job beyond type safety: it keeps every source under `extension/` executable by Node's native type stripping, which is how the `node:test` suite imports the shipped modules with no build step (§ Unit tests and the coverage gate). It also sets `skipLibCheck: true`, and that flag is necessary. Without it, `tsc` reports more errors, and all of them sit inside third-party `.d.ts` files under the pi SDK. This repo cannot correct those files.
   `exactOptionalPropertyTypes` and `noPropertyAccessFromIndexSignature` stay off. This repo measured both flags, then deferred the first and rejected the second, and `tsconfig.json` records the reasons together with the two commands that re-derive the current diagnostics. It records no counts on purpose: the include list moves them, and a recorded count went stale twice, most recently when `test/**/*.ts` joined the include list. Nobody must repeat that decision without re-measuring. Every flag in the set passes on the current tree. Add a new flag together with its fix. A flag that fails makes the check unreliable, and people then ignore it.
@@ -79,7 +79,7 @@ The Linux jobs use the version-specific `ubuntu-24.04` runner label. They keep t
 
 The narrow jobs are `macOS notification push` on `macos-15` (arm64) and `Windows notification push` on `windows-2025` (x64). These labels fix the operating-system line, not the image revision. Missing prerequisites fail and no required case skips.
 
-The Windows job also runs `test/safe-record-write.test.ts` with `--test-concurrency=1`.
+Both jobs run `test/slate-log-files.test.ts` and `test/slate-status-files.test.ts`. The Windows job also runs `test/safe-record-write.test.ts` and uses `--test-concurrency=1`.
 
 The Linux jobs install `dbus`, `libnotify-bin`, `python3-dbus-next`, `openssh-client`, `openssh-server` and `tmux` with `apt-get` before the five checks. See [verification/README.md § Continuous integration](verification/README.md#continuous-integration) for commands, notification check details and the duty to re-measure the Node structured-event schema.
 
@@ -93,7 +93,7 @@ The five Linux checks follow. Install the Linux read-back prerequisites above an
 | pure-resolver checks | `bash verification/run-resolver-checks.sh --repo . --strict` |
 | unit tests + patch coverage | `npm test` |
 
-**Keep `--ignore-scripts` on the install.** The pinned pi SDK is a devDependency. `package-lock.json` carries one `hasInstallScript` entry for the `protobufjs` postinstall script. The published pi 1.10.0 package has no `npm-shrinkwrap.json`, so this repository's lockfile fixes its transitive versions. CI does not need the script and skips it. npm creates `node_modules/.bin` without the script, so the `pi` and `tsc` launchers remain available.
+**Keep `--ignore-scripts` on the install.** The pinned pi SDK is a devDependency. `package-lock.json` carries one `hasInstallScript` entry for the `protobufjs` postinstall script. The published pi 1.11.0 package has no `npm-shrinkwrap.json`, so this repository's lockfile fixes its transitive versions. CI does not need the script and skips it. npm creates `node_modules/.bin` without the script, so the `pi` and `tsc` launchers remain available.
 
 **How the harnesses find pi.** Three of the five Linux checks need a pi binary, and all three start with the same two steps:
 
@@ -148,9 +148,9 @@ Run all five Linux checks before you commit. After changing a narrow job or its 
   - **A mismatch between the pin and the installed pi** stops the run. The message carries the remedy `run 'npm ci --ignore-scripts'`, which is the install that CI runs. The rpc output shapes hold for one pi version only.
 - **The verification ladder stays outside CI on purpose** (issue SLA-24). It takes about 3 minutes, and most of that time is wall-clock wait in timing-sensitive rungs. It needs GNU coreutils, and it refuses to run as root. On a slow machine, or on a machine without the optional tools, it reports NOT RUN instead of PASS. A required check with that behaviour gives unreliable results, so the ladder stays a check for a person to read. Run it as § Verification ladder describes.
 
-### How extension-load failures surface (pi 1.10.0)
+### How extension-load failures surface (pi 1.11.0)
 
-The lists below describe extension-load behavior for ordinary startup in pinned pi 1.10.0. Check both the exit code and the diagnostic channels. `--list-models` can exit 0 even when it reports a load error.
+The lists below describe extension-load behavior for ordinary startup in pinned pi 1.11.0. Check both the exit code and the diagnostic channels. `--list-models` can exit 0 even when it reports a load error.
 
 pi **reports** each failure below on stderr with `Error: Failed to load extension "<path>": <detail>`. Each failure **exits 1**.
 
@@ -187,7 +187,7 @@ The following failures leave the exit code at 0. Their diagnostic channels diffe
 
 `verification/run-ladder.sh` is the deepest regression net in this repo. It is not the only net. § CI names the five Linux checks and the two narrow jobs that run on every pull request. The sections below add the package-content check, the writing checker's two nets and the writing-reminder integration check. The ladder is the only net that touches the global model-default machinery. It covers:
 
-- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.10.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
+- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
 - `extension/worker.ts`'s worker-session settings isolation, in rung `WK1`: a **worker-side per-dispatch model AND effort switch** — what every routed action performs — writes zero bytes to the global settings file and does not survive into a reopened session as a sticky default. A file-backed control uses explicit persistence to prove the read-only worker settings boundary has teeth. It is the only automated net for that guarantee, and the only rung that opens a worker session at all.
 
 The third main-session switch site is `extension/project-model-startup.ts`. It applies the private project model without the global-settings guard. Unit tests cover the plain setters and startup order. A recorded interactive run covers the switch and the global settings file. No ladder rung exercises this site.
@@ -452,7 +452,7 @@ Doctrine size uses portable characters. The check removes each installed
 `docs/` directory prefix and keeps each filename. Canonical measured baselines
 must retain five-percent reserve. The separate runtime controls accept exactly
 19,400 characters and 105 lines, reject 19,401 and 106, and use the measured
-26,822 whole-doctrine ceiling. A valid logical policy with an enlarged supported
+27,664 whole-doctrine ceiling. A valid logical policy with an enlarged supported
 worker-tool roster supplies the over-cap counterfactual.
 
 The suite loads the six active `logical-model-*` modules, `mode.ts`, `paths.ts`,
@@ -582,6 +582,8 @@ A missing, all-zero, absent or HEAD-equal base exits 2. `workflow_dispatch` has 
 `npm test` checks every Markdown document in the Git index against a stored SHA-256 digest. The check reads current file bytes and converts CRLF to LF before hashing. Untracked files do not count. The central file is `verification/markdown-hashes.txt`, sorted by path with one blank line between entries. The tools run from the repository root.
 
 Before updating a changed document's hash, run `git log --follow -p -- <path>` and `git log --merges --follow -- <path>`. Find the commits and merges that changed the document. Inspect each merge against both parents with `git diff <merge>^1 <merge> -- <path>` and `git diff <merge>^2 <merge> -- <path>`. Check that each merge kept the document logically consistent. Fix merge errors before updating its hash. A hash update without this investigation is forbidden. A matching hash does not prove semantic consistency.
+
+For a Slate workflow document, the orchestrator first verifies that the workflow rules remain consistent and records the confirmation under `docs/design-principles.md::dp-workflow-consistency`. A worker updates the stored hash only after that record exists.
 
 After investigation and repairs, run `node verification/update-markdown-hashes.ts <path> [<path> ...]`. Name each document explicitly. There is no update-all option. For a new document, investigate its available history, review its content, run `git add -- <path>`, then run the update command for that path. Commit the document and hash entry together. For a deleted document, remove it from the Git index and disk, then name its path explicitly to remove its stored entry.
 

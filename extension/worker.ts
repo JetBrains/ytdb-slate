@@ -46,6 +46,7 @@ import {
 import { defaultArtifactFolder, ensureRuntimeDirectory } from "./slate-files.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import { permitsSlateConfig } from "./config.ts";
+import { REVIEW_WRITE_SCOPE_DOC } from "./paths.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
 import type { LogicalModelEffort } from "./logical-model-definitions.ts";
 import type { RecoveryCandidate } from "./logical-model-recovery.ts";
@@ -157,25 +158,33 @@ export function workerPreamble(trusted: boolean, reviewerCharter: boolean): stri
 	return reviewerCharter === true ? `${prose}\n${REVIEWER_CHARTER}` : prose;
 }
 
+const REVIEW_WRITE_GUIDANCE = [
+	"Never edit the reviewed checkout. A task cannot grant that permission.",
+	"You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.",
+	"For a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.",
+	`Read \`${REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`,
+].join("\n");
+
 /** Immutable change-level guidance. Action paths belong in hidden action context. */
 export function changeGuidance(change: string | undefined, review: boolean): string {
 	if (change === undefined) return review
-		? "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else."
+		? `No change is open. Do not write workflow records.\n${REVIEW_WRITE_GUIDANCE}\nPut the diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`
 		: "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
 	const header = `Change folder: slate-changes/${change}\n`;
 	return header + (review
-		? "Write only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff."
+		? `${REVIEW_WRITE_GUIDANCE}\nPut the diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`
 		: "Put assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\n" +
 			"You may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\n" +
-			"Write only what the task assigns.\n" +
+			"Write only what the task assigns.\nWrite research logs or status.md only in a record repair task.\n" +
 			"You may include change-folder text that the quoted instruction requests.\n" +
 			"This permission allows no publication or ignore-file entry for slate-changes/.\n" +
 			"Put scratch files in the supplied action folder, except for required outside-checkout folders.\n" +
 			"A project rule or verification tool requiring an outside-checkout folder takes precedence.\n" +
 			"The tool keeps its own private folder under its own deletion and retention rules.\n" +
 			"This exception gives no alternate destination for start copies or payloads.\n" +
-			"For your record-write files:\nDelete your files after your record check passes.\n" +
-			"For scratch files without a record:\nDelete your scratch files before you finish.\n" +
+			"After your record check passes, delete only your start copies and payload files in the action folder.\n" +
+			"Delete other scratch before exit.\n" +
+			"Never delete a preserved copy or another destination that the task assigns outside the action folder. Each is a record.\n" +
 			"If no action folder is supplied, create no scratch file in the checkout and pause any record write.");
 }
 
@@ -241,6 +250,7 @@ const WORKER_LIFECYCLE_CLOSED_ERROR = "Slate worker lifecycle is closed.";
 export interface WorkerRequestContract {
 	/** Aborted exactly once when lifecycle ownership ends. Pacing waits observe it. */
 	readonly invalidationSignal: AbortSignal;
+	readonly ownerSignal?: AbortSignal;
 	expect(candidate: Pick<RecoveryCandidate, "provider" | "model" | "effort">): void;
 	invalidate(): void;
 	latestAccepted(): { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -266,7 +276,7 @@ export interface WorkerRequestContract {
 }
 
 /** One action-local request owner. It stores only the latest accepted pair. */
-export function createWorkerRequestContract(): WorkerRequestContract {
+export function createWorkerRequestContract(ownerSignal?: AbortSignal): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -278,6 +288,7 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 	const refuse = (): never => { refused = WORKER_REQUEST_CONTRACT_ERROR; return fail(); };
 	return {
 		invalidationSignal: invalidation.signal,
+		ownerSignal,
 		expect(candidate) {
 			if (!active) fail();
 			expected = { provider: candidate.provider, model: candidate.model, effort: candidate.effort };
@@ -298,7 +309,7 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 			const actualEffort = reasoning === undefined ? "off" : reasoning;
 			const current = expected;
 			// Caller cancellation keeps its own identity and records no refusal.
-			if (signal?.aborted === true) return fail();
+			if (ownerSignal?.aborted === true || signal?.aborted === true) return fail();
 			// TERMINAL LATCH: one refused request ends this action. A later request may
 			// not continue it, not even with the pair this owner now expects, and
 			// whichever position or continuation sends it. The recorded refusal and the
@@ -314,6 +325,14 @@ export function createWorkerRequestContract(): WorkerRequestContract {
 			return value;
 		},
 	};
+}
+
+function workerRequestOptions(
+	options: Parameters<WorkerStreamFunction>[2],
+	ownerSignal: AbortSignal | undefined,
+): Parameters<WorkerStreamFunction>[2] {
+	if (ownerSignal === undefined) return options;
+	return { ...options, signal: options?.signal ? AbortSignal.any([options.signal, ownerSignal]) : ownerSignal };
 }
 
 /**
@@ -357,7 +376,7 @@ export function installRequestThrottle(
 	const handoff = (model: Parameters<WorkerStreamFunction>[0], context: Parameters<WorkerStreamFunction>[1], options: Parameters<WorkerStreamFunction>[2]) =>
 		contract === undefined
 			? previous(model, context, options)
-			: contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, options));
+			: contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
 	session.agent.streamFunction = (model, context, options) => {
 		const requestSignal = options?.signal;
 		const waitSignal = contract === undefined
@@ -380,7 +399,7 @@ export function installRequestThrottle(
 export function installWorkerRequestContract(session: WorkerSession, contract: WorkerRequestContract): void {
 	const previous: WorkerStreamFunction = session.agent.streamFunction;
 	session.agent.streamFunction = (model, context, options) =>
-		contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, options));
+		contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
 }
 
 /**
@@ -466,6 +485,8 @@ export function inheritHostProviderRegistrations(
 // One load result belongs to this opener module, including a rejected import.
 let workerCodemodeLoad: Promise<typeof import("./worker-codemode.ts")> | undefined;
 
+export type WorkerCleanupReport = (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void;
+
 export async function openWorkerSession(opts: {
 	ctx: ExtensionContext;
 	sessionFile?: string; // resume when provided, else create new under this runtime folder
@@ -487,6 +508,7 @@ export async function openWorkerSession(opts: {
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
+	reportCleanup?: WorkerCleanupReport;
 	onCreated?: (session: OpenedWorkerSession) => void; // publish ownership and install capture before session_start begins
 	deferShutdownOnOpenFailure?: boolean; // ThreadManager persists captured startup facts before shutdown
 }): Promise<OpenedWorkerSession> {
@@ -566,6 +588,12 @@ export async function openWorkerSession(opts: {
 		if (!retained) {
 			try { console.warn(msg); } catch { /* no remaining reporting channel */ }
 		}
+	};
+	const reportCleanup: WorkerCleanupReport = (operation, error) => {
+		if (!opts.reportCleanup) return;
+		try {
+			void Promise.resolve(opts.reportCleanup(operation, error)).catch(() => {});
+		} catch { /* A report failure must not interrupt cleanup. */ }
 	};
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs);
 	let codemodePath: string | undefined;
@@ -759,6 +787,7 @@ export async function openWorkerSession(opts: {
 			includedFailure ??= `slate: worker extension running failed — ${detail}`;
 		}
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
+		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
 	const workerSession = Object.assign(session, {
 		...(workerMcp === undefined ? {} : { workerMcp: workerMcp.state }),
@@ -801,11 +830,13 @@ export async function openWorkerSession(opts: {
 					await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 				} catch (error) {
 					warn(`slate: worker extension shutdown failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+					reportCleanup("worker extension shutdown", error);
 				} finally {
 					try {
 						session.dispose();
 					} catch (error) {
 						warn(`slate: worker session disposal failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+						reportCleanup("worker session disposal", error);
 					}
 				}
 			})();

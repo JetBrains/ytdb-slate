@@ -114,6 +114,9 @@ test("routes use remembered, preferred, then declared providers and publish only
 test("reverse mapping reports zero, one, and many and accepts only a matching trusted identity", () => {
 	const ordinary = createLogicalRuntime({ trusted: true });
 	assert.deepEqual(ordinary.reverseMap({ provider: "absent", model: "none" }), { kind: "none" });
+	assert.deepEqual(ordinary.reverseMap({ provider: "anthropic", model: "claude-opus-5-6" }), {
+		kind: "one", logicalModel: "opus-5-6", source: "exact-route",
+	});
 	assert.deepEqual(ordinary.reverseMap({ provider: "openai", model: "gpt-6.2-sol" }), {
 		kind: "one", logicalModel: "sol-6.2", source: "exact-route",
 	});
@@ -134,6 +137,7 @@ test("older physical routes have no default dispatch or reverse mapping", () => 
     ["gpt-6-astra", "openai", "gpt-6-astra"],
     ["claude-opus-5.5", "anthropic", "claude-opus-5-5"],
     ["claude-sonnet-5.5", "anthropic", "claude-sonnet-5-5"],
+    ["fable-5-2", "anthropic", "claude-fable-5-2"],
     ["gemini-3.8-flash", "google-vertex", "gemini-3.8-flash"],
   ]) {
     assert.equal(defaults.startRoute(name!, admission.snapshot), undefined);

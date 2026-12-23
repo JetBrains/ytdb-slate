@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 26822,
+	maximalChars: 27664,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -910,11 +910,14 @@ try {
 			["doctrine contract roster", readFileSync(join(REPO, "test", "doctrine-contract.test.ts"), "utf8"), 1],
 			["writing guide roster", readFileSync(join(REPO, "docs", "writing-guidance.md"), "utf8"), 1],
 		];
+		const guideWritingLines = writingLines.map((line, index) => index === 1
+			? "Use plain words that appear in standard libraries and textbooks.\n  Treat any other term as new.\n  A multi-word noun phrase, an abbreviation and a CamelCase name are terms."
+			: line);
 		const designCopySources = copySources.filter(([name]) => name !== "writing guide roster");
 		const literalOccurrences = (source, line) => source.split(line).length - 1;
 		// This rule counts literal occurrences. Text inside a comment satisfies it. Issue SLA-317 tracks the general solution.
-		check("writing-copy-independence", copySources.every(([, source, copies]) => writingLines.every((line) => literalOccurrences(source, line) >= copies)) && designCopySources.every(([, source]) => designLines.every((line) => literalOccurrences(source, line) >= 1)), "every checked roster copy and the writing-guide writing roster remain hand-written literals independent of the production arrays", [
-			...copySources.map(([name, source, copies]) => [name, writingLines.filter((line) => literalOccurrences(source, line) < copies)]),
+		check("writing-copy-independence", copySources.every(([name, source, copies]) => (name === "writing guide roster" ? guideWritingLines : writingLines).every((line) => literalOccurrences(source, line) >= copies)) && designCopySources.every(([, source]) => designLines.every((line) => literalOccurrences(source, line) >= 1)), "every checked roster copy and the writing-guide writing roster remain hand-written literals independent of the production arrays", [
+			...copySources.map(([name, source, copies]) => [name, (name === "writing guide roster" ? guideWritingLines : writingLines).filter((line) => literalOccurrences(source, line) < copies)]),
 			...designCopySources.map(([name, source]) => [`${name} design`, designLines.filter((line) => literalOccurrences(source, line) < 1)]),
 		]);
 		const exactScope = "Exclude research logs, worker task text, and the project's own agent instruction file.";
@@ -928,6 +931,8 @@ try {
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
+			"- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+			"- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
 		];
 		const exactReminder = [
 			`${writingTitle}:`,
@@ -1046,9 +1051,10 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "1967,2437,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2795,3265,1161,543", "clean, findings, full, short"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
-			["the 2562-byte bound keeps five percent reserve", worstReminderBytes <= 2562 && hasReminderReserve(worstReminderBytes, 2562), { bytes: worstReminderBytes, bound: 2562, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 2562 - worstReminderBytes }],
+			["the 3429-byte bound keeps five percent reserve", worstReminderBytes <= 3429 && hasReminderReserve(worstReminderBytes, 3429), { bytes: worstReminderBytes, bound: 3429, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 3429 - worstReminderBytes }],
+			["one byte below the measured reserve bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 3428)],
 			["two quotation lines render with reachable counts and balanced frames", quotationLines.length === 2 && /^- Fail \(801\): ⟦.*…⟧$/.test(quotationLines[0]) && /^- Style \(100\): ⟦.*…⟧$/.test(quotationLines[1]), quotationLines],
 			["no absolute path makes size install-dependent", !absolutePathShape.test(worstReminderContent), absolutePathShape.exec(worstReminderContent)],
 			["header, section labels, and exclusion each render once", occurrences(worstReminderContent, "[slate] Reminder:") === 1 && occurrences(worstReminderContent, "Recent writing findings:") === 1 && occurrences(worstReminderContent, `${writingTitle}:`) === 1 && occurrences(worstReminderContent, "Design requirements:") === 1 && occurrences(worstReminderContent, exactScope) === 1, worstReminderContent],
@@ -1439,7 +1445,7 @@ try {
 	const tailNumbers = (text) => [...text.matchAll(/\n(\d+)\. /g)].map((match) => Number(match[1])).filter((value) => value > 10);
 	await section("doctrine-logical", async () => {
 		const text = await doctrineFor();
-		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.3 | 84 | 17 |") && !text.includes("| astra-6.2 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
+		check("doctrine-logical", text.includes("Every `thread` call must name logical `model` and a short `reason`") && text.includes("Effort is fixed by policy") && text.includes("| astra-6.3 | 84 | 17 |") && text.includes("| opus-5-6 | 84 | 15 |") && !text.includes("| fable-5-2 |") && !text.includes("| astra-6.2 |") && !text.includes("preferredProvider") && !text.includes("permission openai/"), "the real trusted mode hook injects the complete provider-free logical action rule", text.slice(-2500));
 	});
 	await section("doctrine-untrusted", async () => {
 		const trusted = await doctrineFor();
@@ -1489,6 +1495,8 @@ try {
 		const openChange = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` };
 		const linkedChange = { ...openChange, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
 		const dogText = await doctrine(dogExtensions, () => dogRuntime, true, dogConfig);
+		const resetOnly = { workflow: { inSessionHandoff: true } };
+		const allWithReset = { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true, inSessionHandoff: true } };
 		const rendered = {
 			prompt: metrics(activeRuntime.promptText()),
 			trusted: metrics(await doctrineFor()),
@@ -1505,16 +1513,24 @@ try {
 			maximalOpen: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, openChange)),
 			maximalLinked: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, linkedChange)),
 			dogfood: metrics(dogText),
+			reset: metrics(await doctrine(EMPTY_EXT, () => activeRuntime, true, resetOnly)),
+			untrustedReset: metrics(await doctrine(EMPTY_EXT, () => activeRuntime, false, resetOnly)),
+			maximalReset: metrics(await doctrine(capped, () => activeRuntime, true, allWithReset)),
+			linkedReset: metrics(await doctrine(capped, () => activeRuntime, true, allWithReset, linkedChange)),
 		};
 		const exact = {
-			prompt: { portable: 7261, lines: 9, paths: 0 }, trusted: { portable: 12691, lines: 77, paths: 5 },
-			untrusted: { portable: 2711, lines: 33, paths: 4 }, draft: { portable: 12761, lines: 78, paths: 6 },
-			extensions: { portable: 14038, lines: 87, paths: 5 }, allTails: { portable: 14108, lines: 88, paths: 6 },
-			followUp: { portable: 14112, lines: 88, paths: 5 }, routing: { portable: 14091, lines: 88, paths: 5 },
-			draftFollowUp: { portable: 14182, lines: 89, paths: 6 }, draftRouting: { portable: 14157, lines: 89, paths: 6 },
-			followUpRouting: { portable: 14165, lines: 89, paths: 5 }, maximal: { portable: 14231, lines: 90, paths: 6 },
-			maximalOpen: { portable: 14429, lines: 91, paths: 6 }, maximalLinked: { portable: 14659, lines: 93, paths: 6 },
-			dogfood: { portable: 14847, lines: 115, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13473, lines: 79, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13543, lines: 80, paths: 6 },
+			extensions: { portable: 14820, lines: 89, paths: 5 }, allTails: { portable: 14890, lines: 90, paths: 6 },
+			followUp: { portable: 14894, lines: 90, paths: 5 }, routing: { portable: 14873, lines: 90, paths: 5 },
+			draftFollowUp: { portable: 14964, lines: 91, paths: 6 }, draftRouting: { portable: 14939, lines: 91, paths: 6 },
+			followUpRouting: { portable: 14947, lines: 91, paths: 5 }, maximal: { portable: 15013, lines: 92, paths: 6 },
+			maximalOpen: { portable: 15211, lines: 93, paths: 6 }, maximalLinked: { portable: 15441, lines: 95, paths: 6 },
+			dogfood: { portable: 15629, lines: 117, paths: 6 },
+			reset: { portable: 13506, lines: 79, paths: 5 },
+			untrustedReset: { portable: 2707, lines: 33, paths: 4 },
+			maximalReset: { portable: 15046, lines: 92, paths: 6 },
+			linkedReset: { portable: 15474, lines: 95, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1533,11 +1549,13 @@ try {
  "draft plus deferred issues and capped workers", "draft plus routing recommendations and capped workers",
  "deferred issues plus routing recommendations and capped workers", "canonical maximal baseline with all workflow options",
  "maximal baseline with an open change", "maximal baseline with source and legacy root log",
- "dogfood `.pi/slate.json` with three extension units, the issue rule and project review"];
+ "dogfood `.pi/slate.json` with three extension units, the issue rule and project review",
+ "trusted shipped-default doctrine with same-session reset", "untrusted doctrine without a home configuration file",
+ "canonical maximal baseline with same-session reset", "maximal baseline with source, legacy root log and same-session reset"];
  const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));
- })(), "all fifteen baseline rows"],
+ })(), "all published baseline rows"],
 			["Shipped model policy exceeds its limit. See docs/context-budget.md. Shorten or remove cautions.", rendered.prompt.portable <= shippedLimit, rendered.prompt],
 			["Shipped model policy exceeds nine lines. See docs/context-budget.md. A fifth default model needs a new user approval.", rendered.prompt.lines <= 9, rendered.prompt.lines],
 			["10,000 characters accepted", atShippedLimit.length === 10000 && withinShippedLimit(atShippedLimit), atShippedLimit.length],
@@ -1572,9 +1590,14 @@ try {
 		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workflow: { followUpIssues: true, routingRecommendations: true } }, change);
 		const routing = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, routingRecommendations: true } }, change);
 		const deferred = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const reset = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true, inSessionHandoff: true } }, change);
 		const overExtensions = { units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: 88 }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] };
 		const over = await doctrine(overExtensions, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
+		const publishedResetSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
+			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition with same-session reset \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
+			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
+		});
 		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
@@ -1585,11 +1608,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 18 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 26822 && portable(wholeAbove) === 26823 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 26675 && portable(featureOffTight) === 26749 && portable(routingWithoutDrafts) === 26658 && portable(routingWithFollowUp) === 26732 && portable(routing) === 26724 && portable(deferred) === 26798 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 91 && featureOffTight.split("\n").length === 92 && routingWithoutDrafts.split("\n").length === 91 && routingWithFollowUp.split("\n").length === 92 && routing.split("\n").length === 92 && deferred.split("\n").length === 93, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 32333 && over.split("\n").length === 176 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27505 && portable(featureOffTight) === 27579 && portable(routingWithoutDrafts) === 27488 && portable(routingWithFollowUp) === 27562 && portable(routing) === 27554 && portable(deferred) === 27628 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["verified reset composition fits the whole-doctrine ceiling", portable(reset) === 27661 && reset.split("\n").length === 95 && portable(reset) <= DOCTRINE_LIMITS.maximalChars, portable(reset)],
+			["published reset sizes match the live render", publishedResetSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(reset)), publishedResetSizes],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33115 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1643,10 +1668,10 @@ try {
 			return [create(), undefined, create({ router: { compressor: { models: [] } } }), create(replace(19401 - create(replace(1)).promptText().length)), create(projectRoster)];
 		};
 		const samePolicy = { router: { models: {
-			include: ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"],
-			exclude: ["astra-6.2"],
-			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
-			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+			include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
+			exclude: ["astra-6.2", "fable-5-2"],
+			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
+			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
 		} } };
 		const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(logicalRuntime.createLogicalRuntime, prefix);
 		oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
@@ -1662,10 +1687,10 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 579;
-		const compare = (before, after, fullPrompt) => {
+		const fullPromptAllowance = 1397;
+		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-			return [portableDelta >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
+			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
 				...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === portableDelta)];
 		};
 		const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -1674,6 +1699,7 @@ try {
 			&& Object.values(values).reduce((total, domain) => total * domain.length, 1) === 7680;
 		requireOriginal(validDomains(domains), "fixed, distinct matrix domains");
 		let count = 0, fixedCount = 0;
+		let rejectsSmallerAllowance = false;
 		const failures = [];
 		for (const options of domains.options) for (const trusted of domains.trusted) for (const runtime of domains.runtime)
 		for (const extensionIndex of domains.extensions) for (const changeIndex of domains.change) for (const paused of domains.paused)
@@ -1684,7 +1710,12 @@ try {
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
-				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
+				const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
+				const reset = await doctrine(extensions, () => newRuntimes[index], trusted, resetConfig, { ...change, paused });
+				for (const [inSessionHandoff, text, allowance] of [[false, after, fullPromptAllowance], [true, reset, 1430]]) {
+					if (!compare(before, text, trusted, allowance).every(Boolean)) failures.push({ inSessionHandoff, options, trusted, runtime: index, change, paused, perspective, optional });
+				}
+				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 1396)[0];
 				if (index === 4) fixedCount++;
 				else count++;
 			}
@@ -1723,6 +1754,7 @@ try {
 		return { count, fixedCount, failures, controls: [
 			["equality, one character, and installed prefix", compare(before, normalized, false).every(Boolean) && !compare(before, `${normalized}x`, false)[0] && compare(before, atAllowance, true).every(Boolean) && !compare(before, `${atAllowance}x`, true)[0] && !compare(before, `${normalized}${prefix}`, true)[1]],
 			["substituted reference commits", identityControls.every(Boolean), identityControls],
+			["one character less than the measured allowance rejects a trusted matrix pair", rejectsSmallerAllowance],
 			["candidate-derived hook, runtime, and paths", provenanceControls.every(Boolean), provenanceControls],
 			["changed exported source bytes", exportControl],
 			["fixed project input exposes logical prompt growth", compare(fixedBefore, fixedCurrent, true).every(Boolean) && !compare(fixedBefore, fixedAfter, true)[0]],
@@ -1734,13 +1766,13 @@ try {
 	await section("doctrine-original-base", async () => {
 		// Either active check needs the shared reference. Both exclusions avoid its work.
 		const result = EXCLUDABLE.every((id) => EXCLUDED.has(id)) ? undefined : await originalDoctrineResults();
-		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs fit the portable allowance and preserve prefix counts and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
+		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs per flag state fit the portable allowance and preserve prefix counts and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
 		checkAll("doctrine-original-controls", "independent reference, matrix, and growth controls reject their counterexamples", result?.controls ?? []);
 	});
 	await section("doctrine-p14", async () => {
 		const source = readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8");
 		const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
-		const body = "- **P14 — Put workflow steps in code.** *(Repo-local note, not from the report.)*\n"
+		const body = "- **P14 — Put workflow steps in code.**\n  *(Repo-local note, not from the report.)*\n"
 			+ "  Move a workflow step into Slate code when code can perform or check it in a mechanical, deterministic way.\n"
 			+ "  The move reduces the prompt text in the orchestrator context, and code performs the step the same way each time.\n"
 			+ "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
@@ -1768,11 +1800,11 @@ try {
 			"Explaining or changing Slate can require design-principles.md.",
 			"Unusual routing or compaction can also require design-principles.md.",
 			"Routine dispatch does not require design-principles.md.",
-			"The P14 body contains 429 UTF-8 bytes, including the final line feed.",
-			"The heading and body contain 457 bytes.",
+			"The P14 body contains 431 UTF-8 bytes, including the final line feed.",
+			"The heading and body contain 459 bytes.",
 			"The separate principle-table row contains 145 bytes without its final line feed.",
-			"A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
-			"The complete design-principles.md document adds 604 bytes for P14.",
+			"A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.",
+			"The complete design-principles.md document adds 606 bytes for P14.",
 		];
 		const validBudget = (text, statements = published) => statements.every((line) => text.split(line).length === 2);
 		const sampleStatements = ["The tile is blue.", "The tile is square."];
@@ -1782,10 +1814,10 @@ try {
 		checkAll("doctrine-p14", "P14 has the exact conditional principle, final table row, and independently stated byte figures", [
 			["exact principle and placement", valid(source)],
 			["sample placement accepts the ordered block and rejects a misplaced block and duplicate row", placementResults.join() === "true,false,false", placementResults],
-			["independent byte figures", Buffer.byteLength(body) === 429 && Buffer.byteLength(block) === 457 && Buffer.byteLength(row) === 145],
+			["independent byte figures", Buffer.byteLength(body) === 431 && Buffer.byteLength(block) === 459 && Buffer.byteLength(row) === 145],
 			["published figures and read boundary", validBudget(budget)],
 			["sample budget requires each statement exactly once", budgetResults.join() === "true,false,false", budgetResults],
-			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766"],
+			["P13 delegates judgment of each four-part proof", createHash("sha256").update(source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2)).digest("hex") === "7b48a40c2c8ae43073138dd457e7540ae0634e99e60685e849444829de759367"],
 			["principle stays out of always-loaded text", !(await doctrineFor()).includes("Put workflow steps in code")],
 		]);
 	});
@@ -1809,22 +1841,22 @@ try {
 			["Lifecycle directory", /Read change-records/, /Read change-records/],
 		];
 		const tacticalDuties = [
-			["worker-only bounded actions", /only through bounded `thread` actions/, /only through bounded/],
-			["no direct edits", /You cannot edit files/, /edit files/],
-			["no direct commands", /You cannot [^.]*run commands/, /run commands/],
+			["worker-only bounded actions", /Do all tactical work via bounded `thread` actions/, /via bounded/],
+			["no direct edits", /Never edit files/, /edit files/],
+			["no direct commands", /Never [^.]*run commands/, /run commands/],
 			["parallel independent dispatch", /Dispatch independent actions in parallel in one turn/, /in parallel/],
 			["one action per new thread", /Each `thread` starts one action/, /one action/],
 			["new follow-up threads", /Follow-ups need new threads/, /new threads/],
 			["no cross-thread conversation", /No worker conversation crosses (?:threads|that boundary)/, /(?<=crosses )threads/],
-			["episode references", /Pass prior episode ids in `context`, not repeated content/, /not repeated content/],
-			["Slate loads worker context", /Slate loads them in worker prompts/, /Slate loads them/],
+			["episode references", /Use episode ids in `context`, not text/, /not text/],
+			["Slate loads worker context", /Slate loads episodes in worker prompts/, /Slate loads episodes/],
 			["read-only orientation", /Orient with read-only tools/, /read-only/],
 			["delegate substantial work", /Delegate substantial work/, /Delegate substantial work/],
-			["strategy after every episode", /Update strategy after episodes/, /after episodes/],
+			["strategy after every episode", /Adapt after episodes/, /after episodes/],
 			["failed partial episodes", /Partial responses fail/, /Partial responses/],
 			["fixed no-response episodes", /No-response failures use fixed episodes/, /fixed episodes/],
-			["adapt to failure", /Adapt to STATUS: FAILED/, /Adapt to/],
-			["no blind retry", /Never retry blindly/, /Never retry blindly/],
+			["adapt to failure", /Adapt after episodes and on STATUS: FAILED/, /on STATUS: FAILED/],
+			["no blind retry", /No blind retries/, /No blind retries/],
 			["presentation comparisons", /Show content once, then changes from last shown, else approved/, /then changes from last shown/],
 		];
 		const rationaleDuties = [
@@ -1876,7 +1908,7 @@ try {
 				const valid = (text) => text === retained && !text.includes("Use [design-principles.md]");
 				return valid(actual);
 			})()],
-			["rationale remains tier two", readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document.")],
+			["rationale remains tier two", readFileSync(paths.DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.**\n  Doctrine rule 10 points to this document.")],
 		]);
 	});
 
@@ -2085,7 +2117,7 @@ try {
 	} else {
 		await section("logical-policy", async () => {
 			const defaults = logicalResolver.resolveLogicalModelPolicy({ trusted: true });
-			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["fable-5-2", 84, 75]];
+			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["opus-5-6", 84, 15]];
 			check("logical-defaults", JSON.stringify(defaults.policy?.ordinary.map((row) => [row.model, row.capabilityRating, row.costRating])) === JSON.stringify(exactRatings) && defaults.policy?.compressor.length === 1 && defaults.policy.compressor[0]?.model === "sol-6.2" && defaults.policy.compressor[0]?.effort === "low", "the pure resolver exposes four fixed-rating defaults and the sole Sol-low compressor", defaults);
 			const configured = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1"], add: [{ model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }], exclude: ["sol-6.1"] } } } });
 			const repeatedEffort = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "sol-6.1", effort: "high" }] } } } });
@@ -2108,12 +2140,12 @@ try {
 			const promptRows = [
 				"| logical model | capability rating | cost rating | guidelines | cautions |",
 				"| --- | ---: | ---: | --- | --- |",
-				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call. / May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task. / For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count. / For an append with cat, name exactly one source file in the command. / In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record. |",
+				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure. / In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes. |",
 
-				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit. / As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. / As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
+				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof. / As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
 
-				"| astra-6.3 | 84 | 17 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
-				"| fable-5-2 | 84 | 75 | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |",
+				"| astra-6.3 | 84 | 17 | Do not select Astra 6.3 as the default implementer. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
+				"| opus-5-6 | 84 | 15 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements. |",
 			];
 			const shippedPhrases = [
 				["luna-6", "never primary research, implementation, design, or review"],
@@ -2121,7 +2153,7 @@ try {
 				["gemini-3.8-flash", "generally prefer over Luna when available"],
 				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
 			];
-			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2", "gemini-3.8-flash"];
+			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6", "gemini-3.8-flash"];
 			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: makeInclude() } } } });
 			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
 			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
@@ -2161,8 +2193,8 @@ try {
 			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
 			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
 			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "bd092168e22ad4cf1b02e4c590408795f0bf0ae3bbc05bdeb19689ed5d55a10b"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "98787530e5dd03fc62b4bd45a64c3f5425513765f21217cac1c4582393d3f8ec";
+				&& createHash("sha256").update(replacementPrompt).digest("hex") === "5b9285a68e1fc74e405a6ad0c990685f40580c0db1e31e9240db6641882803e9"
+				&& createHash("sha256").update(replacementEffective).digest("hex") === "05115f96762243e20051eec0df040b9e296c6c6134285b27f462f4ee030ecafe";
 			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
 			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
 			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
@@ -2905,7 +2937,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 				["judged proof section is exact", proofSection === expectedProofSection, proofSection],
 				["first late proved area requires Reviewer I and its specialist", /If Reviewer I has not covered the range,\s+dispatch Reviewer I and the new area specialist/.test(riskLifecycle) && /Every newly required routine reviewer\s+perspective reviews the completed range/.test(riskLifecycle), riskLifecycle],
 				["late area after size-triggered Reviewer I adds only its specialist", /If Reviewer I already ran\s+because of size or another proved area, dispatch only the new area specialist\.\s+Do not dispatch Reviewer I again/.test(riskLifecycle), riskLifecycle],
-				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent\norchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
+				["new-track independent assessment is explicit", /new track created after the original confirmation gate needs an independent orchestrator assessment and risk record before implementation starts/.test(workflow), workflow.match(/.{0,100}new track created.{0,200}/s)?.[0]],
 				["implementer reports size followed by one unplanned-risk line", /names any map statements its fix relies on and ends with approximate counted lines, then\s+`unplanned risk: none` or one line/.test(workflow), workflow.match(/.{0,100}unplanned risk.{0,140}/s)?.[0]],
 			]);
 
@@ -2942,7 +2974,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 			const acceptsPhaseHandoff = ({ count, endCount, text }, expected) =>
 				count === 1 && endCount === 1 && text === expected;
 			const phaseHandoff = resolvePhaseHandoff(workflow);
-			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track. Handoff is mandatory before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Save subtree detail in the active subtree log first. Save the state summary in the root \`research-log.md\` last as a typed \`handoff\` entry. The summary names the subtree entry it relies on. For a review-fix subtree, use the affected code track's existing records. When no subtree log exists, save the summary in the root log alone. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. The successor performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. At a mandatory boundary request \`/slate handoff --track-boundary\`. After a post-check change use \`--post-check\`. Details: [safety-and-trust.md](safety-and-trust.md) § Fresh-session entry. Pause dispatch until actual transfer. Record each purpose and completion separately. Reuse completed boundary transfers on resume. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. There is no same-session substitute. The command grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
+			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track and before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Worker dispatch and \`slate_log\` stay enabled. Save and verify typed \`handoff\` entries in order: active subtree log if present, then root log. For a review-fix subtree, use the affected code track's existing records. Name any required subtree entry in the root entry. Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. After the boundary, the orchestrator performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. ::tw-boundary-route At a mandatory boundary, the handoff purpose is \`track-boundary\`, or \`post-check\` after a post-check change. With \`workflow.inSessionHandoff\` on, the orchestrator calls \`handoff\` with that purpose. With the setting off, the orchestrator requests \`/slate handoff\` with the matching purpose option from the user. See [Fresh-session entry](safety-and-trust.md#fresh-session-entry). ::tw-boundary-gate At a mandatory boundary, the orchestrator pauses dispatch until transfer. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. If pi refuses the reset because the history is short, the orchestrator proceeds. ::tw-boundary-record The orchestrator records each purpose and outcome separately, including failure, cancellation and short-history refusal. On resume, it reuses recorded transfers and refusals. ::tw-boundary-proof With \`workflow.inSessionHandoff\` on, a verified reset in the same session completes the transfer, including a hard handoff. The orchestrator reads the reset message and its \`handoff\` entry saved before the reset. It records the transfer for the boundary that this entry names. A purpose label, a saved entry or a tool acceptance alone proves no transfer. With the setting off, only a replacement session completes the transfer. A handoff grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
 			const handoffBegin = "<!-- multi-track-handoff:begin -->";
 			const handoffEnd = "<!-- multi-track-handoff:end -->";
 			const sampleHandoff = (body) => `${handoffBegin}\n${body}\n${handoffEnd}`;
@@ -3109,8 +3141,8 @@ required reviews, ordered gates, user authority, or final acceptance.`;
 			 * anchor cannot silently turn a protected unit into no check at all.
 			 */
 			}
-			const regionUnit = (pattern) => (source) => {
-				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(match[1] ?? "")).filter((text) => text !== "");
+			const regionUnit = (pattern, prepare = (text) => text) => (source) => {
+				const matches = [...source.matchAll(pattern)].map((match) => normalizeText(prepare(match[1] ?? ""))).filter((text) => text !== "");
 				return { count: matches.length, text: matches.length === 1 ? matches[0] : "" };
 			};
 			// Owned headings occur at line start outside fenced examples.
@@ -3252,14 +3284,14 @@ duplicate action for the same required perspective.`),
 				{
 					id: "rendered-rule-8",
 					source: await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}),
-					extract: regionUnit(/(Keep separate change\/track records\.[\s\S]*?)(?=Definitions: )/g),
-					expected: normalizeText(`Keep separate change/track records. NAMED: defect, place,
-consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks
-first. Multi-track work or estimates >100 counted lines need design before work, even
-documentation-only. Implementer reports approximate size in response and
+					extract: regionUnit(/(Keep change\/track records separate\.[\s\S]*?)(?=Definitions: )/g),
+					expected: normalizeText(`Keep change/track records separate. NAMED: defect, place,
+consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks
+first. Multi-track work or estimates >100 counted lines need prior design, even
+documentation-only. Implementer gives approximate size in response and
 report. Above 100 adds Reviewer I except documentation-only.
 Size adds no specialist, design adversary or track acceptance. If size crosses 100
-late, add Reviewer I unless documentation-only. No late design. Use larger size later.
+late, add Reviewer I except for docs only. No late design. Use larger size later.
 Late areas add only specialists if Reviewer I ran.`),
 				},
 			];
@@ -3295,7 +3327,7 @@ Late areas add only specialists if Reviewer I ran.`),
 				{
 					id: "publishing-after-merge",
 					extract: regionUnit(/^## After the merge\n\n([\s\S]*?)(?=^Any cleanup)/gm),
-					expected: normalizeText(`For every merge method, verify that the source head the host merged equals the recorded accepted final head. Compare the source head, not the resulting target commit or its parents. If the host cannot report the merged head, pause and ask the user. A mismatch pauses delivery verification. Record the observed delivery result and accepted-head comparison only in the owning research log. Verify completed history and change accounting before root closure. Use the local change branch for delivery verification and resume, not the target branch or a host reference. Keep the local change branch and every branch holding accepted markers until root closure. Host branch deletion does not permit local deletion before closure. Report delivery state only when a decision needs it. Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log. Abandonment also ends with \`slate_change close\`, even without a delivery artifact. Closing deletes nothing. Keep the folder and reports. Only the user deletes the change folder.`),
+					expected: normalizeText(`For every merge method, verify that the source head the host merged equals the recorded accepted final head. Compare the source head, not the resulting target commit or its parents. If the host cannot report the merged head, pause and ask the user. A mismatch pauses delivery verification. Record the observed delivery result and accepted-head comparison only in the owning research log. Verify completed history and change accounting before root closure. Use the local change branch for delivery verification and resume, not the target branch or a host reference. Keep the local change branch and every branch holding accepted markers until root closure. Host branch deletion does not permit local deletion before closure. Report delivery state only when a decision needs it. Close only after delivery verification and owning-log reconciliation under \`track-workflow.md::tw-change-close\`. Abandonment always closes under \`track-workflow.md::tw-change-close\`, even without a delivery artifact. Closing deletes nothing. Keep the folder and reports. Only the user deletes the change folder.`),
 				},
 			];
 			const resolveTrackSizePublishing = (workflowSource = workflow, publishingSource = publishing) => [
@@ -3451,7 +3483,7 @@ Use [track-workflow.md](track-workflow.md) § Migration for compatibility.
 Use its § Session handoff and the research log for ownership.`);
 			}
 			const protectedRepairOwners = Object.freeze({
-				"repair-rounds": "b7dff47aa20e7c4d89ca59b7eded2a0cf27e268d8a1895f92083372ee943ebc3",
+				"repair-rounds": "f9a9940779f3b317c90b68d3319f4c9561e9e510bfef7d78b783074d6787badb",
 				"repair-consultations": "782230608dd19a0d4c15b5c9914f257f8824a366e6b1dbda8aef3b8c0fba63e8",
 				"child-fix-title": "423264fe845a64f12e87dafc1740bf71ba8cbc23d8afd6344bc14bd6f98a1348",
 			});
@@ -3465,7 +3497,7 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "status-trigger", summaryRules: ["A design track or review-fix child requires manual status."], rules: ["A design track or review-fix child track triggers the manual status file."], extract: headingUnit("## Manual records and safe writes") },
 				{ id: "canonical-grammar", owner: markedUnit("marker-identity-policy"), summaryRules: ["A **canonical path number** uses positive decimal components without leading zeros, separated by dots."], rules: ["Write positive decimal components without leading zeros, separated by dots."], extract: headingUnit("## Identifiers, code ranges, and design markers") },
 				{ id: "repair-records", owner: markedUnit("multi-track-handoff"), rules: ["For a review-fix subtree, use the affected code track's existing records."], summaryRules: ["Review-fix subtrees use the affected code track's existing records."], extract: headingUnit("## Manual records and safe writes") },
-				{ id: "append-only", owner: regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes[\s\S]*?)(?=^### Handoff summary\n)/gm), summaryRules: ["Logs and reports are append-only, including their first write.", "Append corrections as new entries."], rules: ["for append-only logs, reports", "corrections and checks"], extract: headingUnit("## Manual records and safe writes") },
+				{ id: "append-only", owner: regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes[\s\S]*?)(?=^### Handoff summary\n)/gm), summaryRules: ["Logs and reports are append-only from first write, except logs in a record repair task.", "Append corrections as new entries."], rules: ["for append-only logs, reports", "corrections and checks"], extract: headingUnit("## Manual records and safe writes") },
 				{ id: "resume-entry", owner: headingUnit("## Resume order and reconciliation"), rules: ["Before relying on a summary, check that its named subtree entry exists."], extract: headingUnit("## Resume and folder forks") },
 				{ id: "repair-rounds", document: "reviews", owner: headingUnit("## Fix loop and gate verdicts"), rules: ["Run at most two ordinary fix rounds."], extract: headingUnit("## Review-fix subtrees and repair limits") },
 				{ id: "repair-consultations", document: "reviews", owner: headingUnit("## Stuck-fix consultation"), rules: ["The ordinary budget permits one consultation."], extract: headingUnit("## Review-fix subtrees and repair limits") },
@@ -3556,12 +3588,12 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "829709088b805387e8d4cf015bba822a2b2fa355f88fc440e534ecda30edacf2" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "0b60db228057e84aa5069f444e3c254569c5aea24abd0f48e91348fd3f33b0c5" },
 				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "953d25a6c6cf11abdf8fc12aeea4db0223480331fb6c199e507c9e87ac0e5fc7" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
 				{ id: "resume-order", source: workflow, start: "## Resume order and reconciliation", extract: headingUnit("## Resume order and reconciliation"), expected: recordDigest(resumeOrderExpected) },
-				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "b3aaa6e40d75e2a2e311e8da00982a70b8fbe46e3921a578e01274f98fe171ee" },
+				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "009e4c19e18a4efeb54bf62f2daadb8cf16ff539deaac27acace9c83d7be7ebd" },
 				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "b162898f9f10b91f3ed511220678f9ba534cdb886ce93bac72d7e07e3a416143" },
 			];
 			const acceptsRecordUnit = (unit, source) => {
@@ -3572,7 +3604,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "829709088b805387e8d4cf015bba822a2b2fa355f88fc440e534ecda30edacf2" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "0b60db228057e84aa5069f444e3c254569c5aea24abd0f48e91348fd3f33b0c5" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3620,7 +3652,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "8f3cd944c2fcef2b0ab01ed22db335d85beb8ecbca1ac80c22c5bc90bb4f386e";
+			const completeCommonDigest = "118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3709,7 +3741,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["missing, duplicate, and wrong-destination exports fail", !acceptsCommonExport({ ...paths, CHANGE_RECORDS_DOC: undefined }) && !acceptsCommonExport({ ...paths, EXTRA_DOC: expectedCommonPath }) && !acceptsCommonExport({ ...paths, CHANGE_RECORDS_DOC: join(WORK, "change-records.md") }), "export counterfactuals"],
 			]);
 			commonWarnings = [
-				{ id: "session", text: "Records can appear in saved worker sessions and command text." },
+				{ id: "session", text: "Records can appear in saved worker sessions and command text. Pi saves private record tool arguments in the orchestrator session." },
 				{ id: "perms", text: "Pi's default session permissions can expose record text to other local users." },
 				{ id: "issue", text: "[Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions." },
 			];
@@ -3749,24 +3781,24 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["new-text-temporary-file-shared", { owner: "W", rule: "payloads in separate files" }],
 				["new-text-temporary-file-inside-records", { owner: "W", rule: "Put payloads in separate files there" }],
 				["new-text-temporary-file-after-write", { owner: "W", rule: "separate files there." }],
-				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
-				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only, including their first write." }],
-				["append-temporary-file-removed", { owner: "W", rule: "Append with `>>`." }],
-				["append-temporary-file-operator-removed", { owner: "W", rule: "Append with `>>`." }],
-				["status-rewrite-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
-				["new-design-temporary-copy-removed", { owner: "W", rule: "Copy the temporary file for status creation or rewrites. Use the assigned command for new designs, maps and plans." }],
+				["new-log-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only from first write, except logs in a record repair task." }],
+				["new-report-first-temporary-append-removed", { owner: "C", rule: "Logs and reports are append-only from first write, except logs in a record repair task." }],
+				["append-temporary-file-removed", { owner: "W", rule: "Append reports with `>>`." }],
+				["append-temporary-file-operator-removed", { owner: "W", rule: "Append reports with `>>`." }],
+				["status-tool-writer-removed", { owner: "C", rule: "The orchestrator writes `status.md` only with `slate_status`." }],
+				["new-design-temporary-copy-removed", { owner: "W", rule: "Use the assigned command for new designs, maps and plans." }],
 				["final-check-before-last-write", { owner: "C", rule: "After the last write," }],
 				["final-check-whole-record-removed", { owner: "C", rule: "check the whole record once." }],
 				["final-check-once-per-record-removed", { owner: "C", rule: "check the whole record once." }],
-				["append-equality-start-copy-removed", { owner: "C", rule: "must equal the start copy followed by every appended temporary file in order." }],
+				["append-equality-start-copy-removed", { owner: "C", rule: "equals the start copy plus every appended temporary file in order." }],
 				["append-equality-every-temporary-file-removed", { owner: "C", rule: "every appended temporary file in order." }],
 				["append-equality-temporary-order-removed", { owner: "C", rule: "every appended temporary file in order." }],
-				["append-equality-cat-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
-				["append-equality-cmp-removed", { owner: "W", rule: "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order." }],
-				["status-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["status-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
-				["new-design-final-cmp-removed", { owner: "C", rule: "Check a status file or new design, map or plan against its last temporary file with `cmp`." }],
+				["append-equality-cat-removed", { owner: "C", rule: "With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order." }],
+				["append-equality-cmp-removed", { owner: "C", rule: "With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order." }],
+				["status-success-verification-removed", { owner: "C", rule: "Success verifies bytes, not approval or durability." }],
+				["new-design-final-temporary-equality-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
+				["status-occupant-protection-removed", { owner: "E", rule: "Never overwrite a creation occupant in tool recovery." }],
+				["new-design-final-cmp-removed", { owner: "C", rule: "Check a new design, map or plan against its last temporary file with `cmp`." }],
 				["changed-design-diff-removed", { owner: "C", rule: "`diff` against" }],
 				["changed-design-verified-copy-removed", { owner: "C", rule: "`diff` against the verified copy" }],
 				["changed-design-intended-differences-removed", { owner: "C", rule: "and confirm every difference is intended." }],
@@ -3781,10 +3813,10 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["unreported-read-depends-on-tool-warning", { owner: "C", rule: "Before writing again, read unchecked assigned records and retry instructions." }],
 				["unreported-read-after-another-write", { owner: "C", rule: "Before writing again," }],
 				["failed-check-retry-route-removed", { owner: "C", rule: "Failed check: worker reports and stops. Orchestrator applies exception rules." }],
-				["failed-final-check-end-only-inspection", { owner: "E", rule: "Failed final check: inspect the whole record." }],
+				["failed-final-check-end-only-inspection", { owner: "E", rule: "After a failed final check, read the whole log." }],
 				["required-retry-reads-addition-removed", { owner: "C", rule: "and retry instructions." }],
 				["required-retry-reads-replacement-permitted", { owner: "C", rule: "and retry instructions." }],
-				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Failed or unclear `status.md`: retry a whole rewrite." }],
+				["status-retry-complete-rewrite-removed", { owner: "E", rule: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant in tool recovery." }],
 				["unequal-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["missing-versioned-copy-refusal-removed", { owner: "E", rule: "Missing or different preservation copy:" }],
 				["invalid-versioned-copy-existing-file-protection-removed", { owner: "E", rule: "leave current unchanged." }],
@@ -3801,11 +3833,11 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["partial-design-retry-before-restoration-comparison", { owner: "W", rule: "Check restored bytes before retry." }],
 				["change-start-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
 				["change-close-while-record-writer-permitted", { owner: "C", rule: "Allow one writer per record. Do not start or close a change while a record writer runs." }],
-				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry absent text, never present text." }],
-				["log-report-retry-present-text-resent", { owner: "E", rule: "never present text." }],
-				["log-report-retry-partial-text-resent", { owner: "E", rule: "Partial text: append a correction naming the cut-off entry." }],
-				["log-report-retry-before-inspection", { owner: "E", rule: "Unclear or failed append: orchestrator reads its end before retry." }],
-				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut-off entry." }],
+				["log-report-retry-missing-text-not-resent", { owner: "E", rule: "Retry only an absent entry." }],
+				["log-report-retry-present-text-resent", { owner: "E", rule: "Never duplicate entries or change prior bytes." }],
+				["log-report-retry-partial-text-resent", { owner: "E", rule: "For partial text, append a correction naming the cut entry." }],
+				["log-report-retry-before-inspection", { owner: "E", rule: "For an unclear or failed append or hash entry, read the log end." }],
+				["log-report-partial-correction-without-entry-name", { owner: "E", rule: "a correction naming the cut entry." }],
 			]);
 			const namedSources = { C: commonRecords, W: readFileSync(join(REPO, "docs/safe-record-write.md"), "utf8"), E: readFileSync(join(REPO, "docs/record-write-recovery.md"), "utf8") };
 			const namedRegion = (source, owner) => normalizeText(owner === "C" ? headingUnit("## Manual records and safe writes")(source).rawText : owner === "W" ? headingUnit("## Record preparation and recovery execution")(source).rawText : source);
@@ -3858,7 +3890,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
 				["action-scratch-scope-narrowed", "action scratch."],
 				["lasting-file-in-action-folder", "write only assigned records and action scratch."],
-				["temporary-owner-transfer-rule-removed", "Before change start/closure, fork, session switch/tree navigation or ownership transfer, finish all writes and checked result logging and ensure no action owns a temporary folder."],
+				["temporary-owner-transfer-rule-removed", "Finish writes and checked result logging before change start or close, fork, session switch, tree navigation or ownership transfer. No action may own a temporary folder then."],
+				["unknown-record-tool-transfer-rule-removed", "Session transfer may carry an unknown record tool write with its recovery stop."],
 				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence."],
 				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files."],
 			];
@@ -4072,8 +4105,8 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				{ id: "repairs", source: recursive, start: "## Review-fix subtrees and repair limits", expected: protectedRepairSummary },
 				{ id: "aggregate", source: recursive, start: "## Whole-subtree acceptance", expected: "79f115f4850312b8ddad2e6c29c402e77c421caf50cb4b38258e953f775caa50" },
 				{ id: "issues", source: recursive, start: "## Packages, attribution, and issues", end: null, expected: "90f54deda3a1be019069dfe198b33c39772fce2467c64321b124bbbe7202ec2b" },
-				{ id: "sources", source: deliveryPackages, start: "## Durable accounting", expected: "432ea03fd73abdf2f77e0841be7f9837c50912aaf3dadb4fe18b7d977cbb786e" },
-				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "c3416d9d7600021d7ebef55d4f64fcd7f111d9cf90f21c495dd89d75b5f743d4" },
+				{ id: "sources", source: deliveryPackages, start: "## Durable accounting", expected: "a11224f30ca36e66b3d3a9fe29a9aef4bfd75036108ad864ed10e84739d8dc3b" },
+				{ id: "workflow-accounting", source: workflow, start: "### Delivery history and accounting", expected: "2f169f4cd8fd8b41cb785404245de8eb2b9652ea539ed5e391f4072906f65491" },
 				{ id: "notes-accounting", source: userNotes, start: "### Final accounting preparation", expected: "34a1af81ea8c9cb69a4e6dcb948ad1492bc057c0caa05213fd15364d053b253f" },
 				{ id: "publishing-sync", source: publishing, start: "## Keeping the PR in sync", expected: "4d0b485020a5fef57f7a07b5e5e42adccb26c6482f0cff2bf7c04a513e72acf8" },
 				{ id: "public-roadmap", source: readFileSync(join(REPO, "docs", "roadmap.md"), "utf8"), start: "## Larger changes", expected: recordDigest(roadmapExpected) },
@@ -4087,8 +4120,8 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 					return regionUnit(/^## Packages, attribution, and issues([\s\S]*)(?![\s\S])/gm)(parts[0] + marker + visibleTail);
 				}
 				: headingUnit(unit.start) }));
-			const repairEscalationDigest = "9f61738c4c77d9e59406480fdaa58485ce66fb2a921e634ed26c45c4cc1ee99b";
-			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e";
+			const repairEscalationDigest = "d634c167c3495ebe5367b091d7d272bb4f788cc95e0a7b7151fdc3b297ed7450";
+			const EXPECTED_DELIVERY_PACKAGES_SHA256 = "4b3ca597ff6fdeee06ab427c11a636f47476becee4da09641621f8d8513401a9";
 			if (!ONLY) {
 			const acceptsRecursiveDelivery = (unit, source) => {
 				const resolved = unit.extract(source);
@@ -4135,14 +4168,14 @@ The split bypasses no stuck-fix consultation or required fix gate.`) },
 				["outside edits preserve the sequence", acceptsTransfer(`${deliveryPackages}\n<!-- Outside transfer control. -->`), "outside control"],
 			]);
 			const repairEscalation = headingUnit("## Mandatory escalation set");
-			const repairState = regionUnit(/^(Its plain-text \*\*repair state\*\* column[\s\S]*?)(?=^Create `track-<number>-research-log\.md`)/gm);
+			const repairState = regionUnit(/^(Its plain-text \*\*repair state\*\* column[\s\S]*?)(?=^Use `slate_log` to create `track-<number>-research-log\.md`)/gm);
 			const repairStateExpected = normalizeText(`Its plain-text **repair state** column shows code tracks/review-fix children: rounds used of 2, stuck-fix consultations used/budget, pending gates.
 No fixed machine format.
 Before dispatch, record repair state after each fix round, gate, consultation/grant, investigation trigger or split decision.
-First, a record-only worker writes a typed entry citing the report section in the affected code track’s owning log.
+First, the orchestrator uses \`slate_log\` to append a typed entry citing the report section in the affected code track’s owning log.
 Use \`verification\` for rounds, gates, consultations and investigation triggers.
 Use \`decision\` for consultation grants and split decisions.
-Second, the worker updates the status entry and cell before dispatch.
+After log verification, use \`slate_status\` to update the entry and cell before dispatch.
 Log entries prove counts. Cells grant no rounds.
 If a cell and log disagree, stop and ask the user.
 Automatic correction lowers no count.
@@ -4256,9 +4289,9 @@ Use the local change branch for delivery verification and resume, not the target
 Keep the local change branch and every branch holding accepted markers until root closure.
 Host branch deletion does not permit local deletion before closure.
 Report delivery state only when a decision needs it.
-Close only after delivery verification and owning-log reconciliation under track-workflow.md § Session handoff and the research log.
+Close only after delivery verification and owning-log reconciliation under \`track-workflow.md::tw-change-close\`.
 
-Abandonment also ends with \`slate_change close\`, even without a delivery artifact.
+Abandonment always closes under \`track-workflow.md::tw-change-close\`, even without a delivery artifact.
 Closing deletes nothing. Keep the folder and reports.
 Only the user deletes the change folder.
 
@@ -4461,8 +4494,9 @@ Use [track-workflow.md](track-workflow.md) § Delivery history and accounting fo
    accepted history and every required conclusion before closing with \`slate_change close\`.
    Keep all manual records and source chains. Only the user deletes the change folder.
 
-Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is
-needed for abandonment, and the close deletes nothing.
+Every close follows \`track-workflow.md::tw-change-close\`.
+Abandonment at any stage needs no delivery artifact.
+A close deletes nothing.
 
 A publishing-disabled single-track change starts at step 2.
 A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`) },
@@ -4474,6 +4508,7 @@ A write approves no design and grants no completion or gate authority.
 Design/map/plan identity: § Manual records and safe writes.
 Reviewer access: [review-rules.md](review-rules.md) § Reviewer input contract.
 Records can appear in saved worker sessions and command text.
+Pi saves private record tool arguments in the orchestrator session.
 Pi's default session permissions can expose record text to other local users.
 [Issue SLA-499](https://youtrack.jetbrains.com/issue/SLA-499) tracks private runtime-folder permissions.
 
@@ -4563,13 +4598,16 @@ Verify the completed history and owning-log accounting separately before root cl
 This sequence applies to any track count.
 Resolve or hand every open question to the user.
 Follow [user-notes.md](user-notes.md) for feedback and note accounting.
-Close with \`slate_change close\` after delivery and verified owning-log accounting.
-Abandonment at any stage requires \`slate_change close\`, even without delivery.
-Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.
+Keep local records untracked under § Session handoff and the research log.
+
+::tw-change-close After delivery and verified owning-log accounting, or on abandonment at any stage, the orchestrator waits for success or complete recovery of every record write.
+It then sends \`slate_change close\` in a later message.
+
+Calls in one message can overlap.
+A closed change accepts no record write.
+
 ::tw-archive-offer On abandonment, first offer the working records for archival without listing the design or maps or giving their paths.
 On explicit request, provide the working records under \`track-workflow.md::tw-record-request\`.
-
-Only the user deletes an old change folder.
 
 No release occurs in this workflow. Packaging, publication, version changes,
 tags, and registry release require a separate explicit user request and the
@@ -4951,12 +4989,12 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
   .map((label) => [index ? "marker" : "heading", label]);
 });
 
-const EXPECTED_PUBLISHING_SHA256 = "06e760a0fb2a806574450c72c4cc45a3e9b563f7c0c61296d1d6cafa35fcd436";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "7b8c1eddda7103ca43361ff0787e161a4887969e740f3dfbf07ea5047adb6f1c";
+const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "22a32bf1dcb81a55c0b0176a6207b5b180b082dae7186f52a98fdfa4256613f8";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
-{ id: "delivery-packages", source: deliveryPackages, expected: "035b5eb906c0ae3401f92adffab17ff882c27830245f7c181258beea35fb8e3e" },
+{ id: "delivery-packages", source: deliveryPackages, expected: "4b3ca597ff6fdeee06ab427c11a636f47476becee4da09641621f8d8513401a9" },
  ];
 const acceptsPeerDocuments = (units) => units.every(({ source, expected }) => recordDigest(source) === expected);
 const sampleDocuments = [
@@ -5003,7 +5041,7 @@ checkAll("contract-level-publishing", "one change branch and optional draft pres
  fact("blocking"), fact("boundaryWithAcceptance"), fact("boundaryWithoutAcceptance"), fact("noMandatory"), fact("finalBlocking")] },
  { id: "review-termination", where: "Review termination", rendering: "document", source: reviews, extract: markedUnit("track-acceptance"), segments: ["A track package can follow machine-review termination. Before the package, the owning research log accounts for every ignored finding.", fact("pointer")] },
  { id: "user-notes-packet", where: "Package acceptance and note timing", rendering: "document", source: userNotes, extract: regionUnit(/^(Code-track acceptance follows[\s\S]*?)(?=^## )/gm), segments: [fact("pointer"), "Design tracks follow [recursive-workflow.md](recursive-workflow.md) § Whole-subtree acceptance."] },
- { id: "session-instructions", where: "rule 8", rendering: "doctrine", source: sessionDoctrine, extract: regionUnit(/(Each proved\s+DESIGN-TRIGGERING area requires design,[\s\S]*?Final acceptance always blocks\.)/g), segments: ["Each proved DESIGN-TRIGGERING area requires design, user validation, focus reconfirmation, adversarial design review, and final approval.", fact("pointer"), fact("finalBlocking")] },
+ { id: "session-instructions", where: "rule 8", rendering: "doctrine", source: sessionDoctrine, extract: regionUnit(/(Each proved\s+DESIGN-TRIGGERING area needs design,[\s\S]*?Final acceptance always blocks\.)/g), segments: ["Each proved DESIGN-TRIGGERING area needs design, user validation, focus reconfirmation, adversarial design review, and final approval.", fact("pointer"), fact("finalBlocking")] },
 ];
 			const unitResults = acceptanceUnits.map((unit) => {
 				const resolved = unit.extract(unit.source);
@@ -5055,7 +5093,7 @@ Disclose relevant concerns in the user package.`),
 				},
 				{
 					id: "scope-outcome", source: workflow,
-					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?= A scope exception from an)/gm),
+					extract: regionUnit(/(The fourth outcome appears[\s\S]*?)(?=(?: |\r?\n)A scope exception from an)/gm),
 					expected: normalizeText(`The fourth outcome appears as a tracked issue.
 When the project has no issue tracker, record the deferral in the owning research log.`),
 				},
@@ -5330,7 +5368,7 @@ verbatim retention of every tool result.`);
 				["structure section complete", structural !== "" && structureTerms.every((term) => structural.includes(term)), structureTerms.filter((term) => !structural.includes(term))],
 				["not-applicable requires artifact reason", /not applicable only with an artifact-specific\s+reason/.test(composite), composite.slice(0, 500)],
 				["missing either is incomplete even with No findings", /Missing either section makes the review incomplete/.test(composite) && /No findings\./.test(composite), composite.slice(0, 500)],
-				["read-only with no episode or proof", /Receive no implementer episode or area proof[\s\S]*?Remain read-only/.test(composite), composite.slice(0, 500)],
+				["test charter keeps its exact input and prefix duties", composite.includes("**Charter.**\nReview the changed artifacts, production paths, and review range.\nReceive no implementer episode or area proof.\nReceive no implementer report, private triage, implementer reasoning, or risk record.\nUse prefix `TQ`.\n"), composite.slice(0, 500)],
 			]);
 
 			reviewerICharter = readFileSync(join(REPO, "docs", "review-perspectives", "ri.md"), "utf8");
@@ -5352,13 +5390,13 @@ verbatim retention of every tool result.`);
 				du: "5f98a4e3bcffb695991f5392abb713de9f11454e3248656ad85ee4c2e1494ba2",
 				se: "e5ae88718099d595c980f69656360a139e211be350aba99ea7e355c09b68741b",
 				pf: "af38f563163b97f67efe45abc46c5e1bdce68776693afa9844db183c64975b0a",
-				tq: "43c7a1c5a9dcac5231418f9b6ab62a939d58c4ff57271f32885f285ecf05aa6f",
+				tq: "15f0d7e900022c28d8df973c47a21f970c3f4613e25da62a0fe95d19d2b470f5",
 				pl: "3703addd5b7a2053b5ccf6690d9d667f0960c0a3262a90f429d60e8af41fb3f0",
 				lx: "8ffe81106b898339eb8c7e16e4e9038990d507c998237ee8090f7ad4df3690bd",
-				nl: "9d051b97359b808c194f7d54b0a089aefff36cea079dd30434a10bb083e24ecd",
-				cb: "44f92af0aeffa0291865155b25ee684bf196609ce7236b761aaf7ecc1eb9ba66",
-				gr: "275af27cfca56a905dc72b6c73ec484e6533d1e8e15e8b363d812c1e62bfb2ef",
-				uf: "d63fddb00199e3c8c4a4081d8c79c45f4032b36c1ca2be9618dd05af9caaa9fd",
+				nl: "b72f12c2792f2f61634806f5f30ff4a532568708a0e33df88fb42229b6de4e65",
+				cb: "08036c677092dd8f5b56a8ac7ca6989784cfad250a9882d4921ae5bd10d4cd94",
+				gr: "1508ef2eb39d453e7942ea0ef25158a59f86a48c77802ca5cc92325e5031f4fa",
+				uf: "dad2086d02ce724cbeb3711e40c4dc18d960e28f695c36f98d8744fafd75f1f1",
 			});
 			approvedContentDigests = Object.freeze({
 				ri: "6b596c25457b580f5a593ab1ffdb3ea907918f662d2d271250f576bed009c5b4",
@@ -5366,13 +5404,13 @@ verbatim retention of every tool result.`);
 				du: "c071f183e9800ae2bc1f5699cd082b4c8db257254b1d11bb5db3f27fa352a116",
 				se: "7ae8a9e8f634eb0b89ea1d93696a3980c0b9a6fae07a55367dba23c3a195cdca",
 				pf: "937a95ce4d39fc87838af1ff5395784ed2513eb8ddb17f13db2930afea9793a4",
-				tq: "6bf2cf6a0dbeaca34ae3f1863a74c7439f5e4eea20214b468dad4ccb16c2b909",
+				tq: "64114943d702dddd9a5a81c09d5a7d6ad4b17aa81591648a7e38c9ee4384b774",
 				pl: "6071f77d0d16ffbbd1c2d6ce983e550d196975cd8198033585bebb0240eaeedb",
 				lx: "b4901530603b43fc77c0c95d2ad441571e9f0cebb55341e3cddf36aac361d1a3",
-				nl: "74260f79d168799b366bd09d81f4c0aeaa0f8e0a718e501f8adb4c9adf27e5c6",
-				cb: "16ad62095e4ec3f10f2c1f8695b6ae79eef5fa84207acb48d2a5c6eef6caf340",
-				gr: "d5fad1c142feb9f6e6f5c7df417fa3912d682ad51778209a2fd96dca24eaacd6",
-				uf: "efb19733563bb215894cd47cbdc5fa2ac36e1bb064c290df528243cd03b2ca5e",
+				nl: "8f37e51ddf7577d6ae8a299004fb625b563b9192d2aec0e7999d9939421e02b8",
+				cb: "ab824610fd31b2b7c8492cadeb0083bcf72be1b9bffda83482a34de81896a10a",
+				gr: "f1afbe7f954f79ab461789a1d41b97ec2f492ec20093d2c1ba95e59d5df90846",
+				uf: "e1a84320dd17fb329b9fa34c4fbe515e7e3634ebad0b3c5b84e766085d210860",
 			});
 			roles = reviewPerspectives?.REVIEW_PERSPECTIVES ?? [];
 			roleFiles = Object.fromEntries(roles.map((role) => { let content = ""; try { content = readFileSync(role.file, "utf8"); } catch { /* contract-review-structure reports the missing file */ } return [role.prefix.toLowerCase(), content]; }));
@@ -5389,7 +5427,7 @@ verbatim retention of every tool result.`);
 			checkAll("contract-review-structure", "each roster role has one shipped charter, definition and question, no extra file, and the approved charter content matches independent snapshots", [
 				["twelve unique code-listed roles and paths", roles.length === 12 && new Set(roles.map((role) => role.name)).size === 12 && new Set(roles.map((role) => role.file)).size === 12, roles],
 				["all and only listed files ship", JSON.stringify(shippedIds) === JSON.stringify(expectedIds) && roles.every((role) => role.file === join(REPO, "docs", "review-perspectives", `${role.prefix.toLowerCase()}.md`)), { shippedIds, expectedIds }],
-				["each file contains its named heading, definition and charter", roles.every((role) => { const source = roleFiles[role.prefix.toLowerCase()]; return source?.startsWith(`# ${role.name}\n\n**Definition.** `) && /\n\n\*\*Charter\.\*\*\s+\S/.test(source); }), Object.keys(roleFiles)],
+				["each file contains its named heading, definition and charter", roles.every((role) => { const source = roleFiles[role.prefix.toLowerCase()]; return source?.startsWith(`# ${role.name}\n\n**Definition.**\n`) && /\n\n\*\*Charter\.\*\*\s+\S/.test(source); }), Object.keys(roleFiles)],
 				["all definitions and charters match approved independent snapshots", Object.entries(approvedDigests).every(([id, expected]) => hash((roleFiles[id] ?? "").split("\n\n**Design-quality questions**")[0]) === expected), Object.fromEntries(Object.entries(roleFiles).map(([id, content]) => [id, hash(content.split("\n\n**Design-quality questions**")[0])]))],
 				["every charter has at least one design-quality question", roles.every((role) => hasQuestions(roleFiles[role.prefix.toLowerCase()] ?? "")), roles.map((role) => role.prefix)],
 				["Reviewer I keeps a question without evidence examples", hasQuestions((roleFiles.ri ?? "").split("**Examples of useful evidence**")[0]), "positive prefix control"],
@@ -5514,8 +5552,8 @@ verbatim retention of every tool result.`);
 			});
 			const keptAnchors = [
 				["notes-accounting", "- every finding and its disposition."],
-				["workflow-accounting", "Accepted history is delivery. Acceptance adds no commit or rewrite."],
-				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses\n`Bootstrap: <intent title>`."]
+				["workflow-accounting", "Accepted history is delivery.\nAcceptance adds no commit or rewrite."],
+				["workflow-accounting", "A bootstrap commit created to open a draft pull request uses `Bootstrap: <intent title>`."]
 			].map(([id, rule]) => {
 				const unit = headingOwnedUnits.find((unit) => unit.id === id);
 				return { id, rule, present: unit.extract(unit.source).rawText.includes(rule) };
@@ -5542,7 +5580,7 @@ verbatim retention of every tool result.`);
 				["general reviewer is outside focus table", roles[0]?.name === "Reviewer I" && roles[0]?.prefix === "RI" && roles[0]?.focusArea === null && !perspectiveBlastRows.some(([area]) => area === "Reviewer I"), roles[0]],
 				["index includes each runtime selector, prefix and focus once", JSON.stringify(indexRows) === JSON.stringify(roles.map((role) => [role.name, role.prefix, role.focusArea ?? "none", role.prefix.toLowerCase()])), indexRows],
 				["regression-gate prefix stays outside roster", !roles.some((role) => role.prefix === "RG") && reviews.includes("RG is a regression-gate prefix and not a perspective"), roles.map((role) => role.prefix)],
-				["on-demand P13 follows P12 and has its approved content and table row", authorGuidelines.indexOf("**P12 —") < authorGuidelines.indexOf("**P13 —") && authorGuidelines.split("**P13 —").length === 2 && authorRegion.count === 1 && hash(authorPrinciple) === "ab8e9a5f89054175231092f5e1ea1826e155d84ade4dacb699e76f8114fa7c2b" && Buffer.byteLength(authorPrinciple, "utf8") === 2311 && Buffer.byteLength(`### Built-in focus-area authoring\n\n${authorPrinciple}`, "utf8") === 2346 && authorGuidelines.split(authorRow).length === 2, { bytes: Buffer.byteLength(authorPrinciple, "utf8"), digest: hash(authorPrinciple) }],
+				["on-demand P13 follows P12 and has its approved content and table row", authorGuidelines.indexOf("**P12 —") < authorGuidelines.indexOf("**P13 —") && authorGuidelines.split("**P13 —").length === 2 && authorRegion.count === 1 && hash(authorPrinciple) === "ab8e9a5f89054175231092f5e1ea1826e155d84ade4dacb699e76f8114fa7c2b" && Buffer.byteLength(authorPrinciple, "utf8") === 2400 && Buffer.byteLength(`### Built-in focus-area authoring\n\n${authorPrinciple}`, "utf8") === 2435 && authorGuidelines.split(authorRow).length === 2, { bytes: Buffer.byteLength(authorPrinciple, "utf8"), digest: hash(authorPrinciple) }],
 			]);
 			const sampleReview = "| Color | Red |\n| Shape | Round |\n| Size | Small |\n\nCenter.";
 			const sampleComposition = (source, charter) => reviewPolicy(source, charter, /^\| (?:Color|Shape|Size) \| (.+) \|$/gm,
@@ -5551,7 +5589,7 @@ verbatim retention of every tool result.`);
 				["Reviewer I names its five local duties and evidence boundaries", ["maintainability", "concretely harmful antipatterns", "responsibility distribution", "completeness against the approved current-track requirements", "ordinary local correctness", "adverse effect", "unjustified coupling", "responsibility placed in a component"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
 				["Reviewer I cannot take specialist or proof duties", ["does not absorb an absent specialist charter", "does not judge or reject area proofs", "does not search for missing focus areas", "does not add gates", "does not replace a specialist"].every((term) => normalizeText(reviewerICharter).includes(term)), reviewerICharter],
 				["conditional composition is exact", reviewRows.join("|") === ["exactly one Reviewer I plus one specialist for every proved area whose canonical gate runs per track", "exactly one Reviewer I", "none; report routine implementation review as `NOT REQUIRED`"].join("|"), reviewRows],
-				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and\nunreported failure reviewers are production area reviewers and count against\nthis cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing\nreviewer are additional and never count against that cap/.test(reviews), "cap classes"],
+				["production and non-production cap classes stay exact", /The non-local logic defect, consumer contract break, governing-rule defect and unreported failure reviewers are production area reviewers and count against this cap\./.test(reviews) && /test-quality and structure reviewer, prose reviewer, and licensing reviewer are additional and never count against that cap/.test(reviews), "cap classes"],
 				["independent and merged routes stay distinct", /Reviewer I always runs in its own fresh thread/.test(reviews) && /never merges with any\s+specialist/.test(reviews) && normalizeText(reviews).includes("merge rules may combine specialist duties only with other specialist duties when both the code scope and required evidence are the same"), "merge rule"],
 				["size trigger excludes documentation-only and no-area action", /Documentation-only status prevents size alone from triggering Reviewer I/.test(reviews) && /Do not dispatch a\s+duplicate action/.test(reviews), "size rule"],
 				["the current review policy passes", reviewPolicy(reviews), "current policy"],
@@ -5563,10 +5601,10 @@ verbatim retention of every tool result.`);
 
 			const dispatchReference = "Research log: `slate-changes/<change>/research-log.md`. Report: `slate-changes/<change>/track-<number>-implementer-report.md`. Use supplied references and excerpts. Read further history only for unresolved relevant questions.\n";
 			const boundedCharters = [
-				["non-local logic defect reviewer charter", "nl", 2464, "Non-local logic defect reviewer"],
-				["consumer contract break reviewer charter", "cb", 2748, "Consumer contract break reviewer"],
-				["governing-rule defect reviewer charter", "gr", 2857, "Governing-rule defect reviewer"],
-				["unreported failure reviewer charter", "uf", 2389, "Unreported failure reviewer"],
+				["non-local logic defect reviewer charter", "nl", 2469, "Non-local logic defect reviewer"],
+				["consumer contract break reviewer charter", "cb", 2747, "Consumer contract break reviewer"],
+				["governing-rule defect reviewer charter", "gr", 2865, "Governing-rule defect reviewer"],
+				["unreported failure reviewer charter", "uf", 2391, "Unreported failure reviewer"],
 			];
 			const measureCharter = (source, heading) => ({
 				count: (source.match(new RegExp("^# " + heading + "$", "gm")) ?? []).length === 1 && source.includes("**Charter.**") ? 1 : 0,
@@ -5581,12 +5619,12 @@ verbatim retention of every tool result.`);
 			].join("\n");
 			const contextBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
 			const expectedInjected = [
-				["Reviewer I", 9260, 9137], ["Concurrency reviewer", 7922, 7799],
-				["Data loss and recovery reviewer", 8117, 7994], ["Security reviewer", 8064, 7941],
-				["Performance reviewer", 8119, 7996], ["Test-quality and structure reviewer", 9373, 9250],
-				["Prose reviewer", 8331, 8208], ["Licensing reviewer", 8062, 7939],
-				["Non-local logic defect reviewer", 9059, 8936], ["Consumer contract break reviewer", 9343, 9220],
-				["Governing-rule defect reviewer", 9452, 9329], ["Unreported failure reviewer", 8984, 8861],
+				["Reviewer I",9271,9148], ["Concurrency reviewer",7933,7810],
+				["Data loss and recovery reviewer",8128,8005], ["Security reviewer",8075,7952],
+				["Performance reviewer",8130,8007], ["Test-quality and structure reviewer",9366,9243],
+				["Prose reviewer",8342,8219], ["Licensing reviewer",8073,7950],
+				["Non-local logic defect reviewer",9075,8952], ["Consumer contract break reviewer",9353,9230],
+				["Governing-rule defect reviewer",9471,9348], ["Unreported failure reviewer",8997,8874],
 			];
 			const docsPrefix = paths.REVIEW_RULES_DOC.slice(0, -"review-rules.md".length);
 			const extensionPrefix = paths.WRITING_CHECKER.slice(0, -"writing-check.mjs".length);
@@ -5601,25 +5639,30 @@ verbatim retention of every tool result.`);
 			checkAll("contract-review-sizes", "production-rendered per-perspective injected bytes, portable path basis, and published table match exact independent pins", [
 				["all twelve portable sizes are exact and rendered bytes add both installed path prefixes", injected.every(([, rendered, portable], i) => portable === expectedInjected[i][2] && rendered === portable + Buffer.byteLength(docsPrefix, "utf8") + Buffer.byteLength(extensionPrefix, "utf8")), injected],
 				["all twelve published rows use the declared 123-byte prefix basis and exact portable pins", JSON.stringify(publishedInjected) === JSON.stringify(expectedInjected) && publishedInjected.every(([, rendered, portable]) => rendered === portable + 123) && contextBudget.includes("prefixes totaling 123 UTF-8 bytes") && contextBudget.includes("Prefixes totaling 145 bytes add 22 bytes"), publishedInjected],
-				["policy growth stays within 100 bytes and review rules within the approved 24,403-byte cap", Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841 === 89 && reviewRulesFit(reviews), { policy: Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841, reviewRules: Buffer.byteLength(reviews) }],
+				["policy growth stays within 100 bytes and review rules within the approved 24,403-byte cap", Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841 === 100 && reviewRulesFit(reviews) && Buffer.byteLength(reviews) <= 24200, { policy: Buffer.byteLength(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) - 2841, reviewRules: Buffer.byteLength(reviews) }],
 				["approved cap and child ceiling pass equality and fail the first extra UTF-8 byte", [[24403, reviewRulesFit], [24203, childReviewRulesFit]].every(([cap, fits]) => fits("x".repeat(cap)) && !fits("x".repeat(cap + 1))) && childReviewRulesFit(reviews), Buffer.byteLength(reviews)],
 				["all approved perspective content matches independent snapshots", Object.entries(approvedContentDigests).every(([id, expected]) => hash(roleFiles[id] ?? "") === expected), Object.fromEntries(Object.entries(roleFiles).map(([id, content]) => [id, hash(content)]))],
-				["common and implementation text keep independent approved snapshots", hash(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) === "bbf3bd833faabba61dad28de933320d88c8cb77ab34c450e361ce77139311227" && hash(readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8")) === "03cfcbc6326c9c98d783316069dc7880b18e42513d1906d04d4d3ae7b69ab177", "two shared source files"],
+				["common and implementation text keep independent approved snapshots", hash(readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8")) === "526bac4b99d5b6928522061de3a0b6132b9b6bc815e23fd3b7b572d623d2cb6c" && hash(readFileSync(paths.REVIEW_IMPLEMENTATION_INPUT_DOC, "utf8")) === "03cfcbc6326c9c98d783316069dc7880b18e42513d1906d04d4d3ae7b69ab177", "two shared source files"],
 			]);
 
 			// Complete owned policy units use independent expectations. Exact equality is
 			// deliberate. It rejects an addition inside a unit without pretending to
 			// interpret arbitrary English elsewhere in the documents.
-			const readImplementationRegion = (opening, closing) =>
-				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"));
+			const readImplementationRegion = (opening, closing, prepare) =>
+				regionUnit(new RegExp(`^(${opening.source}[\\s\\S]*?)(?=${closing.source})`, "gm"), prepare);
+			const readImplementationReference = readImplementationRegion(
+				/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
+				/Each implementation dispatch carries/,
+				(region) => region.replace(
+					/^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/,
+					(_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
+				),
+			);
 			const dispatchPolicyUnits = [
 				{
 					id: "implementation-reference",
 					source: workflow,
-					extract: readImplementationRegion(
-						/Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\nEvery implementation dispatch carries this focused current-context block:\n/,
-						/Each implementation dispatch carries/,
-					),
+					extract: readImplementationReference,
 					expected: normalizeText(`Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.
 Every implementation dispatch carries this focused current-context block:
 
@@ -5640,7 +5683,7 @@ Keep reviewer input restrictions.`),
 					id: "research-log-lifecycle",
 					source: workflow,
 					extract: regionUnit(/^(Start a change with `slate_change start` before the first implementation[\s\S]*?)(?=^Open these sections:)/gm),
-					expected: normalizeText(`Start a change with \`slate_change start\` before the first implementation dispatch. Slate creates \`slate-changes/<change>/research-log.md\` without waiting for a retained trigger. It records the generated folder name and owning Pi session identifier in saved state. Each code track creates its implementer report there at track start. Append a retained entry immediately when any trigger below fires. \`slate_change close\` clears the current change after delivery or abandonment. It deletes no files. - a second non-obvious decision. - a surprise about repository behaviour. - a NAMED focus area. - a session boundary. - multiple tracks. - a plan-changing ruling. - a user request. - an unresolved question needed later.`),
+					expected: normalizeText(`Start a change with \`slate_change start\` before the first implementation dispatch. Slate creates \`slate-changes/<change>/research-log.md\` without waiting for a retained trigger. It records the folder name and owning Pi session identifier in saved state. Each code track creates its implementer report there at track start. Append a retained entry immediately when any trigger below fires. Closing never deletes files. - a second non-obvious decision. - a surprise about repository behaviour. - a NAMED focus area. - a session boundary. - multiple tracks. - a plan-changing ruling. - a user request. - an unresolved question needed later.`),
 				},
 				{
 					id: "reviewer-input-contract",
@@ -5704,22 +5747,35 @@ Record each grant in the override log.`,
 			const dispatchUnitById = new Map(dispatchUnitResults.map((result) => [result.id, result]));
 			const reviewerInput = dispatchPolicyUnits.find(({ id }) => id === "reviewer-input-contract");
 			const amendment = "The supplied action temporary folder permits only the reviewer's own writing-checker diff and adds no reviewer input. A reviewer never lists tmp/ or reads another action's folder.";
+			const reflowedAmendment = amendment.replace(". A reviewer never lists", ".\nA reviewer never lists");
 			const originalParagraphDigests = [
-    "bb0a962879cbb970684ae81a5b3a48df76a0c0b16edd40d42f0d3cc4c2c1461f",
-    "cc07b77fae62cc67e2395a29361f5299a44e827db1de9919160da202d743799c",
-    "217150669c1324369d6cfb2e9793a65dd5dbadfceed64d9decae2a1350108c5b",
-    "23cfe8d8109a3659535cdf7afcce2cdad1601fc4ba93a59aafd915ef38993796",
-    "240446a6658d1bdd6f84a0d9409c2fdab0c819d21e4367bc5a6410f85aec39fd",
-    "1e9ae92984ec25a75ad4337a69b40591149304794309dfb5b547af21dbeabc58",
-    "92a11ed42896fcc16ef7ddd3a002c973ee4b3f3cf69b5ff171aab2ed1568de96",
-    "ae8e0598923ac355b57e64cd726e102aa4fb3ffd9a9bf6b7bbc4a3f256d55c84",
-    "91b653fb2aadb541a0cc573003447a16cde8dba7df4d8793d05b416cdb068319",
-    "aa7fa62764b20da108233c6df3f2b273b517bda1dec609ddca01e1f3ee8e57e8"
-];
+				"bb0a962879cbb970684ae81a5b3a48df76a0c0b16edd40d42f0d3cc4c2c1461f",
+				"cc07b77fae62cc67e2395a29361f5299a44e827db1de9919160da202d743799c",
+				"217150669c1324369d6cfb2e9793a65dd5dbadfceed64d9decae2a1350108c5b",
+				"23cfe8d8109a3659535cdf7afcce2cdad1601fc4ba93a59aafd915ef38993796",
+				"240446a6658d1bdd6f84a0d9409c2fdab0c819d21e4367bc5a6410f85aec39fd",
+				"1e9ae92984ec25a75ad4337a69b40591149304794309dfb5b547af21dbeabc58",
+				"92a11ed42896fcc16ef7ddd3a002c973ee4b3f3cf69b5ff171aab2ed1568de96",
+				"ae8e0598923ac355b57e64cd726e102aa4fb3ffd9a9bf6b7bbc4a3f256d55c84",
+				"91b653fb2aadb541a0cc573003447a16cde8dba7df4d8793d05b416cdb068319",
+				"aa7fa62764b20da108233c6df3f2b273b517bda1dec609ddca01e1f3ee8e57e8",
+			];
+			const reflowedParagraphDigests = [
+				"eb0a169723acfe0010da4e20998e7ad0cd7e96ab3b948eec09d66c1550a25a0f",
+				"4fec8c3952bc53270a530ad909e0cec8e7a84105d26e96693d7468a4a7285942",
+				"b8ea1ece7f197540a685e515568d94de0c0769ac4c6c6a50832d4cfa07c71350",
+				"fd28f9d8f5ec82387630e0feddfd6ca2dcf31f952cf373aedf8cc85aca5f53d3",
+				"e99784a32239deac1e1f4f7a802542ad8db08a372c2811bb59d0b669a2aedd6e",
+				"cf9c93ea2f3eb0db40057ed700c3d30141c3f30153ea7218aac123fab5d22629",
+				"dfc64d194be7b73bf3d7095f2433847b6858977706d092baa24e9d641d26054a",
+				"ae7c536d8d98ac4a8ba538d1b76cc21f0bf3b4883ac43aa2ffd54c5698324aa2",
+				"7d83a544b5d6082de0d2019aed7715984666cbb282cc56a9f89cb10105131081",
+				"4e7049e7273a6ccaf6e2f44db477f7bb4fe9a952423d5d201df018e2593fe486",
+			];
 			const reviewerRawHash = (text) => createHash("sha256").update(text).digest("hex");
-			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment);
-			const writeScope = "Never edit reviewed artifacts. The common review policy permits only the reviewer's writing-checker diff.";
-			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = originalParagraphDigests, count = 10) => {
+			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment && paragraph !== reflowedAmendment);
+			const writeScope = "Use a fresh `reviewer` or `adversarial` thread per review.\nNever edit the reviewed checkout.\n[Fault checks](review-write-scope.md) use your own outside clone.\nRun independent reviewers in parallel.";
+			const acceptsReviewerInputs = (source, expected = reviewerInput.expected, scope = writeScope, digests = reflowedParagraphDigests, count = 10) => {
 				const unit = reviewerInput.extract(source), paragraphs = inputParagraphs(source);
 				return unit.count === 1 && unit.text === expected && paragraphs.length === count
 					&& source.split(scope).length === 2
@@ -5735,8 +5791,22 @@ Record each grant in the override log.`,
 				id: ["one", "two"][index], changed: true, rejected: true, originalRuleCount, mutatedRuleCount: 0,
 			})));
 			const countResult = countAudit.inspect();
+			const reflowedInput = reviewerInput.extract(reviews).rawText;
+			const originalInput = reflowedInput.split(/\n\n/).map((paragraph) => paragraph.replaceAll("\n", " ")).join("\n\n");
+			const originalInputSource = reviews.replace(reflowedInput, originalInput);
+			const changedInputs = [
+				["changed word", reflowedInput.replace("Applicable designs", "Suitable designs")],
+				["removed paragraph", reflowedInput.slice(0, reflowedInput.lastIndexOf("\n\n"))],
+				["added paragraph", reflowedInput + "\n\nAdditional paragraph."],
+			];
 			checkAll("contract-review-inputs", "the complete input section protects all ten raw paragraphs and destination-only restrictions", [
 				["all ten approved paragraphs remain byte-identical and ordered", acceptsReviewerInputs(reviews), inputParagraphs(reviews).map(reviewerRawHash)],
+				["the original amendment leaves all ten original paragraphs in order", originalInputSource !== reviews && acceptsReviewerInputs(originalInputSource, reviewerInput.expected, writeScope, originalParagraphDigests), inputParagraphs(originalInputSource).map(reviewerRawHash)],
+				...changedInputs.map(([label, input]) => {
+					const source = reviews.replace(reflowedInput, input);
+					return [label, source !== reviews && !acceptsReviewerInputs(source)
+						&& !acceptsReviewerInputs(source, normalizeText(input)), inputParagraphs(source).length];
+				}),
 				["an unrelated appendix preserves the input contract and write scope", acceptsReviewerInputs(reviews + "\n## Editorial appendix\n\nNo policy here.\n"), "positive outside control"],
 				["the sample with a matching owner and label passes", acceptsSample(sampleInput + sampleLabel), sampleInput],
 				["different normalized owner text fails", !acceptsSample(sampleInput + sampleLabel, "Blue. Round."), sampleBody],
@@ -5748,15 +5818,18 @@ Record each grant in the override log.`,
 			const commonReview = readFileSync(paths.REVIEW_COMMON_POLICY_DOC, "utf8");
 			const hiddenDestination = readFileSync(join(REPO, "extension", "threads.ts"), "utf8").match(/^\s*content: (`Action temporary folder:[^\n]+`),$/m)?.[1];
 			const expectedDestination = '`Action temporary folder: ${path}\\nFollow the folder rules in the worker preamble.\\n`';
-			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "5e88766faf4b58aba0715e704b38619c02cb9a0c851c037700600d554f6a5784", expected = expectedDestination) =>
+			const acceptsReviewDestination = (source, hidden = hiddenDestination, digest = "2269bf9e42b6facec849cb4c47d479814a645608fd1e8047eede2bc479b62286", expected = expectedDestination) =>
 				reviewerRawHash(source) === digest && hidden === expected;
 			const samplePolicy = "Red.", sampleDigest = reviewerRawHash(samplePolicy), sampleDestination = "Box 1";
-			checkAll("contract-review-destinations", "both change states allow only the owned diff and the hidden destination adds no private reference", [
+			checkAll("contract-review-destinations", "each change state names its own diff destination, the guidance permits the reviewer's own outside clone, and the hidden destination adds no private reference", [
 				["the unchanged policy and generated destination pass", acceptsReviewDestination(commonReview) && acceptsReviewerInputs(reviews), "positive control"],
 				["matching sample policy and destination pass", acceptsReviewDestination(samplePolicy, sampleDestination, sampleDigest, sampleDestination), samplePolicy],
 				["different sample policy fails", !acceptsReviewDestination("Blue.", sampleDestination, sampleDigest, sampleDestination), "Blue."],
 				["different sample destination fails", !acceptsReviewDestination(samplePolicy, "Box 2", sampleDigest, sampleDestination), "Box 2"],
-				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Write only your own writing-checker diff in the supplied action folder. Write nothing else.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use. Write nothing else."), "both change states"],
+				["the review-only owner has its exact complete rule", reviewerRawHash(readFileSync(paths.REVIEW_WRITE_SCOPE_DOC, "utf8")) === "19ad4e42347938088096c40184608d8dfc7a99cd5d7501eee70bcba270c77a40", "complete owner source"],
+				["the common policy states the boundary and links the clone method to the owner", commonReview.split("\nNever edit the reviewed checkout.\n").length === 2 && commonReview.split("\n[Fault checks](review-write-scope.md) use your outside clone.\n").length === 2, "both common policy statements"],
+				["the opening and fix loop agree with the owner", acceptsReviewerInputs(reviews) && headingUnit("## Fix loop and gate verdicts")(reviews).rawText.split("\n").slice(0, 3).join("\n") === "Reviewers find.\nImplementers fix.\nReview threads never edit the reviewed checkout.", "both review rules statements"],
+				["open-change and no-change grants agree with the common policy", worker.changeGuidance("change-20261008T000000Z-00000000000000000000000000000000", true).includes("Put the diff in the supplied action folder.\nDelete the diff before finishing.") && worker.changeGuidance(undefined, true).includes("Delete the diff and its private folder after use."), "both change states"],
 			]);
 			const dispatchProductionRules = [
 				"Implementers map final source per [maps.md](maps.md).", "Fixers maintain maps per source commit.",
@@ -5843,6 +5916,19 @@ Record each grant in the override log.`,
 				const { count, text } = dispatchPolicyUnits[0].extract(source);
 				dispatchSamples.push({ id, count, text, pass: count === 0 && text === "" });
 			}
+			const dispatchIntro = "Every implementation dispatch carries this focused current-context block:";
+			const dispatchOwner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${dispatchIntro}`;
+			const dispatchLookalike = `\`\`\`text\n${dispatchIntro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+			const dispatchWithLookalike = `${dispatchLookalike}\n\n${dispatchOwner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\nEach implementation dispatch carries`;
+			for (const [id, source] of [
+				["current-ignores-earlier-quote", dispatchWithLookalike],
+				["current-accepts-space-after-quote", dispatchWithLookalike.replace("long.\n\n", "long.\n \n")],
+			]) {
+				const { count, text } = dispatchPolicyUnits[0].extract(source);
+				dispatchSamples.push({ id, count, text, pass: count === 1 && text ===
+					`${dispatchOwner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`,
+				});
+			}
 			const [implementationStart] = dispatchFrames[0];
 			for (const [id, start] of [
 				["first", implementationStart.replace("Every shelf has", "The first shelf has")],
@@ -5882,10 +5968,10 @@ Record each grant in the override log.`,
 				dispatchSamples.push({ id: `${index}-${id}`, ...result, pass: body !== dispatchBodies[index] && result.pass });
 			}
 			// Exact pins include the report and ownership rules after the trigger list.
-			const reportRule = regionUnit(/^For each code track, the implementer creates\n([\s\S]*?)(?=^Tracks are contiguous)/gm);
+			const reportRule = regionUnit(/^For each code track, the implementer creates(?: |\r?\n)([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
-			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff makes the successor the owner of the current folder. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
+			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. Only a replacement handoff transfers folder ownership. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
 			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
 				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
 			const acceptsLateRules = (source, expectedReport = expectedReportRule, expectedFork = expectedForkRule, readReport = reportRule, readFork = forkRule) =>
@@ -6741,7 +6827,7 @@ This document covers diagrams in user interactions, designs and maps.
 				["shortened", "## Color\nRed.", 1, false],
 				["changed", "## Color\nRed.\nGreen.", 1, false],
 			].map(([id, source, count, accepted]) => ({ id, passed: colorHeading(source).count === count && acceptsDefaultTemplate(source, colorHeading, count === 1 ? "Red. Blue." : "") === accepted }));
-			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Abandonment at any stage ends with \`slate_change close\`. No delivery artifact is needed for abandonment, and the close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
+			const expectedDisabledAccounting = normalizeText(`With draft publishing disabled, deliver accepted branch history in this sequence: 1. Before each intermediate code or design package, reconcile all accounting sources for that track and its subtree. Show record and range references only when a decision needs them. 2. Before the change package, reconcile every accounting source across the whole change. Complete each design-track acceptance before its marker. Retain all records and accepted histories through root final acceptance. 3. After root final acceptance, finish required markers after their acceptance decisions. Acceptance adds no commit or rewrite. Keep the local branch and accepted-marker branches until root closure. Use the local branch for delivery verification and resume. Follow [track-workflow.md](track-workflow.md) § Delivery and termination. 4. Before local delivery, check all history reachable from the delivered branch for private change records and private bytes, not only the final tree. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. Preserve reviewed state under [track-workflow.md](track-workflow.md) § Delivery history and accounting. Renew acceptance of the rewritten head before delivery verification. Verify the completed history and owning-log accounting separately against the accepted history and every required conclusion before closing with \`slate_change close\`. Keep all manual records and source chains. Only the user deletes the change folder. Every close follows \`track-workflow.md::tw-change-close\`. Abandonment at any stage needs no delivery artifact. A close deletes nothing. A publishing-disabled single-track change starts at step 2. A multi-track change repeats step 1 for each track, then runs steps 2 through 4.`);
 			const resolveDisabledAccounting = (source) => markedUnit("publishing-disabled-accounting")(source);
 			const acceptsDisabledAccounting = (source, extract = resolveDisabledAccounting, expected = expectedDisabledAccounting) => {
 				const resolved = extract(source);
@@ -6821,7 +6907,7 @@ Where a marker applies, it waits for required track acceptance and every request
 Complete machine gates, the package, and resolved blocking user notes before the marker.
 A single-track change asks only final change acceptance.
 Final change acceptance is always blocking.`),
-				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Close with \`slate_change close\` after delivery and verified owning-log accounting. Abandonment at any stage requires \`slate_change close\`, even without delivery. Closing deletes nothing. Keep local records untracked under § Session handoff and the research log.`),
+				normalizeText(`With draft publishing, [pr-publishing.md](pr-publishing.md) § After the merge owns change delivery accounting and root closure. Without publishing, use all owning accounting sources defined in [delivery-packages.md](delivery-packages.md) § Durable accounting.  Show references only for decisions. Never claim a future commit exists. After root final acceptance, finish markers after their required acceptance. Accepted history is delivery. Acceptance adds no commit or rewrite.  Keep accepted boundary evidence through verification. Never use target or host references for verification or resume. Before every change push and delivery in either setting, inspect history, not just the tree, for the private set in [change-records.md](change-records.md) § Design authority and privacy. Inspect every pushed branch or reference, including recorded workflows. Newly reachable history is unreachable from any reference on the destination remote. For local delivery, inspect all history reachable from the delivered branch. Name every pushed branch or reference explicitly. Forbid untargeted, all-branch, mirror, and matching pushes. On a match, pause. The user chooses rewrite before publication, explicit waiver, or abandonment. A waiver states the accepted exposure or evidence limit and grants no unstated publication permission. Apply the rewrite duties above before delivery verification. Verify the completed history and owning-log accounting separately before root closure. This sequence applies to any track count. Resolve or hand every open question to the user. Follow [user-notes.md](user-notes.md) for feedback and note accounting. Keep local records untracked under § Session handoff and the research log.`),
 			];
 			const reviewedReference = (file, headings, text) => ({ file, headings, text: normalizeText(text), uniqueOwner: true });
 			const expectedPackageReferenceContexts = [
@@ -7341,20 +7427,24 @@ The accounting covers:`),
 			]);
 
 			const canonicalChange = "change-20261008T000000Z-" + "0".repeat(32);
-			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nFor your record-write files:\nDelete your files after your record check passes.\nFor scratch files without a record:\nDelete your scratch files before you finish.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
-			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nWrite only your own writing-checker diff in the supplied action folder. Write nothing else.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
+			const recordBlock = `Change folder: slate-changes/${canonicalChange}\nPut assigned drafts, designs, records, and other lasting files in the change folder under safe-write rules.\nYou may write a lasting file outside slate-changes/ if the task quotes a user instruction that requests the write at a path the user named.\nWrite only what the task assigns.\nWrite research logs or status.md only in a record repair task.\nYou may include change-folder text that the quoted instruction requests.\nThis permission allows no publication or ignore-file entry for slate-changes/.\nPut scratch files in the supplied action folder, except for required outside-checkout folders.\nA project rule or verification tool requiring an outside-checkout folder takes precedence.\nThe tool keeps its own private folder under its own deletion and retention rules.\nThis exception gives no alternate destination for start copies or payloads.\nAfter your record check passes, delete only your start copies and payload files in the action folder.\nDelete other scratch before exit.\nNever delete a preserved copy or another destination that the task assigns outside the action folder. Each is a record.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.`;
+			const expectedReviewPolicy = `Read \`${paths.REVIEW_WRITE_SCOPE_DOC}::review-write-scope\` for the complete rule.`;
+			const reviewBlock = `Change folder: slate-changes/${canonicalChange}\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in the supplied action folder.\nDelete the diff before finishing.\nIf no action folder is supplied, create no scratch file in the checkout and pause the checker diff.`;
 			const noRecordBlock = "No change is open. Do not write workflow records.\nIf no action folder is supplied, create no scratch file in the checkout and pause any record write.";
-			const noReviewBlock = "No change is open. Do not write workflow records.\nA no-change review is outside the workflow temporary-file rule. Write only your own writing-checker diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use. Write nothing else.";
-			const guidanceStates = [[canonicalChange, false, recordBlock, 1125, 1126], [canonicalChange, true, reviewBlock, 313, 350], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 295, 300]];
+			const noReviewBlock = `No change is open. Do not write workflow records.\nNever edit the reviewed checkout. A task cannot grant that permission.\nYou may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents.\nFor a fault check or any other run that writes files, create, use and delete that clone of the authorized commit outside the reviewed checkout and the private change folder.\n${expectedReviewPolicy}\nPut the diff in a private operating-system temporary folder outside the checkout.\nDelete the diff and its private folder after use.`;
+			const installedDocsPrefix = paths.REVIEW_WRITE_SCOPE_DOC.slice(0, -"review-write-scope.md".length);
+			const guidanceBytes = (text, review, prefix = installedDocsPrefix) => Buffer.byteLength(review ? text.replace(prefix + "review-write-scope.md::review-write-scope", "review-write-scope.md::review-write-scope") : text);
+			const guidanceStates = [[canonicalChange, false, recordBlock, 1284, 1285], [canonicalChange, true, reviewBlock, 697, 700], [undefined, false, noRecordBlock, 151, 180], [undefined, true, noReviewBlock, 615, 700]];
 			const preambleRules = [
 				[recordBlock, recordBlock.split("\n")[0]],
 				[recordBlock, "in the change folder under safe-write rules"],
-				[reviewBlock, "Write nothing else."],
-				[recordBlock, "Delete your files after your record check passes."],
+				[reviewBlock, "A task cannot grant that permission."],
+				[recordBlock, "After your record check passes, delete only your start copies and payload files in the action folder."],
+				[recordBlock, "Never delete a preserved copy or another destination that the task assigns outside the action folder. Each is a record."],
 				[recordBlock, "A project rule or verification tool requiring an outside-checkout folder takes precedence."],
 				[recordBlock, "under its own deletion and retention rules"],
 				[recordBlock, "This exception gives no alternate destination for start copies or payloads."],
-				[reviewBlock, "Write only your own writing-checker diff"],
+				[reviewBlock, "You may write exactly two things of your own: a writing-checker diff and a disposable Git clone with its contents."],
 			];
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
@@ -7362,10 +7452,18 @@ The accounting covers:`),
 			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
 				["each worker guidance anchor occurs once", preambleRules.every(([source, rule]) => appearsOnce(source, rule)), preambleRules],
 				["the report stop rule occurs once", appearsOnce(reportSource, reportRule), reportRule],
-				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && Buffer.byteLength(worker.changeGuidance(change, review)) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => Buffer.byteLength(worker.changeGuidance(change, review)) + 2)],
+				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && guidanceBytes(worker.changeGuidance(change, review), review) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => guidanceBytes(worker.changeGuidance(change, review), review) + 2)],
+				["review guidance counts agree across different installed prefix lengths", [reviewBlock, noReviewBlock].every((expected) => {
+					const prefixes = ["/fixture/e/another/docs/", "/fixture/é/another/docs/"];
+					const [first, second] = prefixes.map((prefix) => expected.replace(installedDocsPrefix, prefix));
+					const portable = guidanceBytes(expected, true);
+					return Buffer.byteLength(first) !== Buffer.byteLength(second)
+						&& guidanceBytes(first, true, prefixes[0]) === portable
+						&& guidanceBytes(second, true, prefixes[1]) === portable;
+				}), "both review states"],
 				["same-group guidance precedes selected instructions and prompt documents without action paths", guidanceStates.every(([change, review, expected]) => JSON.stringify(worker.workerSystemPromptBlocks(true, review, "SELECTED", ["DOC"], worker.changeGuidance(change, review))) === JSON.stringify([worker.workerPreamble(true, review), expected, "SELECTED", "DOC"]) && !expected.includes("/tmp/action.")), guidanceStates],
-				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = Buffer.byteLength(worker.changeGuidance(change, review)); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
-				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => Buffer.byteLength(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n")).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],
+				["published system figures match production and keep independent limits", guidanceStates.every(([change, review, , , limit], i) => { const bytes = guidanceBytes(worker.changeGuidance(change, review), review); return folderBudget.includes(`| ${i < 2 ? "Open-change" : "No-change"} ${review ? "review" : "record-writing"} system | ${bytes} | 2 | ${bytes + 2} | ${limit} |`); }), guidanceStates],
+				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => guidanceBytes(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n"), review).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals${review ? " (portable)" : ""} are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],
 				["published preamble rows and component sizes match production", [
  ["Base", false, false], ["Base + complete writing guidance", true, false],
  ["Base + reviewer charter", false, true], ["Base + short writing guidance + reviewer charter", true, true]

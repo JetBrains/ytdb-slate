@@ -109,21 +109,22 @@ test("logical doctrine uses the cached static runtime policy without physical ro
   assert.match(doctrine, /Every `thread` call must name logical `model` and a short `reason`/);
   assert.match(doctrine, /Effort is fixed by policy/);
   assert.match(doctrine, /Model routing policy:/);
-  assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management such as modifying research logs[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
+  assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
   assert.match(doctrine, /\| sol-6\.2 \| 73 \| 9 \| default thread choice \|/);
   assert.match(doctrine, /Apply a more specific active guideline when it states an exception to a general preference\./);
-  assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\. \/ Do not select Astra 6\.3 as the default implementer\. \/ First choice for a bounded read-only investigation with repair instructions after two failed fix rounds\. \|/);
-  assert.doesNotMatch(doctrine, /\| (sol-6\.1|gpt-6-astra|astra-6\.2|claude-opus-5\.5) \|/);
+  assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Do not select Astra 6\.3 as the default implementer\. \|/);
+  assert.match(doctrine, /\| opus-5-6 \| 84 \| 15 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\./);
+  assert.doesNotMatch(doctrine, /\| (sol-6\.1|gpt-6-astra|astra-6\.2|claude-opus-5\.5|fable-5-2) \|/);
   assert.doesNotMatch(doctrine, /preferredProvider|permission openai\/|registry prices|context window|`effort`/);
   assert.match(doctrine, /orchestrator selects the model for a no-area track under the same ordinary guidance/);
 });
 
 test("rule 9 directs built-in implementation reviews without growing doctrine", { timeout: 5000 }, async () => {
   const doctrine = await renderDoctrine();
-  const rule = doctrine.match(/9\. Before review dispatch, follow [^\n]+\n   Implementation review: pass built-in perspectives and data\.\n   No-area model choice follows Lifecycle\./)?.[0];
+  const rule = doctrine.match(/9\. Follow [^\n]+ before review dispatch\. Read unless in context\.\n   Implementation review: pass built-in perspectives and data\.\n   No-area model choice follows Lifecycle\./)?.[0];
   assert.ok(rule);
   assert.ok(rule.includes(REVIEW_RULES_DOC));
-  assert.equal(rule.split(REVIEW_RULES_DOC).join("review-rules.md").length, 180);
+  assert.equal(rule.split(REVIEW_RULES_DOC).join("review-rules.md").length, 179);
   assert.equal(rule.split("\n").length, 3);
 });
 
@@ -135,14 +136,14 @@ test("logical doctrine production renders match published portable measurements"
     { path: "/fixture/b", source: "y".repeat(128), isDirectory: true, tools: [{ name: "c".repeat(64), description: "f".repeat(140) }, { name: "d".repeat(64), description: "g".repeat(140) }] },
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
-  assert.deepEqual(metric(runtime.promptText()!), { portable: 7261, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 12691, lines: 77, paths: 5 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2711, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 14231, lines: 90, paths: 6 });
+  assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 13473, lines: 79, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 15013, lines: 92, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 14659, lines: 93, paths: 6 });
-  assert.ok(metric(linked).portable * 1.05 < 26822);
+  assert.deepEqual(metric(linked), { portable: 15441, lines: 95, paths: 6 });
+  assert.ok(metric(linked).portable * 1.05 < 27664);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
 });
@@ -199,10 +200,10 @@ test("every declared doctrine composition fits the original production hook", { 
     return [runtime(), null, runtime({ router: { compressor: { models: [] } } }), runtime(replace(19401 - runtime(replace(1)).promptText()!.length)), runtime(projectRoster)];
   };
   const samePolicy = { router: { models: {
-    include: ["luna-6", "sol-6.2", "astra-6.3", "fable-5-2"],
-    exclude: ["astra-6.2"],
-    replace: SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
-    add: SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2"].includes(row.model)).map(({ source, ...row }) => row),
+    include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
+    exclude: ["astra-6.2", "fable-5-2"],
+    replace: SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
+    add: SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
   } } };
   const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(createLogicalRuntime, prefix);
   oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
@@ -219,10 +220,10 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 579;
-  const comparison = (before: string, after: string, fullPrompt: boolean): boolean[] => {
+  const fullPromptAllowance = 1397;
+  const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
-    return [reduction >= -(fullPrompt ? fullPromptAllowance : 0), before.split(basePrefix).length === after.split(prefix).length,
+    return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
       ...["/x/docs/", "/fixture/a-much-longer-installed-package/docs/"].map((p) => before.split(basePrefix).join(p).length - after.split(prefix).join(p).length === reduction)];
   };
   const domains = { options: [0, 1, 2, 3, 4, 5, 6, 7], trusted: [false, true], runtime: [0, 1, 2, 3], extensions: [0, 1, 2], change: [0, 1, 2, 3, 4], paused: [false, true], perspective: [false, true], optional: [false, true] };
@@ -244,7 +245,10 @@ test("every declared doctrine composition fits the original production hook", { 
     for (const index of runtime === 3 ? [3, 4] : [runtime]) {
       const before = await renderDoctrine(oldRuntimes[index], config, trusted, paused, undefined, extensions, change, reference.register);
       const after = await renderDoctrine(newRuntimes[index], config, trusted, paused, undefined, extensions, change);
+      const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
+      const reset = await renderDoctrine(newRuntimes[index], resetConfig, trusted, paused, undefined, extensions, change);
       assert.deepEqual(comparison(before, after, trusted), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
+      assert.deepEqual(comparison(before, reset, trusted, 1430), [true, true, true, true], JSON.stringify({ inSessionHandoff: true, options, trusted, runtime: index, change, paused, perspective, optional }));
       if (index === 4) fixedCount++;
       else count++;
     }
@@ -292,7 +296,7 @@ test("every declared doctrine composition fits the original production hook", { 
 
 test("P14 preserves exact conditional text, P13, and published byte figures", { timeout: 5000 }, async () => {
   const source = readFileSync(DESIGN_PRINCIPLES_DOC, "utf8"), budget = readFileSync(join(process.cwd(), "docs", "context-budget.md"), "utf8");
-  const body = "- **P14 — Put workflow steps in code.** *(Repo-local note, not from the report.)*\n"
+  const body = "- **P14 — Put workflow steps in code.**\n  *(Repo-local note, not from the report.)*\n"
     + "  Move a workflow step into Slate code when code can perform or check it in a mechanical, deterministic way.\n"
     + "  The move reduces the prompt text in the orchestrator context, and code performs the step the same way each time.\n"
     + "  A step stays as prompt text when the move would not reduce context usage, or when the user decided to keep it as text.\n";
@@ -314,7 +318,7 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     sampleBlock + samplePrior + "\n" + sampleTable,
     samplePrior + sampleBlock + "\n" + sampleTable + "\n" + sampleRow,
   ].map((text) => valid(text, sampleBlock, sampleRow)), [true, false, false]);
-  assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [429, 457, 145]);
+  assert.deepEqual([Buffer.byteLength(body), Buffer.byteLength(block), Buffer.byteLength(row)], [431, 459, 145]);
   const published = [
     "P14 enters neither injected totals nor the always-loaded principle subset.",
     "Read P14 only when reading [design-principles.md](design-principles.md).",
@@ -322,11 +326,11 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
     "Explaining or changing Slate can require design-principles.md.",
     "Unusual routing or compaction can also require design-principles.md.",
     "Routine dispatch does not require design-principles.md.",
-    "The P14 body contains 429 UTF-8 bytes, including the final line feed.",
-    "The heading and body contain 457 bytes.",
+    "The P14 body contains 431 UTF-8 bytes, including the final line feed.",
+    "The heading and body contain 459 bytes.",
     "The separate principle-table row contains 145 bytes without its final line feed.",
-    "A blank separator before § 5 of design-principles.md adds one byte outside the 457-byte figure.",
-    "The complete design-principles.md document adds 604 bytes for P14.",
+    "A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.",
+    "The complete design-principles.md document adds 606 bytes for P14.",
   ];
   const validBudget = (text: string, statements = published): boolean => statements.every((line) => text.split(line).length === 2);
   assert.ok(validBudget(budget));
@@ -335,7 +339,7 @@ test("P14 preserves exact conditional text, P13, and published byte figures", { 
   assert.deepEqual([sampleBudget, sampleStatements[0]!, sampleBudget + "\n" + sampleStatements[1]]
     .map((text) => validBudget(text, sampleStatements)), [true, false, false]);
   const p13 = source.slice(source.indexOf("- **P13"), source.indexOf("### Workflow steps in code") - 2);
-  assert.equal(createHash("sha256").update(p13).digest("hex"), "05322ebeef792c4face701dc9c45d1712a01aa3519e3bcc3133f8447118e0766");
+  assert.equal(createHash("sha256").update(p13).digest("hex"), "7b48a40c2c8ae43073138dd457e7540ae0634e99e60685e849444829de759367");
   assert.doesNotMatch(await renderDoctrine(), /Put workflow steps in code/);
 });
 
@@ -373,13 +377,13 @@ test("effective command reads current preferences without policy or provider wor
   assert.match(notices[0]!, /Remembered compressor selection: none/);
 });
 
-test("project startup settings merge causally and select claude-fable-5-2 at high when unscoped", { timeout: 5000 }, async () => {
+test("project startup settings merge causally and select claude-opus-5-6 at xhigh when unscoped", { timeout: 5000 }, async () => {
   const settingsPath = join(process.cwd(), ".pi", "settings.json");
   const projectSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
   assert.deepEqual(projectSettings, {
     defaultProvider: "anthropic",
-    defaultModel: "claude-fable-5-2",
-    defaultThinkingLevel: "high",
+    defaultModel: "claude-opus-5-6",
+    defaultThinkingLevel: "xhigh",
     packages: ["../../main", "npm:pi-smart-fetch@0.3.23", "npm:pi-web-search@1.7.0", "npm:pi-mcp-adapter@7.0.1"],
   });
   const agentDir = join(scratch, "startup-agent");
@@ -395,18 +399,22 @@ test("project startup settings merge causally and select claude-fable-5-2 at hig
   const resolverModule = await import(join(packageRoot, "model-resolver.js"));
   const manager = settingsModule.SettingsManager.create(process.cwd(), agentDir, { projectTrusted: true });
   assert.equal(manager.getDefaultProvider(), "anthropic");
-  assert.equal(manager.getDefaultModel(), "claude-fable-5-2");
-  assert.equal(manager.getDefaultThinkingLevel(), "high");
+  assert.equal(manager.getDefaultModel(), "claude-opus-5-6");
+  assert.equal(manager.getDefaultThinkingLevel(), "xhigh");
   assert.deepEqual(manager.getProjectSettings().packages, projectSettings.packages);
   const astra = { provider: "openai", id: "gpt-6.2-astra" };
-  const fable = { provider: "anthropic", id: "claude-fable-5-2" };
+  const opus = { provider: "anthropic", id: "claude-opus-5-6" };
   const other = { provider: "openai", id: "scoped" };
   const runtime = {
-    getModel: (provider: string, id: string) => provider === fable.provider && id === fable.id ? fable
+    getModel: (provider: string, id: string) => provider === opus.provider && id === opus.id ? opus
       : provider === astra.provider && id === astra.id ? astra
       : provider === other.provider && id === other.id ? other : undefined,
     hasConfiguredAuth: () => true,
-    getModels: () => [astra, fable, other],
+    getModels: () => [astra, opus, other],
+    getProviders: () => [
+      { id: "openai", name: "OpenAI", getModels: () => [astra, other] },
+      { id: "anthropic", name: "Anthropic", getModels: () => [opus] },
+    ],
     getAvailableSnapshot: () => [other],
   };
   const selected = await resolverModule.findInitialModel({
@@ -414,8 +422,8 @@ test("project startup settings merge causally and select claude-fable-5-2 at hig
     defaultProvider: manager.getDefaultProvider(), defaultModelId: manager.getDefaultModel(),
     defaultThinkingLevel: manager.getDefaultThinkingLevel(), modelRuntime: runtime,
   });
-  assert.strictEqual(selected.model, fable);
-  assert.equal(selected.thinkingLevel, "high");
+  assert.strictEqual(selected.model, opus);
+  assert.equal(selected.thinkingLevel, "xhigh");
   const scoped = await resolverModule.findInitialModel({
     scopedModels: [{ model: other, thinkingLevel: "low" }], isContinuing: false,
     defaultProvider: manager.getDefaultProvider(), defaultModelId: manager.getDefaultModel(),
@@ -434,17 +442,17 @@ for (const { name, args, expected, resume } of [
   {
     name: "uses the project default in a fresh unscoped session",
     args: [],
-    expected: { provider: "anthropic", id: "claude-fable-5-2", thinkingLevel: "high" },
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
   },
   {
     name: "prefers the eligible project default over the first scoped model",
-    args: ["--models", "openai/gpt-6.2-astra,anthropic/claude-fable-5-2"],
-    expected: { provider: "anthropic", id: "claude-fable-5-2", thinkingLevel: "high" },
+    args: ["--models", "openai/gpt-6.2-astra,anthropic/claude-opus-5-6"],
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
   },
   {
     name: "selects the first scoped model when only a different provider offers the default ID in scope",
-    args: ["--models", "openai/gpt-6.2-astra,openai/claude-fable-5-2"],
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
+    args: ["--models", "openai/gpt-6.2-astra,openai/claude-opus-5-6"],
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
   },
   {
     name: "honors the explicit provider, model and thinking level over the project defaults",
@@ -455,7 +463,7 @@ for (const { name, args, expected, resume } of [
     name: "restores a usable saved model over the project default",
     args: [],
     resume: true,
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
   },
 ]) test(`real Pi startup ${name}`, { timeout: 15000 }, () => {
   const trackedSettings = JSON.parse(readFileSync(join(process.cwd(), ".pi", "settings.json"), "utf8"));
@@ -466,8 +474,8 @@ for (const { name, args, expected, resume } of [
   };
   assert.deepEqual(trackedDefaults, {
     defaultProvider: "anthropic",
-    defaultModel: "claude-fable-5-2",
-    defaultThinkingLevel: "high",
+    defaultModel: "claude-opus-5-6",
+    defaultThinkingLevel: "xhigh",
   });
   const cliScratch = mkdtempSync(join(tmpdir(), "slate-startup-cli-"));
   const projectDir = join(cliScratch, "project");
@@ -496,13 +504,13 @@ for (const { name, args, expected, resume } of [
           baseUrl: "http://127.0.0.1:9/v1",
           apiKey: "literal-offline-startup-key",
           api: "openai-completions",
-          models: [model("gpt-6.2-astra"), model("claude-fable-5-2"), model("explicit-startup-model")],
+          models: [model("gpt-6.2-astra"), model("claude-opus-5-6"), model("explicit-startup-model")],
         },
         anthropic: {
           baseUrl: "http://127.0.0.1:9/v1",
           apiKey: "literal-offline-startup-key",
           api: "anthropic-messages",
-          models: [model("claude-fable-5-2"), model("explicit-startup-model")],
+          models: [model("claude-opus-5-6"), model("explicit-startup-model")],
         },
       },
     }));
@@ -570,7 +578,7 @@ test("single-action doctrine requires new threads and episode references", { tim
   assert.match(doctrine, /Follow-ups need new threads\./);
   const boundaryDuty = /No worker conversation crosses (?:threads|that boundary)\./;
   assert.match(doctrine, boundaryDuty);
-  assert.match(doctrine, /Slate loads them in worker prompts\./);
+  assert.match(doctrine, /Slate loads episodes in worker prompts\./);
   assert.doesNotMatch(doctrine, /freshContext|threadChoice|restart/);
 });
 
@@ -620,18 +628,18 @@ test("fixed doctrine preserves loading clauses and resolves filenames beside Lif
     const retained = "Use [track-workflow.md](track-workflow.md) § Recursive planning and loading for record triggers.\nEntering a design track triggers its research log and nested gates.\nAn ordinary code track or a high-level design alone triggers neither extra record.\nThat section names the exceptions for standalone designs and maps.\nQuestions follow unresolved decisions rather than record or track counts.\n";
     const valid = (text: string) => text === retained && !text.includes("Use [design-principles.md]");
     assert.ok(valid(proportional));
-    assert.ok(readFileSync(DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.** Doctrine rule 10 points to this document."));
+    assert.ok(readFileSync(DESIGN_PRINCIPLES_DOC, "utf8").includes("**Tier 2 — on demand.**\n  Doctrine rule 10 points to this document."));
   }
 });
 
 test("doctrine uses approved focus states, the four-part proof, and effective gates", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes("Keep separate change/track records. NAMED: defect, place, consequence, review contribution. Judge proof sufficiency internally."));
+  assert.ok(doctrine.includes("Keep change/track records separate. NAMED: defect, place, consequence, review contribution. Judge proof sufficiency privately."));
   assert.ok(doctrine.includes("Proved areas add specialists and one Reviewer I."));
-  assert.ok(doctrine.includes("Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work, even documentation-only."));
-  assert.ok(doctrine.includes("Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only."));
+  assert.ok(doctrine.includes("Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design, even documentation-only."));
+  assert.ok(doctrine.includes("Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only."));
   assert.ok(doctrine.includes("Size adds no specialist, design adversary or track acceptance."));
-  assert.ok(doctrine.includes("If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later."));
+  assert.ok(doctrine.includes("If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later."));
   assert.doesNotMatch(doctrine, /Every track (?:also )?gets Reviewer I\./);
   assert.ok(doctrine.includes("Late areas add only specialists if Reviewer I ran."));
   const workflow = readFileSync(TRACK_WORKFLOW_DOC, "utf8");
@@ -640,7 +648,7 @@ test("doctrine uses approved focus states, the four-part proof, and effective ga
   assert.doesNotMatch(doctrine, /Reviewer I remains required on every track|Review every track with Reviewer I/);
   assert.ok(doctrine.includes(`Definitions: ${BLAST_RADIUS_DOC}. Lifecycle: ${TRACK_WORKFLOW_DOC}.`));
   assert.doesNotMatch(doctrine, /Concurrency defect|Data loss|Security weakness|Licensing exposure/);
-  assert.ok(doctrine.includes("Judge proof sufficiency internally."));
+  assert.ok(doctrine.includes("Judge proof sufficiency privately."));
   assert.ok(doctrine.includes("User judges the solution."));
 });
 
@@ -659,7 +667,7 @@ test("doctrine reuses known facts and only applicable user authorization", { tim
 
 test("design gates state validation, adversarial review, and final approval as one ordered contract", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes("Each proved DESIGN-TRIGGERING area requires design, user validation, focus reconfirmation, adversarial design review, and final approval."));
+  assert.ok(doctrine.includes("Each proved DESIGN-TRIGGERING area needs design, user validation, focus reconfirmation, adversarial design review, and final approval."));
   assert.doesNotMatch(doctrine, /final design approval before.*adversarial design review/);
 });
 
@@ -667,7 +675,7 @@ test("design gates state validation, adversarial review, and final approval as o
 // against the canonical acceptance facts. The tests below check rendering.
 test("doctrine states research-log, packet, and reviewer rules", { timeout: 5000 }, async () => {
   const doctrine = (await renderDoctrine()).replace(/\s+/g, " ");
-  assert.ok(doctrine.includes(`Before review dispatch, follow ${REVIEW_RULES_DOC}. Read unless in context.`));
+  assert.ok(doctrine.includes(`Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.`));
   assert.ok(doctrine.includes("Implementation review: pass built-in perspectives and data."));
   assert.ok(doctrine.includes("No-area model choice follows Lifecycle."));
   assert.doesNotMatch(doctrine, /Verification or gate machinery receives the general implementation reviewer|engaged focus areas|Review every track with Reviewer I/);
@@ -688,6 +696,16 @@ test("rule 8 renders exact feature-off and enabled publishing tails", { timeout:
   const combined = (await renderDoctrine(undefined, { workflow: { draftPRs: true, routingRecommendations: true } })).replace(/\s+/g, " ");
   assert.ok(combined.includes("Draft PRs: one per change on one branch. Only users merge after final acceptance."));
   assert.ok(combined.includes(`Follow ${PR_PUBLISHING_DOC}.`));
+});
+
+test("rule 8 adds only the trusted same-session handoff clause", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const before = await renderDoctrine();
+  const anchor = `Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.`;
+  assert.ok(before.includes(anchor));
+  assert.equal(await renderDoctrine(undefined, config), before.replace(anchor, anchor + " At due handoffs, call `handoff`."));
+  assert.equal(await renderDoctrine(undefined, { workflow: { inSessionHandoff: false } }), before);
+  assert.equal(await renderDoctrine(undefined, config, false), await renderDoctrine(undefined, {}, false));
 });
 
 test("routing-recommendation doctrine is trusted, opt-in, and feature-off inert", { timeout: 5000 }, async () => {
@@ -771,6 +789,8 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
     "- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
+    "- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+    "- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
   ];
   const interaction = (source: string, heading: string, indent: string) => {
     const sections = source.split(heading + "\n");
@@ -792,28 +812,28 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
     "\n" +
     "Plan. Workers execute.\n" +
     "\n" +
-    "1. Do tactical work only through bounded `thread` actions. You cannot edit files or run commands.\n" +
+    "1. Do all tactical work via bounded `thread` actions. Never edit files or run commands. Write records only with `slate_log` or `slate_status`.\n" +
     "2. Dispatch independent actions in parallel in one turn.\n" +
     "3. Each `thread` starts one action. Follow-ups need new threads. No worker conversation crosses threads.\n" +
-    "4. Pass prior episode ids in `context`, not repeated content. Slate loads them in worker prompts.\n" +
+    "4. Use episode ids in `context`, not text. Slate loads episodes in worker prompts.\n" +
     "5. Orient with read-only tools. Delegate substantial work.\n" +
-    "6. Update strategy after episodes. Partial responses fail. No-response failures use fixed episodes. Adapt to STATUS: FAILED. Never retry blindly.\n" +
+    "6. Adapt after episodes and on STATUS: FAILED. Partial responses fail. No-response failures use fixed episodes. No blind retries.\n" +
     "7. Show content once, then changes from last shown, else approved. Unchanged: one sentence, no approval. Group decisions, separate choices.\n" +
-    "8. Keep separate change/track records. NAMED: defect, place,\n" +
-    "   consequence, review contribution. Judge proof sufficiency internally. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need design before work,\n" +
-    "   even documentation-only. Implementer reports approximate size in response and report. Above 100 adds Reviewer I except documentation-only.\n" +
-    "   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I unless documentation-only. No late design. Use larger size later.\n" +
+    "8. Keep change/track records separate. NAMED: defect, place,\n" +
+    "   consequence, review contribution. Judge proof sufficiency privately. Proved areas add specialists and one Reviewer I. Estimate tracks first. Multi-track work or estimates >100 counted lines need prior design,\n" +
+    "   even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.\n" +
+    "   Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.\n" +
     "   Late areas add only specialists if Reviewer I ran. Definitions: blast-radius.md.\n" +
     "   Lifecycle: track-workflow.md. User judges the solution.\n" +
     "   Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.\n" +
     "   Apply evidence and prior answers first.\n" +
-    "   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area requires design, user\n" +
+    "   Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user\n" +
     "   validation, focus reconfirmation, adversarial design review, and final approval.\n" +
     "   Lifecycle governs blocking code-track acceptance regardless of proved areas.\n" +
     "   Final acceptance always blocks.\n" +
     "   Lifecycle governs short plans, internal splits, packages and behavior summaries.\n" +
     "   Keep workflow records in the change folder.\n" +
-    "9. Before review dispatch, follow review-rules.md. Read unless in context.\n" +
+    "9. Follow review-rules.md before review dispatch. Read unless in context.\n" +
     "   Implementation review: pass built-in perspectives and data.\n" +
     "   No-area model choice follows Lifecycle.\n" +
     "10. Design rationale: design-principles.md. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.\n" +
@@ -851,33 +871,74 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.doesNotMatch(normalized, /\bSENT\d+\b/);
 });
 
+const invalidRosterLine = "invalid roster line; update docs/writing-guidance.md in the same commit";
+
+function compareWritingRoster(lines: string[], expected: readonly string[]): void {
+  const entries: string[] = [];
+  for (const line of lines) {
+    const startsEntry = /^- .+$/.test(line);
+    const continuesEntry = /^  \S.*$/.test(line);
+    assert.ok(startsEntry || continuesEntry, invalidRosterLine);
+    if (startsEntry) {
+      entries.push(line.slice(2));
+    } else {
+      assert.ok(entries.length > 0, "writing roster continuation has no entry");
+      entries[entries.length - 1] += " " + line.slice(2);
+    }
+  }
+  assert.deepEqual(entries, expected, "writing roster changed; update docs/writing-guidance.md in the same commit");
+}
+
 test("writing guide rosters match the frozen production rosters", () => {
   const guide = readFileSync(WRITING_GUIDANCE_DOC, "utf8");
-  const bullets = (start: string, end: string): string[] => {
+  const rosterLines = (start: string, end: string): string[] => {
     const from = guide.indexOf(start);
     const to = guide.indexOf(end, from + start.length);
     assert.ok(from >= 0 && to > from, "roster markers missing; update docs/writing-guidance.md in the same commit");
     const lines = guide.slice(from + start.length, to).split("\n");
     while (lines[0] === "") lines.shift();
     while (lines.at(-1) === "") lines.pop();
-    assert.ok(lines.every((line) => /^- .+$/.test(line)), "invalid roster line; update docs/writing-guidance.md in the same commit");
-    return lines.map((line) => line.slice(2));
+    return lines;
   };
   const cue = "The `Interaction requirements:` block follows the design requirements.\nThe block covers forms, internal records, file requests and complete explanations.";
   const scope = "This exact scope guard follows the interaction requirements:";
   assert.equal(guide.split(cue).length, 2);
   assert.ok(guide.includes(cue + "\n" + scope));
   assert.ok(Object.isFrozen(WRITING_REQUIREMENTS) && Object.isFrozen(DESIGN_REQUIREMENTS));
-  assert.deepEqual(
-    bullets("The doctrine includes these ten requirements in this order:", "The doctrine also renders"),
+  compareWritingRoster(
+    rosterLines("The doctrine includes these ten requirements in this order:", "The doctrine also renders"),
     WRITING_REQUIREMENTS.map((entry) => entry.text),
-    "writing roster changed; update docs/writing-guidance.md in the same commit",
   );
+  const designLines = rosterLines("The seven design requirements are:", cue);
+  assert.ok(designLines.every((line) => /^- .+$/.test(line)), invalidRosterLine);
   assert.deepEqual(
-    bullets("The seven design requirements are:", cue),
+    designLines.map((line) => line.slice(2)),
     DESIGN_REQUIREMENTS.map((entry) => entry.text),
     "design roster changed; update docs/writing-guidance.md in the same commit",
   );
+});
+
+const sampleWritingRoster = ["The tile is blue. The tile is square. The tile is smooth.", "The frame is green."];
+
+test("writing roster joins a three-line entry to its one-line form", () => {
+  compareWritingRoster(["- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green."], sampleWritingRoster);
+  compareWritingRoster(["- The tile is blue.", "  The tile is square.", "  The tile is smooth.", "- The frame is green."], sampleWritingRoster);
+});
+
+for (const [name, lines] of [
+  ["a changed word", ["- The tile is red. The tile is square. The tile is smooth.", "- The frame is green."]],
+  ["a removed entry", ["- The tile is blue. The tile is square. The tile is smooth."]],
+  ["an added entry", ["- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green.", "- The shelf is narrow."]],
+] as const) {
+  test(`writing roster rejects ${name}`, () => {
+    assert.throws(() => compareWritingRoster([...lines], sampleWritingRoster), /writing roster changed/);
+  });
+}
+
+test("writing roster rejects a continuation before any entry", () => {
+  assert.throws(() => compareWritingRoster([
+    "  The shelf is narrow.", "- The tile is blue. The tile is square. The tile is smooth.", "- The frame is green.",
+  ], sampleWritingRoster), /writing roster continuation has no entry/);
 });
 
 test("mode uses the five-turn reminder fallback when writing config is absent", { timeout: 5000 }, async () => {
@@ -920,30 +981,25 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
 // what a pause permits and requires. Reverting it to the pre-change claim that
 // dispatches are rejected left the whole suite green, so the text is pinned
 // here word for word, through the real registered before_agent_start handler.
-test("the paused doctrine states worker availability and the one-writer save contract", { timeout: 5000 }, async () => {
+test("the paused doctrine states worker availability and the ordered log saves", { timeout: 5000 }, async () => {
   const running = await renderDoctrine();
   const paused = await renderDoctrine(undefined, {}, true, true);
   assert.equal(running.includes("PAUSED"), false, "an unpaused session must carry no pause text");
   assert.ok(paused.startsWith(running), "the addendum must be appended after the ordinary doctrine");
 
   assert.doesNotMatch(paused.slice(running.length), /context budget exceeded|reached.*budget/);
-  const addendum = paused.slice(running.length).replace(/\s+/g, " ").trim();
+  const rawAddendum = paused.slice(running.length);
+  assert.deepEqual([rawAddendum.length, rawAddendum.split("\n").length], [574, 13]);
+  const addendum = rawAddendum.replace(/\s+/g, " ").trim();
   assert.equal(
     addendum,
-    "# PAUSED" +
-      " Slate is paused for handoff. Orchestrator worker dispatches remain available." +
-      " Save the project state in the research log through exactly one worker at a time." +
-      " Wait for that worker result and verify that it reports success before writing the final handoff brief." +
-      " If preparation fails or is incomplete, report that fact and do not claim that the state was saved." +
-      " Do not start other user work." +
-      " Reply with a concise handoff brief (overall goal, per-thread state with episode ids, immediate next actions)" +
-      " and direct the user to run /slate handoff [optional focus].",
+    "# PAUSED Worker dispatch and owner slate_log stay open. No other user work. Use Lifecycle's save rules. Verify typed saves: subtree if present, then root. Root names any required subtree entry. Brief after verified saves. If failed or unverified, stop saves and give a failure brief. Report failed or incomplete preparation. Say \"not written\" only for proved no-write. Unknown: report an unverified write. Start the brief with the recovery stop and pending repair steps. Give goal, thread states with episode ids and next actions. Request /slate handoff [optional focus].",
   );
   // Order is part of the contract: one writer, then the result check, then the
   // brief. A reordered addendum would still contain every sentence.
-  const writer = addendum.indexOf("exactly one worker at a time");
-  const verify = addendum.indexOf("verify that it reports success");
-  const brief = addendum.indexOf("Reply with a concise handoff brief");
+  const writer = addendum.indexOf("Verify typed saves: subtree if present, then root");
+  const verify = addendum.indexOf("Brief after verified saves");
+  const brief = addendum.indexOf("Give goal, thread states");
   assert.ok(writer > 0 && writer < verify && verify < brief);
 });
 
@@ -953,6 +1009,55 @@ test("budget pause instructions name their purpose without growing the paused do
   assert.match(budget, /\/slate handoff --context-budget \[optional\s+focus\]/);
   assert.equal(budget.length - legacy.length, " --context-budget".length);
   assert.doesNotMatch(legacy, /--context-budget|context budget exceeded/);
+  const running = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Brief after verified saves. If failed or unverified, stop saves and give a failure brief.
+Report failed or incomplete preparation. Say "not written" only for proved no-write.
+Unknown: report an unverified write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.
+Request /slate handoff [optional focus].`;
+  assert.equal(legacy, running + expected);
+  assert.equal(budget, running + expected.replace("/slate handoff", "/slate handoff --context-budget"));
+});
+
+test("the in-session pause addendum names the tool and only the applicable purpose", { timeout: 5000 }, async () => {
+  const config = { workflow: { inSessionHandoff: true } };
+  const running = await renderDoctrine(undefined, config);
+  const legacyRunning = await renderDoctrine();
+  const expected = `
+
+# PAUSED
+
+Worker dispatch and owner slate_log stay open.
+No other user work. Use Lifecycle's save rules.
+Verify typed saves: subtree if present, then root. Root names any required subtree entry.
+Stop saves on failure or unknown result. Explain it in the brief.
+Say "not written" only for proved no-write.
+Start the brief with the recovery stop and pending repair steps.
+Give goal, thread states with episode ids and next actions.`;
+  for (const reason of [undefined, "context-budget", "adoption"] as const) {
+    const paused = await renderDoctrine(undefined, config, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(paused.startsWith(running));
+    const addendum = paused.slice(running.length);
+    if (reason === "adoption") { assert.equal(addendum, ""); continue; }
+    const legacy = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    assert.ok(legacy.startsWith(legacyRunning));
+    const legacyAddendum = legacy.slice(legacyRunning.length);
+    assert.ok(addendum.length <= Math.min(legacyAddendum.length, reason === "context-budget" ? 591 : 574));
+    assert.ok(addendum.split("\n").length <= Math.min(legacyAddendum.split("\n").length, 13));
+    assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
+    assert.equal(addendum, expected + (reason === "context-budget"
+      ? "\nCall handoff promptly with the brief and purpose context-budget."
+      : "\nDo not wait for workers.\nCall handoff with the brief."), reason ?? "pause without a cause");
+    if (!reason) assert.doesNotMatch(addendum, /context-budget/);
+  }
 });
 
 test("turning slate off clears both the pause and its cause", { timeout: 5000 }, async () => {
@@ -1107,6 +1212,33 @@ test("the current duty registry retains its digest and clause counts", () => {
   assert.ok(acceptsSafeWriteDuty(dutySources, clauses));
 });
 
+test("record repair rules retain approval, isolation, recovery and handoff duties", () => {
+  const [repair] = dutySources.E.split("## Record repair task\n").slice(1);
+  assert.ok(repair);
+  for (const [risk, rule] of [
+    ["concurrency", /End on a checked worker result or, if missing or unclear, only on stop evidence\.\s+Until then, make no tool call and start no other writer for the record\.\s+Then inspect the record and any copy before writing to the record\./],
+    ["data loss", /first copy only readable record bytes unchanged within that folder\. Follow no link to another file\./],
+    ["data loss", /Changing without a copy needs user approval of loss\.\s+If state differs from approval, stop before any change and report\./],
+    ["security", /User approval in conversation permits dispatch despite an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
+    ["security", /Changed text is unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
+    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
+  ] as const) assert.match(repair, rule, risk);
+});
+
+test("the common record rules own worker read assignments and attempt entry writers", () => {
+  for (const duty of [
+    "Drafts read common rules only.",
+    "Reports use generated guidance plus common/worker map rules.",
+    "Before design/map/plan dispatch, use `slate_log` for checked operation and attempt entries.",
+  ]) assert.equal(dutySources.C.split(duty).length, 2);
+  for (const duplicate of [
+    "Drafts read only common rules.",
+    "Reports use generated guidance plus map reads.",
+    "The orchestrator appends and checks these entries with `slate_log`.",
+  ]) assert.ok(!dutySources.W.includes(duplicate));
+  assert.equal(dutySources.W.split("See Manual records and safe writes for required reads and attempt entry duties.").length, 2);
+});
+
 test("current duties allow unrelated text at the end of each document", () => {
   assert.ok(safeWriteDuties.every(([, clauses]: any) => acceptsSafeWriteDuty(dutySources, clauses)));
   for (const key of ["C", "W", "E"]) {
@@ -1252,6 +1384,34 @@ test("the audit rejects missing, unexpected, duplicate, incomplete, reordered an
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 const read = (file: string) => readFileSync(new URL(`../docs/${file}.md`, import.meta.url), "utf8");
+const normalizePolicy = (file: string, source: string) => {
+  if (file !== "track-workflow") return normalize(source);
+  const pattern = /^(Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries\.\r?\nEvery implementation dispatch carries this focused current-context block:\r?\n(?:[^\S\r\n]*\r?\n)*[ \t]*>[^\r\n]*)((?:\r?\n[ \t]*>[^\r\n]*)*)/gm;
+  const matches = [...source.matchAll(pattern)];
+  return normalize(matches.length === 1 ? source.replace(
+    pattern, (_block, first, rest) => first + rest.replace(/(\r?\n)[ \t]*> ?/g, "$1"),
+  ) : source);
+};
+
+test("dispatch preparation only changes the unique owned quote", () => {
+  const intro = "Every implementation dispatch carries this focused current-context block:";
+  const owner = `Edit logged maps: name eligible stored-bytes hash, verified preserved-copy path and checked entries.\n${intro}`;
+  const example = `\`\`\`text\n${intro}\n\n> Alpha.\n> Beta.\n\n\`\`\``;
+  const owned = `${owner}\n\n> The box is red.\n> The lid is flat.\n> The handle is long.\n\n`;
+  const source = `${example}\n\n${owned}`;
+  assert.equal(normalizePolicy("track-workflow", source),
+    `\`\`\`text ${intro} > Alpha. > Beta. \`\`\` ${owner.replace("\n", " ")} > The box is red. The lid is flat. The handle is long.`);
+  const repeated = source + owned;
+  assert.equal(normalizePolicy("track-workflow", repeated), normalize(repeated));
+  for (const [label, quote] of [
+    ["white space after", "\n\n> The cup is blue.\n> The plate is round.\n \n"],
+    ["white space before", "\n\t  \u00a0\n> The cup is blue.\n> The plate is round.\n\n"],
+    ["indented quote", "\n\n  > The cup is blue.\n\t> The plate is round.\n\n"],
+  ]) {
+    assert.equal(normalizePolicy("track-workflow", `${owner}${quote}Outside.\n> Still outside.`),
+      `${owner.replace("\n", " ")} > The cup is blue. The plate is round. Outside. > Still outside.`, label);
+  }
+});
 
 // Independent policy expectations make each weakening observable without a hash refresh.
 const policies: Record<string, Record<string, string>> = {
@@ -1276,27 +1436,27 @@ const policies: Record<string, Record<string, string>> = {
     mapFamilies: "`root-baseline-map.md`, `track-<number>-baseline-map.md` and `track-<number>-implementation-map.md` explain source, not requirements.",
     singleTrack: "Single-track root baselines use code-track detail.",
     facts: "Map changes grant no approval and change no design identity.",
-    draftCheck: "Record-only workers write logs/status, store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.",
-    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Neither writes logs.",
+    draftCheck: "Record-only workers store assigned designs/baseline maps/plans from drafts with whole-byte checks, and create successor designs/plans/maps, including source-only maps.",
+    writers: "Implementers write only their own reports and assigned implementation maps. Fixers append their reports and edit assigned maps. Workers write research logs or `status.md` only in a record repair task that names the record and exact operation. Change nothing else.",
     workflowScope: "In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.",
     fullHash: "Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.",
     loggedEvidence: "Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.",
-    afterWrite: "Before edits/evidence use, a record-only worker checks stored bytes against the reported hash. Log only the agreed full hash and check the entry.",
+    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry.",
     baselineIdentity: "Baseline entries also record path and source commit.",
     noApproval: "Storage identity grants no approval.",
-    logDispatch: "Only the orchestrator dispatches hash logging.",
+    logDispatch: "The orchestrator writes logs only with `slate_log`.",
     editBarrier: "Eligible: same-record verified-write/successor/adoption identities within the owning log's read boundary. Edit/successor selectors use the latest eligible record-path entry. Match current bytes or pause. Retained-copy adoption changes no selector.",
-    preserve: "Before edits, match identity and check record-only logging of separate command retention beside it.",
+    preserve: "Before edits, match identity and check the retention entry for the separate command copy.",
     copyStatus: "Only designs/plans need pre-write bindings. Maps need stored agreement with their writer's reported payload hash before checked logging.",
     preservationLog: "Edit tasks name the eligible stored-bytes hash, verified preserved-copy path and checked entries.",
-    adoption: "Adoption: a record-only worker verifies equality with an eligible same-record copy and logs its hash.",
+    adoption: "Adoption: a record-only worker verifies equality with an eligible same-record copy. The orchestrator logs the verified identity and its adoption.",
     adoptionExclusions: "An unlogged draft or filename hash cannot establish adoption.",
     unrelatedCopies: "Retain other copies as non-evidence that never blocks work.",
     compatibility: "Recorded authority and evidence rules apply until user-authorized migration. Track opening is not migration. `versions/` whole bytes must match filename hashes. `.vN.md` whole bytes must match owning-log hashes.",
     retention: "Drafts, designs and records outlive the action. Write records with built-in tools.",
     immutableCopies: "Never change or delete a versioned copy.",
     successorSource: "Keep successor design/map/plan sources read-only. Name the direct source, its source chain and each owning log’s recorded read boundary.",
-    successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity, then logs it.",
+    successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity. The orchestrator logs it before dispatch.",
     successorBoundary: "Later entries supply no identity. A failed check gives no identity and pauses affected reliance.",
     handoff: "A trusted handoff retaining the folder creates no fork.",
     retainedPrivacy: "Retained copies keep record privacy/reviewer-input restrictions.",
@@ -1310,7 +1470,8 @@ const policies: Record<string, Record<string, string>> = {
     restorationExecution: "Otherwise retain changed bytes with checked recovery-only logging before restoration. Check restored bytes before retry.",
   },
   "record-write-recovery": {
-    firstWrite: "Failed or unclear `status.md`: retry a whole rewrite. A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries.",
+    statusRecovery: "Inspect unclear or failed `status.md` writes. Repair a replacement with a checked full write. For unknown track log or status creation, inspect the final name after stop evidence. Retry if absent. Count arrival only if bytes match the `slate_log` description or saved status `content`. For an unproved occupant, pause and tell the user. Never overwrite a creation occupant in tool recovery.",
+    firstWrite: "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries.",
     missingCopy: "Missing or different preservation copy: leave current unchanged. Retry preservation only within its checked first attempt + one next-name retry allowance.",
     recoveryOrder: "If unchanged, retry only the edit.",
     recoveryPause: "Unclear or failed edit: compare with its intended logged copy. Unverifiable copy pauses replacement. Never guess a copy.",
@@ -1344,7 +1505,7 @@ const hasPolicyPhrases = (text: string, phrases: readonly string[]) => phrases.e
 for (const [file, rules] of Object.entries(policies)) {
   for (const [name, rule] of Object.entries(rules)) {
     test(`${file} has one ${name} clause`, () => {
-      const source = normalize(read(file));
+      const source = normalizePolicy(file, read(file));
       const accepts = (text: string) => hasPolicyPhrases(text, Object.values(rules));
       assert.ok(accepts(source), file);
       assert.ok(accepts(`${source} Unrelated framing.`));
@@ -1366,8 +1527,8 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["change-records", "unscoped pre-edit barrier", "Edit/successor selectors use the latest eligible record-path entry."],
     ["change-records", "new code track implicitly migrates recorded change", "In new/migrated changes, multi-track code tracks use"],
     ["change-records", "fixer report append forbidden", "Fixers append their reports and edit assigned maps."],
-    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear creation: only common command-result retries."],
-    ["change-records", "successor logs before checking", "then logs it."],
+    ["record-write-recovery", "first-write retry blocked", "A logged interrupted edit stays an edit even when the destination vanishes. Absent destination: command-creation restoration from a verified eligible source. Failed or unclear command creation: only common command-result retries."],
+    ["change-records", "successor logs before checking", "The orchestrator logs it before dispatch."],
     ["change-records", "failed successor check supplies identity", "A failed check gives no identity and pauses affected reliance."],
     ["safe-record-write", "versioned map form removed", "immutable unused versioned names beside the record"],
     ["change-records", "retention ends with action", "Drafts, designs and records outlive the action."],
@@ -1377,8 +1538,8 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["safe-record-write", "occupied preservation name", "Never change occupants."],
     ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created."],
     ["change-records", "missing pre-edit log identity", "Match current bytes or pause."],
-    ["change-records", "failed preservation log check", "check record-only logging of separate command retention beside it."],
-    ["change-records", "failed resulting log check", "Log only the agreed full hash and check the entry."],
+    ["change-records", "failed preservation log check", "check the retention entry for the separate command copy."],
+    ["change-records", "failed resulting log check", "For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry."],
     ["change-records", "short hash", "Versions need all 64 hexadecimal characters"],
     ["safe-record-write", "sequence-only recovery", "Never guess."],
     ["safe-record-write", "unverified recovery", "intended eligible logged restore copy."],
@@ -1400,7 +1561,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["track-workflow", "migration folds in a correction", "Later corrections need a new user-approved design version."],
   ] as const;
   for (const [file, scenario, operand] of cases) {
-    const source = normalize(read(file));
+    const source = normalizePolicy(file, read(file));
     const accepts = (text: string) => hasPolicyPhrases(text, Object.values(policies[file]!));
     assert.ok(accepts(source), scenario);
     assert.equal(source.split(operand).length - 1, 1, scenario);
@@ -1416,9 +1577,12 @@ test("the three edit recovery clauses each occur once", () => {
 });
 
 test("the whole-record append comparison clause occurs once", () => {
+  const owner = normalize(read("change-records"));
   const worker = normalize(read("safe-record-write"));
-  const clause = "With `cat` and `cmp`, check log/report equals start copy plus appended payloads in order.";
-  assert.equal(worker.split(clause).length, 2);
+  const clause = "With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order.";
+  assert.equal(owner.split(clause).length, 2);
+  assert.equal(worker.split(clause).length, 1);
+  assert.match(worker, /Follow the common report check under Manual records and safe writes\./);
 });
 
 const recordBody = (text: string, start: string, end: string) => normalize(text.slice(text.indexOf(start) + start.length,

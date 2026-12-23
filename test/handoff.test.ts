@@ -49,10 +49,11 @@ async function isolated<T>(run: () => Promise<T>): Promise<T> {
 // lives here and not in an import, so a production edit must be repeated here
 // on purpose (TQ1/TQ5).
 const SAVE_CONTRACT = [
-  "Do not start other user work. Save the project state in the research log through exactly one worker at a time.",
-  "Wait for that worker result and verify that it reports success before writing the final HANDOFF BRIEF.",
-  "If preparation fails or is incomplete, report that fact instead of claiming that the state was saved.",
-  "Reply with a concise HANDOFF BRIEF — overall goal, per-thread state with episode ids, immediate next actions.",
+  "Start no other user work. The owning orchestrator can use slate_log.",
+  "Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+  "Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+  "Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+  "Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
 ];
 
 function assertPauseContract(content: string, headline: string): string[] {
@@ -89,7 +90,7 @@ function fixture(config: Record<string, unknown>, usage?: { percent: number; tok
 }
 
 test("the pinned SDK resolves the agent directory at call time, so the fixture isolation holds", async () => {
-  // slate calls getAgentDir() inside reserveTokens, and pinned pi 1.10.0
+  // slate calls getAgentDir() inside reserveTokens, and pinned pi 1.11.0
   // reads process.env[PI_CODING_AGENT_DIR] inside that function. The value is
   // therefore never captured at import time, and the override above cannot
   // depend on when this module was loaded.
@@ -99,7 +100,7 @@ test("the pinned SDK resolves the agent directory at call time, so the fixture i
   assert.equal(getAgentDir(), before, "the override must not survive the fixture");
 });
 
-test("budget pause instructions allow one verified state-save worker", async () => {
+test("budget pause instructions require verified log entries before the brief", async () => {
   await isolated(async () => {
     const f = fixture({ pauseThresholdPercent: 1 });
     await f.handlers.get("turn_end")!({}, f.ctx);
@@ -107,7 +108,7 @@ test("budget pause instructions allow one verified state-save worker", async () 
     assert.equal(f.sent.length, 1);
     assertPauseContract(
       f.sent[0]!.message.content as string,
-      "[slate] Context is at 100% — over the 1% budget. Slate auto-paused: user prompts are refused, and state-save workers remain available.",
+      "[slate] Context is at 100% — over the 1% budget. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.",
     );
     assert.deepEqual(f.sent[0]!.options, { deliverAs: "steer", triggerTurn: true });
   });
@@ -125,10 +126,48 @@ test("the token-budget pause reports the same save contract in its headline", as
     assert.equal(f.sent.length, 1);
     assertPauseContract(
       f.sent[0]!.message.content as string,
-      "[slate] Context is at 200,000 tokens — over the 100-token budget. Slate auto-paused: user prompts are refused, and state-save workers remain available.",
+      "[slate] Context is at 200,000 tokens — over the 100-token budget. Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.",
     );
   });
 });
+
+for (const inSessionHandoff of [false, true]) {
+  test(`budget paths use the selected handoff notices and instructions: ${inSessionHandoff}`, { timeout: 5000 }, async () => {
+    await isolated(async () => {
+      const availability = "Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.";
+      const legacy = "Run /slate handoff --context-budget [focus] to continue in a fresh session.";
+      const intercept = "Pi reached its auto-compaction threshold. Slate cancelled compaction and paused.";
+      const warning = "The orchestrator should now hand off in this session. If it does not, run /slate handoff [focus]. If that does not help, run /slate handoff --hard [focus].";
+      const disregard = "(If slate has since been resumed or unpaused, disregard this message.)";
+      for (const [event, config, headline, notice] of [
+        ["turn_end", { pauseThresholdPercent: 1 }, `Context is at 100% — over the 1% budget. Slate auto-paused: ${availability}`, "context at 100% (budget 1%) — paused."],
+        ["agent_end", { contextBudget: { tokens: 100 } }, `Context is at 200,000 tokens — over the 100-token budget. Slate auto-paused: ${availability}`, "context at 200,000 tokens (budget 100) — paused."],
+        ["session_before_compact", { contextBudget: { tokens: 100 } }, `${intercept} ${availability} (While paused, a repeat compaction passes through as the escape valve.)`, "auto-compaction intercepted — paused instead."],
+      ] as const) {
+        const compact = event === "session_before_compact";
+        const f = fixture({ ...config, workflow: { inSessionHandoff } },
+          { percent: 100, tokens: 200_000, contextWindow: 1_000_000 }, { provider: "test", id: "test" });
+        const notices: string[][] = [];
+        const ctx = { ...f.ctx, hasUI: true, ui: { notify: (...args: string[]) => notices.push(args) } } as unknown as ExtensionContext;
+        assert.deepEqual(await f.handlers.get(event)!({ reason: "threshold" }, ctx), compact ? { cancel: true } : undefined);
+        assert.deepEqual(notices, [[`slate: ${notice} ${inSessionHandoff ? warning : legacy}`, "warning"]], event);
+        const instructions = inSessionHandoff ? [
+          ...(compact ? [disregard] : []),
+          "Call handoff promptly with the brief and purpose context-budget. Waiting for workers can add input beyond the budget.",
+        ] : [
+          "Then instruct the user to run /slate handoff --context-budget [optional focus] to continue in a fresh session where all threads and episodes are restored automatically.",
+          "Alternatively, start a new pi session manually, run /slate on, and have the new orchestrator read the episode files under .pi/slate/<runtime folder>/episodes/ (or the legacy .pi/slate/episodes/).",
+          ...(compact ? [disregard] : []),
+        ];
+        assert.deepEqual(f.sent, [{
+          message: { customType: "slate-pause", display: false, content: [`[slate] ${headline}`, ...SAVE_CONTRACT, ...instructions].join("\n") },
+          options: compact ? { deliverAs: "steer" } : { deliverAs: "steer", triggerTurn: true },
+        }], event);
+        assert.equal(f.store.pauseReason, "context-budget");
+      }
+    });
+  });
+}
 
 test("the built-in budget pauses a large-window OpenAI session at 400,000 tokens", { timeout: 5_000 }, async () => {
   await isolated(async () => {
@@ -165,7 +204,7 @@ test("the clamped token budget reads the private settings file and names both nu
     assert.equal(f.sent.length, 1);
     assertPauseContract(
       f.sent[0]!.message.content as string,
-      `[slate] Context is at 999,000 tokens — over the ${cap.toLocaleString("en-US")}-token budget (configured 999,000, clamped for this model's context window). Slate auto-paused: user prompts are refused, and state-save workers remain available.`,
+      `[slate] Context is at 999,000 tokens — over the ${cap.toLocaleString("en-US")}-token budget (configured 999,000, clamped for this model's context window). Slate auto-paused: Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available.`,
     );
   });
 });
@@ -693,7 +732,7 @@ test("threshold compaction pause keeps the same save instructions", async () => 
     assert.equal(f.sent.length, 1);
     const lines = assertPauseContract(
       f.sent[0]!.message.content as string,
-      "[slate] pi hit its auto-compaction threshold; slate cancelled the compaction and auto-paused instead: user prompts are refused, and state-save workers remain available. (While paused, a repeat compaction passes through as the escape valve.)",
+      "[slate] Pi reached its auto-compaction threshold. Slate cancelled compaction and paused. Slate refuses user prompts. Worker dispatch and the owner's slate_log remain available. (While paused, a repeat compaction passes through as the escape valve.)",
     );
     assert.equal(lines.at(-1), "(If slate has since been resumed or unpaused, disregard this message.)");
     assert.deepEqual(f.sent[0]!.options, { deliverAs: "steer" });

@@ -422,7 +422,7 @@ for (const { title, tool, host, withRequest } of [
 			const f = await worker(t, { fixture: shared, request: requested ? ["local"] : undefined,
 				tools: ["read"], lateTools: [tool], hostTools: host ? [tool] : undefined });
 			try {
-				// Pi 1.10.0 selects tools by name.
+				// Pi 1.11.0 selects tools by name.
 				const result = await f.call(tool);
 				assert.equal(result.isError, !(requested ? withRequest : host));
 				if (!result.isError) assert.deepEqual(result.content, [{ type: "text", text: tool }]);
@@ -938,7 +938,7 @@ test("worker MCP does not remove an active script tool", { timeout: sessionTimeo
 });
 
 test("worker MCP follows pi's completion order for a paginated first list", { timeout: sessionTimeout }, async t => {
-	// This test pins a pi 1.10.0 limit. Check it again when the pi version changes.
+	// This test pins a pi 1.11.0 limit. Check it again when the pi version changes.
 	const prototype = await mcpConnectionPrototype();
 	const original = prototype.refreshTools;
 	let refreshed = false;

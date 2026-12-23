@@ -205,8 +205,10 @@ test("reminder requirement block keeps its structural roster", () => {
     "Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
     "Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
+    "Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+    "Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
   ].map((item) => `- ${item}`);
-  assert.deepEqual(content.split("\n").slice(-9), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
+  assert.deepEqual(content.split("\n").slice(-11), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
     "Interaction requirements:", ...items, "", WRITING_SCOPE_EXCLUSION]);
   for (const line of ["Interaction requirements:", ...items]) assert.equal(content.split(line).length, 2);
   assert.ok(DESIGN_REQUIREMENTS.every((entry) => !items.includes(`- ${entry.text}`)));
@@ -242,8 +244,8 @@ test("reachable maximum reminder keeps two capped quotations and reserve", async
   assert.deepEqual([summary.failQuotation!, summary.styleQuotation!].map((q) => Buffer.byteLength(q)), [120, 120]);
   const clean = renderWritingReminderMessage();
   const worst = renderWritingReminderMessage(summary);
-  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [1967, 2437]);
-  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2066, 2559]);
+  assert.deepEqual([clean, worst].map((message) => Buffer.byteLength(message)), [2795, 3265]);
+  assert.deepEqual([clean, worst].map((message) => Math.ceil(Buffer.byteLength(message) * 1.05)), [2935, 3429]);
   assert.equal(renderWritingReminderMessage(summary, false), clean);
 });
 
@@ -363,7 +365,7 @@ test("a delivery-side failure cannot mutate measurement", () => {
 });
 
 for (const reason of ["context-budget", "adoption", undefined] as const) {
-  test(`paused input refusal preserves the ${reason ?? "legacy"} cause`, async (t) => {
+  for (const inSessionHandoff of [false, true]) test(`paused input refusal preserves the ${reason ?? "legacy"} cause${inSessionHandoff ? " with in-session handoff" : ""}`, { timeout: 5000 }, async (t) => {
     const handlers = new Map<string, (event: any, ctx: ExtensionContext) => unknown>();
     const notifications: unknown[] = [];
     const reports: unknown[] = [];
@@ -376,16 +378,20 @@ for (const reason of ["context-budget", "adoption", undefined] as const) {
     } as unknown as ExtensionAPI;
     registerSlateMode(pi, store as any,
       { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
-      () => ({}), () => ({ units: [], paths: [], toolNames: [] }));
+      () => ({ workflow: { inSessionHandoff } }), () => ({ units: [], paths: [], toolNames: [] }));
     const ctx = {
       hasUI: true,
       ui: { notify: (message: string, level: string) => notifications.push([message, level]) },
     } as unknown as ExtensionContext;
     const input = handlers.get("input");
     assert.ok(input);
-    const expected = reason === "context-budget"
-      ? "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff --context-budget [focus]."
-      : "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff [focus].";
+    const expected = inSessionHandoff
+      ? reason === "adoption"
+        ? "slate: input rejected during model adoption. Choose a permitted model and effort, then run /slate resume."
+        : "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus]."
+      : reason === "context-budget"
+        ? "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff --context-budget [focus]."
+        : "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff [focus].";
     t.mock.method(console, "warn", (message: unknown) => reports.push(message));
     const prompt = { type: "input", text: "continue work", source: "interactive" };
     assert.deepEqual(await input(prompt, ctx), { action: "handled" });

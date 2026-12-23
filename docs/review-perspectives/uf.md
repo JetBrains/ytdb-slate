@@ -1,15 +1,23 @@
 # Unreported failure reviewer
 
-**Definition.** Unreported-failure design quality means clear reporting responsibility and maintainable paths that give each in-scope product failure an observable signal.
+**Definition.**
+Unreported-failure design quality means clear reporting responsibility and maintainable paths that give each in-scope product failure an observable signal.
 
-**Charter.** The code reviewer is read-only. It reports inside this area only. Prefix `UF`.
+**Charter.**
+The code reviewer reports only within this area.
+Use prefix `UF`.
 
-1. Enumerate every in-scope failure mode of the changed behaviour, and name the exact signal that detects each one. Record a mode with no signal as a defect.
+1. Enumerate every in-scope failure mode of the changed behaviour, and name the exact signal that detects each one.
+   Record a mode with no signal as a defect.
 2. For each failure mode, name the place that owes the report and the observable form of that report, for example the exit status, the stream, the stated rejection reason, the failing check or the recorded event.
-3. Check every caught error, every discarded error, every ignored return status and every empty handler on the changed paths. Report a discarded failure that produces no other signal.
-4. Check every effect the change performs and does not verify, for example a write, a delete, a send or a settings update. State what proceeds when the effect fails.
-5. Check every fallback, default, retry and partial result the change adds. Report a case where the substitute result is indistinguishable from success.
-6. Check every report the change removes, narrows, hides or downgrades. Require evidence that the failure it reported can no longer happen.
+3. Check every caught error, every discarded error, every ignored return status and every empty handler on the changed paths.
+   Report a discarded failure that produces no other signal.
+4. Check every effect the change performs and does not verify, for example a write, a delete, a send or a settings update.
+   State what proceeds when the effect fails.
+5. Check every fallback, default, retry and partial result the change adds.
+   Report a case where the substitute result is indistinguishable from success.
+6. Check every report the change removes, narrows, hides or downgrades.
+   Require evidence that the failure it reported can no longer happen.
 
 **Design-quality questions**
 
@@ -21,7 +29,8 @@
 
 **Examples of useful evidence**
 
-These are examples, not required checks or artifacts. Use evidence relevant to the approved requirement and charter.
+These are examples, not required checks or artifacts.
+Use evidence relevant to the approved requirement and charter.
 
 - Failure-mode and signal tables, negative tests, injected effect failures, and exit and stream checks.
 - Caller traces, event or log inspection, fallback tests, and discarded-status or unchecked-effect traces.

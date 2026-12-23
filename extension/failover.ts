@@ -51,6 +51,7 @@ export function registerOrchestratorFailover(
 	getSessionEpoch: () => number = () => 0,
 	observer?: { cancelled: () => boolean; finished: () => void },
 	isPaused: () => boolean = () => false,
+	ownsNormalReset: () => boolean = () => false,
 ): { recovering: () => boolean } {
 	const evidence = new MainRetryEvidence();
 	let operation: MainOperation | undefined;
@@ -173,6 +174,11 @@ export function registerOrchestratorFailover(
 
 	pi.on("agent_settled", async (_event, ctx) => {
 		const existing = operation;
+		if (ownsNormalReset()) {
+			evidence.reset();
+			if (existing) finish(existing);
+			return;
+		}
 		// Pi may overlap awaited extension callbacks. The operation that owns an
 		// asynchronous transition is the only callback allowed to consume evidence,
 		// advance, terminate, or release its lease.

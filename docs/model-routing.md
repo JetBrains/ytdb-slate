@@ -68,45 +68,61 @@ forecasts. Membership changes do not rescale them.
 
 | logical model | ordinary effort | capability | cost | preferred provider | exact initial permission | guidance | cautions |
 | --- | --- | ---: | ---: | --- | --- | --- | --- |
-| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management such as modifying research logs, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
+| `luna-6` | `max` | 35 | 2 | `openai` | `openai/gpt-6-luna` | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | Luna cautions below |
 | `claude-sonnet-5.5` | `high` | 35 | 25 | `anthropic` | `anthropic/claude-sonnet-5-5` | none | scope caution below |
 | `sol-6.2` | `high` | 73 | 9 | `openai` | `openai/gpt-6.2-sol` | default thread choice | Sol 6.2 cautions below |
 | `astra-6.2` | `high` | 80 | 19 | `openai` | `openai/gpt-6.2-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.2 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.2 cautions below |
-| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Astra 6.3 as the default implementer. / First choice for a bounded read-only investigation with repair instructions after two failed fix rounds. | Astra 6.3 cautions below |
+| `astra-6.3` | `high` | 84 | 17 | `openai` | `openai/gpt-6.3-astra` | Do not select Astra 6.3 as the default implementer. | Astra 6.3 cautions below |
 | `sol-6.1` | `high` | 66 | 9 | `openai` | `openai/gpt-6.1-sol` | Default thread choice. | Sol 6.1 cautions below |
 | `gemini-3.8-flash` | `medium` | 43 | 14 | `google-vertex` | `google-vertex/gemini-3.8-flash` | Default thread choice. Generally prefer over Luna when available. A more specific active guideline overrides this general Flash preference. | reviewer and evidence caution below |
 | `claude-opus-5.5` | `high` | 70 | 30 | `anthropic` | `anthropic/claude-opus-5-5` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. Do not select Opus 5.5 as the default implementer. | scope caution below |
 | `gpt-6-astra` | `medium` | 67 | 28 | `openai` | `openai/gpt-6-astra` | Do not select Astra as the default implementer. Prefer Sol 6.1 over Astra. | none |
-| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. / If a lower-capability model repeatedly fails at implementation, first obtain a read-only investigation with detailed repair instructions from Astra 6.3. Let the implementer try those instructions. Ask Fable 5.2 for that investigation only if the guided attempt also fails. Use Fable 5.2 as the implementer only if its guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | none |
+| `fable-5-2` | `high` | 84 | 75 | `anthropic` | `anthropic/claude-fable-5-2` | Do not select Fable 5.2 for routine work. | none |
+| `opus-5-6` | `high` | 84 | 15 | `anthropic` | `anthropic/claude-opus-5-6` | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | scope caution below |
 
-The ten definitions above include four default models. Their order is
-`luna-6`, `sol-6.2`, `astra-6.3`, and `fable-5-2`.
+Slate ships eleven definitions. The four default models are
+`luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
 
 With `include` omitted, `sol-6.1`, `gpt-6-astra`, `astra-6.2`, `claude-opus-5.5`,
-`gemini-3.8-flash`, and `claude-sonnet-5.5` are outside the pool.
+`gemini-3.8-flash`, `claude-sonnet-5.5`, and `fable-5-2` are outside the pool.
 Slate refuses a dispatch that names one unless `router.models.include` names it.
-A main session on an older Sol, Astra, Opus, Sonnet, or Gemini route has no logical model by default.
-This rule includes `openai/gpt-6.2-astra`.
+Routes outside the default pool include `openai/gpt-6.2-astra` and `anthropic/claude-fable-5-2`.
+A main session on a route outside its pool has no matching logical model.
 Main-session recovery stops and asks for a model choice.
 Handoff adoption pauses.
 
-To use these models, set an explicit `include` that lists every wanted model.
+To enable a model outside the default pool, set `router.models.include` to a list of every model you want in the pool.
+For example, this configuration selects Sol 6.2 and Fable 5.2:
+
+```json
+{"router":{"models":{"include":["sol-6.2","fable-5-2"]}}}
+```
+
 The shipped routes for `sol-6.2` and `astra-6.3` require `openai/gpt-6.2-sol` and `openai/gpt-6.3-astra` in the pi model registry.
 The shipped route for `astra-6.2` requires `openai/gpt-6.2-astra` in the pi model registry.
 
-Sonnet and Opus use this caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
+With the shipped route, an action that names `opus-5-6` needs the `anthropic/claude-opus-5-6` entry in Pi's model registry and an Anthropic credential.
+If the registry entry is missing, Slate stops the dispatch and reports why.
+If the credential is missing, Pi can reject the prompt after Slate starts the worker.
+Slate then reports a failed action and does not switch to another logical model.
+The orchestrator selects another suitable model.
+
+An `add` entry named `opus-5-6` is a configuration error.
+Use `replace` to change the shipped definition.
+A custom name on the same route gives two matches when both names are in the pool.
+The two matches can stop main-session recovery if the trusted session identity does not name either model.
+Use `exclude` or an `include` list without `opus-5-6` to remove the second match.
+
+Sonnet 5.5, Opus 5.5, and Opus 5.6 use this scope caution: `May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements.`
 
 Luna uses these cautions in order:
 
 1. `May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.`
 2. `Do not use Luna to handle complex texts.`
-3. `May shorten long file paths in tool calls. Give the full path and require a read-back of the edited lines. Require one shell variable for each long path, and forbid typing the path again. Assign the variables in every shell call.`
-4. `May undo its own checked writes before it ends, or append nothing. Check the final file state after every record task.`
-5. `For an append outside a research log or implementer report, anchor one single-block edit on the exact current last line, then read back the tail.`
-6. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
-7. `May change characters, words or identifiers, or omit text, when it stages supplied text. Its own comparison with the staged file cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Check each identifier and the last words of each entry by a search in the staged file. State no total line count.`
-8. `For an append with cat, name exactly one source file in the command.`
-9. `In a check command, may redirect output to the record itself. Give each check as one exact command with a temporary target and the output that passes, and state that only the append may write to the record.`
+3. `May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.`
+4. `May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.`
+5. `May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.`
+6. `In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes.`
 
 Sol 6.1 uses these cautions in order:
 
@@ -122,20 +138,23 @@ Sol 6.2 uses these cautions in order:
 1. `When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.`
 2. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
 3. `For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.`
-4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and require a comparison before and after the edit.`
-5. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
-6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code.`
-7. `As fixer, may close the reported example and leave the class of cases open. Name the class and one rule for the whole class in the fix task.`
-8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt.`
+4. `When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences.`
+5. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
+6. `For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof.`
+7. `As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.`
+8. `Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.`
 9. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 10. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 
-Astra 6.2 and Astra 6.3 use these cautions in order:
+Astra 6.2 uses these cautions in order:
 
-1. `As reviewer or fix gate, may judge runtime behavior from source reading alone, or treat a run or a scratch copy as a forbidden write. Name the run, supply a disposable clone, state that work in it is authorized, and require a reproduced run for each blocker or major runtime claim.`
+1. `As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.`
 2. `As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.`
 3. `On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.`
 4. `Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.`
+
+Astra 6.3 uses the same cautions in the same order with one more caution in second place:
+`May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.`
 
 Flash uses this caution: `Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior.`
 
@@ -173,6 +192,11 @@ Astra 6.3 ratings are project judgments dated 2026-12-18.
 They have no benchmark source.
 The project copies Astra 6.3 capability from Fable 5.2.
 It scales Astra 6.3 cost from Fable 5.2.
+
+Opus 5.6 ratings are project judgments dated 2026-12-22.
+The project copies the Opus 5.6 capability rating from Fable 5.2.
+The project scales the Opus 5.6 cost rating from Fable 5.2.
+The Opus 5.6 ratings and guidance have no benchmark source.
 
 The other shipped ratings use project judgments proportionally scaled on 2026-11-12.
 Fable 5.2 ratings are project judgments with no
@@ -337,7 +361,7 @@ header, formatting, and every ordinary row after sanitation. Slate rejects a
 policy above 19,400 portable characters or 105 lines. Equality is accepted.
 Nothing is truncated. The error identifies a responsible model or field.
 Portable measurement removes each installed documentation-directory prefix and
-keeps each filename. The whole-doctrine verification ceiling of 26,822 portable
+keeps each filename. The whole-doctrine verification ceiling of 27,664 portable
 characters is separate. [context-budget.md](context-budget.md) publishes the
 current measured fixtures.
 
@@ -411,7 +435,7 @@ Only a successful action publishes a remembered provider or compressor selection
 Failure, cancellation, interruption, and unknown outcomes publish nothing.
 Action admission order defines preference freshness. A later-started success wins
 over an earlier-started success. Preference reset invalidates publication from
-every earlier admission. Reopening, replacement, and handoff clear preferences.
+every earlier admission. Reopening or replacing a session, including by replacement handoff, clears preferences.
 
 Main recovery reverse-maps the active physical route. Zero logical matches stop
 and request a user model choice. Several matches also stop unless the session has

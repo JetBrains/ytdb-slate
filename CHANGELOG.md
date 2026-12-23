@@ -2,6 +2,18 @@
 
 Approved update notes for Slate releases appear here.
 
+## [0.24.0]
+
+Opus 5.6 replaces Fable 5.2 in the default routing of Slate. Update pi to 1.11.0, because pi 1.10.0 does not include Opus 5.6. To keep Fable 5.2, name `fable-5-2` and every other model you want in `router.models.include`. The orchestrator, the main Slate session that talks to you, also has new instructions for clearer explanations and questions.
+
+https://github.com/JetBrains/ytdb-slate/releases/tag/v0.24.0
+
+## [0.23.0]
+
+The Slate workflow now has two maps. A baseline map describes the code before a change. An implementation map describes the delivered code. The design and both maps are now internal documents of Slate. You now manage the whole change, including the design planning, through the orchestrator. The orchestrator is the main Slate session that talks to you. It explains the design and both maps in its own words. It gives you an internal document only when you ask for it. Astra 6.3 replaces Astra 6.2 in the default routing. Update pi to 1.10.0 or later before you update Slate. Check that your model list offers `openai/gpt-6.3-astra`. To keep Astra 6.2, name `astra-6.2` in `router.models.include`.
+
+https://github.com/JetBrains/ytdb-slate/releases/tag/v0.23.0
+
 ## [0.22.0]
 
 You can now save a private model and thinking level for each project. Run `/slate model save` in the main session. Slate applies the saved choice when a new interactive session starts. `/slate model` shows the choice, and `/slate model clear` removes it. Use pi 1.6.0 or later.

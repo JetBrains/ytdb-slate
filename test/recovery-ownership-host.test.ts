@@ -1,5 +1,7 @@
+import { Type } from "typebox";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,15 +16,18 @@ import {
 	createAgentSessionServices,
 	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
+	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import {
 	createAssistantMessageEventStream,
 	createProvider,
+	isContextOverflow,
 	isRetryableAssistantError,
 	type AssistantMessage,
 	type Model,
 	type ProviderStreams,
 	type Tool,
+	type ToolCall,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -31,6 +36,7 @@ import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
+import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
@@ -70,6 +76,15 @@ for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
 	const cwd = join(root, "project");
 	const fixture = join(root, "count-registrations.ts");
 	const countPath = join(root, "registrations");
+	const foreign = join(root, "foreign.ts");
+	writeFileSync(foreign, `
+export default (pi: any) => {
+  for (const name of ["thread_status", "thread_result"]) pi.registerTool({
+    name, label: name, description: "Foreign lookup", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
 	mkdirSync(agentDir);
 	mkdirSync(cwd);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -91,45 +106,59 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
 	} satisfies Model<string>;
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
-	const requests: { names: string[]; declaration: string }[] = [];
+	const requests: { names: string[]; added: string[]; declaration: string; tools: Tool[] }[] = [];
+	let callLateTool = false;
+	let callLookup = false;
 	const stream: ProviderStreams["stream"] = (selected, context) => {
 		const tools = new Map<string, Tool>();
+		const added: string[] = [];
 		for (const message of context.messages) {
 			if (message.role !== "system") continue;
 			for (const { name } of message.toolsRemoved ?? []) tools.delete(name);
-			for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
+			for (const tool of message.toolsAdded ?? []) { tools.set(tool.name, tool); added.push(tool.name); }
 		}
-		requests.push({ names: [...tools.keys()], declaration: JSON.stringify(tools.get("thread")) });
+		requests.push({ names: [...tools.keys()], added, declaration: JSON.stringify(tools.get("thread")), tools: [...tools.values()] });
 		const events = createAssistantMessageEventStream();
+		const call: ToolCall | undefined = callLookup ? { type: "toolCall", id: "lookup-call", name: "thread_status", arguments: { id: "t1" } }
+			: callLateTool ? { type: "toolCall", id: "late-call", name: "late_note", arguments: {} } : undefined;
+		callLateTool = false;
+		callLookup = false;
 		const message: AssistantMessage = {
-			role: "assistant", content: [{ type: "text", text: "done" }], api: selected.api, provider: selected.provider, model: selected.id,
+			role: "assistant", api: selected.api, provider: selected.provider, model: selected.id,
+			content: call ? [call] : [{ type: "text", text: "done" }],
 			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-			stopReason: "stop", timestamp: Date.now(),
+			stopReason: call ? "toolUse" : "stop", timestamp: Date.now(),
 		};
-		queueMicrotask(() => { events.push({ type: "done", reason: "stop", message }); events.end(); });
+		queueMicrotask(() => { events.push({ type: "done", reason: call ? "toolUse" : "stop", message }); events.end(); });
 		return events;
 	};
 	modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
 		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
 	} } }));
-	const values = [undefined, false, true];
-	const declarations: { value: boolean | undefined; digest: string }[] = [];
-	for (const value of values) {
-		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
-		}));
-		writeFileSync(countPath, "");
-		requests.length = 0;
+	const lookupNames = ["thread_status", "thread_result"];
+	const legacy = ["thread", "threads", "episode"];
+	const setKey = (value: boolean | undefined) => writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+		workflow: { asyncThreadScheduling: value }, orchestratorModeDefault: scenario === "orchestrator",
+	}));
+	const open = async (options: { tools?: string[]; excludeTools?: string[] } = {}, paths = [fixture], sessionManager = SessionManager.inMemory(cwd)) => {
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
-			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture],
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: paths,
 				extensionFactories: scenario === "codemode" ? [{
 					name: "official-codemode", factory: createCodemodeExtension({ mode: "on", models: false }),
 				}] : [],
 			},
 		});
-		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: SessionManager.inMemory(cwd) });
+		return (await createAgentSessionFromServices({ services, model, sessionManager, ...options })).session;
+	};
+	const values = [undefined, false, true];
+	const declarations: { value: boolean | undefined; digest: string }[] = [];
+	for (const value of values) {
+		setKey(value);
+		writeFileSync(countPath, "");
+		requests.length = 0;
+		const session = await open();
 		try {
 			await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
 			if (scenario === "codemode") {
@@ -144,16 +173,220 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			const request = requests[0]!;
 			const expectedNames = {
 				print: ["read", "bash", "edit", "write", "thread", "threads", "episode"],
-				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "grep", "find", "ls"],
+				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "grep", "find", "ls"],
 				codemode: ["read", "codemode", "thread"],
 			};
-			assert.deepEqual(request.names, expectedNames[scenario], `${scenario} declarations at ${value}`);
+			const expected = expectedNames[scenario];
+			if (value === true && scenario !== "codemode") expected.splice(7, 0, ...lookupNames);
+			assert.deepEqual(request.names, expected, `${scenario} declarations at ${value}`);
+			if (!value) {
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+			}
 			declarations.push({ value, digest: createHash("sha256").update(request.declaration).digest("hex") });
+			if (scenario === "print" && value === true) {
+				const retained = lookupNames.map(name => session.getToolDefinition(name)!);
+				setKey(false);
+				await session.bindExtensions({ mode: "print" });
+				assert.ok(lookupNames.every(name => session.getToolDefinition(name)), "rebind keeps the same registered definitions");
+				await session.prompt("Capture the request after the setting turns off.");
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+				for (const tool of retained) await assert.rejects(async () => tool.execute(
+					"retained", { id: "t1" }, undefined, undefined, { cwd } as ExtensionToolContext,
+				), /workflow\.asyncThreadScheduling is off/);
+				session.sessionManager.appendCustomEntry("slate-state", {
+					format: "single-action-v1",
+					threads: [{ id: "t1", name: "fixture action", type: "general", status: "cancelled", createdAt: 1, updatedAt: 2 }],
+				});
+				setKey(true);
+				await session.bindExtensions({ mode: "print" });
+				const restoredStart = requests.length;
+				callLookup = true;
+				await session.prompt("Save the enabled tools before reload.");
+				assert.deepEqual(requests.at(-1)?.names, expected);
+				assert.deepEqual(requests.slice(restoredStart).map(request => request.names), [expected, expected]);
+				const reply = session.sessionManager.getBranch().find(entry => entry.type === "message"
+					&& entry.message.role === "toolResult" && entry.message.toolCallId === "lookup-call");
+				assert.ok(reply?.type === "message" && reply.message.role === "toolResult" && !reply.message.isError);
+				assert.match(reply.message.content[0]?.type === "text" ? reply.message.content[0].text : "", /Thread t1 \(fixture action\).*State: cancelled/);
+				setKey(false);
+				await t.test("startup restore does not offer disabled lookups", async () => {
+					const saved = SessionManager.inMemory(cwd, undefined, structuredClone(session.sessionManager.getEntries()));
+					const resumed = await open({ tools: [...legacy, ...lookupNames] }, [fixture], saved);
+					try {
+						await resumed.bindExtensions({ mode: "print" });
+						await resumed.prompt("Capture tools after restoring the transcript.");
+						assert.deepEqual(requests.at(-1)?.names, legacy);
+					} finally { await resumed.dispose(); }
+				});
+				await t.test("extension reload does not offer disabled lookups", async () => {
+					await session.reload({});
+					await session.prompt("Capture the request after reload.");
+					assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...legacy]);
+					for (const name of lookupNames) assert.equal(session.getToolDefinition(name), undefined);
+				});
+			}
 		} finally { await session.dispose(); }
 	}
 	// Pi 1.10.0 sends the same thread declaration in all three modes.
 	const digest = "767820f1473b23cfcbd3f34c0c085fecc62befbce222560ff5035f9c2129ba04";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+
+	if (scenario !== "codemode") {
+		for (const [value, tools, excludeTools, expected] of [
+			[true, legacy, [], legacy],
+			[true, lookupNames, [], lookupNames],
+			[false, lookupNames, [], []],
+			[true, lookupNames, ["thread_result"], ["thread_status"]],
+		] as const) {
+			setKey(value);
+			const session = await open({ tools: [...tools], excludeTools: [...excludeTools] });
+			try {
+				await session.bindExtensions({ mode: scenario === "orchestrator" ? "tui" : "print" });
+				await session.prompt("Capture the selected tools.");
+				assert.deepEqual(requests.at(-1)?.names, expected, JSON.stringify({ value, tools, excludeTools }));
+			} finally { await session.dispose(); }
+		}
+	}
+	if (scenario === "print") {
+		for (const hook of ["turn_start", "tool_result", "mode_exit"] as const) {
+			await t.test(`${hook} does not offer disabled lookups`, async () => {
+				const extension = join(root, `${hook}.ts`);
+				writeFileSync(extension, `
+export default (pi: any) => {
+  const add = (name: string) => pi.registerTool({
+    name, label: name, description: "Fixture tool", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "fixture" }] }; }
+  });
+  add("late_note");
+  ${hook === "mode_exit" ? "" : `pi.on(${JSON.stringify(hook)}, () => { add("between_note"); });`}
+};
+`);
+				const outside = [...legacy, "late_note"];
+				setKey(true);
+				const session = await open({ tools: [...outside, ...lookupNames, "between_note"] }, [fixture, extension]);
+				try {
+					await session.bindExtensions({ mode: "print" });
+					assert.ok(lookupNames.every(name => session.getActiveToolNames().includes(name)));
+					const mode = session.extensionRunner.getCommand("slate")!;
+					const commandCtx = session.extensionRunner.createCommandContext();
+					if (hook === "mode_exit") await mode.handler("on", commandCtx);
+					setKey(false);
+					await session.bindExtensions({ mode: "print" });
+					if (hook === "mode_exit") await mode.handler("off", commandCtx);
+					const start = requests.length;
+					callLateTool = hook !== "mode_exit";
+					await session.prompt(`Capture the effective request tools for ${hook}.`);
+					const withLate = [...outside, "between_note"];
+					const expected = hook === "mode_exit" ? [outside] : [outside, withLate];
+					assert.deepEqual(requests.slice(start).map(request => request.names), expected);
+				} finally { await session.dispose(); }
+			});
+		}
+		const late = join(root, "late-tool.ts");
+		writeFileSync(late, `
+export default (pi: any) => {
+  const add = (name: string) => pi.registerTool({
+    name, label: name, description: "Late tool", parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "late" }] }; }
+  });
+  pi.on("before_agent_start", () => { add("late_note"); });
+  pi.on("tool_result", () => { add("between_note"); });
+};
+`);
+		setKey(true);
+		const rebound = await open({ tools: [...legacy, ...lookupNames, "late_note", "between_note"] }, [fixture, late]);
+		try {
+			await rebound.bindExtensions({ mode: "print" });
+			assert.ok(lookupNames.every(name => rebound.getToolDefinition(name)));
+			await rebound.prompt("Save the branch with both lookup tools enabled.");
+			assert.deepEqual(requests.at(-1)?.names, [...legacy, ...lookupNames, "late_note"]);
+			const enabledLeaf = rebound.sessionManager.getLeafId()!;
+			const descriptions = lookupNames.map(name => [name, rebound.getToolDefinition(name)!.description]);
+			setKey(false);
+			await rebound.bindExtensions({ mode: "print" });
+			await t.test("late before_agent_start does not offer disabled lookups", async () => {
+				await rebound.prompt("Capture tools after a later extension registers a tool.");
+				assert.deepEqual(requests.at(-1)?.names, [...legacy, "late_note"], "late registration must not offer disabled Slate lookups");
+				assert.ok(lookupNames.every(name => requests.at(-1)!.added.includes(name)), "Pi preserves past additions in request history");
+			});
+			await t.test("tree navigation does not offer disabled lookups", async () => {
+				await rebound.navigateTree(enabledLeaf);
+				const restored = rebound.getActiveToolNames();
+				await rebound.prompt("Capture the effective tools after tree navigation.");
+				assert.deepEqual(requests.at(-1)?.names, [...legacy, "late_note"], "tree navigation keeps lookups out of requests");
+				assert.deepEqual(restored, [...legacy, "late_note"], "tree restore rejects the saved lookup names");
+			});
+			const mode = rebound.extensionRunner.getCommand("slate")!;
+			const commandCtx = rebound.extensionRunner.createCommandContext();
+			await mode.handler("on", commandCtx);
+			await rebound.prompt("Capture tools in orchestrator mode.");
+			assert.ok(requests.at(-1)!.names.every(name => !lookupNames.includes(name)), "mode entry keeps lookups out of requests");
+			await mode.handler("off", commandCtx);
+			callLateTool = true;
+			const start = requests.length;
+			await rebound.prompt("Register a new tool after the first response in this run.");
+			assert.deepEqual(requests.slice(start).map(request => request.names),
+				[[...legacy, "late_note"], [...legacy, "late_note", "between_note"]], "mode exit and the between-turn refresh keep lookups out");
+			const matchingForeign = join(root, "matching-foreign.ts");
+			writeFileSync(matchingForeign, `
+export default (pi: any) => {
+  for (const [name, description] of ${JSON.stringify(descriptions)}) pi.registerTool({
+    name, label: name, description, parameters: { type: "object" },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
+			const foreignSession = await open({ tools: lookupNames }, [fixture, matchingForeign]);
+			try {
+				await foreignSession.bindExtensions({ mode: "print" });
+				await foreignSession.prompt("Capture foreign tools with the same names and descriptions.");
+				assert.deepEqual(requests.at(-1)?.names, lookupNames, "Slate cannot withdraw a foreign tool with matching text");
+			} finally { await foreignSession.dispose(); }
+
+			await t.test("fresh off preserves foreign lookup declarations customized by prepareLoadout", async () => {
+				const customized = join(root, "customized-foreign.ts");
+				writeFileSync(customized, `
+export default (pi: any) => {
+  const descriptions = ${JSON.stringify(Object.fromEntries(descriptions))};
+  for (const [index, name] of Object.keys(descriptions).entries()) pi.registerTool({
+    name, label: name, description: "My tool",
+    parameters: { type: "object", properties: { [name]: { type: index === 0 ? "number" : "boolean" } }, required: [name] },
+    prepareLoadout() { return { descriptions }; },
+    async execute() { return { content: [{ type: "text", text: "foreign" }] }; }
+  });
+};
+`);
+				setKey(false);
+				const capture = async (paths: string[]) => {
+					const session = await open({ tools: lookupNames }, paths);
+					try {
+						await session.bindExtensions({ mode: "print" });
+						for (const name of lookupNames) assert.equal(session.getToolDefinition(name)?.description, "My tool");
+						await session.prompt("Capture customized foreign tools.");
+						return requests.at(-1)!;
+					} finally { await session.dispose(); }
+				};
+				const baseline = await capture([customized]);
+				assert.deepEqual(baseline.tools.map(({ name, description }) => [name, description]), descriptions);
+				const withSlate = await capture([fixture, customized]);
+				assert.deepEqual(withSlate.names, lookupNames, "fresh off sends both customized foreign declarations");
+				assert.deepEqual(withSlate, baseline, "fresh off preserves the foreign declarations including their schemas");
+			});
+		} finally { await rebound.dispose(); }
+
+		setKey(false);
+		for (const paths of [[foreign], [fixture, foreign]]) {
+			const session = await open({}, paths);
+			const errors: unknown[] = [];
+			try {
+				await session.bindExtensions({ mode: "print", onError: error => errors.push(error) });
+				await session.prompt("Capture third-party tools.");
+				assert.deepEqual(errors, []);
+				assert.deepEqual(requests.at(-1)?.names, ["read", "bash", "edit", "write", ...(paths.includes(fixture) ? legacy : []), ...lookupNames]);
+				for (const name of lookupNames) assert.equal(session.getToolDefinition(name)?.description, "Foreign lookup");
+			} finally { await session.dispose(); }
+		}
+	}
 });
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {
@@ -344,7 +577,7 @@ export default function (pi: ExtensionAPI) {
 	}
 });
 
-for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}`, { timeout: 12_000 }, async () => {
+for (const inSessionHandoff of [false, true]) for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}, hard setting ${inSessionHandoff}`, { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-handoff-host-"));
 	const project = join(root, "project");
 	const agent = join(root, "agent");
@@ -365,7 +598,7 @@ const evidence = (globalThis as any)[Symbol.for(${JSON.stringify(key)})];
 export default function(pi: any) {
   const store = new SlateStore(pi);
   const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "matrix-primary", providers: { "matrix-primary": "primary" } }] } } } });
-  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
+  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false, workflow: { inSessionHandoff: ${inSessionHandoff} } }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
   pi.on("message_start", (event: any) => { if (event.message?.customType === "slate-kickoff") evidence.kickoffStarts++; });
   pi.on("session_start", (event: any, ctx: any) => {
     if (event.reason === "new") {
@@ -2430,3 +2663,2015 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(restoredEpisode?.effort, "max");
 	});
 });
+
+for (const scenario of [
+  "quit", "reload", "new", "resume", "fork", "partial reply", "double persistence failure",
+  "provider name on quit", "provider name on reload", "shutdown handler on reload",
+] as const) {
+  const providerName = scenario.startsWith("provider name");
+  const handlerFailure = scenario === "shutdown handler on reload";
+  const transition = scenario === "partial reply" || scenario === "double persistence failure" || scenario === "provider name on quit"
+    ? "quit" : scenario === "provider name on reload" || scenario === "shutdown handler on reload" ? "reload" : scenario;
+  test(`real Pi retires independent running and waiting actions on ${scenario}`, { timeout: 12_000 }, async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "slate-independent-host-"));
+    const cwd = join(root, "project"), agentDir = join(root, "agent"), fixture = join(root, "fixture.ts");
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    mkdirSync(agentDir);
+    const scope = globalThis as Record<symbol, unknown>;
+    const state: { manager?: ThreadManager; ctx?: Parameters<ThreadManager["dispatchIndependent"]>[1] } = {};
+    const slot = `slate-independent-host:${process.pid}:${transition}`;
+    scope[Symbol.for(slot)] = state;
+    const signals: AbortSignal[] = [], warnings: string[] = [], notices: string[] = [];
+    const failedTool = "worker session disposal failed PROVIDER_MARK";
+    const shutdownError = "WORKER_DIAG_01" + "x".repeat(1_000);
+    const requested = deferred(), stopped = deferred(), workerExit = deferred();
+    const closeEntered = deferred(), closeExit = deferred();
+    const partial = scenario === "partial reply" || scenario === "double persistence failure";
+    const previousAgent = process.env.PI_CODING_AGENT_DIR, previousOffline = process.env.PI_OFFLINE;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_OFFLINE = "1";
+    t.mock.method(process.stderr, "write", (chunk: string | Uint8Array) => { warnings.push(String(chunk)); return true; });
+    t.after(() => {
+      if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+      if (previousOffline === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = previousOffline;
+      delete scope[Symbol.for(slot)];
+      rmSync(root, { recursive: true, force: true });
+    });
+    writeFileSync(join(cwd, ".pi", "slate.json"), JSON.stringify({ maxConcurrent: 1, workflow: { asyncThreadScheduling: true },
+      router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, costRating: 50, effort: "off",
+        preferredProvider: "independent-host", providers: { "independent-host": "worker" }, guidelines: [], cautions: [] }] } } }));
+    writeFileSync(fixture, `
+import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
+const state = (globalThis as any)[Symbol.for(${JSON.stringify(slot)})];
+export default (pi: any) => {
+  slate(pi);
+  pi.on("session_start", (_event: any, ctx: any) => { state.ctx = ctx; });
+  const original = ThreadManager.prototype.getConfig;
+  ThreadManager.prototype.getConfig = function () {
+    const value = original.call(this);
+    if (value.workflow?.asyncThreadScheduling) state.manager = this;
+    return value;
+  };
+};`);
+    const model = { ...matrixModel("independent-host", "worker"), reasoning: false };
+    const stream: ProviderStreams["streamSimple"] = (selected, _context, options) => {
+      assert.ok(options?.signal);
+      signals.push(options.signal);
+      options.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      const stream = createAssistantMessageEventStream();
+      const output: AssistantMessage = {
+        role: "assistant", content: [], api: selected.api, provider: selected.provider, model: selected.id,
+        stopReason: "stop", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      };
+      stream.push({ type: "start", partial: output });
+      if (providerName && signals.length === 1) {
+        output.stopReason = "toolUse";
+        output.content = [{ type: "toolCall", id: "missing-tool", name: failedTool, arguments: {} }];
+        stream.push({ type: "done", reason: "toolUse", message: output });
+        stream.end();
+        return stream;
+      }
+      if (partial) {
+        const text = "unfinished reply retained";
+        output.content = [{ type: "text", text: "" }];
+        stream.push({ type: "text_start", contentIndex: 0, partial: output });
+        output.content[0] = { type: "text", text };
+        stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: output });
+      }
+      requested.resolve();
+      void workerExit.promise.then(() => {
+        if (partial) {
+          output.stopReason = "aborted";
+          stream.push({ type: "error", reason: "aborted", error: output });
+        } else stream.push({ type: "done", reason: "stop", message: output });
+        stream.end();
+      });
+      return stream;
+    };
+    const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+    modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+      name: model.provider, async check() { return { type: "api_key", source: "fixture" }; },
+      async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
+    } } }));
+    const factory: CreateAgentSessionRuntimeFactory = async (args) => {
+      const services = await createAgentSessionServices({ cwd: args.cwd, agentDir, modelRuntime,
+        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }, { projectTrusted: true }),
+        resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture] } });
+      const result = await createAgentSessionFromServices({ ...args, services, model });
+      await result.session.bindExtensions({ mode: "print" });
+      return { ...result, services, diagnostics: services.diagnostics };
+    };
+    const outgoing = SessionManager.create(cwd, join(root, "sessions"));
+    outgoing.appendMessage({ role: "user", content: "Persist the parent session.", timestamp: Date.now() });
+    const runtime = await createAgentSessionRuntime(factory, { cwd, agentDir, sessionManager: outgoing });
+    let finished = false;
+    let change: Promise<void> | undefined;
+    let disposal: Promise<void> | undefined;
+    const disposeRuntime = () => disposal ??= runtime.dispose();
+    try {
+      assert.ok(state.manager && state.ctx, JSON.stringify(runtime.diagnostics));
+      const owner = state.manager;
+      const records = owner as unknown as { live: Map<string, unknown>; store: SlateStore; closeWorker(id: string, session: unknown): Promise<void> };
+      if (handlerFailure) {
+        const ext = join(root, "shutdown.mjs");
+        writeFileSync(ext, `export default (pi) => {
+  pi.on("session_shutdown", () => { throw new Error(${JSON.stringify(shutdownError)}); });
+};`);
+        Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
+      }
+      const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
+      if (scenario === "double persistence failure") {
+        mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+        const save = records.store.save.bind(records.store);
+        records.store.save = () => {
+          if (records.store.threads.get("t1")?.status === "failed") throw new Error("quit terminal save fault");
+          save();
+        };
+      }
+      if (scenario === "quit") {
+        const save = records.store.save.bind(records.store), close = records.closeWorker.bind(owner);
+        records.store.save = () => {
+          if (records.store.threads.get("t1")?.status === "cancelled") throw new Error("quit fixture save");
+          save();
+        };
+        records.closeWorker = async (id, worker) => { await close(id, worker); throw new Error("quit fixture close"); };
+      }
+      const running = await owner.dispatchIndependent(opts, ctx);
+      await within(requested.promise, "independent provider handover");
+      const worker = records.live.get(running.id) as typeof runtime.session;
+      const realDispose = worker.dispose.bind(worker);
+      const dispose = t.mock.method(worker, "dispose", () => {
+        const result = realDispose();
+        if (scenario === "quit") throw new Error("worker disposal fault");
+        return result;
+      });
+      const emit = worker.extensionRunner.emit.bind(worker.extensionRunner);
+      t.mock.method(worker.extensionRunner, "emit", async (event: Parameters<typeof emit>[0]) => {
+        if (event.type === "session_shutdown") {
+          if (scenario === "quit") throw new Error("worker shutdown callback fault");
+          if (scenario === "new") { closeEntered.resolve(); await closeExit.promise; }
+        }
+        return emit(event);
+      });
+      const waiting = await owner.dispatchIndependent(opts, ctx);
+      const path = outgoing.getSessionFile()!, leaf = outgoing.getLeafId()!;
+      const parentStates = SessionManager.open(path).getBranch().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
+      const operations = {
+        quit: disposeRuntime, reload: () => runtime.session.reload(), new: () => runtime.newSession(),
+        resume: () => runtime.switchSession(path), fork: () => runtime.fork(leaf, { position: "at" }),
+      };
+      change = operations[transition]().then(() => { finished = true; });
+      await within(stopped.promise, "owner stop at the provider");
+      await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
+      await assert.rejects(waiting.terminal, /cancelled during session teardown/);
+      assert.equal(await waiting.start, undefined);
+      assert.equal(records.store.threads.get(waiting.id)?.status, "cancelled");
+      assert.equal(finished, false);
+      assert.equal(state.manager, owner);
+      workerExit.resolve();
+      if (scenario === "new") {
+        await within(closeEntered.promise, "real worker shutdown");
+        assert.equal(finished, false);
+        assert.equal(dispose.mock.callCount(), 0);
+        closeExit.resolve();
+      }
+      await within(change, "retirement and replacement");
+      assert.equal(dispose.mock.callCount(), 1, "retirement disposes the real worker");
+      if (scenario === "double persistence failure") {
+        const disk = SessionManager.open(path).getBranch().filter((e) => e.type === "custom" && e.customType === "slate-state").at(-1);
+        assert.ok(disk?.type === "custom");
+        assert.equal((disk.data as { threads: { status: string }[] }).threads[0]?.status, "running");
+        assert.match(records.store.threads.get(running.id)?.outcomeReason ?? "", /failure episode persistence failed/);
+        assert.equal(notices.length, 0);
+        assert.match(warnings.join("\n"), /thread t1: save terminal state failed: quit terminal save fault.*Unsaved state: failed.*failure episode persistence failed/);
+        assert.deepEqual(warnings, [
+          "slate: thread t1: save terminal state failed: quit terminal save fault. Unsaved state: failed. failure episode persistence failed: slate refused an artifact file because that path is not a regular file.\n",
+        ]);
+        return;
+      }
+      if (scenario === "partial reply") {
+        const result = await running.terminal;
+        assert.equal(result.thread.status, "failed");
+        assert.ok(result.thread.episodeId);
+        assert.match(readFileSync(result.episode.file, "utf8"), /final assistant text, stop reason=aborted[\s\S]*unfinished reply retained/);
+        return;
+      }
+      if (providerName) {
+        const result = await running.terminal;
+        assert.equal(signals.length, 2);
+        assert.equal(result.thread.status, "failed");
+        assert.deepEqual(result.warnings.filter((text) => text.includes("PROVIDER_MARK")), [
+          `slate: completed tool calls failed: ${failedTool} (1).`,
+        ]);
+        assert.deepEqual(warnings, []);
+        assert.deepEqual(notices, []);
+        return;
+      }
+      await assert.rejects(running.terminal, transition === "quit" ? /quit fixture close/ : /cancelled during session teardown/);
+      await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
+      assert.equal(records.live.size, 0);
+      assert.equal(signals.length, 1);
+      const disk = SessionManager.open(path).getBranch().filter((e) => e.type === "custom" && e.customType === "slate-state").at(-1);
+      assert.ok(disk?.type === "custom");
+      const states = (disk.data as { threads: { status: string; outcomeReason: string }[] }).threads;
+      assert.partialDeepStrictEqual(states[1], { status: "cancelled", outcomeReason: "cancelled during session teardown" });
+      assert.equal(states[0]?.status, transition === "quit" ? "running" : "cancelled");
+      if (transition === "quit") {
+        assert.equal(notices.length, 0);
+        assert.ok(warnings.some((text) => /thread t1: save cancelled state failed: quit fixture save/.test(text)));
+        assert.ok(warnings.some((text) => /thread t1: close worker failed: quit fixture close/.test(text)));
+        assert.equal(warnings.filter((text) => text === "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n").length, 1);
+        assert.equal(warnings.filter((text) => text === "slate: thread t1: worker session disposal failed: worker disposal fault.\n").length, 1);
+        assert.deepEqual(warnings, [
+          "slate: thread t1: save cancelled state failed: quit fixture save. Unsaved state: cancelled.\n",
+          "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n",
+          "slate: thread t1: worker session disposal failed: worker disposal fault.\n",
+          "slate: thread t1: close worker failed: quit fixture close.\n",
+        ]);
+      } else {
+        if (handlerFailure) {
+          assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01" + "x".repeat(186) + "…."]);
+          assert.deepEqual(warnings, []);
+        }
+        assert.notEqual(state.manager, owner);
+        const successor = state.manager as unknown as typeof records;
+        assert.equal(successor.live.size, 0);
+        const restored = [...successor.store.threads.values()];
+        assert.deepEqual(restored.map((thread) => thread.status), transition === "new" ? [] : transition === "reload" ? ["cancelled", "cancelled"] : ["failed", "failed"]);
+        if (transition === "fork" || transition === "resume") assert.ok(restored.every((thread) => thread.outcomeReason === "the session ended before the action finished"));
+        if (transition === "fork") {
+          const forkFile = runtime.session.sessionManager.getSessionFile()!;
+          assert.notEqual(forkFile, path);
+          const copied = SessionManager.open(forkFile).getEntries().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
+          assert.deepEqual(copied, parentStates, "the successor file contains only the copied Slate states");
+        }
+      }
+    } finally {
+      workerExit.resolve();
+      closeExit.resolve();
+      try {
+        if (change !== undefined) await within(change.catch(() => {}), "fixture transition");
+      } finally {
+        await within(disposeRuntime(), "fixture disposal");
+      }
+    }
+  });
+}
+
+for (const terminalCase of ["original", "equivalent result without details", "manual abort"] as const)
+test(`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 15_000 }, t => {
+	const root = mkdtempSync(join(tmpdir(), "slate-reset-terminal-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const agent = join(root, "agent");
+	mkdirSync(agent);
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 8 } }));
+	writeFileSync(join(agent, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: true }, orchestratorModeDefault: true }));
+	const sm = SessionManager.create(root, join(root, "sessions"));
+	const usage = { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	for (let i = 0; i < 3; i++) {
+		sm.appendMessage({ role: "user", content: `EARLIER_TERMINAL_${i}`, timestamp: Date.now() });
+		sm.appendMessage({ role: "assistant", api: "queue-api", provider: "queue-test", model: "fixture",
+			content: [{ type: "text", text: "Earlier reply" }], stopReason: "stop", timestamp: Date.now(), usage });
+	}
+	sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true, pauseReason: "context-budget" });
+	if (terminalCase === "manual abort") sm.appendCustomEntry("slate-handoff-purpose", { sessionId: sm.getSessionId(), purpose: "track-boundary" });
+	const fixture = join(root, "queue.ts");
+	writeFileSync(fixture, `
+import { watch, appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createAssistantMessageEventStream } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
+export default (pi) => {
+  pi.registerProvider("queue-test", { baseUrl: "http://127.0.0.1:9", api: "queue-api", apiKey: "fixture",
+    models: [{ id: "fixture", name: "Queue fixture", reasoning: false, input: ["text"], contextWindow: 100000,
+      maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    streamSimple(model, ctx) {
+      appendFileSync("requests.jsonl", JSON.stringify(ctx.messages.filter(m => m.role !== "system").map(m => m.content)) + "\\n");
+      const stream = createAssistantMessageEventStream();
+      const reply = { role: "assistant", provider: model.provider, model: model.id, api: model.api,
+        content: [{ type: "text", text: "Terminal reply" }], stopReason: "stop", timestamp: Date.now(), usage: ${JSON.stringify(usage)} };
+      queueMicrotask(() => { stream.push({ type: "done", reason: "stop", message: reply }); stream.end(); });
+      return stream;
+    }
+  });
+  pi.on("session_compact", event => {
+    if (event.compactionEntry.summary === "Terminal ordinary compaction") process.stderr.write("ORDINARY_STORED\\n");
+  });
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (event.customInstructions === "Terminal ordinary compaction") {
+      writeFileSync("before-ordinary.jsonl", readFileSync(ctx.sessionManager.getSessionFile()));
+      return { compaction: { summary: event.customInstructions, firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
+    }
+    if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+    event.signal.addEventListener("abort", () => process.stderr.write("RESET_ABORTED\\n"), { once: true });
+    await new Promise(resolve => {
+      const watcher = watch(".", (_kind, file) => {
+        if (file === "release") { watcher.close(); resolve(); }
+      });
+      process.stderr.write("HOLD_FOR_QUEUE\\n");
+    });
+    if (${terminalCase === "equivalent result without details"}) return { compaction: {
+      summary: "A hard handoff reset the conversation in this session. This is an abnormal situation.\\n\\nHandoff purpose: user-request.\\n\\nCheck your Slate records before continuing. The records may be incomplete.\\n\\nHandoff brief:\\nEarlier reply",
+      firstKeptEntryId: null, tokensBefore: event.preparation.tokensBefore,
+    } };
+  });
+};`);
+	const controller = String.raw`
+import errno, fcntl, os, pathlib, pty, select, signal, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 160, 0, 0))
+    os.execv(sys.argv[2], sys.argv[2:])
+received = b""
+deadline = time.monotonic() + 9
+def await_output(marker):
+    global received
+    while marker not in received:
+        left = deadline - time.monotonic()
+        assert left > 0 and select.select([fd], [], [], left)[0], marker
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            chunk = b""
+        assert chunk, marker
+        received += chunk
+        if b"\x1b[>q" in chunk:
+            os.write(fd, b"\x1bP>|xterm\x1b\\")
+try:
+    await_output(b"PAUSED")
+    os.write(fd, b"/slate handoff --hard\r")
+    await_output(b"HOLD_FOR_QUEUE")
+    if sys.argv[1] == "manual abort":
+        os.write(fd, b"/compact Terminal ordinary compaction\r")
+        await_output(b"RESET_ABORTED")
+        assert not pathlib.Path("requests.jsonl").exists()
+        pathlib.Path("release").touch()
+        await_output(b"hard handoff compaction error: Error: Compaction cancelled")
+        await_output(b"Retry compaction after it ends")
+        os.write(fd, b"/compact Terminal ordinary compaction\r")
+        await_output(b"ORDINARY_STORED")
+        assert b"hard handoff reset complete" not in received
+    else:
+        os.write(fd, b"TERMINAL_QUEUE_INPUT\r")
+        await_output(b"Queued message for after compaction")
+        assert not pathlib.Path("requests.jsonl").exists()
+        pathlib.Path("release").touch()
+        await_output(b"Terminal reply")
+except BaseException:
+    sys.stderr.buffer.write(received[-16000:])
+    raise
+finally:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    os.waitpid(pid, 0)
+    os.close(fd)
+`;
+	const file = sm.getSessionFile()!;
+	const before = readFileSync(file, "utf8");
+	const result = spawnSync("python3", ["-c", controller, terminalCase, process.execPath,
+		resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"), "-e", fixture,
+		"--model", "queue-test/fixture", "--session", file], {
+		cwd: root, encoding: "utf8", timeout: 12_000,
+		env: { ...process.env, HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
+	});
+	assert.equal(result.status, 0, `${result.error ?? ""} ${result.stderr}`);
+	if (terminalCase === "manual abort") {
+		const originalEntries = before.trim().split("\n").map(line => JSON.parse(line));
+		const beforeOrdinary = readFileSync(join(root, "before-ordinary.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+		assert.deepEqual(beforeOrdinary.filter(entry => entry.type !== "thinking_level_change"), originalEntries);
+		const compactions = SessionManager.open(file).getEntries().filter(entry => entry.type === "compaction");
+		assert.deepEqual(compactions.map(entry => entry.summary), ["Terminal ordinary compaction"]);
+		assert.equal(existsSync(join(root, "requests.jsonl")), false);
+		return;
+	}
+	const requests = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+	assert.match(JSON.stringify(requests[0][0]), /The conversation history before this point was compacted.*A hard handoff reset/);
+	assert.doesNotMatch(JSON.stringify(requests[0]), /EARLIER_TERMINAL_/);
+	assert.match(JSON.stringify(requests[0].slice(1)), /TERMINAL_QUEUE_INPUT/);
+	if (terminalCase === "equivalent result without details") {
+		const stored = SessionManager.open(file).getEntries().find(entry => entry.type === "compaction");
+		assert.ok(stored);
+		assert.equal(stored.details, undefined);
+		assert.equal(stored.firstKeptEntryId, stored.id);
+	}
+});
+
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
+	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
+		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
+		const agentDir = join(root, "agent");
+		mkdirSync(agentDir);
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		t.after(() => {
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previous;
+		});
+		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "plain waiting" && scenario !== "threshold save fault before storage";
+		const retry = { enabled: scenario === "recovery", maxRetries: 0, baseDelayMs: 0 };
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
+		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+			workflow: { inSessionHandoff: scenario !== "disabled" }, orchestratorModeDefault: true,
+			contextBudget: { tokens: scenario === "budget again" ? 50_000 : 800_000 },
+			...(scenario === "reminder" ? { writing: { remindTurns: 1, remindOnFinding: false } } : {}),
+			...(scenario === "recovery" ? { router: { models: { include: [], add: [{
+				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				preferredProvider: "reset-test", providers: { "reset-test": "fixture", "reset-fallback": "alternate" },
+			}] } } } : {}),
+		}));
+		const entered = deferred();
+		const allow = deferred();
+		const notices: string[] = [];
+		const statuses: string[] = [];
+		const waitingOverlap = scenario === "ordinary while reset waits for idle";
+		const compactingOverlap = scenario === "overflow while reset compacts";
+		const thresholdBefore = scenario === "threshold save fault before storage";
+		const thresholdAfter = scenario === "threshold save fault after storage" || scenario === "threshold after verification";
+		const thresholdCase = thresholdBefore || thresholdAfter;
+		const admitted = scenario === "ordinary admitted before reset";
+		const overflowFinished = deferred();
+		let thresholdEnd: { aborted: boolean; stored: boolean } | undefined;
+		let pauseSaves = 0;
+		let pauseMessages = 0;
+		let ownCancelled = false;
+		let moved: Promise<{ cancelled: boolean }> | undefined;
+		let overflowCancelled = false;
+		const plainIdleWait = deferred();
+		const providerEntered = deferred();
+		const fallbackEntered = deferred();
+		const reply = deferred();
+		const runDenied = deferred();
+		const model = {
+			provider: "reset-test", api: "reset-test-api", id: "fixture", name: "fixture", baseUrl: "http://127.0.0.1:9",
+			reasoning: true, input: ["text"], contextWindow: 1_000_000, maxTokens: 1024,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		} satisfies Model<string>;
+		const fallback = { ...model, provider: "reset-fallback", api: "reset-fallback-api", id: "alternate" };
+		const requests: { messages: string[]; system: string; provider: string }[] = [];
+		function answer(text: string): AssistantMessage {
+			return {
+				role: "assistant", api: model.api, provider: model.provider, model: model.id,
+				content: text ? [{ type: "text", text }] : [], stopReason: "stop", timestamp: Date.now(),
+				usage: { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
+					cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } },
+			};
+		}
+		const stream: ProviderStreams["stream"] = (selected, context) => {
+			const text = (content: unknown): string => typeof content === "string" ? content : Array.isArray(content)
+				? content.map(block => block.text ?? "").join("\n") : "";
+			requests.push({
+				messages: context.messages.filter(m => m.role !== "system").map(m => text(m.content)),
+				system: context.messages.filter(m => m.role === "system").map(m => text(m.content)).join("\n"),
+				provider: selected.provider,
+			});
+			if (selected.provider === fallback.provider) fallbackEntered.resolve();
+			const output = createAssistantMessageEventStream();
+			const complete = () => {
+				const message = { ...answer("Provider response"), provider: selected.provider, api: selected.api, model: selected.id };
+				if (scenario === "budget again") {
+					const input = requests.length === 1 ? 0 : 60_000;
+					message.usage = { ...message.usage, input, output: 0, totalTokens: input };
+				}
+				if (scenario === "recovery" && requests.length === 1) {
+					message.content = [];
+					message.stopReason = "error";
+					message.errorMessage = "503 service unavailable";
+					output.push({ type: "error", reason: "error", error: message });
+				} else output.push({ type: "done", reason: "stop", message });
+				output.end();
+			};
+			if (armed && (scenario === "save error" || scenario === "plain waiting")) {
+				providerEntered.resolve();
+				void reply.promise.then(complete);
+			} else queueMicrotask(complete);
+			return output;
+		};
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+		for (const route of [model, fallback]) modelRuntime.registerNativeProvider(createProvider({ id: route.provider, models: [route], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+		} } }));
+		let starts = 0;
+		let shutdowns = 0;
+		let armed = true;
+		let kickoffRequests = 0;
+		let admissionBeforeStorage: string | undefined;
+		const fixture = join(root, "slate.ts");
+		const replacementFlag = join(root, "allow-replacement");
+		writeFileSync(fixture, `import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
+import { existsSync } from "node:fs";
+const getConfig = ThreadManager.prototype.getConfig;
+ThreadManager.prototype.getConfig = function () {
+  const config = getConfig.call(this);
+  return existsSync(${JSON.stringify(replacementFlag)}) ? { ...config, workflow: { ...config.workflow, inSessionHandoff: false } } : config;
+};
+export default (pi: any) => slate(pi);`);
+		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
+			const services = await createAgentSessionServices({
+				cwd, agentDir, modelRuntime,
+				settingsManager: SettingsManager.inMemory({ retry, compaction: {
+					enabled: false, keepRecentTokens: scenario === "small" ? 20_000 : 8,
+				} }, { projectTrusted: true }),
+				resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture], extensionFactories: [{
+					name: "observe-reset", factory(pi) {
+						pi.on("session_start", () => { starts++; });
+						pi.on("session_shutdown", () => { shutdowns++; });
+						pi.on("message_start", event => {
+							if (event.message.role === "custom" && event.message.customType === "slate-hard-handoff") kickoffRequests++;
+						});
+						pi.on("session_compact", async event => {
+							if (!thresholdAfter || event.reason !== "manual") return;
+							// Give Pi enough new messages to prepare another compaction.
+							seed("AFTER_RESET_");
+							await threshold();
+						});
+						pi.on("session_before_compact", async (event, ctx) => {
+							if (!armed) return;
+							if (admitted && event.customInstructions === "Already admitted") {
+								entered.resolve();
+								await within(allow.promise, "release admitted compaction");
+								return { compaction: { summary: "Admitted ordinary summary", firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore } };
+							}
+							if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+							if (compactingOverlap || thresholdBefore) {
+								entered.resolve();
+								await within(allow.promise, "release the reset compaction");
+							}
+							switch (scenario) {
+								case "context-budget": {
+									const input = await session.extensionRunner.emitInput("Probe prompt admission before storage", undefined, "interactive");
+									admissionBeforeStorage = input.action;
+									entered.resolve();
+									await allow.promise;
+									return;
+								}
+								case "cancel": return { cancel: true };
+								case "abort": assert.equal(ctx.isIdle(), false); session.abortCompaction(); return;
+								case "plain result": return {};
+								case "other summary":
+								case "kept message": {
+									const { preparation } = event;
+									const summary = scenario === "other summary" ? "Other summary" :
+										"A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: post-check.\n\nFocus: Inspect records\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief";
+									return { compaction: { summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } };
+								}
+							}
+							return undefined;
+						});
+					},
+				}] },
+			});
+			const created = await createAgentSessionFromServices({ services, model, sessionManager, sessionStartEvent, thinkingLevel: "high" });
+			return { ...created, services, diagnostics: services.diagnostics };
+		};
+		const open = async (sm: SessionManager) => {
+			const host = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager: sm });
+			const unsupported = async (): Promise<never> => { throw new Error("unexpected session replacement"); };
+			const bind = async (active: typeof host.session) => {
+				assert.ok(active.extensionRunner);
+				await active.bindExtensions({ mode: "tui", uiContext: {
+					hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus: (_key: string, value?: string) => statuses.push(value ?? ""),
+				} as unknown as Parameters<typeof active.bindExtensions>[0]["uiContext"], commandContextActions: {
+					waitForIdle: () => {
+						plainIdleWait.resolve();
+						return waitingOverlap ? within(allow.promise, "release the hard handoff idle wait") : active.waitForIdle();
+					},
+					newSession: scenario === "plain waiting" || scenario === "commands released" ? options => host.newSession(options) : unsupported,
+					fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
+				} });
+			};
+			host.setRebindSession(bind);
+			await bind(host.session);
+			return host;
+		};
+		const sm = SessionManager.create(root, join(root, "sessions"));
+		const seed = (prefix = "EARLIER_") => {
+			for (const [i, reply] of ["Old answer", "Latest usable brief", ""].entries()) {
+				sm.appendMessage({ role: "user", content: prefix + i + (scenario === "empty brief" ? " word".repeat(32) : ""), timestamp: Date.now() });
+				sm.appendMessage(answer(scenario === "empty brief" ? "" : reply));
+			}
+		};
+		const episodeDir = join(root, ".pi", "slate", "episodes");
+		mkdirSync(episodeDir, { recursive: true });
+		const episodeFile = join(episodeDir, "t1.e1.md");
+		writeFileSync(episodeFile, "record contents\n");
+		const sessionId = sm.getSessionId();
+		const currentChange = `change-20261220T122632Z-${"0".repeat(32)}`;
+		if (scenario === "post-check") mkdirSync(join(root, "slate-changes", currentChange), { recursive: true });
+		if (usePause) seed();
+		if (usePause && scenario !== "adoption pause") {
+			sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true,
+				pauseReason: "context-budget", threadSeq: 1, workerCostUsd: 22, carriedCostUsd: 11,
+				...(scenario === "post-check" ? { currentChange, changeOwnerSessionId: sessionId } : {}),
+				threads: [{ id: "t1", type: "general", status: "successful", name: "Retained thread", episodeId: "t1.e1", createdAt: 1, updatedAt: 1 }],
+				episodes: [{ id: "t1.e1", threadId: "t1", file: episodeFile, task: "Retained episode", status: "ok", createdAt: 1 }] });
+			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: "track-boundary" });
+		}
+		if (scenario === "adoption pause") {
+			sm.appendCustomEntry("slate-handoff", {
+				sessionId, kickoff: "Pending start message", snapshot: { format: "single-action-v1", orchestratorMode: true },
+			});
+		}
+		const host = await open(sm);
+		const session = host.session;
+		if (!usePause) seed();
+		const beforeResetSnapshot = sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+		if (scenario === "user-request") assert.equal(beforeResetSnapshot, undefined);
+		if (scenario === "post-check") {
+			const selected = sm.getBranch().filter(e => e.type === "message").at(-2)!;
+			assert.equal((await session.navigateTree(selected.id)).cancelled, false);
+			assert.ok(!sm.getBranch().some(e => e.type === "custom" && e.customType === "slate-state"));
+		}
+		if (scenario === "ordinary compaction") {
+			const ordinary = await session.compact("Ordinary compaction before reset");
+			assert.match(ordinary.summary, /Provider response/);
+			assert.ok(!ordinary.summary.includes("hard handoff"));
+			seed();
+			requests.length = 0;
+		}
+		const file = sm.getSessionFile()!;
+		const before = readFileSync(file, "utf8");
+		const state = () => sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+		const detailedState = () => (state() as { data?: import("../extension/state.ts").SlateSnapshot } | undefined)?.data;
+		if (scenario === "context-budget") {
+			const append = sm.appendCompaction.bind(sm);
+			t.mock.method(sm, "appendCompaction", (...args: Parameters<typeof append>) => {
+				assert.match(statuses.at(-1)!, /PAUSED/, "pause remains until pi stores the reset");
+				return append(...args);
+			});
+		}
+		if (scenario === "write error") t.mock.method(sm, "appendCompaction", () => { throw new Error("compaction write denied"); });
+		if (scenario === "writes and run fail") {
+			const send = session.sendCustomMessage.bind(session);
+			t.mock.method(session, "sendCustomMessage", async (...args: Parameters<typeof send>) => {
+				if (args[0].customType === "slate-hard-handoff") {
+					runDenied.resolve();
+					throw new Error("run setup denied");
+				}
+				return send(...args);
+			});
+		}
+		if (scenario === "save error" || scenario === "writes and run fail") {
+			const append = sm.appendCustomEntry.bind(sm);
+			t.mock.method(sm, "appendCustomEntry", (type: string, data: unknown) => {
+				if (type === "slate-state") throw new Error("state write denied");
+				if (scenario === "writes and run fail" && type === "slate-handoff-purpose") throw new Error("purpose write denied");
+				return append(type, data);
+			});
+		}
+		const threshold = () => (session as unknown as {
+			_runAutoCompaction(reason: "threshold", willRetry: false): Promise<boolean>;
+		})._runAutoCompaction("threshold", false);
+		if (thresholdCase) {
+			const append = sm.appendCustomEntry.bind(sm);
+			t.mock.method(sm, "appendCustomEntry", (type: string, data: unknown) => {
+				if (type === "slate-state" && (data as { paused: boolean }).paused) {
+					pauseSaves++;
+					if (pauseSaves === 1 && scenario !== "threshold after verification") throw new Error("threshold pause write denied");
+				}
+				return append(type, data);
+			});
+			const send = session.sendCustomMessage.bind(session);
+			t.mock.method(session, "sendCustomMessage", (...args: Parameters<typeof send>) => {
+				if (args[0].customType === "slate-pause") pauseMessages++;
+				return send(...args);
+			});
+		}
+		let queued: Promise<void> | undefined;
+		const unsub = session.subscribe(event => {
+			if (event.type === "compaction_start" && event.reason === "manual" && scenario === "own preparation fault") {
+				t.mock.method(sm, "getEntries", () => { throw new Error("entry count unavailable"); }, { times: 1 });
+			}
+			if (event.type === "compaction_end" && event.reason === "manual" && scenario === "own preparation fault") {
+				ownCancelled = event.aborted && event.result === undefined;
+			}
+			if (event.type === "compaction_end" && event.reason === "threshold") {
+				thresholdEnd = { aborted: event.aborted, stored: event.result !== undefined };
+			}
+			if (event.type === "compaction_end" && event.reason === "manual" && scenario === "tree moves before kickoff") {
+				const target = sm.getBranch().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
+				moved = session.navigateTree(target.id);
+			}
+			if (compactingOverlap && event.type === "compaction_end" && event.reason === "overflow") {
+				overflowCancelled = event.aborted && event.result === undefined;
+				overflowFinished.resolve();
+			}
+			if (scenario === "context-budget" && event.type === "compaction_end") {
+				queued = session.prompt("Queued terminal text", { streamingBehavior: "followUp" });
+			}
+		});
+		const purpose = !usePause ? "user-request" :
+			scenario === "context-budget" || scenario === "track-boundary" ? scenario : "post-check";
+		const purposeFlag = scenario === "track-boundary" || !usePause ? "" : ` --${purpose}`;
+		try {
+			if (scenario === "adoption pause") {
+				assert.equal(detailedState()?.pauseReason, "adoption");
+				await session.prompt("/slate handoff --hard");
+				assert.match(notices.join("\n"), /adoption pause.*\/slate resume/);
+				assert.equal(readFileSync(file, "utf8"), before, "the adoption pause and pending start message stay intact");
+				assert.equal(detailedState()?.pauseReason, "adoption");
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				return;
+			}
+			if (scenario === "plain waiting") {
+				const running = session.prompt("Hold this run", { streamingBehavior: "followUp" });
+				await within(providerEntered.promise, "provider holds the run");
+				writeFileSync(replacementFlag, "");
+				const plain = session.prompt("/slate handoff");
+				await within(plainIdleWait.promise, "plain handoff waits for idle");
+				rmSync(replacementFlag);
+				const hard = session.prompt("/slate handoff --hard");
+				try {
+					assert.equal(await Promise.race([hard.then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
+					assert.match(notices.join("\n"), /a handoff is in progress/);
+				} finally {
+					reply.resolve();
+					await within(Promise.all([running, plain, hard]), "waiting commands finish");
+				}
+				assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+				assert.ok(host.session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "slate-handoff"));
+				assert.doesNotMatch(readFileSync(file, "utf8"), /"type":"compaction"/);
+				return;
+			}
+			if (admitted) {
+				const ordinary = session.compact("Already admitted");
+				await within(entered.promise, "Pi admits the ordinary compaction");
+				const pending = session.prompt("/slate handoff --hard");
+				try {
+					await within(plainIdleWait.promise, "reset waits for ordinary compaction");
+					assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				} finally {
+					allow.resolve();
+					await within(Promise.all([ordinary, pending]), "ordinary compaction and refused reset settle");
+				}
+				assert.deepEqual(sm.getEntries().flatMap(e => e.type === "compaction" ? [e.summary] : []), ["Admitted ordinary summary"]);
+				assert.match(notices.join("\n"), /hard handoff compaction error: Error: Already compacted/);
+				assert.doesNotMatch(notices.join("\n"), /replacement|reset complete/);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				assert.deepEqual(sm.getEntries().flatMap(e => e.type === "custom" && e.customType === "slate-handoff-purpose" ? [e.data] : []), [{ sessionId, purpose: "track-boundary" }]);
+				return;
+			}
+			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
+			if (thresholdCase) {
+				if (thresholdBefore) {
+					try {
+						await within(entered.promise, "reset reaches its compaction hook");
+						await within(threshold(), "threshold finishes before reset stores");
+					} finally { allow.resolve(); await within(reset, "reset stores after threshold"); }
+				} else await within(reset, "reset stores before threshold");
+				await within(session.waitForIdle(), "reset run settles");
+				const compactions = sm.getEntries().filter(e => e.type === "compaction");
+				assert.deepEqual(compactions.map(e => e.summary.startsWith("A hard handoff reset")), [true], "only the reset entry is stored, in storage order");
+				assert.deepEqual(thresholdEnd, { aborted: true, stored: false });
+				assert.equal(pauseSaves, 0, "no pause snapshot write was attempted");
+				assert.equal(pauseMessages, 0, "Slate sent no pause message");
+				assert.match(notices.join("\n"), /reset is in progress\. Retry compaction/);
+				assert.doesNotMatch(notices.join("\n"), /replacement compaction|auto-compaction intercepted/);
+				assert.equal(detailedState()?.paused, false);
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.equal(kickoffRequests, 1);
+				assert.equal(requests.length, 1);
+				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${purposeFlag ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief`;
+				assert.equal(compactions[0]!.summary, text);
+				assert.equal(requests[0]!.messages[0], `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${text}\n</summary>`);
+				assert.doesNotMatch(requests[0]!.messages.slice(1).join("\n"), /EARLIER_/);
+				assert.match(requests[0]!.system, /# Slate orchestrator mode/);
+				assert.doesNotMatch(requests[0]!.system, /# PAUSED/);
+				return;
+			}
+			if (scenario === "tree moves before kickoff") {
+				await within(reset, "reset completes after tree move");
+				assert.ok(moved, "Pi emitted compaction_end and started navigation");
+				assert.equal((await within(moved, "tree move completes")).cancelled, false);
+				await within(session.waitForIdle(), "session settles after tree move");
+				assert.equal(sm.getBranch().some(e => e.type === "compaction"), false);
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 1);
+				assert.match(notices.join("\n"), /the reset is no longer in effect on the current branch\. Slate did not request a run\./);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(requests.length, 0);
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.ok(sm.getEntries().some(e => e.type === "custom" && e.customType === "slate-handoff-purpose" && (e.data as { consumed?: boolean }).consumed));
+				return;
+			}
+			if (scenario === "own preparation fault") {
+				await within(reset, "failed reset returns");
+				await within(session.waitForIdle(), "session settles after failure");
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 0);
+				assert.equal(requests.length, 0);
+				assert.equal(kickoffRequests, 0);
+				assert.equal(ownCancelled, true);
+				assert.deepEqual(notices, ["slate: could not prepare the hard handoff: Error: entry count unavailable"]);
+				assert.equal(readFileSync(file, "utf8"), before);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				unsub();
+				await within(session.prompt("/slate handoff --hard"), "retry the failed reset");
+				await within(session.waitForIdle(), "retry settles");
+				assert.equal(sm.getEntries().filter(e => e.type === "compaction").length, 1);
+				assert.equal(requests.length, 1);
+				assert.equal(kickoffRequests, 1);
+				assert.equal(detailedState()?.paused, false);
+				return;
+			}
+			if (waitingOverlap || compactingOverlap) {
+				// Start Pi's real overflow compaction without relying on a model error to schedule it.
+				const overflow = () => (session as unknown as {
+					_runAutoCompaction(reason: "overflow", willRetry: true): Promise<boolean>;
+				})._runAutoCompaction("overflow", true);
+				const ordinary = async () => waitingOverlap ? session.compact("Ordinary overlap") : overflow();
+				try {
+					await within(waitingOverlap ? plainIdleWait.promise : entered.promise, "reset reaches overlap point");
+					const outcome = await within(ordinary().then(value => value, (error: unknown) => String(error)), "competing compaction ends");
+					assert.match(notices.join("\n"), /hard handoff reset is in progress/);
+					if (waitingOverlap) assert.match(String(outcome), /Compaction cancelled/);
+					else {
+						await within(overflowFinished.promise, "Pi reports overflow compaction end");
+						assert.equal(outcome, false);
+						assert.equal(overflowCancelled, true);
+					}
+					assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				} finally { allow.resolve(); await within(reset, "reset completes"); }
+				await within(session.waitForIdle(), "overlap settles");
+				assert.match(requests[0]?.messages[0] ?? "", /The conversation history before this point was compacted.*A hard handoff reset/s);
+				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above."]);
+				assert.doesNotMatch(requests[0]!.messages[0]!, /EARLIER_|Ordinary overlap|Provider response/);
+				assert.equal(detailedState()?.paused, false);
+				assert.equal(kickoffRequests, 1);
+				assert.doesNotMatch(notices.join("\n"), /replacement compaction/);
+				assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 1);
+				await within(session.prompt("Add a turn for ordinary compaction"), "add post-reset turn");
+				const retryResult = await within(ordinary(), "retry ordinary compaction");
+				if (compactingOverlap) assert.equal(retryResult, true);
+				assert.equal(sm.getEntries().filter(entry => entry.type === "compaction").length, 2);
+				return;
+			}
+			if (scenario === "save error") {
+				try {
+					await within(providerEntered.promise, "first provider request after reset");
+					assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				} finally { reply.resolve(); await within(reset, "hard handoff command"); }
+			}
+			if (scenario === "writes and run fail") {
+				await within(Promise.all([reset, runDenied.promise]), "pi refuses run setup");
+				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
+				assert.match(notices.join("\n"), /could not save its state.*state write denied/);
+				assert.match(notices.join("\n"), /could not mark the purpose.*purpose write denied/);
+				assert.equal(requests.length, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.ok(sm.getBranch().some(entry => entry.type === "compaction"));
+				await session.prompt("Live prompt after denied run");
+				assert.equal(requests.length, 1);
+				return;
+			}
+			if (scenario === "context-budget") {
+				await within(entered.promise, "hard compaction hook");
+				assert.equal(admissionBeforeStorage, "handled", "the context budget still blocks input before storage");
+				for (const command of ["handoff --hard", "handoff", "resume", "off"]) await session.prompt(`/slate ${command}`);
+				assert.equal(notices.filter(note => note.includes("in progress")).length, 4);
+				allow.resolve();
+			}
+			await within(reset, "hard handoff command");
+			if (queued) await within(queued, "queued prompt");
+			await within(session.waitForIdle(), "hard handoff settles");
+			if (scenario === "reminder") {
+				await session.prompt("Read the writing reminder");
+				assert.ok(requests.at(-1)!.messages.some(message => message.includes("Writing and conversation requirements")));
+				assert.ok(sm.getBranch().some(entry => entry.type === "custom_message" && entry.customType === "slate-writing-reminder" && !entry.display));
+				return;
+			}
+			if (scenario === "recovery") {
+				await within(fallbackEntered.promise, "post-reset fallback request");
+				await within(session.waitForIdle(), "post-reset recovery settles");
+				assert.deepEqual(requests.map(request => request.provider), ["reset-test", "reset-fallback"]);
+				assert.match(requests[1]!.messages[0]!, /A hard handoff reset the conversation/);
+				assert.doesNotMatch(requests[1]!.messages.join("\n"), /EARLIER_/);
+				return;
+			}
+			if (scenario === "budget again") {
+				assert.equal(session.getContextUsage()?.tokens, null);
+				assert.equal(detailedState()?.paused, false, "unknown usage does not pause Slate");
+				await session.prompt("Cross the new context budget");
+				await within(session.waitForIdle(), "new pause settles");
+				assert.ok(requests[1]?.messages.includes("Cross the new context budget"));
+				assert.equal(detailedState()?.paused, true);
+				assert.match(statuses.at(-1)!, /PAUSED/);
+				const count = requests.length;
+				await session.prompt("Slate blocks this prompt");
+				assert.equal(requests.length, count);
+				return;
+			}
+			const compaction = sm.getBranch().findLast(e => e.type === "compaction");
+			assert.equal(sm.getSessionId(), sessionId);
+			assert.equal(sm.getSessionFile(), file);
+			assert.equal(starts, 1);
+			assert.equal(shutdowns, 0);
+			assert.equal(session.model?.id, model.id);
+			assert.equal(session.thinkingLevel, "high");
+			if (scenario === "disabled" || scenario === "small" || scenario === "cancel" || scenario === "abort" || scenario === "write error") {
+				assert.equal(readFileSync(file, "utf8"), before);
+				assert.equal(compaction, undefined);
+				assert.match(notices.join("\n"), /workflow.inSessionHandoff|Nothing to compact|Compaction cancelled|compaction write denied/);
+			} else if (scenario === "plain result" || scenario === "other summary" || scenario === "kept message") {
+				assert.ok(compaction);
+				if (scenario === "kept message") assert.match(compaction.summary, /A hard handoff reset the conversation/);
+				assert.notEqual(compaction.firstKeptEntryId, compaction.id);
+				assert.match(notices.join("\n"), /stored a replacement compaction/);
+				assert.equal(requests.length, scenario === "plain result" ? 2 : 0);
+			} else {
+				assert.ok(compaction);
+				assert.equal(compaction.id, compaction.firstKeptEntryId);
+				assert.match(notices.join("\n"), new RegExp(`reset complete.*Purpose: ${purpose}`));
+				assert.equal(kickoffRequests, 1);
+				if (scenario !== "context-budget") assert.equal(requests.length, 1, "the reset itself does not call the provider");
+				const request = requests[0]!;
+				assert.ok(request.messages[0]?.startsWith("The conversation history before this point was compacted"));
+				assert.ok(request.messages[0]?.includes(compaction.summary));
+				assert.match(compaction.summary, /abnormal situation[\s\S]*records may be incomplete/);
+				assert.match(compaction.summary, scenario === "empty brief" ? /No brief exists/ : /Latest usable brief/);
+				if (scenario === "empty brief") assert.match(notices.join("\n"), /reset complete.*No brief exists/);
+				assert.ok(!request.messages.join("\n").includes("EARLIER_"));
+				assert.ok(!request.system.includes("# PAUSED"));
+				assert.ok(!statuses.at(-1)?.includes("PAUSED"));
+				if (scenario === "track-boundary") assert.match(statuses.at(-1)!, /total \$33\.0800/);
+				assert.equal(detailedState()?.paused, scenario === "save error");
+				assert.equal(detailedState()?.workerCostUsd, usePause ? 22 : 0);
+				assert.equal(detailedState()?.carriedCostUsd, usePause ? 11 : 0);
+				if (usePause) {
+					assert.equal(detailedState()?.threads[0]?.episodeId, "t1.e1");
+					assert.equal(detailedState()?.episodes[0]?.file, episodeFile);
+				}
+				assert.ok(readFileSync(file, "utf8").startsWith(before), "reset appends without deleting history");
+				if (scenario === "context-budget") assert.ok(requests.some(value => value.messages.includes("Queued terminal text")));
+				if (scenario === "save error") assert.match(notices.join("\n"), /reset is in effect.*state write denied/);
+				if (scenario === "post-check") {
+					assert.ok(beforeResetSnapshot?.type === "custom");
+					const liveBefore = beforeResetSnapshot.data as import("../extension/state.ts").SlateSnapshot;
+					assert.deepEqual(JSON.parse(JSON.stringify(detailedState())),
+						JSON.parse(JSON.stringify({ ...liveBefore, paused: false, pauseReason: undefined })),
+						"the reset persists the complete live snapshot after tree navigation");
+				}
+				if (scenario === "commands released") {
+					await session.prompt("/slate resume");
+					assert.match(notices.join("\n"), /pause cleared.*user prompts/);
+					await session.prompt("/slate off");
+					assert.equal(detailedState()?.orchestratorMode, false);
+					await session.prompt("/slate on");
+					seed();
+					await session.prompt("/slate handoff --hard");
+					await session.waitForIdle();
+					assert.equal(kickoffRequests, 2);
+					writeFileSync(replacementFlag, "");
+					await session.prompt("/slate handoff");
+					assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+					assert.doesNotMatch(notices.join("\n"), /in progress/);
+					return;
+				}
+				if (scenario === "tree return and fork") {
+					const afterSnapshot = sm.getLeafId()!;
+					const old = sm.getEntries().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
+					assert.equal((await session.navigateTree(old.id)).cancelled, false);
+					await session.prompt("Continue before the reset");
+					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
+					assert.ok(requests.at(-1)!.messages.includes("Continue before the reset"));
+					assert.match(statuses.at(-1) ?? "", /slate: orchestrator/);
+					assert.match(requests.at(-1)!.system, /# Slate orchestrator mode/);
+					assert.equal((await host.fork(old.id, { position: "at" })).cancelled, false);
+					assert.notEqual(host.session.sessionManager.getSessionFile(), file);
+					await host.session.prompt("Continue in the fork");
+					assert.ok(requests.at(-1)!.messages.includes("Continue in the fork"));
+					assert.ok(requests.at(-1)!.messages.includes("EARLIER_0"));
+					assert.ok(!requests.at(-1)!.messages.some(message => message.includes("A hard handoff reset")));
+					assert.equal(statuses.at(-1), "");
+					assert.equal(requests.at(-1)!.system, "");
+					const original = await within(open(SessionManager.open(file)), "reopen original session");
+					try {
+						assert.equal((await within(original.fork(afterSnapshot, { position: "at" }), "fork after snapshot")).cancelled, false);
+						await within(original.session.prompt("Continue after the saved reset"), "prompt in restored fork");
+						assert.match(statuses.at(-1) ?? "", /slate: orchestrator/);
+						assert.match(requests.at(-1)!.system, /# Slate orchestrator mode/);
+						assert.match(requests.at(-1)!.messages[0]!, /A hard handoff reset/);
+					} finally { await within(original.dispose(), "close restored fork"); }
+					return;
+				}
+			}
+			if (!notices.some(text => text.includes("reset complete"))) {
+				assert.equal(kickoffRequests, 0);
+				assert.equal(detailedState()?.paused, true);
+				assert.deepEqual((sm.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-handoff-purpose") as any)?.data, { sessionId, purpose: "track-boundary" });
+			}
+		} finally {
+			allow.resolve();
+			reply.resolve();
+			unsub();
+			await host.dispose();
+		}
+		armed = false;
+		const lastRequestCount = requests.length;
+		const reopenedManager = SessionManager.open(file);
+		if (scenario === "user-request") writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ orchestratorModeDefault: false }));
+		const restarted = await open(reopenedManager);
+		const reopened = restarted.session;
+		try {
+			if (scenario === "user-request" || scenario === "post-check") assert.match(statuses.at(-1)!, /slate: orchestrator/);
+			if (scenario === "save error") {
+				await reopened.prompt("Blocked before resume");
+				assert.equal(requests.length, lastRequestCount);
+				await reopened.prompt("/slate resume");
+			}
+			await reopened.prompt("After reopening");
+			if (notices.some(text => text.includes("reset complete"))) {
+				assert.equal(requests.length, lastRequestCount + 1);
+				assert.match(requests.at(-1)!.messages[0]!, /A hard handoff reset the conversation/);
+				assert.ok(!requests.at(-1)!.messages.join("\n").includes("EARLIER_"));
+				await reopened.prompt("/slate on");
+				const snapshot = reopenedManager.getBranch().findLast(e => e.type === "custom" && e.customType === "slate-state");
+				const data = (snapshot as { data: import("../extension/state.ts").SlateSnapshot }).data;
+				assert.equal(data.orchestratorMode, true);
+				assert.equal(data.paused, false);
+				assert.equal(data.workerCostUsd, usePause ? 22 : 0);
+				assert.equal(data.carriedCostUsd, usePause ? 11 : 0);
+				if (scenario === "track-boundary") assert.match(statuses.at(-1)!, /total \$33\.1000/);
+				assert.equal(data.episodes[0]?.file, usePause ? episodeFile : undefined);
+				if (scenario === "post-check" || scenario === "user-request") assert.deepEqual(data, detailedState());
+				if (scenario === "ordinary compaction") {
+					await reopened.prompt("New text ".repeat(20));
+					const ordinary = await reopened.compact("Ordinary compaction after reset");
+					assert.match(ordinary.summary, /Provider response/);
+					assert.ok(!ordinary.summary.includes("hard handoff"));
+				}
+			} else assert.equal(requests.length, lastRequestCount, "reopen keeps the old pause");
+		} finally {
+			await restarted.dispose();
+		}
+	});
+}
+
+for (const scenario of [
+	"single", "batch", "latest brief", "context budget", "paused explicit", "maximum brief", "oversize brief", "blank brief",
+	"deferred prompt", "run before reset", "branch move", "abort", "steer", "follow-up", "extension input", "hidden input",
+	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "disabled",
+	"replacement after acceptance", "recovery ownership", "preparation fault", "unverified entry", "no model",
+	"retry stopped", "retry exhausted", "retry success", "retry disabled", "overflow omitted",
+	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
+	"retry stopped with queued input", "retry stopped then continued", "retry completed with queued input",
+	"null brief", "numeric brief", "invalid second call", "slow input", "run during compaction",
+	"state save alone", "purpose write alone", "second normal reset", "second hard reset",
+	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
+	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
+	"redacted marker after abort", "redacted marker on success", "reload flag off", "direct disposal",
+	"retry stopped with steer", "retry stopped with follow-up", "retry stopped with extension then abort", "retry live delay", "live retry disabled foreign edit",
+	"run before summary", "run from storage hook", "start spans storage", "held overlap settlement",
+	"reload after storage", "startup retires owner", "shutdown retires owner", "second call after input", "input after second call",
+	"request idle explicit", "request idle bare", "request text explicit", "request text bare",
+	"request tool explicit", "request tool bare", "request overlaps call", "request ignored", "request reload", "request startup",
+] as const) {
+	test(`real Pi normal handoff: ${scenario}`, { timeout: 12_000 }, async t => {
+		const root = mkdtempSync(join(tmpdir(), "slate-normal-handoff-"));
+		const agentDir = join(root, "agent");
+		mkdirSync(agentDir);
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		t.after(() => {
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previous;
+			rmSync(root, { recursive: true, force: true });
+		});
+		const requested = scenario.startsWith("request ");
+		const requestDuringTool = scenario.startsWith("request tool");
+		const requestDuringText = scenario.startsWith("request text");
+		const requestOverlap = scenario === "request overlaps call";
+		const requestActive = requestDuringText || requestDuringTool || requestOverlap;
+		const requestReset = scenario === "request reload" || scenario === "request startup";
+		const requestFocus = scenario.endsWith("bare") ? undefined : "Inspect records";
+		const requestCommand = "/slate handoff" + (requestFocus ? " --user-request " + requestFocus : "");
+		const recovery = scenario === "recovery ownership";
+		const stopped = scenario.startsWith("retry stopped");
+		const extensionRetry = scenario === "retry stopped with queued input" || scenario === "retry stopped with extension then abort";
+		const queuedRetry = extensionRetry || scenario === "retry completed with queued input";
+		const userRetry = scenario === "retry stopped with steer" || scenario === "retry stopped with follow-up";
+		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay";
+		const saveFailure = scenario === "save failures" || scenario === "state save alone" || scenario === "purpose write alone";
+		const secondReset = scenario === "second normal reset" || scenario === "second hard reset" || scenario === "run from storage hook" || scenario === "start spans storage";
+		const replaceBrief = scenario === "second call after input" || scenario === "input after second call";
+		const beforeSummary = scenario === "run before summary";
+		const overlap = scenario === "run during compaction" || scenario === "held overlap settlement";
+		const teardown = scenario === "quit during compaction" || scenario === "replace during compaction";
+		const earlyRejection = scenario === "early deferred rejection" || scenario === "early deferred no auth";
+		const redactMarker = scenario.startsWith("redacted marker");
+		const redactor = join(root, "redact-marker.mjs");
+		if (redactMarker) writeFileSync(redactor, `export default pi => pi.on("input", event => {
+			if (event.source === "extension") return {
+				action: "transform", text: event.text.replace(/[0-9a-f-]{36}/g, "[redacted]"),
+			};
+		});`);
+		const foreign = join(root, "foreign-handoff.mjs");
+		if (scenario === "foreign worker tool") writeFileSync(foreign, `export default pi => pi.registerTool({
+			name: "handoff", label: "Foreign handoff", description: "The foreign extension handoff.",
+			parameters: { type: "object", properties: {} },
+			async execute() { return { content: [{ type: "text", text: "FOREIGN HANDOFF" }], details: {} }; },
+		});`);
+		const overflow = scenario === "overflow omitted";
+		const failedAttempt = retries || overflow || scenario === "retry disabled" || scenario === "live retry disabled foreign edit";
+		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped && !extensionRetry && !userRetry && scenario !== "retry stopped then continued" ? 500 : queuedRetry || userRetry ? 30 : 1 };
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: scenario === "retry live delay" ? { ...retry, baseDelayMs: 500 } : scenario === "live retry disabled foreign edit" ? { ...retry, enabled: true } : retry }));
+		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
+			workflow: { inSessionHandoff: scenario !== "disabled" },
+			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
+			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
+				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				preferredProvider: "handoff-fixture", providers: { "handoff-fixture": "fixture", "handoff-alternate": "alternate" },
+			}] } } } : {}),
+		}));
+		const brief = scenario === "blank brief" ? " \n " : scenario === "maximum brief" ? "🪵".repeat(6000)
+			: scenario === "oversize brief" ? "🪵".repeat(6001) : " \nExact brief: 🪵\n ";
+		const paused = scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary";
+		const notices: string[] = [];
+		const requests: string[][] = [];
+		const providers: string[] = [];
+		const signals: (AbortSignal | undefined)[] = [];
+		let slowInput: Promise<void> | undefined;
+		let competingRun: Promise<void> | undefined;
+		let continuedAfterStop = false;
+		let queuedRejection: Promise<void> | undefined;
+		let workerExtensions: ReturnType<ReturnType<typeof createWorkerExtensionResolver>> | undefined;
+		let markers = 0;
+		let foreignCalls = 0;
+		let undeliveredObserved = false;
+		let continuationRequests = 0;
+		const settlementAborts: boolean[] = [];
+		const settleRelease = deferred();
+		const settleHeld = deferred();
+		const compactAborted = deferred();
+		const held = deferred();
+		const release = deferred();
+		const sessionManager = SessionManager.create(root, join(root, "sessions"));
+		const sessionId = sessionManager.getSessionId();
+		const model = {
+			provider: "handoff-fixture", api: "handoff-fixture", id: "fixture", name: "Fixture", baseUrl: "http://127.0.0.1:9",
+			reasoning: true, input: ["text"], contextWindow: 1_000_000, maxTokens: 1024,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		} satisfies Model<string>;
+		const answer = (content: AssistantMessage["content"]): AssistantMessage => ({
+			role: "assistant", api: model.api, provider: model.provider, model: model.id, content,
+			stopReason: content.some(block => block.type === "toolCall") ? "toolUse" : "stop", timestamp: Date.now(),
+			usage: { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		});
+		if (scenario !== "short history") {
+			for (let index = 0; index < 3; index++) {
+				sessionManager.appendMessage({ role: "user", content: `old user ${index}`, timestamp: Date.now() });
+				sessionManager.appendMessage(answer([{ type: "text", text: `old answer ${index}` }]));
+			}
+		}
+		const oldEntry = sessionManager.getBranch().find(entry => entry.type === "message");
+		sessionManager.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused, ...(paused ? { pauseReason: "context-budget" } : {}) });
+		const stream: ProviderStreams["stream"] = (selected, context, options) => {
+			signals.push(options?.signal);
+			providers.push(selected.provider);
+			requests.push(context.messages.filter(message => message.role !== "system").map(message => JSON.stringify(message.content)));
+			const output = createAssistantMessageEventStream();
+			const acceptingIndex = (requestActive && !requestOverlap) || requestReset ? 2 : 1;
+			const content: AssistantMessage["content"] = requestDuringTool && requests.length === 1
+				? [{ type: "toolCall", id: "read-held", name: "read", arguments: {} }]
+				: requests.length === acceptingIndex && scenario !== "disabled" && scenario !== "request ignored" ? [
+				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" }
+					: replaceBrief ? { brief: "first brief before user input" }
+					: scenario === "paused explicit" ? { brief, purpose: "post-check" } : scenario === "null brief" ? { brief: null }
+					: scenario === "numeric brief" ? { brief: 42 } : scenario === "cancelled purpose reused" ? { brief, purpose: "post-check" } : { brief } },
+				...(scenario === "latest brief" || scenario === "invalid second call" ? [{ type: "toolCall" as const, id: "handoff-two", name: "handoff", arguments: { brief: scenario === "invalid second call" ? null : brief, purpose: "track-boundary" } }] : []),
+				...(scenario === "batch" || recovery || failedAttempt ? [{ type: "toolCall" as const, id: "read-one", name: "read", arguments: { path: "note.txt" } }] : []),
+			] : replaceBrief && requests.length === 2
+				? [{ type: "toolCall", id: "handoff-replaces", name: "handoff", arguments: { brief } }]
+				: secondReset && scenario !== "second hard reset" && requests.length === 2
+					? [{ type: "toolCall", id: "handoff-again", name: "handoff", arguments: { brief: "second reset brief" } }]
+					: [{ type: "text", text: overlap && requests.length === 2 ? "overlapping reply" : "fixture reply" }];
+			const fail = ((recovery || failedAttempt) && requests.length === 2) ||
+				((recovery || scenario === "retry exhausted") && requests.length === 3);
+			const message = { ...answer(fail ? [] : content), provider: selected.provider, api: selected.api, model: selected.id };
+			const complete = () => {
+				if (fail) output.push({ type: "error", reason: "error", error: { ...message, stopReason: "error",
+					errorMessage: overflow ? "503 service unavailable: context_length_exceeded" : "503 service unavailable" } });
+				else output.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
+				output.end();
+			};
+			if ((requestDuringText || requestOverlap) && requests.length === 1) {
+				output.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });
+				const block = content[0]!;
+				if (block.type === "text") {
+					output.push({ type: "text_delta", contentIndex: 0, delta: block.text, partial: message });
+				} else {
+					assert.equal(block.type, "toolCall");
+					output.push({ type: "toolcall_end", contentIndex: 0, toolCall: block, partial: message });
+				}
+				void release.promise.then(complete);
+			} else if ((scenario === "run before reset" || overlap) && requests.length === 2) void release.promise.then(complete);
+			else queueMicrotask(complete);
+			return output;
+		};
+		writeFileSync(join(root, "note.txt"), "batch read result\n");
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+		const alternate = { ...model, provider: "handoff-alternate", api: "handoff-alternate", id: "alternate" };
+		for (const route of [model, alternate]) modelRuntime.registerNativeProvider(createProvider({ id: route.provider, models: [route], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+		} } }));
+		const makeServices = () => createAgentSessionServices({
+			cwd: root, agentDir, modelRuntime,
+			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [
+				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), resolve("extension/index.ts"),
+			], extensionFactories: [{
+				name: "observe-normal-reset", factory(pi) {
+					if (requestDuringTool) pi.registerTool({ name: "read", label: "Held read", description: "Wait for the request.", parameters: Type.Object({}), async execute() {
+						held.resolve();
+						await within(release.promise, "release the read tool");
+						return { content: [{ type: "text", text: "held read result" }], details: {} };
+					} });
+					if (scenario === "foreign worker tool") pi.on("session_start", (_event, ctx) => {
+						const config = loadConfig(ctx.cwd, true, assert.fail);
+						workerExtensions = createWorkerExtensionResolver(pi, () => config.workerExtensions ?? [], assert.fail)();
+					});
+					if (scenario === "numbered command") pi.registerCommand("slate", { handler() { assert.fail("foreign slate command"); } });
+					pi.on("input", async event => {
+						if (scenario === "consumed input" && event.text === "undelivered prompt") {
+							undeliveredObserved = true;
+							return { action: "handled" };
+						}
+						if (scenario === "slow input" && event.text === "slow new input") {
+							held.resolve();
+							await within(release.promise, "release slow input");
+						}
+						return undefined;
+					});
+					pi.on("agent_before_settle", async () => {
+						if (scenario === "live retry disabled foreign edit") {
+							const error = sessionManager.getBranch().at(-1);
+							if (error?.type === "message" && error.message.role === "assistant" && error.message.stopReason === "error") {
+								return { entries: [{ type: "context_edit" as const, targetId: error.id, replacement: null }] };
+							}
+						}
+						if (scenario === "retry stopped then continued" && stoppedWait && !continuedAfterStop) {
+							continuedAfterStop = true;
+							await new Promise(resolve => setTimeout(resolve, 50));
+							return { continue: true };
+						}
+						return undefined;
+					});
+					pi.on("tool_result", async (event, ctx) => {
+						if (event.toolName !== "handoff" || event.isError) return;
+						if (scenario === "consumed input") await session.prompt("undelivered prompt");
+						if (scenario === "rejected input") {
+							await assert.rejects(session.prompt("undelivered prompt"), /already processing/i);
+							undeliveredObserved = true;
+						}
+						if ((replaceBrief && requests.length === 1) || (scenario === "input after second call" && requests.length === 2)) {
+							assert.equal(await session.steer(`user input after call ${requests.length}`), "queued");
+						}
+						if (scenario === "abort" || scenario === "redacted marker after abort" || scenario === "cancelled purpose reused") ctx.abort();
+						if (scenario === "steer") assert.equal(await session.steer("delivered steer", undefined, { source: "rpc" }), "queued");
+						if (scenario === "follow-up") assert.equal(await session.followUp("delivered follow-up"), "queued");
+						if (scenario === "extension input") await session.sendUserMessage("delivered extension input", { deliverAs: "steer" });
+						if (scenario === "hidden input") pi.sendMessage({ customType: "fixture", content: "fixture hidden input", display: false });
+						if (scenario === "blocked commands") {
+							for (const command of ["handoff", "handoff --hard", "resume", "off"]) {
+								const before = notices.length;
+								await session.prompt(`/slate ${command}`);
+								assert.match(notices.slice(before).join("\n"), /a normal handoff reset is in progress/, command);
+							}
+						}
+						if (scenario === "slow input") {
+							slowInput = session.prompt("slow new input");
+							await within(held.promise, "slow input enters processing");
+						}
+					});
+					pi.on("agent_settled", async () => {
+						if (scenario === "held overlap settlement" && requests.length === 2) {
+							await session.prompt("unrelated later prompt");
+							settleHeld.resolve();
+							await within(settleRelease.promise, "release overlapping settlement");
+						}
+						if (requests.length !== 1) return;
+						if (scenario === "late registrations") {
+							pi.registerCommand("slate", { async handler() { foreignCalls++; } });
+							pi.registerTool({ name: "handoff", label: "Foreign handoff", description: "Foreign fixture", parameters: Type.Object({}), async execute() {
+								foreignCalls++;
+								return { content: [], details: {} };
+							} });
+						}
+						if (scenario === "reload flag off") {
+							writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: false } }));
+						}
+						if (scenario === "reload before reset" || scenario === "reload flag off") await session.reload();
+						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
+						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
+						if (scenario === "replacement after acceptance") assert.equal((await host.newSession()).cancelled, false);
+						if (scenario === "branch move") {
+							assert.ok(oldEntry);
+							sessionManager.branch(oldEntry.id);
+						}
+						if (scenario === "deferred prompt") {
+							held.resolve();
+							await within(release.promise, "release settlement");
+						}
+					});
+					pi.on("turn_end", async () => {
+						if (scenario === "second hard reset" && requests.length === 2 && !competingRun) {
+							for (let i = 0; i < 3; i++) {
+								sessionManager.appendMessage({ role: "user", content: `history for hard reset ${i}`, timestamp: Date.now() });
+							}
+							competingRun = session.prompt("/slate handoff --hard");
+						}
+					});
+					pi.on("session_compact", async event => {
+						if (event.reason === "manual" && requests.length === 1) {
+							if (scenario === "start spans storage") {
+								release.resolve();
+								await within(competingRun!, "run prepared across storage");
+							}
+						}
+						if (scenario === "newer compaction" && event.reason === "manual") {
+							sessionManager.appendCompaction("Newer compaction", null, 100);
+						}
+					});
+					pi.on("session_before_compact", async event => {
+						if (teardown && event.reason === "manual" && event.customInstructions?.startsWith("slate-normal-handoff:")) {
+							event.signal.addEventListener("abort", () => compactAborted.resolve(), { once: true });
+							held.resolve();
+							await within(release.promise, "let the cancelled compaction return");
+						}
+						if (scenario === "start spans storage" && requests.length === 1 && event.reason === "manual") {
+							competingRun = session.sendCustomMessage({ customType: "fixture", content: "run prepared across storage", display: false }, { triggerTurn: true });
+							await within(held.promise, "run begins preparation");
+						}
+						if (overlap && event.reason === "manual") {
+							competingRun = session.sendCustomMessage({ customType: "fixture", content: "overlapping input", display: false }, { triggerTurn: true });
+							await waitUntil(() => requests.length === 2, "overlapping run starts before storage");
+						}
+						if (scenario === "queued during compaction" && event.reason === "manual") {
+							assert.equal(await session.followUp("input queued during compaction", undefined, { source: "rpc" }), "queued");
+						}
+						if (scenario === "replaced summary" && event.reason === "manual") {
+							return { compaction: { summary: "Foreign summary", firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore } };
+						}
+						return undefined;
+					});
+				},
+			}] },
+		});
+		const createRuntime: CreateAgentSessionRuntimeFactory = async args => {
+			const services = await makeServices();
+			return { ...await createAgentSessionFromServices({ ...args, services, model, thinkingLevel: "high" }), services, diagnostics: services.diagnostics };
+		};
+		const host = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager });
+		const { session } = host;
+		const errors: string[] = [];
+		t.after(() => {
+			if (scenario !== "direct disposal") host.session.dispose();
+			assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
+		});
+		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", onError: e => errors.push(e.event + ": " + e.error), uiContext: {
+			hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus() {},
+		} as unknown as Parameters<typeof session.bindExtensions>[0]["uiContext"], commandContextActions: {
+			waitForIdle: () => active.waitForIdle(),
+			newSession: options => host.newSession(options),
+			fork: id => host.fork(id),
+			navigateTree: (id, options) => active.navigateTree(id, options),
+			switchSession: path => host.switchSession(path),
+			reload: () => active.reload(),
+		} });
+		host.setRebindSession(bind);
+		await bind(session);
+		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
+		let retryStarts = 0;
+		let stoppedWait = false;
+		let competingAborts = 0;
+		if (beforeSummary) {
+			const abort = session.abort.bind(session);
+			t.mock.method(session, "abort", () => {
+				if (competingRun) competingAborts++;
+				return abort();
+			});
+		}
+		if (scenario === "single" || scenario === "direct disposal" || scenario === "redacted marker after abort") {
+			const live = new Set<ReturnType<typeof setInterval>>();
+			let armed = 0;
+			const { setInterval, clearInterval } = globalThis;
+			t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
+				const timer = setInterval(callback, delay);
+				if (delay === 1000) {
+					live.add(timer);
+					armed++;
+				}
+				return timer;
+			});
+			t.mock.method(globalThis, "clearInterval", (timer: ReturnType<typeof setInterval>) => {
+				live.delete(timer);
+				clearInterval(timer);
+			});
+			t.after(() => {
+				for (const timer of live) clearInterval(timer);
+				assert.equal(live.size, 0);
+				if (scenario === "redacted marker after abort") assert.equal(armed, 0, "cancellation arms no timer");
+			});
+		}
+		const sendUser = session.sendUserMessage.bind(session);
+		if (scenario === "redacted marker after abort" || scenario === "reload flag off") {
+			t.mock.method(session, "sendUserMessage", (...args: Parameters<typeof sendUser>) => {
+				if (typeof args[0] === "string" && args[0].startsWith("slate-normal-handoff:")) markers++;
+				return sendUser(...args);
+			});
+		}
+		let intervalTick: (() => void) | undefined;
+		if (scenario === "marker consumed") {
+			const interval = globalThis.setInterval;
+			t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
+				if (delay !== 1000) return interval(callback, delay);
+				intervalTick = callback;
+				return interval(() => {}, 60_000);
+			});
+		}
+		const runner = session.extensionRunner;
+		const emitEvent = runner.emit.bind(runner);
+		if (scenario === "marker consumed" || scenario === "late registrations") {
+			const input = runner.emitInput.bind(runner);
+			t.mock.method(runner, "emitInput", async (...args: Parameters<typeof input>) => {
+				if (args[2] === "extension" && args[0].includes("slate-normal-handoff:")) {
+					markers++;
+					if (scenario === "marker consumed") return { action: "handled" as const };
+					args[0] = "fixture prefix " + args[0];
+				}
+				return input(...args);
+			});
+		}
+		let reload: Promise<void> | undefined;
+		if (scenario === "reload after storage") session.subscribe(event => {
+			if (event.type === "compaction_end" && event.result) reload = session.reload();
+		});
+		const sendCustom = session.sendCustomMessage.bind(session);
+		t.mock.method(session, "sendCustomMessage", (...args: Parameters<typeof sendCustom>) => {
+			if (args[0].customType === "slate-normal-handoff") continuationRequests++;
+			return sendCustom(...args);
+		});
+		session.subscribe(event => {
+			if (event.type === "agent_settled") settlementAborts.push(event.aborted);
+		});
+		if (scenario === "queued commands" || scenario === "startup retires owner" || scenario === "shutdown retires owner" || scenario === "run from storage hook" || beforeSummary) {
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emitEvent>) => {
+				if (scenario === "queued commands" && args[0].type === "agent_settled" && requests.length === 1) {
+					for (const name of ["off", "resume", "handoff --hard", "model"]) await session.prompt(`/slate ${name}`);
+				}
+				if (beforeSummary && args[0].type === "session_before_compact" && args[0].reason === "manual") {
+					competingRun = session.sendCustomMessage({ customType: "fixture", content: "run before Slate supplies the summary", display: false }, { triggerTurn: true });
+					await waitUntil(() => requests.length === 2, "run starts before Slate supplies the summary");
+				}
+				if (scenario === "run from storage hook" && args[0].type === "session_compact" && args[0].reason === "manual" && requests.length === 1) {
+					for (let i = 0; i < 3; i++) sessionManager.appendMessage({ role: "user", content: `history for second reset ${i}`, timestamp: Date.now() });
+					await within(session.sendCustomMessage({ customType: "fixture", content: "run from stored brief", display: false }, { triggerTurn: true }), "run inside storage hook");
+				}
+				const result = await emitEvent(...args);
+				if (args[0].type === "agent_settled" && requests.length === 1) {
+					if (scenario === "startup retires owner") await emitEvent({ type: "session_start", reason: "startup" });
+					if (scenario === "shutdown retires owner") await emitEvent({ type: "session_shutdown", reason: "reload" });
+				}
+				return result;
+			});
+		}
+		if (scenario === "start spans storage") {
+			const start = runner.emitBeforeAgentStart.bind(runner);
+			t.mock.method(runner, "emitBeforeAgentStart", async (...args: Parameters<typeof start>) => {
+				const result = await start(...args);
+				if (args[0].messageType === "custom" && args[0].message.content === "run prepared across storage") {
+					held.resolve();
+					await within(release.promise, "preflight waits for storage");
+				}
+				return result;
+			});
+		}
+		const retryErrors: (string | undefined)[] = [];
+		const overflowEnds: boolean[] = [];
+		if (earlyRejection) {
+			const runner = session.extensionRunner;
+			const emit = runner.emit.bind(runner);
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emit>) => {
+				if (args[0].type === "agent_settled" && requests.length === 1) {
+					queuedRejection = session.prompt("earlier deferred prompt");
+					await queuedRejection;
+					if (scenario === "early deferred no auth") {
+						t.mock.method(modelRuntime, "hasConfiguredAuth", () => false);
+						t.mock.method(modelRuntime, "checkAuth", async () => undefined);
+					} else Object.defineProperty(session, "model", { value: undefined, configurable: true });
+				}
+				return emit(...args);
+			});
+		}
+		if (scenario === "continuation rejection") {
+			const runner = session.extensionRunner;
+			const emit = runner.emitBeforeAgentStart.bind(runner);
+			t.mock.method(runner, "emitBeforeAgentStart", (...args: Parameters<typeof emit>) => {
+				const trigger = args[0];
+				if (trigger.messageType === "custom" && trigger.message.customType === "slate-normal-handoff") {
+					return Promise.reject(new Error("continuation preflight denied"));
+				}
+				return emit(...args);
+			});
+		}
+		if (failedAttempt) session.subscribe(event => {
+			if (scenario === "retry stopped with extension then abort" && event.type === "message_start" && event.message.role === "custom" && event.message.customType === "fixture" && event.message.content === "queued retry input") void session.abort();
+			if (event.type === "auto_retry_start") retryStarts++;
+			if (event.type === "auto_retry_end" && !event.success) retryErrors.push(event.finalError);
+			if (event.type === "compaction_end" && event.reason === "overflow") overflowEnds.push(event.aborted && event.result === undefined);
+			if ((stopped || queuedRetry) && event.type === "entry_appended" && event.entry.type === "context_edit" && event.entry.replacement === null) {
+				queueMicrotask(() => {
+					stoppedWait = session.isRetrying;
+					void (async () => {
+						if (queuedRetry) await session.sendCustomMessage({ customType: "fixture", content: "queued retry input", display: false }, { triggerTurn: true });
+						if (scenario === "retry stopped with steer") await session.steer("user steer during retry");
+						if (scenario === "retry stopped with follow-up") await session.followUp("user follow-up during retry");
+						if (stopped) session.abortRetry();
+					})();
+				});
+			}
+		});
+		if (scenario === "preparation fault") {
+			const readEntries = sessionManager.getEntries.bind(sessionManager);
+			let fail = false;
+			session.subscribe(event => { if (event.type === "compaction_start" && event.reason === "manual") fail = true; });
+			t.mock.method(sessionManager, "getEntries", () => {
+				if (fail) { fail = false; throw new Error("entry count denied"); }
+				return readEntries();
+			});
+		}
+		if (scenario === "unverified entry") t.mock.method(sessionManager, "appendCompaction", () => "missing-entry");
+		if (saveFailure || scenario === "purpose refusal") {
+			const append = sessionManager.appendCustomEntry.bind(sessionManager);
+			t.mock.method(sessionManager, "appendCustomEntry", (type: string, data: unknown) => {
+				if (type === "slate-handoff-purpose" && (scenario === "purpose refusal" || (scenario !== "state save alone" && (data as { consumed?: boolean }).consumed))) throw new Error("purpose write denied");
+				if (saveFailure && scenario !== "purpose write alone" && type === "slate-state") throw new Error("state write denied");
+				return append(type, data);
+			});
+		}
+		if (scenario === "run before reset") {
+			const runner = session.extensionRunner;
+			const emit = runner.emit.bind(runner);
+			t.mock.method(runner, "emit", async (...args: Parameters<typeof emit>) => {
+				if (args[0].type === "agent_settled" && requests.length === 1) await session.prompt("new run before reset");
+				return emit(...args);
+			});
+		}
+		if (scenario === "foreign worker tool") {
+			const config = loadConfig(root, true, assert.fail);
+			assert.equal(config.workflow?.inSessionHandoff, true);
+			const ctx = { cwd: root, hasUI: false, isProjectTrusted: () => true, model, modelRegistry: new ModelRegistry(modelRuntime) };
+			assert.ok(workerExtensions);
+			const noForeign = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext, config });
+			t.after(() => noForeign.shutdownWorker());
+			assert.equal(noForeign.getAllTools().some(tool => tool.name === "handoff"), false);
+			assert.deepEqual(workerExtensions.paths, [foreign]);
+			assert.deepEqual(workerExtensions.toolNames, ["handoff"]);
+			const withForeign = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext,
+				config, extensionPaths: workerExtensions.paths, extensionToolNames: workerExtensions.toolNames });
+			t.after(() => withForeign.shutdownWorker());
+			assert.equal(withForeign.getAllTools().find(tool => tool.name === "handoff")?.sourceInfo.path, foreign);
+			assert.equal(withForeign.getActiveToolNames().includes("handoff"), true);
+			return;
+		}
+		if (requested) {
+			if (requestDuringText || requestOverlap) session.subscribe(event => {
+				if (event.type === "message_update" && event.assistantMessageEvent.type === (requestOverlap ? "toolcall_end" : "text_delta")) held.resolve();
+			});
+			const running = requestActive ? session.prompt("input before the handoff request") : undefined;
+			try {
+				if (requestActive) await within(held.promise, "request while the run is active");
+				await within(session.prompt(requestCommand), "command returns before the run completes");
+			} finally { release.resolve(); }
+			await running;
+			if (scenario === "request ignored" || requestReset) {
+				await waitUntil(() => settlementAborts.length === 1, "the request run settles without a reset");
+				assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 0);
+				if (scenario === "request reload") await session.reload();
+				if (scenario === "request startup") await runner.emit({ type: "session_start", reason: "startup" });
+				await session.prompt("a later user prompt");
+				assert.match(requests[1]!.join("\n"), /a later user prompt/);
+				if (scenario === "request ignored") await session.prompt("/slate handoff --hard");
+			}
+			const accepting = requestActive || requestReset || scenario === "request ignored" ? 1 : 0;
+			await waitUntil(() => settlementAborts.length === (requestActive ? 2 : accepting + 2), "the reset continuation settles");
+			assert.ok(settlementAborts.every(aborted => !aborted));
+			assert.ok(signals.every(signal => signal?.aborted === false));
+			assert.equal(requests.length, (requestActive || accepting) ? 3 : 2);
+			assert.strictEqual(host.session, session);
+			assert.equal(host.session.sessionManager.getSessionId(), sessionId);
+			const sent = sessionManager.getEntries().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-request");
+			assert.equal(sent.length, 1);
+			const entry = sent[0]!;
+			assert.ok(entry.type === "custom_message");
+			assert.equal(entry.display, false);
+			assert.equal(entry.content, [
+				"[slate] The user requested a handoff in this session. Purpose: user-request.",
+				...(requestFocus ? ["Handoff focus: Inspect records"] : []),
+				"Start no other user work. The owning orchestrator can use slate_log.",
+				"Save and verify typed handoff entries in order: active subtree log if present, then root log. Name any required subtree entry in the root entry.",
+				"Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry.",
+				"Report failed or incomplete preparation. Say 'not written' only for proved no-write. If unknown, say the write could not be verified.",
+				"Put the recovery stop and pending repair steps first in the brief. Keep the brief concise. Give the goal, thread states with episode ids, and next actions.",
+				"Do not wait for workers. Call handoff now with the brief and purpose user-request.",
+			].join("\n"));
+			assert.equal(String(entry.content).includes("Handoff focus: Inspect records"), !!requestFocus);
+			const delivery = requestActive ? 1 : 0;
+			assert.equal(requests[delivery]!.filter(message => message.includes("The user requested a handoff")).length, 1);
+			if (requestActive) assert.doesNotMatch(requests[0]!.join("\n"), /The user requested a handoff/);
+			const compactions = sessionManager.getEntries().filter(row => row.type === "compaction");
+			assert.equal(compactions.length, 1);
+			const next = requests.at(-1)!;
+			assert.doesNotMatch(next.join("\n"), /The user requested a handoff|old user|handoff-one/);
+			assert.equal(notices.filter(notice => notice === "slate: Slate asked the orchestrator to hand off in this session.").length, 1);
+			if (scenario === "request ignored") assert.match(next[0]!, /A hard handoff reset.*Handoff purpose: user-request/);
+			else {
+				const focus = requestFocus && !requestReset ? `\n\nHandoff focus: ${requestFocus}` : "";
+				const summary = `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: user-request.${focus}\n\nHandoff brief:\n${brief}`;
+				assert.equal(compactions[0]?.summary, summary);
+				assert.ok(next[0]?.includes(JSON.stringify(summary).slice(1, -1)));
+			}
+			return;
+		}
+		const run = paused || scenario === "purpose refusal"
+			? session.sendCustomMessage({ customType: "fixture", content: "accepting user prompt", display: false }, { triggerTurn: true })
+			: session.prompt("accepting user prompt");
+		if (scenario === "deferred prompt") {
+			await within(held.promise, "hold the accepting settlement");
+			try {
+				await session.prompt("deferred user prompt");
+				assert.equal(notices.some(text => text.includes("normal handoff reset complete")), false);
+			} finally { release.resolve(); }
+		}
+		if (scenario === "run before reset") {
+			try {
+				await waitUntil(() => requests.length === 2 && notices.some(text => text.includes("another run started")), "failure while the new run is active");
+				assert.equal(signals[1]?.aborted, false);
+			} finally { release.resolve(); }
+		}
+		if (earlyRejection) {
+			await assert.rejects(run, scenario === "early deferred no auth" ? /No API key/i : /No model/i);
+			assert.ok(queuedRejection);
+			if (scenario === "early deferred no auth") t.mock.restoreAll();
+			else assert.equal(Reflect.deleteProperty(session, "model"), true);
+			await waitUntil(() => requests.length === 2, "lost marker heals without user activity");
+			await within(session.waitForIdle(), "healed reset settles");
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
+			assert.doesNotMatch(requests[1]!.join("\n"), /old user|earlier deferred prompt/);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 1);
+			assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure").length, 0);
+			return;
+		}
+		if (teardown) {
+			await within(held.promise, "compaction is pending");
+			const closing = scenario === "quit during compaction" ? host.dispose() : host.newSession();
+			try { await within(compactAborted.promise, "Pi cancels the compaction for shutdown"); }
+			finally { release.resolve(); }
+			await within(closing.then(() => undefined), "finish real host shutdown");
+			await within(run, "the late callback finishes");
+			await new Promise<void>(resolve => setImmediate(resolve));
+			assert.equal(requests.length, 1);
+			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction" || (entry.type === "custom_message" && entry.customType.startsWith("slate-handoff"))), false);
+			assert.deepEqual(notices, []);
+			if (scenario === "replace during compaction") {
+				assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+				await host.session.prompt("successor input only");
+				assert.deepEqual(requests[1], [JSON.stringify([{ type: "text", text: "successor input only" }])]);
+			}
+			return;
+		}
+		if (overlap || beforeSummary) {
+			try {
+				if (overlap) await waitUntil(() => sessionManager.getEntries().some(entry => entry.type === "compaction"), "storage while the competing run is held");
+				else await waitUntil(() => notices.some(text => text.includes("another run started")), "refusal before summary");
+				assert.equal(signals[1]?.aborted, false);
+				if (scenario === "held overlap settlement") {
+					await session.sendCustomMessage({ customType: "fixture", content: "unrelated later message", display: false }, { triggerTurn: false });
+				}
+			} finally { release.resolve(); }
+			if (scenario === "held overlap settlement") {
+				try {
+					await within(settleHeld.promise, "hold overlapping settlement open");
+					await new Promise(resolve => setTimeout(resolve, 1100));
+					assert.equal(continuationRequests, 0);
+					assert.doesNotMatch(notices.join("\n"), /could not start the next run/);
+				} finally { settleRelease.resolve(); }
+			}
+			await within(competingRun!, "overlap run settles");
+		}
+		if (scenario === "numbered command") {
+			await run;
+			await waitUntil(() => requests.length >= 2, "numbered command continues");
+			assert.doesNotMatch(requests[1]!.join("\n"), /slate-normal-handoff:/);
+		}
+		await within(run, "accepting run settles");
+		if (scenario === "direct disposal") {
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 1);
+			session.dispose();
+			await new Promise<void>(resolve => setImmediate(resolve));
+			assert.equal(continuationRequests, 0);
+			assert.equal(requests.length, 1);
+			return;
+		}
+		if (scenario === "reload flag off") {
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			assert.equal(markers, 1);
+		}
+		if (scenario === "marker consumed") {
+			assert.ok(intervalTick);
+			for (let second = 1; second < 30; second++) {
+				intervalTick();
+				await new Promise<void>(resolve => setImmediate(resolve));
+			}
+			assert.equal(markers, 30);
+			assert.deepEqual(notices, []);
+			intervalTick();
+			assert.match(notices.join("\n"), /idle limit/);
+			assert.equal(requests.length, 1);
+			assert.equal(continuationRequests, 0);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display).length, 1);
+			await session.prompt("/slate off");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			return;
+		}
+		if (scenario === "startup retires owner" || scenario === "shutdown retires owner") {
+			await session.prompt("/slate off");
+			assert.doesNotMatch(notices.join("\n"), /reset is in progress/);
+			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 0);
+			assert.equal(requests.length, 1);
+			if (scenario === "shutdown retires owner") assert.match(notices.join("\n"), /cancelled.*reload/i);
+			return;
+		}
+		if (scenario === "reload after storage") {
+			assert.ok(reload);
+			await within(reload, "reload after verified storage");
+			assert.match(notices.join("\n"), /reset is in effect.*reload stopped the request/);
+			assert.doesNotMatch(notices.join("\n"), /cancelled the normal handoff/);
+			const file = sessionManager.getSessionFile();
+			assert.ok(file);
+			const branch = SessionManager.open(file).getBranch();
+			assert.equal(branch.filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure" && !entry.display).length, 1);
+			const purpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(purpose?.type === "custom");
+			assert.deepEqual(purpose.data, { sessionId, purpose: "user-request", consumed: true });
+			assert.equal(continuationRequests, 0);
+			assert.equal(requests.length, 1);
+			return;
+		}
+		if (scenario === "slow input") {
+			try { assert.ok(sessionManager.getEntries().some(entry => entry.type === "compaction")); }
+			finally { release.resolve(); }
+			await within(slowInput!, "prompt exits preflight");
+			assert.equal(requests.length, 2);
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
+			assert.match(requests[1]!.join("\n"), /slow new input/);
+			assert.equal(continuationRequests, 0);
+			assert.doesNotMatch(notices.join("\n"), /cancelled/);
+			return;
+		}
+		if (secondReset) {
+			await waitUntil(() => requests.length >= 3, "continuation from the second reset");
+			await competingRun;
+			assert.match(requests[1]![0]!, /A normal handoff reset/);
+			assert.match(requests[2]![0]!, scenario === "second hard reset" ? /A hard handoff reset/ : /second reset brief/);
+			assert.equal(requests.length, 3);
+			assert.equal(continuationRequests, scenario === "second hard reset" ? 0 : 1);
+			assert.doesNotMatch(notices.join("\n"), /a normal handoff reset is in progress|could not start the next run/);
+			return;
+		}
+		if (failedAttempt) {
+			assert.match(requests[1]!.join("\n"), /batch read result/);
+			assert.equal(retryStarts, retries ? 1 : 0);
+			assert.deepEqual(retryErrors, stopped ? ["Retry cancelled"] : scenario === "retry exhausted" ? ["503 service unavailable"] : []);
+			assert.deepEqual(overflowEnds, overflow ? [true] : []);
+			const entries = sessionManager.getEntries();
+			const errors = entries.filter(entry => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "error");
+			assert.equal(errors.length, scenario === "retry exhausted" ? 2 : 1);
+			for (const [index, entry] of errors.entries()) {
+				assert.ok(entry.type === "message" && entry.message.role === "assistant");
+				assert.equal(isRetryableAssistantError(entry.message), true);
+				assert.equal(isContextOverflow(entry.message, model.contextWindow), overflow);
+				assert.equal(entries.some(edit => edit.type === "context_edit" && edit.targetId === entry.id && edit.replacement === null),
+					index === 0 && (retries || overflow || scenario === "live retry disabled foreign edit"));
+			}
+		}
+		if (stopped && scenario !== "retry stopped with queued input") {
+			const cancellation = userRetry ? /received new user input/ : /accepting run stopped/;
+			assert.equal(stoppedWait, true, "Pi entered the automatic retry wait");
+			await waitUntil(() => notices.some(text => cancellation.test(text) || text.includes("normal handoff reset complete")), "retry stop outcome");
+			assert.match(notices.join("\n"), cancellation);
+			assert.doesNotMatch(notices.join("\n"), /main recovery did not start/);
+			const acceptingRequests = scenario === "retry stopped with follow-up" ? 4 : scenario === "retry stopped" || scenario === "retry stopped with extension then abort" ? 2 : 3;
+			assert.equal(requests.length, acceptingRequests, "cancellation starts no model request");
+			assert.deepEqual(providers, Array(acceptingRequests).fill(model.provider));
+			const branch = sessionManager.getBranch();
+			assert.equal(branch.some(entry => entry.type === "compaction"), false);
+			const intent = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(intent?.type === "custom");
+			assert.deepEqual(intent.data, { sessionId, purpose: "user-request" });
+			const report = branch.findLast(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
+			assert.ok(report?.type === "custom_message");
+			assert.equal(report.display, false);
+			assert.match(String(report.content), cancellation);
+			await session.prompt("next user prompt");
+			assert.deepEqual(providers, Array(acceptingRequests + 1).fill(model.provider));
+			const input = requests[acceptingRequests]!.join("\n");
+			assert.match(input, /old user 0/);
+			assert.match(input, /accepting user prompt/);
+			assert.match(input, cancellation);
+			assert.match(input, /next user prompt/);
+			assert.doesNotMatch(input, /A normal handoff reset/);
+			return;
+		}
+		if (scenario === "replacement after acceptance") {
+			assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
+			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction"), false);
+			await host.session.prompt("replacement session input");
+			assert.equal(requests.length, 2);
+			assert.match(requests[1]!.join("\n"), /replacement session input/);
+			assert.doesNotMatch(requests[1]!.join("\n"), /handoff|old user|old answer/);
+			return;
+		}
+		if (scenario === "cancelled purpose reused") {
+			await waitUntil(() => notices.some(text => /accepting run stopped/.test(text)), "the normal cancellation is reported");
+			await session.prompt("/slate handoff --hard");
+			await session.waitForIdle();
+			assert.match(notices.join("\n"), /hard handoff reset complete. Purpose: post-check/);
+			assert.match(requests[1]![0]!, /Handoff purpose: post-check/);
+			return;
+		}
+		if (scenario === "disabled") {
+			assert.equal(requests.length, 1);
+			await session.prompt("/slate off");
+			await session.prompt("/slate on");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			return;
+		}
+		const rejection = scenario === "blank brief" ? /nonblank text/ : scenario === "oversize brief" ? /6001 Unicode code points.*6000/ :
+			scenario === "purpose refusal" ? /purpose write denied/ : scenario === "null brief" || scenario === "numeric brief" ? /brief.*text/i : undefined;
+		if (rejection) {
+			assert.equal(requests.length, 2);
+			assert.ok(requests[1]?.some(text => rejection.test(text)));
+			assert.equal(sessionManager.getEntries().some(entry => entry.type === "compaction" || (entry.type === "custom" && entry.customType === "slate-handoff-purpose")), false);
+			return;
+		}
+		const failure = {
+			"short history": /Nothing to compact/, "replaced summary": /could not verify the stored compaction/,
+			"state save alone": /could not save its state/, "purpose write alone": /could not mark the purpose as used/,
+			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
+			"redacted marker after abort": /accepting run stopped/, "reload flag off": /cancelled.*reload/i,
+			"run before reset": /another run started/, "branch move": /not on the current branch/,
+			abort: /accepting run stopped/, steer: /received new user input/, "follow-up": /received new user input/,
+			"extension input": /received new user input/, "input after second call": /received new user input/, "run before summary": /another run started/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
+			"preparation fault": /could not prepare the normal handoff:.*entry count denied/, "unverified entry": /could not verify a stored reset/, "no model": /No model/i,
+		} as Partial<Record<typeof scenario, RegExp>>;
+		const expected = failure[scenario];
+		if (expected) {
+			const count = scenario === "input after second call" ? 3 : scenario === "run before reset" || beforeSummary || scenario === "steer" || scenario === "follow-up" || scenario === "extension input" ? 2 : 1;
+			await waitUntil(() => notices.some(text => expected.test(text)), "failure notice");
+			// A marker and its continuation each wait for a separate event loop turn.
+			for (let turn = 0; turn < 3; turn++) await new Promise<void>(resolve => setImmediate(resolve));
+			await within(session.waitForIdle(), "failure settles");
+			assert.equal(continuationRequests, scenario === "continuation rejection" ? 1 : 0);
+			assert.equal(requests.length, count, "failure requests no run");
+			if (scenario === "redacted marker after abort") assert.equal(markers, 0);
+			if (redactMarker || scenario === "reload flag off") {
+				assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+				assert.doesNotMatch(notices.join("\n"), /main recovery did not start/);
+			}
+			const reports = sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-handoff-failure");
+			assert.equal(reports.length, scenario === "save failures" ? 2 : 1);
+			assert.ok(reports.every(entry => entry.type === "custom_message" && entry.display === false));
+			if (scenario === "run before reset" || beforeSummary) {
+				assert.equal(signals[1]?.aborted, false);
+				assert.equal(competingAborts, 0);
+				assert.ok(settlementAborts.length >= 2);
+				assert.ok(settlementAborts.every(aborted => !aborted), JSON.stringify(settlementAborts));
+				assert.equal(notices.filter(text => expected.test(text)).length, 1);
+			}
+			if (saveFailure || scenario === "replaced summary") {
+				if (scenario === "save failures") assert.match(notices.join("\n"), /could not save its state/);
+				const path = sessionManager.getSessionFile();
+				assert.ok(path);
+				const branch = SessionManager.open(path).getBranch();
+				const savedPause = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
+				const savedPurpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+				assert.ok(savedPause?.type === "custom");
+				assert.equal((savedPause.data as { paused: boolean }).paused, scenario !== "purpose write alone");
+				assert.ok(savedPurpose?.type === "custom");
+				assert.deepEqual(savedPurpose.data, { sessionId, purpose: "context-budget", ...(scenario === "state save alone" ? { consumed: true } : {}) });
+			}
+			if (scenario === "no model") assert.equal(Reflect.deleteProperty(session, "model"), true);
+			if (scenario === "replaced summary") await session.prompt("/slate resume");
+			await session.prompt("next user prompt");
+			assert.ok(requests[count]?.some(text => expected.test(text)));
+			return;
+		}
+		const beforeReset = scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay" || queuedRetry ? 3
+			: scenario === "batch" || scenario === "hidden input" || scenario === "invalid second call" || overlap || replaceBrief || recovery || failedAttempt ? 2 : 1;
+		await waitUntil(() => requests.length >= beforeReset + (recovery ? 2 : 1), "model input after reset");
+		await session.waitForIdle();
+		assert.equal(sessionManager.getSessionId(), sessionId);
+		assert.equal(requests.length, beforeReset + (scenario === "queued during compaction" || recovery ? 2 : 1));
+		if (failedAttempt) assert.ok(providers.every(provider => provider === model.provider));
+		if (recovery) {
+			assert.deepEqual(providers, [model.provider, model.provider, model.provider, alternate.provider]);
+			assert.match(requests[3]![0]!, /A normal handoff reset/);
+			assert.doesNotMatch(requests[3]!.join("\n"), /old user|batch read result/);
+		}
+		if (scenario === "blocked commands") {
+			assert.equal(notices.filter(text => text.includes("a normal handoff reset is in progress")).length, 4);
+			await session.prompt("/slate off");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			assert.equal(session.getAllTools().find(tool => tool.name === "handoff")?.exposure, "hidden");
+		}
+		if (scenario === "queued during compaction") assert.ok(requests.at(-1)?.some(text => text.includes("input queued during compaction")));
+		if (scenario === "batch") assert.ok(requests[1]?.some(text => text.includes("batch read result")));
+		if (scenario === "invalid second call") assert.ok(requests[1]?.some(text => text.includes("Provide the brief as text.")));
+		const stored = sessionManager.getBranch().findLast(entry => entry.type === "compaction");
+		assert.ok(stored?.type === "compaction");
+		const purpose = scenario === "latest brief" ? "track-boundary" : scenario === "context budget" ? "context-budget" : scenario === "paused explicit" ? "post-check" : "user-request";
+		const intent = sessionManager.getBranch().findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+		assert.ok(intent?.type === "custom");
+		assert.deepEqual(intent.data, { sessionId, purpose, consumed: true });
+		assert.equal(stored.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n${brief}`);
+		assert.equal(stored.firstKeptEntryId, stored.id);
+		assert.ok(notices.includes(`slate: normal handoff reset complete. Purpose: ${purpose}.`));
+		const continuation = sessionManager.getBranch().find(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff");
+		if (continuation?.type === "custom_message") assert.equal(continuation.display, false);
+		if (overlap) {
+			assert.match(requests[1]!.join("\n"), /overlapping input/);
+			assert.doesNotMatch(requests[2]!.join("\n"), /overlapping input/);
+			assert.match(requests[2]!.join("\n"), /overlapping reply/);
+			const serializedHistory = JSON.stringify(sessionManager.getEntries());
+			assert.match(serializedHistory, /overlapping input/);
+			assert.match(serializedHistory, /overlapping reply/);
+			assert.match(notices.join("\n"), /Messages saved after the reset stay in model input/);
+			assert.ok(requests[2]!.some(text => /Messages saved after the reset stay in model input/.test(text)));
+		}
+		if (scenario === "held overlap settlement") {
+			assert.match(requests[2]!.join("\n"), /unrelated later message/);
+			assert.match(requests[2]!.join("\n"), /unrelated later prompt/);
+			assert.equal(continuationRequests, 0);
+		}
+		if (scenario === "queued commands") {
+			assert.equal(notices.filter(text => /a normal handoff reset is in progress/.test(text)).length, 3);
+			assert.match(notices.join("\n"), /Project key:.*No stored model/);
+		}
+		if (scenario === "late registrations") {
+			assert.equal(foreignCalls, 0);
+			assert.ok(markers >= 2);
+			assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+		}
+		if (scenario === "redacted marker on success") {
+			assert.equal(continuationRequests, 1);
+			assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
+		}
+		if (replaceBrief) {
+			assert.match(requests[1]!.join("\n"), /user input after call 1/);
+			assert.doesNotMatch(requests[2]!.join("\n"), /first brief before user input/);
+		}
+		if (scenario === "consumed input" || scenario === "rejected input") {
+			assert.equal(undeliveredObserved, true);
+			assert.ok(requests.every(input => !input.join("\n").includes("undelivered prompt")));
+		}
+		const input = requests[beforeReset]!;
+		assert.ok(input[0]?.includes(JSON.stringify(stored.summary).slice(1, -1)));
+		assert.doesNotMatch(input.join("\n"), /accepting user prompt|old (user|answer)|handoff-one|batch read result/);
+		if (scenario === "run during compaction") assert.ok(input.some(text => text.includes("Continue from the normal handoff message above.")));
+		else if (scenario !== "held overlap settlement") assert.ok(input[1]?.includes(scenario === "deferred prompt" ? "deferred user prompt" : "Continue from the normal handoff message above."));
+		assert.equal(sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff").length, scenario === "deferred prompt" || scenario === "held overlap settlement" ? 0 : 1);
+		if (scenario === "paused explicit") {
+			const file = sessionManager.getSessionFile();
+			assert.ok(file);
+			const reopened = SessionManager.open(file);
+			const branch = reopened.getBranch();
+			const savedPause = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
+			const savedPurpose = branch.findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
+			assert.ok(savedPause?.type === "custom");
+			assert.equal((savedPause.data as { paused: boolean }).paused, false);
+			assert.ok(savedPurpose?.type === "custom");
+			assert.deepEqual(savedPurpose.data, { sessionId, purpose: "post-check", consumed: true });
+			for (let i = 0; i < 3; i++) reopened.appendMessage({ role: "user", content: `later hard history ${i}`, timestamp: Date.now() });
+			const restart = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager: reopened });
+			t.after(() => restart.dispose());
+			await bind(restart.session);
+			await restart.session.prompt("/slate handoff --hard");
+			await restart.session.waitForIdle();
+			assert.match(notices.join("\n"), /hard handoff reset complete. Purpose: user-request/);
+			assert.match(requests.at(-1)![0]!, /Handoff purpose: user-request/);
+		}
+	});
+}

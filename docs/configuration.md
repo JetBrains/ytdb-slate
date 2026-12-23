@@ -23,7 +23,7 @@ Pi can refresh a prompt cache by sending background requests. Slate disables tho
 
 ## Startup workflow summary
 
-The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. A handoff successor keeps the current panel visibility instead of using the saved choice.
+The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. A replacement handoff keeps the current panel visibility instead of using the saved choice. The summary describes the handoff route selected by `workflow.inSessionHandoff`.
 
 `/slate off` and `/slate summary off` remove a visible summary. Toggling orchestrator mode off with `/slate` also removes it. Other slash commands leave it visible unless they reload or replace the session. `/reload`, `/new`, `/resume`, and `/fork` clear the panel when they reload or replace the session. Slate then shows it only when orchestrator mode is on and the saved choice allows automatic display. Run `/slate summary` to show it on demand in any mode, even when automatic display is off. Run `/slate summary off` to stop automatic display. Run `/slate summary on` to save automatic display for the next opportunity.
 
@@ -39,7 +39,7 @@ Slate applies the private project model at the start of an interactive main sess
 This includes a fresh launch and `/new`, even directly after a handoff.
 The rule applies with orchestrator mode on or off.
 
-A handoff continues work in a successor session.
+A replacement handoff continues work in a successor session. A reset in the same session does not apply a private project model.
 Slate excludes the successor session even if it cannot take the parent session's model.
 Slate also excludes sessions opened by `/resume`, `/fork`, or the `--fork` option.
 Slate still excludes a forked session when you reopen it.
@@ -222,7 +222,8 @@ The project must be trusted before Slate reads this file. Start a new session af
 | `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |
 | `workflow.followUpIssues` | boolean | `false` | When true, the orchestrator asks which deferred items become tracked issues. Deferred items are always reported whatever the value. |
 | `workflow.routingRecommendations` | boolean | `false` | Before final acceptance, add an evidence-bounded model-routing field for logical models dispatched during the current change. Show the field only when records support advice. Keep no-advice results in the research log. Never edit routing files. |
-| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting has no effect. Slate will remove it when asynchronous thread scheduling becomes the default. |
+| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting enables `thread_status` and `thread_result` in the main session. Both tools look up a thread by its generated identifier and do not wait for the thread. See [Thread lookup tools](#thread-lookup-tools). |
+| `workflow.inSessionHandoff` | boolean | `false` | When true, the orchestrator can reset the conversation in the same session with `handoff`. `/slate handoff` requests that reset, and `/slate handoff --hard` can reset without a new model reply. When false, `/slate handoff` opens a replacement session. See [Fresh-session entry](safety-and-trust.md#fresh-session-entry). |
 | `writing.check` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Guidance is automatic with permitted settings. The orchestrator also needs active orchestrator mode. See [`docs/writing-guidance.md`](writing-guidance.md). |
 | `writing.remind` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Orchestrator and worker reminders have separate delivery rules. See [`docs/writing-guidance.md`](writing-guidance.md). |
 | `writing.remindPercent` | number | ignored | This retired key remains accepted and ignored. Slate emits a notice. Replace it with `writing.remindTurns`, which counts completed turns instead of a token-budget share. |
@@ -240,6 +241,30 @@ The project must be trusted before Slate reads this file. Start a new session af
 Notification settings define permissions and text policy. Slate validates these settings at session start. Slate registers terminal, bell, native and push delivery channels. A channel is one delivery route. Slate registers no notification tool. See [Notifications](#notifications) for automatic delivery and setup.
 
 Invalid values produce generic warnings that name the setting and its home or project source without showing supplied values. Invalid channel values use the channel defaults, combined with home permission for project values. Invalid detail falls back to `generic`. An invalid minimum delay uses its default. Invalid sequence selection uses `auto`. Invalid or incomplete push destinations disable push.
+
+## Thread lookup tools
+
+Set `workflow.asyncThreadScheduling` to `true` to enable thread lookup in the main session.
+Use `thread_status` to read the state of one thread.
+Use `thread_result` to read its finished result.
+Pass the generated thread identifier, such as `t1`.
+A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
+The result becomes complete after that work ends.
+Both tools depend on this temporary setting.
+Their answer format can change, including the text layout, fields in `details` and error messages.
+
+If the setting turns off in a running Pi session, Pi keeps both names registered until it reloads its extensions or restarts.
+Slate offers neither tool and refuses calls while the setting is off.
+A reload or restart with the setting off leaves both names free for other extensions.
+
+Pi respects an allowed list set with `--tools`.
+Use the hard exclusion `--exclude-tools thread_status,thread_result` to block both lookup tools.
+A hard exclusion blocks the named tools even when an allowed list includes them.
+The removal modifier `--tools -thread_result` does not remove a lookup tool.
+Pi applies that modifier before Slate defines the lookup tools.
+
+Slate reserves both names in workers even when thread lookup is off.
+Slate rejects a selected worker extension that defines either name.
 
 ## Action concurrency and script workers
 
@@ -387,12 +412,13 @@ An existing outgoing-session wait can still deliver while that earlier handler r
 No new prompt is needed.
 If the earlier handler cancels the request, Slate's handler does not run.
 
-Slate tracks its own `/slate handoff` until it finishes, including its wait for the agent to stop.
-A pending Slate handoff keeps outgoing notifications off.
+Slate tracks a replacement handoff until it finishes, including its wait for the agent to stop.
+A pending replacement handoff keeps outgoing notifications off.
+Sending a request for a reset does not suppress outgoing notifications.
 After cancellation, Slate restores notifications only when no other replacement request remains pending.
 
 For other replacement requests, the next interactive prompt submitted while the agent is idle clears Slate's pending state.
-Notifications resume only when no Slate handoff remains pending.
+Notifications resume only when no replacement handoff remains pending.
 A `!` shell command alone does not restore them.
 
 After Slate observes a request, one outgoing notification can still occur during a delayed replacement when all these conditions hold:
@@ -401,7 +427,7 @@ After Slate observes a request, one outgoing notification can still occur during
 2. Another extension delays it without a pi dialog.
 3. You submit a prompt while the agent is idle during that delay.
 4. The new run settles or a dialog opens before replacement finishes.
-5. No Slate handoff is pending.
+5. No replacement handoff is pending.
 
 A replacement that proceeds aborts any run started during that delay.
 Running `/reload` during a pending replacement creates a Slate instance that does not know about that request.
@@ -714,11 +740,10 @@ Do not report unavailable checks as successful delivery.
 
 ## Default routing and compression
 
-The default ordinary pool is `luna-6`, `sol-6.2`, `astra-6.3`, and `fable-5-2`, in that order.
-Slate refuses a dispatch naming `gemini-3.8-flash`, `claude-sonnet-5.5`, or `astra-6.2` unless `router.models.include` names it.
-A main session on a Sonnet or Gemini route has no logical model by default.
-The same applies to older Sol, Astra, and Opus routes.
-Main recovery stops and asks for a model choice. Handoff adoption pauses.
+The default ordinary pool is `luna-6`, `sol-6.2`, `astra-6.3`, and `opus-5-6`, in that order.
+The [shipped definitions](model-routing.md#shipped-definitions) list routes and models outside the pool.
+The routing guide shows how to enable Fable 5.2.
+The guide also explains what happens when a route is missing or matches more than one logical model.
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.

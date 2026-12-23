@@ -21,6 +21,7 @@ import { sanitizeForNotify } from "./notify.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
 import { createWritingReminderRuntime, type WritingReminderRuntime } from "./writing-reminder.ts";
 import type { ActionTemporary } from "./action-temporary.ts";
+import { RecordAdmission } from "./record-admission.ts";
 
 /**
  * Snapshot records are unversioned. Older snapshots may contain fields this
@@ -754,6 +755,7 @@ export interface WorkflowConfig {
 	followUpIssues?: boolean;
 	routingRecommendations?: boolean;
 	asyncThreadScheduling?: boolean;
+	inSessionHandoff?: boolean;
 }
 
 /** Sanitized workflow shape. draftPRs stays unvalidated until issue 164 resolves it. */
@@ -762,6 +764,7 @@ export interface SanitizedWorkflowConfig {
 	followUpIssues: boolean;
 	routingRecommendations: boolean;
 	asyncThreadScheduling: boolean;
+	inSessionHandoff: boolean;
 }
 
 /** Display a rejected workflow value without letting serialization abort session startup. */
@@ -784,7 +787,7 @@ function quotedWorkflowValue(value: unknown): string {
 
 /** Validate workflow switches while preserving an own draft publishing value. */
 export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void): SanitizedWorkflowConfig {
-	const defaults = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false };
+	const defaults = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false, inSessionHandoff: false };
 	if (raw === undefined) return defaults;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return defaults;
 	const value = raw as Partial<Record<keyof SanitizedWorkflowConfig, unknown>>;
@@ -802,6 +805,7 @@ export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void
 		followUpIssues: booleanValue("followUpIssues"),
 		routingRecommendations: booleanValue("routingRecommendations"),
 		asyncThreadScheduling: booleanValue("asyncThreadScheduling"),
+		inSessionHandoff: booleanValue("inSessionHandoff"),
 	};
 }
 
@@ -849,6 +853,7 @@ export class SlateStore {
 	currentChange?: string;
 	changeOwnerSessionId?: string;
 	sourceChange?: string;
+	readonly recordAdmission = new RecordAdmission();
 	/** Exact live action handles. Snapshots contain no temporary ownership. */
 	readonly actionTemporaryOwners = new Set<ActionTemporary>();
 	assertNoActionTemporaryOwners(): void {
@@ -860,7 +865,7 @@ export class SlateStore {
 	runtimeFolder = createRuntimeStorageFolder();
 	startRuntime(): void { this.runtimeFolder = createRuntimeStorageFolder(); }
 	orchestratorMode = false;
-	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatches stay open for the state save. */
+	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatch and the owner's slate_log stay open for handoff preparation. */
 	paused = false;
 	pauseReason: "context-budget" | "adoption" | undefined;
 	/**
@@ -912,8 +917,12 @@ export class SlateStore {
 		};
 	}
 
-	save(): void {
+	appendSnapshot(): void {
 		this.pi.appendEntry("slate-state", this.snapshot() as unknown as Record<string, unknown>);
+	}
+
+	save(): void {
+		this.appendSnapshot();
 		this.onDidChange?.();
 	}
 
@@ -949,6 +958,7 @@ export class SlateStore {
 	 * adoption in handoff.ts.
 	 */
 	adoptSnapshot(latest: SlateSnapshot | undefined, ctx: ExtensionContext): void {
+		this.recordAdmission.invalidate();
 		this.threads.clear();
 		this.episodes.clear();
 		this.threadSeq = 0;

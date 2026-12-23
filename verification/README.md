@@ -110,16 +110,16 @@ limit and pin Node 24.18.0. They inherit the read-only workflow permission,
 reuse the Linux action SHAs and install with `npm ci --ignore-scripts`.
 Neither job starts a pi session. The workflow configures no required-check ruleset.
 
-The Windows job runs three files in order with ordinary `spec` output visible:
+The Windows job runs five files in order with ordinary `spec` output visible:
 
 ```text
-node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-windows-readback.test.ts test/safe-record-write.test.ts
+node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-windows-readback.test.ts test/safe-record-write.test.ts test/slate-log-files.test.ts test/slate-status-files.test.ts
 ```
 
-The macOS job runs both files in one invocation with the same reporters:
+The macOS job runs four files in one invocation with the same reporters:
 
 ```text
-node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-macos-readback.test.ts
+node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./verification/required-case-reporter.ts --test-reporter-destination=stdout test/notification-push-portable.test.ts test/notification-native-macos-readback.test.ts test/slate-log-files.test.ts test/slate-status-files.test.ts
 ```
 
 The Linux suite also discovers the portable file. The first case sends one notification
@@ -156,13 +156,14 @@ required case with `platforms: ["darwin"]`. The Windows native file has one
 required case with `platforms: ["win32"]`. Each native file registers no case
 outside its platform. The safe record-write command file uses `platforms: ["win32"]`.
 Its six required cases run on real files with a 60-second suite limit.
-The roster has four files in total. The selected roster has three files on Windows,
-two on macOS and one on Linux.
+The track log file supplies three required cases. The status file supplies four required cases.
+The roster has six files. The selected roster has five files on Windows, four on macOS and three on Linux.
 
-The reporter runs only in the macOS and Windows job commands. The Linux runner
-uses its ordinary reporters without this required-file contract. Linux runs
-the shared helper and `test/required-case-contract.test.ts`. Those contract tests
-exercise the helper, reporter, roster and exact narrow-job command.
+The macOS and Windows job commands load the reporter. On Linux,
+`test/required-case-linux.test.ts` runs the reporter over the required files
+that the roster selects for Linux. The test requires a passing verdict.
+`test/required-case-contract.test.ts` checks the helper, reporter, roster and
+the exact macOS and Windows job commands.
 `tsconfig.json` includes the reporter and roster. Node executes their erasable
 TypeScript directly. Linux coverage and the patch gate include only
 `extension/**/*.ts`. The helper, reporter, roster and contract-test lines are
@@ -1211,32 +1212,36 @@ exact current production renders are:
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| shipped logical section | 0 | 7261 | 9 |
-| trusted shipped-default doctrine | 5 | 12691 | 77 |
-| untrusted doctrine | 4 | 2711 | 33 |
-| draft pull requests, shipped policy | 6 | 12761 | 78 |
-| capped workers, shipped policy | 5 | 14038 | 87 |
-| draft plus capped workers | 6 | 14108 | 88 |
-| deferred issues plus capped workers | 5 | 14112 | 88 |
-| routing recommendations plus capped workers | 5 | 14091 | 88 |
-| draft plus deferred issues and capped workers | 6 | 14182 | 89 |
-| draft plus routing recommendations and capped workers | 6 | 14157 | 89 |
-| deferred issues plus routing recommendations and capped workers | 5 | 14165 | 89 |
-| canonical maximal baseline with all workflow options | 6 | 14231 | 90 |
-| maximal baseline with an open change | 6 | 14429 | 91 |
-| maximal baseline with source and legacy root log | 6 | 14659 | 93 |
-| dogfood config, extension roster, issue rule and project review | 6 | 14847 | 115 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 26675 | 91 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 26749 | 92 |
-| same policy plus routing recommendations, source and legacy log | 5 | 26658 | 91 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 26732 | 92 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 26724 | 92 |
-| same boundary composition plus deferred issues | 6 | 26798 | 93 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 32333 | 176 |
+| shipped logical section | 0 | 7213 | 9 |
+| trusted shipped-default doctrine | 5 | 13473 | 79 |
+| untrusted doctrine | 4 | 2707 | 33 |
+| draft pull requests, shipped policy | 6 | 13543 | 80 |
+| capped workers, shipped policy | 5 | 14820 | 89 |
+| draft plus capped workers | 6 | 14890 | 90 |
+| deferred issues plus capped workers | 5 | 14894 | 90 |
+| routing recommendations plus capped workers | 5 | 14873 | 90 |
+| draft plus deferred issues and capped workers | 6 | 14964 | 91 |
+| draft plus routing recommendations and capped workers | 6 | 14939 | 91 |
+| deferred issues plus routing recommendations and capped workers | 5 | 14947 | 91 |
+| canonical maximal baseline with all workflow options | 6 | 15013 | 92 |
+| maximal baseline with an open change | 6 | 15211 | 93 |
+| maximal baseline with source and legacy root log | 6 | 15441 | 95 |
+| dogfood config, extension roster, issue rule and project review | 6 | 15629 | 117 |
+| 19,400-character policy plus draft, source and legacy log | 6 | 27505 | 93 |
+| same policy plus draft and deferred issues, source and legacy log | 6 | 27579 | 94 |
+| same policy plus routing recommendations, source and legacy log | 5 | 27488 | 93 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27562 | 94 |
+| same policy plus draft and routing recommendations, source and legacy log | 6 | 27554 | 94 |
+| same boundary composition plus deferred issues | 6 | 27628 | 95 |
+| same boundary composition with same-session reset | 6 | 27661 | 95 |
+| trusted shipped-default doctrine with same-session reset | 5 | 13506 | 79 |
+| canonical maximal baseline with same-session reset | 6 | 15046 | 92 |
+| maximal baseline with source, legacy root log and same-session reset | 6 | 15474 | 95 |
+| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33115 | 178 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 2479 bytes.
-Its open-change record-writing system measures 3604 bytes.
+Its open-change record-writing system measures 3763 bytes.
 The short reviewer writing form remains 543 bytes, with a 4016-byte permitted review preamble.
 
 The capped worker baseline has two units and four tools. Each unit label has 128
@@ -1249,31 +1254,31 @@ The fixture uses relative paths for both labels and checks that the doctrine cit
 The charter body is a separate 2,581-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 14,231-character baseline uses all four default logical models,
+The canonical 15,013-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 14,659 characters.
-Its required five-percent value is 15,392. The 26,822 whole-doctrine ceiling
+a direct source folder, and a legacy root log, it measures 15,441 characters.
+Its required five-percent value is 16,214. The 27,664 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
-The cause-neutral paused addendum measures 571 portable characters and 12 lines.
-A context-budget pause adds the `--context-budget` option and measures 588
-characters and 12 lines. An adoption pause adds neither version.
+The cause-neutral paused addendum measures 574 portable characters and 13 lines.
+A context-budget pause adds the `--context-budget` option and measures 591
+characters and 13 lines. An adoption pause adds neither version.
 
 Runtime rejection controls are separate. A logical section at exactly 19,400
 portable characters or 105 lines is valid. A section at 19,401 characters or
 106 lines is rejected before work. The four routing-enabled boundary
-compositions and the 26,675-character and 26,749-character feature-off
+compositions and the 27,505-character and 27,579-character feature-off
 compatibility controls include the current change, direct source, and legacy
-root log. They prove that an exact-boundary policy fits the 26,822-character
-whole-doctrine ceiling. The 26,798-character control has 24 characters of headroom.
-A valid third worker unit with an 18-character label and all three workflow
-options measures 26,822. A 19-character label measures 26,823 and fails. These controls are
+root log. They prove that an exact-boundary policy fits the 27,664-character
+whole-doctrine ceiling. The 27,661-character control enables same-session reset and has three characters of headroom.
+A valid third worker unit with a 30-character label and all three workflow
+options measures 27,664. A 31-character label measures 27,665 and fails. These controls are
 not reserve-bearing canonical baselines.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-32,333 portable characters exceed the ceiling by 5,511 characters.
+33,115 portable characters exceed the ceiling by 5,451 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1286,7 +1291,7 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The logical limits remain 19,400 characters and 105 lines. The all-tail limit
-remains 24,600 characters. The whole-doctrine ceiling is 26,822 characters.
+remains 24,600 characters. The whole-doctrine ceiling is 27,664 characters.
 
 See [What the always-loaded doctrine costs the budget](../docs/context-budget.md#what-the-always-loaded-doctrine-costs-the-budget)
 for the shipped model policy section limits. A fifth default model needs a new user approval.
@@ -1297,20 +1302,23 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 579 added portable characters in the full doctrine.
+The comparison allows up to 1,430 added portable characters in the full doctrine with `workflow.inSessionHandoff` on and up to 1,397 with it off.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
-## Per-rule hash check
+## Workflow rule reader
 
-The native tests in `npm test` compare each identified rule with its stored
-hash. The reader selects tracked Markdown files under `docs/`, including
+The reader selects tracked Markdown files under `docs/`, including
 nested files. It excludes `configuration.md`, `context-budget.md`,
 `model-routing.md`, `roadmap.md` and `safety-and-trust.md` at the top of that
 directory. It also selects `.pi/issue-workflow.md`, `.pi/sub-issue-split.md`
 and `.pi/review-perspectives/workflow-structure.md`. The Git index supplies the
 paths. The reader uses the working copy of each selected file. The `.md`
-filename extension is case-insensitive.
+filename extension is case-insensitive. The reader requires the checkout root.
+It rejects a selected path that the Git index lists more than once. An unmerged
+path with entries for several stages is such a path. The reader accepts an
+unmerged path that the index lists once. The reader fails if it cannot read a
+selected file.
 
 ### Rule marks and body bytes
 
@@ -1349,122 +1357,18 @@ trailing spaces. It replaces carriage return plus line feed with line feed,
 keeps all other bytes and ends every body with one line feed, even when the
 source file has no final line break.
 
-### Dependency lists and stored hashes
-
-Use `verification/rule-hashes/rule-<identifier>.deps` for direct dependencies.
-A list must have exactly one live owner. Its path must be in the Git index,
-and its working file must be a regular file. Put one live rule identifier on each
-line with no spaces or duplicates. End each line with a line feed or carriage
-return plus line feed. No dependency path may lead back to its owner. Keep no
-list for a rule with no dependencies or for a deleted rule.
-
-When the working directory has no list for a rule, the reader uses no direct
-dependencies, even if the Git index still lists the path. If that changes a
-stored chain, the check reports a hash mismatch for the owner and for each
-affected dependent chain. A present but invalid list for a live rule produces
-a structure error. Compare the Git index with the working directory before
-updating hashes.
-
-A store entry whose name ends in `.deps` in any letter case but is not in the index
-produces a located structure error. An indexed list with no live owner or
-with a name outside the exact list format is a leftover store entry.
-
-A chain contains the rule and every rule it depends on, directly or through
-other rules. Secure Hash Algorithm with a 256-bit result (SHA-256) computes
-the hash. The hash covers the format label, the root identifier and each chain
-member once. Each member contributes its identifier, its declared
-direct dependencies and its body bytes. File paths, line numbers and the order
-of dependency declarations do not enter the hash. Each file at
-`verification/rule-hashes/rule-<identifier>.sha256` contains exactly 64 lowercase
-hexadecimal digits followed by a line feed or carriage return plus line feed.
-
-### Check and update commands
-
-`npm test` checks all live chains against their stored hashes. It reports
-leftover store entries and writes no rule hash or dependency list. The check
-fails on unreadable inputs, invalid rule boundaries, repeated identifiers,
-repeated or unknown dependencies, and cycles. A cycle is a
-dependency path that leads back to its own rule. A valid rule set can fail
-comparison because an entry is missing, malformed, unreadable, unsafe,
-different from the computed hash or left over from an absent rule. The report
-names the orchestrator and gives the current chain locations for each failing
-live entry. It prints the governing duty from
-[Principle 18](../docs/design-principles.md#p18--keep-exact-match-workflow-tests),
-identified by `../docs/design-principles.md::dp-rule-hash-review`.
-If the comparison cannot confirm the duty hash, the report labels the body as
-current text. A valid rule set without the duty rule reports the missing
-identifier instead. For a structure fault, including a store that cannot be
-listed, the check reports the fault, `Repair the rule structure before updating hashes.`
-and `Actor: orchestrator`. The update command reports the fault and
-`Actor: orchestrator`, without the repair instruction. Neither command prints
-the duty text for a structure fault.
-
-A worker without the orchestrator's approval for an affected identifier changes
-no stored hash. The worker returns the failure report, the current chains named
-in the report and the Git difference for the affected rules and dependency
-lists. For a removed rule or dependency relation, the worker also returns the
-earlier source. The worker then ends its action. Follow the same reporting
-steps and change no stored hash if the report says
-`Missing duty rule: dp-rule-hash-review`.
-
-The orchestrator uses `../docs/design-principles.md::dp-rule-hash-review` to decide
-what to approve. It names the approved identifiers in the task to update hashes.
-If an approved design fixes the exact rule text, the orchestrator may approve
-the chains before assignment and name the approved identifiers in the first task.
-An edit to any chain member after approval requires new approval before a hash
-changes.
-
-From the checkout root, pass only approved live identifiers named in the task:
-
-```sh
-node verification/update-rule-hashes.ts <identifier> [<identifier> ...]
-```
-
-The command resolves the same rule set as the check. It writes only the named
-live hashes and never writes a dependency list. It refuses before any write
-if any unused store entry ends in `.deps` in any letter case. The command has
-no update-all option. Remove a leftover entry explicitly only
-when the orchestrator names it for removal in the task. For a removed rule,
-remove its entry after approval instead of passing its identifier to the command.
-Report a store entry that names no rule in the current or earlier source in the
-same way before its removal.
-
-A dependency list change alone triggers workflow structure review under
-`../.pi/review-perspectives/workflow-structure.md::ws-review-trigger`. The
-orchestrator records either the review outcome or the user's explicit skip
-decision with its reason.
-
-When both hash checks fail, the worker completes the history and merge
-investigation for each affected document under
-[Markdown document hashes](../AGENTS.md#markdown-document-hashes) and obtains
-the orchestrator's approval for each affected chain before updating either
-hash. Neither duty replaces the other. After both duties are complete, the two
-update commands may run in either order. A source repair after approval
-invalidates approval for each chain the repair changes.
-
-An edit to the body of `dp-workflow-scope` fails its hash and the hash of every
-other rule whose chain contains it. Before the orchestrator approves those
-chains, it asks for evidence that the code includes
-and excludes the documents named by the edited scope rule and selects the
-project files that the rule names. No check compares the selection code with
-the scope rule automatically.
-
-Principle 17 and the reader set no identifier length limit. All current
-identifiers fit. If a store file name exceeds the file system limit, the update
-reports an error and the check continues to fail for the missing hash.
-
-A pass proves agreement with stored values for the rules the reader identifies
-and the dependencies their lists declare. It cannot detect a duty written
-without a mark or a new rule with a needed but undeclared dependency. For
-example, it does not recognize `> - ::c Do C.` as a mark behind the block quote
-prefix. It does not prove that each duty is complete, that the rules agree in
-meaning or that the orchestrator approved any chain.
+A structure fault reports its location and reason. The diagnostic also states
+that the orchestrator must ensure the workflow rule structure is valid. The
+reader sets no identifier length limit. The reader does not recognize unmarked
+duties or a mark behind a block quote prefix, such as `> - ::c Do C.`. It does
+not determine whether each duty is complete or whether the rules agree in
+meaning. No check compares document selection with the scope rule automatically.
 
 ## Rule reference check
 
 `npm test` runs `test/workflow-rule-references.test.ts`. The test checks the
-live checkout and invented documents. It uses the same set of Slate workflow
-documents as the per-rule hash check.
+live checkout and invented documents. It uses the documents selected by the
+[workflow rule reader](#workflow-rule-reader).
 
 The check splits each source line into runs at whitespace and backticks.
 It uses the same scan inside and outside code. Each occurrence of `.md`
@@ -1511,20 +1415,76 @@ coverage, literal-limit enforcement, controlled inputs, and publication equality
 literal limits. The user approved the base limits on 2026-10-16 and the two
 base nested research conditional limits on 2026-10-25.
 Each ordinary row has independent required and maximum limits.
-The user approved the current read limit increases and growth ceilings on 2026-12-17.
+The user approvals of 2026-12-17 and 2026-12-18 set the starting read limits and growth ceilings.
 A separate user approval on 2026-12-17 adds ten bytes to each of the six required limits for ordinary work in phases 7 to 9.
 The same approval covers the 24 growth ceilings in phases 7 to 9.
 The separate approval permits no other increase.
+The reflow approval is separate from the record rule approval.
+On 2026-12-19 the user approved increases to 26 read limits for the review document reflow.
+For ordinary work with publishing off or on, phases 2 to 4 add 72 bytes to each required and maximum limit.
+Phases 5 to 9 add 51 bytes to each required limit.
+Phases 5 and 6 add 117 bytes to each maximum limit.
+The review document reflow approval sets 66 growth ceilings to their measured values on the existing adjusted basis.
+The adjusted basis removes the prior review text measurement change from each measured read.
+The review document reflow approval permits no other increase.
+On 2026-12-21 the user approved these limits for the explanation rule.
+For ordinary work in phase 1, the required and maximum limits are 91,575 and 174,093 bytes with publishing off.
+With publishing on, the phase 1 limits are 103,087 and 185,605 bytes.
+In phases 2 to 4, the required and maximum limits are 127,684 and 210,202 bytes with publishing off.
+With publishing on, the limits for phases 2 to 4 are 139,196 and 221,714 bytes.
+In phases 5 and 6, the required and maximum limits are 151,848 and 262,249 bytes with publishing off.
+With publishing on, the limits for phases 5 and 6 are 163,360 and 273,761 bytes.
+In phases 7 to 9, the required and maximum limits are 175,149 and 309,373 bytes with publishing off.
+With publishing on, the limits for phases 7 to 9 are 186,661 and 326,218 bytes.
+Session reads use the same limits as the corresponding phases.
+The required and maximum limits for the child research reservation are 91,575 and 174,093 bytes.
+The explanation rule approval sets all 38 required and maximum growth ceiling pairs to their measured values.
+The approval sets the hidden reminder bound to 3,030 bytes, the whole-doctrine ceiling to 27,273 portable characters and the original-base growth allowance to 1,014 portable characters.
+The explanation rule approval permits no other increase.
+
+On 2026-12-22 the user approved these maximum limits for the user request rule.
+For ordinary work in phase 1, the required and maximum limits are 92,701 and 176,541 bytes with publishing off.
+With publishing on, the phase 1 limits are 104,213 and 188,053 bytes.
+In phases 2 to 4, the required and maximum limits are 128,810 and 212,650 bytes with publishing off.
+With publishing on, the limits for phases 2 to 4 are 140,322 and 224,162 bytes.
+In phases 5 and 6, the required and maximum limits are 152,974 and 264,697 bytes with publishing off.
+With publishing on, the limits for phases 5 and 6 are 164,486 and 276,209 bytes.
+In phases 7 to 9, the required and maximum limits are 177,556 and 309,373 bytes with publishing off.
+With publishing on, the limits for phases 7 to 9 are 189,068 and 326,218 bytes.
+Session reads use the corresponding phase limits.
+The maximum approved limits for the child research reservation are 92,701 required and 176,541 maximum bytes.
+The active limits use the measured sizes where an increase is needed.
+The user request rule approval sets all 38 required and maximum growth ceiling pairs to their measured values.
+The approval sets the hidden reminder bound to 3,437 bytes and the whole-doctrine ceiling to 27,664 portable characters.
+The original-base growth allowance is 1,405 portable characters for the full doctrine and zero for the reduced doctrine.
+The user request rule approval permits no other increase.
+On 2026-12-22 the user approved these maximum limits for the handoff rules.
+For ordinary work in phase 1, the required and maximum limits are 93,596 and 177,417 bytes with publishing off.
+With publishing on, the phase 1 limits are 105,108 and 188,929 bytes.
+In phases 2 to 4, the required and maximum limits are 129,705 and 213,526 bytes with publishing off.
+With publishing on, the limits for phases 2 to 4 are 141,217 and 225,038 bytes.
+In phases 5 and 6, the required and maximum limits are 153,869 and 265,573 bytes with publishing off.
+With publishing on, the limits for phases 5 and 6 are 165,381 and 277,085 bytes.
+In phases 7 to 9, the required and maximum limits are 178,432 and 309,373 bytes with publishing off.
+With publishing on, the limits for phases 7 to 9 are 189,944 and 326,218 bytes.
+Session reads use the corresponding phase limits.
+The maximum approved limits for the child research reservation are 93,596 required and 177,417 maximum bytes.
+Active limits use the measured sizes where they increase. Nested limits stay fixed.
+The handoff rule approval sets all 38 growth ceiling pairs to measured sizes.
+The full doctrine may add 1,430 portable characters with same-session reset enabled.
+With same-session reset disabled, the allowance stays 1,397 portable characters.
+The reduced doctrine allows no growth.
+The handoff rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 165,422 bytes with publishing off and 176,934 with publishing on.
-Publishing-off ordinary maximum limits are 201,459 bytes in phases 2–4 and 253,515 in phases 5–6.
-The nested research resume maxima are 210,503 bytes with publishing off and 222,015 with publishing on.
+Ordinary research maximum limits are 177,364 bytes with publishing off and 188,876 with publishing on.
+Publishing-off ordinary maximum limits are 213,473 bytes in phases 2–4 and 265,520 in phases 5–6.
+The nested research resume maxima are 222,525 bytes with publishing off and 234,037 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
-Publishing-off ordinary required limits are 86,484 bytes in phase 1, 122,521 in phases 2–4 and 146,701 in phases 5–6.
+Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 212,971 bytes.
-Publishing-off ordinary research measures 86,484 required and 165,420 maximum bytes.
-The separate child research reservation limits are 86,484 required and 165,422 maximum bytes.
+The publishing-on ordinary maximum limit in phases 2–4 is 224,985 bytes.
+Publishing-off ordinary research measures 93,588 required and 177,364 maximum bytes.
+The separate child research reservation limits are 93,588 required and 177,364 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1532,9 +1492,9 @@ All 36 stored maximum limits include a 6,171-byte allowance for workflow structu
 Required limits do not include it.
 The placement and preservation controls retain their source-stage proofs.
 Each saving applies only to its own read.
-Worker ceilings are 13,274 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
-Common plus narrow without maps is limited to 18,473 bytes.
-Common plus full without maps is limited to 27,773 bytes.
+Worker ceilings are 14,794 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
+Common plus narrow without maps is limited to 19,594 bytes.
+Common plus full without maps is limited to 28,784 bytes.
 The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
@@ -1542,17 +1502,21 @@ Design authors count 4,455 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
-| Common plus narrow with maps | 22,675 |
-| Common plus full with maps | 31,975 |
+| Record repair task | 14,794 |
+| Common plus narrow with maps | 23,798 |
+| Common plus full with maps | 32,988 |
 | Design with shared diagram rules | 4,455 |
-| Report and map edit or retry without a source folder | 24,601 |
-| Report and map creation without a source folder | 33,901 |
-| Report and map edit or retry with a source folder | 25,155 |
-| Report and map creation with a source folder | 34,455 |
+| Report and map edit or retry without a source folder | 25,724 |
+| Report and map creation without a source folder | 34,914 |
+| Report and map edit or retry with a source folder | 26,278 |
+| Report and map creation with a source folder | 35,468 |
 
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
-Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 31 worker task kinds through production rendering and read selection.
+Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 29 worker task kinds through production rendering and read selection.
+The full phase fixtures enable same-session reset to measure the larger doctrine.
+Replacement and verified reset both restart fixed-document reads. Only replacement starts a new Pi session.
+A refusal, failure, cancellation or resume without transfer keeps the read set.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
 
@@ -1624,8 +1588,9 @@ Unchanged-record reconciliation adds none. Other entries equal their accumulated
 sets. Continuation retains entry reads and accumulates later phases.
 Negative controls remove successor rereads and conditional reads, add an
 unsupported release, and reset a continuing session. Outcome-dependent transfer
-controls retain current reads after failure, cancellation, or resume without transfer.
-Any completed transfer starts a session. Single-track work has no mandatory boundary.
+controls retain current reads after refusal, failure, cancellation, or resume without transfer.
+A completed transfer restarts fixed-document reads. Only a replacement starts a Pi session.
+Single-track work has no mandatory boundary.
 The publication includes fresh rendered nested phase-1 resume totals.
 Handoff savings in variable conversation content remain outside this metric.
 Re-run the native phase tests after changing mapped reads, document exports,
@@ -1661,8 +1626,16 @@ changed exact measurements in `test/workflow-context-budget.test.ts` and
 `test/workflow-changes.test.ts` and in the publication. A measurement that
 stays at or below its limit needs no new limit approval.
 
-To raise a limit, present the proposed literal limit and obtain user approval
-before changing it. Update the phase limit data in
+Before raising a limit, present the proposed literal limit and obtain user approval.
+The approval of 2026-12-18 covers only the limits set by the record rule change.
+Under that approval, only limits exceeded by the measured read rise to its measured size.
+On 2026-12-19 the user also approved increases to 13 read limits for the design document reflow, which covers the design, map and writing documents.
+The user approved each literal limit of that increase.
+For ordinary work with publishing off or on, phases 1 to 6 add 137 bytes to each maximum limit.
+The child research reservation adds 137 bytes to its maximum limit.
+The design document reflow approval raises 38 maximum growth ceilings by 137 bytes.
+The design document reflow approval permits no other increase.
+Update the phase limit data in
 `verification/workflow-context-map.mjs` and the independent expected phase
 limits in `test/workflow-context-budget.test.ts` where affected. Update affected
 worker limits in both test files and the child reservation in
@@ -2157,7 +2130,7 @@ signal (`AGENTS.md` § How extension-load failures surface). pi drops an entry i
 in `session_start` appears as an `extension_error` event on stdout only. A tool
 registration that disappears produces **no diagnostic at all**.
 
-The last failure mode needs a positive control, because pinned Pi 1.10.0 offers
+The last failure mode needs a positive control, because pinned Pi 1.11.0 offers
 no rpc command and no CLI flag that lists the registered tools.
 `verification/ci-canary.ts`
 loads beside the checkout, and it prints one
@@ -2217,7 +2190,7 @@ The timing figures above remain historical measurements from 2026-09-04.
 
 ```
 repo  = /home/you/src/main-as-source (1a2b3c4)
-pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.10.0, pinned 1.10.0)
+pi    = /home/you/src/main-as-source/node_modules/.bin/pi (1.11.0, pinned 1.11.0)
 lab   = /tmp/slate-loadcheck.example
 
 CHECK L4                               PASS — the canary observed all three dispatch tools registered: thread, threads, episode
