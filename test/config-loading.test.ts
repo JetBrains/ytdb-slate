@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
 import { loadConfig, loadSessionConfig, mergeConfig, permitsSlateConfig } from "../extension/config.ts";
 import slateExtension from "../extension/index.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -60,10 +61,13 @@ test("worker MCP validates home and trusted project lists independently", t => {
   assert.match(f.warnings[1]!, /must be a list/);
   for (const [file, key] of [[f.home, "homeMcp"], [f.project, "projectMcp"]] as const) {
     for (const workerMcp of [null, 1, false, "", []]) {
+      f.put(file === f.home ? f.project : f.home, { workerMcp: { tracker: ["*"] } });
       f.put(file, { workerMcp });
       const start = f.warnings.length;
       assert.equal(f.loadSession()[key], null);
-      assert.ok(f.warnings.slice(start).some(warning => warning.includes("workerMcp must map server names")));
+      const warnings = f.warnings.slice(start);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0]!, /workerMcp must map server names/);
     }
     f.put(file, { workerMcp: {} });
     assert.equal(f.loadSession()[key]?.size, 0);
@@ -71,8 +75,8 @@ test("worker MCP validates home and trusted project lists independently", t => {
 });
 
 test("worker MCP server names use exact spelling and validate every character", () => {
-  const invalid = ["", "bad*", "bad name", "a".repeat(65), "bad\n", "bad."];
-  const names = ["alpha_beta", "alpha-beta", "__proto__"];
+  const invalid = ["", "bad*", "bad name", "a".repeat(65), "bad\n", "bad.", "é"];
+  const names = ["0", "alpha_beta", "alpha-beta", "__proto__", "a", "Z", "constructor", "a".repeat(64)];
   const warnings: string[] = [];
   const list = readWorkerMcpList(Object.fromEntries([...names, ...invalid].map(name => [name, ["*"]])),
     warning => warnings.push(warning));
@@ -80,7 +84,7 @@ test("worker MCP server names use exact spelling and validate every character", 
   const permission = createWorkerMcpPermissions(new Map(names.map(name => [name, {
     definition: "", allowsTool: () => true,
   }])));
-  assert.deepEqual(selectWorkerMcpServers(permission, ["alpha_beta", "alpha-beta", "alpha_beta"]), names.slice(0, 2));
+  assert.deepEqual(selectWorkerMcpServers(permission, ["alpha_beta", "alpha-beta", "alpha_beta"]), ["alpha_beta", "alpha-beta"]);
   for (const name of ["alpha-Beta", "alpha--beta", "alpha*beta", "toString", ...invalid]) {
     assert.throws(() => selectWorkerMcpServers(permission, [name]), /not available at session start.*No worker started/);
   }
@@ -204,19 +208,23 @@ test("home paths keep agent ownership while project paths keep cwd ownership", (
   assert.equal(f.load().doctrineExtraPath, null);
 });
 
-test("every invalid permitted source warns by path and blocks routing after merge", (t) => {
+test("every invalid permitted source warns by path and blocks routing after merge", async (t) => {
   const f = fixture(t);
+  f.put(join(f.agent, "mcp.json"), { mcpServers: { local: { command: "unused" } } });
   for (const file of [f.home, f.project]) {
     const other = file === f.home ? f.project : f.home;
     for (const kind of ["json", "empty", "null", "array", "scalar", "directory", "dangling", "loop"]) {
       rmSync(file, { recursive: true, force: true });
-      f.put(other, { router: { models: { include: ["sol-6.1"] } } });
+      f.put(other, { workerMcp: { local: ["*"] }, router: { models: { include: ["sol-6.1"] } } });
       if (kind === "directory") mkdirSync(file);
       else if (kind === "dangling") symlinkSync(join(f.root, "missing"), file);
       else if (kind === "loop") symlinkSync(file, file);
       else writeFileSync(file, kind === "json" ? "{ broken" : kind === "empty" ? "" : kind === "null" ? "null" : kind === "array" ? "[]" : "3");
       f.warnings.length = 0;
       const { config, homeMcp, projectMcp } = f.loadSession();
+      const permission = await prepareWorkerMcpPermissions({ cwd: f.cwd, isProjectTrusted: () => true },
+        true, homeMcp, projectMcp, assert.fail);
+      assert.deepEqual(permission.serverNames, [], `${file}: ${kind}`);
       assert.equal(file === f.home ? homeMcp : projectMcp, null);
       assert.equal(config.router, null, `${file}: ${kind}`);
       assert.equal(f.warnings.length, 1);
@@ -328,6 +336,56 @@ test("main startup warns about invalid worker MCP settings and lists only reques
   f.put(f.project, { orchestratorModeDefault: true, workerMcp: { tracker: [null, ""], empty: [] } });
   await api.emit("session_start", {}, ctx);
   assert.deepEqual(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx), baseline);
+});
+
+test("superseded worker MCP preparation cannot warn or replace the newer permission", { timeout: 10000 }, async t => {
+  for (const supersede of ["session_start", "session_shutdown"] as const) {
+    await t.test(supersede, { timeout: 5000 }, async t => {
+      const f = fixture(t);
+      const api = new Api();
+      const ctx = {
+        cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true, isIdle: () => true,
+        sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {},
+        ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
+      } as unknown as ExtensionContext;
+      f.put(f.project, { orchestratorModeDefault: true });
+      slateExtension(api as unknown as ExtensionAPI);
+      t.after(() => api.emit("session_shutdown", { reason: "reload" }, ctx), { timeout: 3000 });
+      const reload = DefaultResourceLoader.prototype.reload;
+      const signal = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>(done => { resolve = done; });
+        return { promise, resolve };
+      };
+      const entered = signal();
+      const release = signal();
+      let enteredFlag = false;
+      t.mock.method(DefaultResourceLoader.prototype, "reload", async function (this: DefaultResourceLoader, ...args: Parameters<typeof reload>) {
+        if (Reflect.get(this, "systemPromptSource") === "" && !enteredFlag) {
+          enteredFlag = true;
+          entered.resolve();
+          await release.promise;
+          throw Error("fabricated obsolete loader fault");
+        }
+        return reload.apply(this, args);
+      });
+      const startup = api.handlers.get("session_start")![0]!;
+      const stale = startup({}, ctx);
+      try {
+        await entered.promise;
+        f.put(join(f.agent, "mcp.json"), { mcpServers: { newer: { command: "unused" } } });
+        await api.emit(supersede, { reason: "reload" }, ctx);
+      } finally {
+        release.resolve();
+        await stale;
+      }
+      assert.deepEqual(f.warnings, []);
+      if (supersede === "session_start") {
+        const results = await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx);
+        assert.match(JSON.stringify(results), /servers the action needs: newer\./);
+      }
+    });
+  }
 });
 
 for (const { label, workerMcp, refusal } of [

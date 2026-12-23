@@ -26,12 +26,14 @@ function expectEffects(f: Fixture, run: Run, row: Row) {
 	if (row.remote) {
 		assert.ok(run.http.some(item => item.method === "initialize"));
 		assert.ok(run.http.some(item => item.method === "tools/list"));
-		for (const item of run.http) {
+		const checkHeaders = (item: Run["http"][number]) => {
 			assert.equal(item.path, `/${row.remote}`);
 			assert.equal(item.headers["x-fixture-command"], `token-${row.remote}`);
 			assert.equal(item.headers["x-fixture-environment"], "fixture-environment");
 			assert.equal(item.headers.authorization, row.authenticated ? `Bearer ${providerToken}` : undefined);
-		}
+		};
+		for (const item of run.http) checkHeaders(item);
+		f.checkGetHeaders(`/${row.remote}`, checkHeaders);
 	}
 	else assert.deepEqual(run.http, []);
 	assert.deepEqual([...new Set(run.lookups)], row.authenticated ? [provider] : []);
@@ -47,8 +49,7 @@ async function compare(f: Fixture, row: Row) {
 	assert.deepEqual(f.observations(), before, "Entry check preparation has no side effects");
 	const own = await f.run(undefined, row);
 	const slate = await f.run(check, row);
-	const comparable = (run: Run) => ({ ...onlyEffects(run), http: run.http.filter(item => item.method !== "GET") });
-	assert.deepEqual(comparable(slate), comparable(own));
+	assert.deepEqual(onlyEffects(slate), onlyEffects(own));
 	assert.equal(slate.outcome?.status, "ready");
 	assert.equal(JSON.stringify(slate.outcome.outcomes).includes(secret), false);
 	for (const run of [own, slate]) expectEffects(f, run, row);

@@ -7,7 +7,7 @@ import { performance } from "node:perf_hooks";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
 import { loadSessionConfig } from "../extension/config.ts";
 import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
@@ -356,8 +356,19 @@ test("worker MCP restricts the replacement tool list", { timeout: sessionTimeout
 
 for (const request of [undefined, []] as const) {
 	test(`worker MCP does not load without a nonempty request: ${JSON.stringify(request)}`, { timeout: sessionTimeout }, async t => {
+		const reload = DefaultResourceLoader.prototype.reload;
+		const loaded: string[] = [];
+		let entryChecks = 0;
+		t.mock.method(DefaultResourceLoader.prototype, "reload", async function (this: DefaultResourceLoader, ...args: Parameters<typeof reload>) {
+			await reload.apply(this, args);
+			if (Reflect.get(this, "systemPromptSource") === "") entryChecks++;
+			loaded.push(...this.getExtensions().extensions.map(extension => extension.path));
+		});
 		const f = await worker(t, { request });
 		try {
+			assert.ok(loaded.includes("<inline:slate-worker-codemode>"), "observed the worker loader");
+			assert.ok(!loaded.includes("<inline:slate-worker-mcp>"), "the worker loaded the MCP component");
+			assert.equal(entryChecks, 1, "only the fixture prepares a definition check");
 			assert.equal((await f.call(probe)).isError, true);
 			assert.equal(f.session.workerMcp, undefined);
 			assert.deepEqual(f.observations().effects, []);

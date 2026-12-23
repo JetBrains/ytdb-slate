@@ -78,6 +78,8 @@ export async function fixture(t: TestContext) {
 	};
 	const previous = { ...process.env };
 	const http: HttpObservation[] = [];
+	const backgroundGets: HttpObservation[] = [];
+	const getChecks = new Map<string, (item: HttpObservation) => void>();
 	const lookups: string[] = [];
 	const serverErrors: unknown[] = [];
 	const server = createServer((request, response) => {
@@ -92,6 +94,13 @@ export async function fixture(t: TestContext) {
 				server.close(error => error ? reject(error) : resolve());
 				server.closeAllConnections();
 			});
+			if (getChecks.size) {
+				for (const item of backgroundGets) {
+					const check = getChecks.get(item.path);
+					assert.ok(check, `Unexpected background GET path: ${item.path}`);
+					check(item);
+				}
+			}
 		} finally {
 			for (const pid of liveChildren()) {
 				try { process.kill(pid, "SIGKILL"); } catch (error) {
@@ -119,7 +128,8 @@ export async function fixture(t: TestContext) {
 
 	async function serve(request: IncomingMessage, response: ServerResponse) {
 		if (request.method !== "POST") {
-			http.push({ path: request.url!, method: request.method!, headers: request.headers });
+			const records = request.method === "GET" ? backgroundGets : http;
+			records.push({ path: request.url!, method: request.method!, headers: request.headers });
 			response.writeHead(405).end();
 			return;
 		}
@@ -239,11 +249,6 @@ export async function fixture(t: TestContext) {
 			} });
 			assert.ok(session.extensionRunner.getCommand("mcp"));
 			await session.prompt("/mcp");
-			// Wait for pi's background GET before reusing this listener for another session.
-			for (const { path } of http.filter(item => item.method === "tools/list")) {
-				await waitForMcp(() => http.some(item => item.path === path && item.method === "GET"),
-					`Pi did not finish the background GET for ${path}`);
-			}
 			tools = session.getActiveToolNames();
 		} finally {
 			await runtime.dispose();
@@ -261,7 +266,8 @@ export async function fixture(t: TestContext) {
 		return existsSync(wireLog) ? readFileSync(wireLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
 	}
 	const effectRows = (): string[] => existsSync(effectLog) ? readFileSync(effectLog, "utf8").trimEnd().split("\n") : [];
-	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows, orderedLists, effectRows };
+	const checkGetHeaders = (path: string, check: (item: HttpObservation) => void) => { getChecks.set(path, check); };
+	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows, orderedLists, effectRows, checkGetHeaders };
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };
