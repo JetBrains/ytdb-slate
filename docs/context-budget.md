@@ -233,6 +233,7 @@ characters. Tool names use 64 characters. Descriptions use 140 characters.
 | runtime boundary plus draft and routing recommendations, source and legacy log | 6 | 27,554 | 94 |
 | same boundary composition plus deferred issues | 6 | 27,628 | 95 |
 | same boundary composition with same-session reset | 6 | 27,661 | 95 |
+| same boundary composition with same-session reset and one default server with a 64-character name | 6 | 27,853 | 96 |
 | trusted shipped-default doctrine with same-session reset | 5 | 13,506 | 79 |
 | canonical maximal baseline with same-session reset | 6 | 15,046 | 92 |
 | maximal baseline with source, legacy root log and same-session reset | 6 | 15,474 | 95 |
@@ -248,32 +249,37 @@ With one requestable server, the trusted shipped-default doctrine uses 13,602
 portable characters for a one-character name and 13,665 for a 64-character name.
 Both cases use 80 lines and five paths. Each further name adds its length plus
 two separator characters.
-The boundary rows grant no worker MCP permissions.
-Slate adds the guidance only for requestable servers from trusted settings and
-sets no runtime size cap, as with worker-extension guidance.
+Slate lists only the servers that an action can request under its session permissions.
+When built-in MCP is active, eligible servers are available by default.
+The guidance has no runtime size cap.
 
 The canonical maximal baseline uses all four default logical models, all
 three workflow options, and the fixed capped worker roster. Its largest variant
 has an open change, one direct source folder, and a legacy root log. Its
 five-percent requirement with same-session reset is `ceil(15,474 × 1.05) = 16,248`.
-The 27,664 whole-doctrine ceiling exceeds it. The table pins all eight
+The 27,853 whole-doctrine ceiling exceeds it. The table pins all eight
 combinations of the three workflow options with the capped worker roster. The
 project fixture reads `.pi/slate.json`.
 Render the doctrine again when that file, `.pi/issue-workflow.md` or `.pi/review-perspectives/workflow-structure.md` changes.
 
 The four routing-enabled rows from 27,488 through 27,628 are
 boundary-composition controls. The 27,505 and 27,579 rows keep the
-routing-recommendation feature off as compatibility controls. The capped-roster boundary composition with same-session reset has three characters below the limit.
-Each row combines a valid logical section padded to exactly 19,400 characters with supported doctrine tails. The rows do not define reserve-bearing
-baselines. Every row remains below the 27,664 portable-character ceiling.
-A valid third worker unit with a 30-character label reaches 27,664 exactly
-with the three measured workflow options on and same-session reset off. A 31-character label reaches 27,665,
-the first value beyond the ceiling.
+routing-recommendation feature off as compatibility controls.
+Each boundary row uses a valid logical section of exactly 19,400 characters.
+The reserve applies to the canonical baselines, not the boundary rows.
+
+The same-session reset case uses 27,661 portable characters without a server.
+A default server with a 64-character name adds 192 portable characters and one line.
+The result meets the 27,853-character ceiling exactly.
+
+Two controls use the same server with the three workflow options on and same-session reset off.
+A third worker unit with a 27-character label reaches 27,853.
+A 28-character label reaches 27,854. The check rejects that size.
 
 The over-cap counterfactual uses a valid shipped logical policy and one supported
 worker-extension unit with 88 capped tools. It also includes an open change,
 its source, and the legacy root log. Its 33,115 portable characters exceed
-the whole-doctrine ceiling by 5,451. The check measures the whole doctrine
+the whole-doctrine ceiling by 5,262. The check measures the whole doctrine
 directly.
 Worker-extension doctrine has no runtime size cap, so the fixture reaches the
 whole-doctrine guard rather than failing logical-policy validation first.
@@ -286,7 +292,9 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
 The logical-section limits remain 19,400 characters and 105 lines. The
-all-tail limit remains 24,600 characters. The whole-doctrine ceiling is 27,664 characters.
+all-tail limit is 24,600 characters. The whole-doctrine ceiling is 27,853 characters.
+
+On 2026-12-23 the user approved only the whole-doctrine ceiling of 27,853 portable characters for the case with one default server.
 
 The shipped model policy section has a hard limit of 10,000 portable characters
 and nine lines. The approval date is 2026-12-17. Do not raise the character limit.

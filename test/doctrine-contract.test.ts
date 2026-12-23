@@ -143,7 +143,7 @@ test("logical doctrine production renders match published portable measurements"
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
   assert.deepEqual(metric(linked), { portable: 15441, lines: 95, paths: 6 });
-  assert.ok(metric(linked).portable * 1.05 < 27664);
+  assert.ok(metric(linked).portable * 1.05 < 27853);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
 });
