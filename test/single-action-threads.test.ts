@@ -13,7 +13,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import test, { type TestContext } from "node:test";
 import { CONFIG_DIR_NAME, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
-import { loadConfig } from "../extension/config.ts";
+import { loadSessionConfig } from "../extension/config.ts";
+import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
@@ -2979,16 +2980,21 @@ test("the registered thread tool refuses requested MCP servers before it opens a
   const agent = join(f.ctx.cwd, "agent");
   mkdirSync(agent);
   writeFileSync(join(agent, "slate.json"), JSON.stringify({ workerMcp: { "issue-tracker": ["read"] } }));
+  writeFileSync(join(agent, "mcp.json"), JSON.stringify({ mcpServers: { "issue-tracker": { command: "unused" } } }));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agent;
-  const config = (() => {
-    try { return loadConfig(f.ctx.cwd, false, assert.fail); }
-    finally {
+  const { config, permission } = await (async () => {
+    try {
+      const { config, homeMcp, projectMcp } = loadSessionConfig(f.ctx.cwd, false, assert.fail);
+      const permission = await prepareWorkerMcpPermissions({ cwd: f.ctx.cwd, isProjectTrusted: () => false },
+        false, homeMcp, projectMcp, assert.fail);
+      return { config, permission };
+    } finally {
       if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
       else process.env.PI_CODING_AGENT_DIR = previous;
     }
   })();
-  const manager = new ThreadManager(f.store, config, undefined, fixtureRuntime());
+  const manager = new ThreadManager(f.store, config, undefined, fixtureRuntime(), undefined, undefined, undefined, permission);
   t.after(async () => { await manager.disposeAll(); }, { timeout: 3000 });
   t.mock.method(manager as unknown as { openWorkerFor(): never }, "openWorkerFor", () => assert.fail("opened a worker"));
   let tool!: ToolDefinition;
@@ -3006,7 +3012,7 @@ test("the registered thread tool refuses requested MCP servers before it opens a
   const request = ["issue-tracker", "issue-tracker"];
   const args = { ...f.opts, mcpServers: request };
   assert.deepEqual(tool.prepareArguments!(args), args);
-  await assert.rejects(execute(["issue-tracker", "issue_tracker"]), { message: 'This action cannot request MCP server "issue_tracker". Set at least one valid tool entry for that server in workerMcp. No worker started.' });
+  await assert.rejects(execute(["issue-tracker", "issue_tracker"]), /cannot request MCP server "issue_tracker".*not available at session start.*Reload after correcting the problem\. No worker started\./);
   assert.equal(f.store.threads.size, 0);
   assert.equal(f.store.episodes.size, 0);
   const accepted = new Error("Reached dispatch with a validated request");
