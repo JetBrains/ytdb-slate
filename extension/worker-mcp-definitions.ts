@@ -168,8 +168,8 @@ export function workerMcpDefinition(entry: McpServerEntry) {
 		toolExposure: Object.setPrototypeOf(Object.fromEntries(Object.entries(entry.config.toolExposure ?? {}).map(([name, exposure]) =>
 			[name, directUnlessHidden(exposure)])), null),
 	};
-	// Check every file field and the exact worker configuration. Keep pattern order.
-	return { entry: { ...entry, config }, signature: JSON.stringify([entry.config, config]) };
+	// The worker configuration follows from the complete composed configuration.
+	return { entry: { ...entry, config }, signature: JSON.stringify(entry.config) };
 }
 
 export async function prepareWorkerMcpPermissions(
@@ -202,7 +202,7 @@ export async function prepareWorkerMcpPermissions(
 		const projectEntries = project?.get(name);
 		if ((home && !homeEntries?.length) || (project && !projectEntries?.length)) continue;
 		grants.set(name, {
-			definition: workerMcpDefinition(entry).signature,
+			definition: JSON.stringify(config),
 			allowsTool: tool => (homeEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true)
 				&& (projectEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true),
 		});

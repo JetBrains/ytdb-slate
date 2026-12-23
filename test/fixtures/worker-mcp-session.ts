@@ -66,6 +66,7 @@ export async function fixture(t: TestContext) {
 	const cwd = join(root, "project");
 	const agentDir = join(root, "agent");
 	const effects = join(root, "effects");
+	const effectLog = join(root, "effect-log");
 	const starts = join(root, "starts");
 	const exits = join(root, "exits");
 	const callLog = join(root, "calls");
@@ -139,7 +140,7 @@ export async function fixture(t: TestContext) {
 		else response.writeHead(202).end();
 	}
 	function mark(label: string) {
-		return `!printf %s ${shellQuote(`token-${label}`)} > ${shellQuote(join(effects, label))} && printf %s ${shellQuote(`token-${label}`)}`;
+		return `!printf '%s\\n' ${shellQuote(label)} >> ${shellQuote(effectLog)} && printf %s ${shellQuote(`token-${label}`)} > ${shellQuote(join(effects, label))} && printf %s ${shellQuote(`token-${label}`)}`;
 	}
 	const local = (label: string, extra: Record<string, unknown> = {}, extraTools = false) => ({
 		command: process.execPath, args: [program, label, "two words"], timeout: 2,
@@ -254,7 +255,8 @@ export async function fixture(t: TestContext) {
 	function wire(): { label: string; method: string; name?: string }[] {
 		return existsSync(wireLog) ? readFileSync(wireLog, "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
 	}
-	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows, orderedLists };
+	const effectRows = (): string[] => existsSync(effectLog) ? readFileSync(effectLog, "utf8").trimEnd().split("\n") : [];
+	return { cwd, agentDir, files, local, remote, prepare, run, observations, calls, liveChildren, wire, startRows, orderedLists, effectRows };
 }
 
 export const emptyObservations = { starts: [], effects: [], http: [], lookups: [] };

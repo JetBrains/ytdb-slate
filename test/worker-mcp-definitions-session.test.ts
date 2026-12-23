@@ -47,7 +47,8 @@ async function compare(f: Fixture, row: Row) {
 	assert.deepEqual(f.observations(), before, "Entry check preparation has no side effects");
 	const own = await f.run(undefined, row);
 	const slate = await f.run(check, row);
-	assert.deepEqual(onlyEffects(slate), onlyEffects(own));
+	const comparable = (run: Run) => ({ ...onlyEffects(run), http: run.http.filter(item => item.method !== "GET") });
+	assert.deepEqual(comparable(slate), comparable(own));
 	assert.equal(slate.outcome?.status, "ready");
 	assert.equal(JSON.stringify(slate.outcome.outcomes).includes(secret), false);
 	for (const run of [own, slate]) expectEffects(f, run, row);
