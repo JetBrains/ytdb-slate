@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { ActionDisplayProgress, type DisplayDetails, type RowStatus } from "./render.ts";
+import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
 import { allocateActionTemporary, finishActionTemporary, retainedActionTemporary, type ActionTemporary } from "./action-temporary.ts";
 import { readFileSync } from "node:fs";
@@ -149,6 +150,10 @@ export interface DispatchProgress {
 	displayWarning?: boolean;
 	displayFailureReason?: string;
 	displayWarningSummary?: string;
+	displayPreview?: string;
+	displayAnswer?: string;
+	displayReason?: string;
+	warnings?: readonly string[];
 	threadId: string;
 	threadName: string;
 	lines: string[];
@@ -345,6 +350,7 @@ export class ThreadManager {
 	private closingWorkers = new Set<Promise<void>>();
 	/** Dispatch finalizers that manager teardown must join before it can return. */
 	private actionFinalizers = new Map<string, Promise<void>>();
+	private actionProgress = new Set<ThreadProgress<DispatchProgress>>();
 	private readonly independentEnabled: boolean;
 	private readonly independentStops = new Map<string, AbortController>();
 	private quitting = false;
@@ -843,11 +849,26 @@ export class ThreadManager {
 		this.actionFinalizers.set(thread.id, finalizer);
 		let acquired = false;
 		let shutdown = async (): Promise<void> => {};
+		let captureErrorAnswer = () => {};
 		const display = new ActionDisplayProgress();
 		let result: DispatchResult | undefined;
 		let failure: { error: unknown } | undefined;
 		const warnings: string[] = [];
 		const cleanupWarnings: string[] = [];
+		const lines: string[] = [];
+		const progressWarnings: string[] = [];
+		const progress = onProgress && new ThreadProgress(onProgress, error => {
+			let detail = "unknown error";
+			try { detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200); } catch { /* Keep the fallback. */ }
+			const message = `slate: progress callback failed — ${detail}`;
+			if (progressWarnings.includes(message)) return false;
+			display.warn(message);
+			progressWarnings.push(message);
+			warnings.push(message);
+			lines.push(`⚠ ${message}`);
+			return true;
+		});
+		if (progress) this.actionProgress.add(progress);
 		const retainEarlyOutcome = (reason: string) => {
 			if (thread.status !== "queued" && thread.status !== "running") return;
 			thread.status = signal?.aborted ? "cancelled" : "failed";
@@ -868,20 +889,16 @@ export class ThreadManager {
 				display.status = "cancelled";
 				retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON));
 			}, () => {
-					try {
-						onProgress?.({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
-							lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 } });
-					} catch (error) {
-						const warning = `slate: progress callback failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}`;
-						display.warn(warning);
-					}
+					progress?.update(() => ({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
+						lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 },
+						warnings: [...warnings] }));
 				});
 			acquired = true;
 			checkStop();
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
-				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display, publishStart, independent);
+				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, lines, progressWarnings, progress, admission, initialRoute, reviewGuidance, (close, answer) => { shutdown = close; captureErrorAnswer = answer; }, changeGuidance, actionMessage, display, publishStart, independent);
 			} finally {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
@@ -916,6 +933,10 @@ export class ThreadManager {
 					}
 				}
 			} finally {
+				if (progress) {
+					progress.close();
+					this.actionProgress.delete(progress);
+				}
 				if (temporary) this.store.actionTemporaryOwners.delete(temporary);
 				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
 					this.finalWarnings.set(thread, [...warnings, ...cleanupWarnings]);
@@ -927,10 +948,12 @@ export class ThreadManager {
 			}
 		}
 		if (failure) {
+			captureErrorAnswer();
 			display.status = display.status === "cancelled" ? "cancelled" : "failed";
 			for (const warning of cleanupWarnings) display.warn(warning);
 			const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
-			opts.onErrorDisplay?.({ threadName: thread.name, ...display.details(), displayFailureReason: reason,
+			opts.onErrorDisplay?.({ threadId: thread.id, threadName: thread.name, type: thread.type,
+				episodeId: thread.episodeId, displaySelectedModel: opts.model, ...display.details(), displayReason: reason, displayFailureReason: reason,
 				warnings: [...warnings, ...cleanupWarnings] });
 			throw failure.error;
 		}
@@ -945,11 +968,13 @@ export class ThreadManager {
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
 		warnings: string[],
-		onProgress?: (p: DispatchProgress) => void,
+		lines: string[],
+		progressWarnings: string[],
+		progress?: ThreadProgress<DispatchProgress>,
 		admission?: RecoveryAdmission,
 		initialRoute?: RecoveryCandidate,
 		reviewGuidance?: string,
-		registerShutdown?: (close: () => Promise<void>) => void,
+		registerShutdown?: (close: () => Promise<void>, answer: () => void) => void,
 		changeGuidance?: string,
 		actionMessage?: ReturnType<typeof actionTemporaryMessage>,
 		display = new ActionDisplayProgress(),
@@ -976,29 +1001,11 @@ export class ThreadManager {
 			const cost = reported.cost?.total;
 			if (cost !== undefined) compactionCostUsd = (compactionCostUsd ?? 0) + cost;
 		};
-		const lines: string[] = [];
-		const progressWarnings: string[] = [];
-		const reportProgressFailure = (error: unknown) => {
-			const message = `slate: progress callback failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}`;
-			if (progressWarnings.includes(message)) return;
-			display.warn(message);
-			progressWarnings.push(message);
-			warnings.push(message);
-			lines.push(`⚠ ${message}`);
-		};
-		let terminalProgressSent = false;
 		const emit = (done: boolean, status?: "ok" | "failed") => {
-			if (terminalProgressSent && !done) return;
-			if (done) {
-				terminalProgressSent = true;
-				if (status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
-			}
-			try {
-				onProgress?.({ threadId: thread.id, threadName: thread.name, lines, usage, done, status,
-					...display.details(), displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status });
-			} catch (error) {
-				reportProgressFailure(error);
-			}
+			if (done && status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
+			progress?.update(() => ({ threadId: thread.id, threadName: thread.name, lines: [...lines], usage: { ...usage }, done, status,
+				...display.details(), warnings: [...warnings], ...(!done ? { displayPreview: display.previewText(), displayAnswer: undefined } : {}),
+				displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status }), done);
 		};
 
 		let session: OpenedWorkerSession | undefined;
@@ -1006,11 +1013,19 @@ export class ThreadManager {
 		let startupSession: OpenedWorkerSession | undefined;
 		let shutdownPromise: Promise<void> | undefined;
 		const closeOwnedWorker = () => shutdownPromise ??= this.closeWorker(thread.id, session ?? startupSession);
-		registerShutdown?.(closeOwnedWorker);
 		let unsubscribe: (() => void) | undefined;
 		let onAbort: (() => void) | undefined;
 		let messagesBefore = 0;
 		let startupLeaf: string | null | undefined;
+		const selectFinalAnswer = (messages: unknown[]) => session && startupLeaf !== undefined
+			? projectedActionAnswer(session.sessionManager, startupLeaf)
+			: lastAssistantMessage(messages);
+		const captureErrorAnswer = () => {
+			if (display.details().displayAnswer !== undefined) return;
+			try { display.finalAnswer(selectFinalAnswer((session ?? startupSession)?.messages.slice(messagesBefore) ?? [])); }
+			catch { display.finalAnswer(); }
+		};
+		registerShutdown?.(closeOwnedWorker, captureErrorAnswer);
 		let actionMessageFailure: unknown;
 		let actionCompacted = false;
 		/** The refusal of this action, reported to the caller exactly once. */
@@ -1097,7 +1112,7 @@ export class ThreadManager {
 			warnings.push(message);
 			lines.push(`⚠ ${message}`);
 			if (captureExecutionReports && executionReport === undefined) executionReport = message;
-			if (nestedSettlement) emit(false);
+			emit(false);
 		};
 		// ONE action-scoped refusal report at the managed request boundary. Worker
 		// startup, initial work, a later turn, recovery continuation and worker
@@ -1153,11 +1168,15 @@ export class ThreadManager {
 				// Streaming deltas are deliberately not completed facts.
 			} else if (event.type === "tool_execution_start") {
 				display.toolStarted(event.toolName);
+				display.previewTool(event.toolName, event.args);
 				lines.push(`→ ${(event as unknown as { toolName: string }).toolName}`);
 				emit(false);
 			} else if (event.type === "tool_execution_end") {
 				const tool = event as unknown as { toolName: string; result: unknown; isError: boolean };
-				if (tool.isError) display.toolFailed(tool.toolName);
+				if (tool.isError) {
+					display.toolFailed(tool.toolName);
+					emit(false);
+				}
 				if (typeof event.parentToolCallId === "string") {
 					const counts = nestedToolCounts.get(tool.toolName) ?? { failed: 0, succeeded: 0 };
 					counts[tool.isError ? "failed" : "succeeded"]++;
@@ -1228,6 +1247,7 @@ export class ThreadManager {
 					usage.contextTokens = contextTokens;
 				}
 				display.response();
+				display.previewMessage(msg.content);
 				const text = emittedText.replace(/\s+/g, " ").trim();
 				if (text) lines.push(text.length > 120 ? `${text.slice(0, 120)}...` : text);
 				emit(false);
@@ -1507,8 +1527,8 @@ export class ThreadManager {
 			if (decidedFailure !== undefined) recordTerminalFailure(decidedFailure);
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
-			await ownedSession?.settleManagedOperations?.();
-			if (session === undefined) session = startupSession;
+			try { await ownedSession?.settleManagedOperations?.(); }
+			finally { if (session === undefined) session = startupSession; }
 			if (lastExecution === undefined) lastExecution = requestContract.latestAccepted();
 			settlementRefusal = captureRefusal();
 			if (settlementRefusal !== undefined) {
@@ -1644,6 +1664,7 @@ export class ThreadManager {
 			compactionCostUsd !== undefined ||
 			Object.values(compactionUsage).some((quantity) => quantity > 0);
 		if (status === "failed" && !frozenCompletedFacts?.hasFacts && !actionHasBillingEvidence) {
+			captureErrorAnswer();
 			const reason = diagnostics ?? "the worker action failed";
 			const totalActionCost = usage.cost + (compactionCostUsd ?? 0);
 			let failed: ReturnType<typeof writeFailedEpisode>;
@@ -1666,8 +1687,8 @@ export class ThreadManager {
 				if (!independent && saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
-				emit(true, "failed");
 				await closeOwnedWorker();
+				emit(true, "failed");
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
 			}
@@ -1716,11 +1737,9 @@ export class ThreadManager {
 			grammar: "absent",
 			zeroFindings: false,
 		};
+		let finalMessage: WorkerAssistantMsg | undefined;
 		try {
-			// Failed opens never save an action boundary. Use their existing history slice.
-			const finalMessage = session && startupLeaf !== undefined
-				? projectedActionAnswer(session.sessionManager, startupLeaf)
-				: lastAssistantMessage(actionMessages);
+			finalMessage = selectFinalAnswer(actionMessages);
 			observation = captureObservation(ctx.cwd, episodeId, finalMessage ? (finalMessage.content ?? []) : undefined, this.runtimeFolder);
 			const warningsBeforeObservation = warnings.length;
 			if (!observation.stored && observation.reason === "write-failed" && "warning" in observation) routeWarn(observation.warning);
@@ -1767,6 +1786,8 @@ export class ThreadManager {
 			} catch {
 				/* nothing about an observation may end a dispatch */
 			}
+		} finally {
+			try { display.finalAnswer(finalMessage); } catch { display.finalAnswer(); }
 		}
 		const durableObservations = durableObservation(observation);
 

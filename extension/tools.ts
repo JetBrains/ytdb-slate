@@ -23,6 +23,7 @@ import {
 	type ThreadRecord,
 } from "./state.ts";
 import { MAX_CONTEXT_EPISODES, type DispatchProgress, type ThreadManager } from "./threads.ts";
+import { threadModeWarning } from "./thread-progress.ts";
 import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
 import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
@@ -210,7 +211,14 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 }
 
 /** Render recorded costs and usage without turning an unreported quantity into zero. */
-function dispatchCostLine(episode: EpisodeRecord): string {
+function dispatchCost(episode: EpisodeRecord): { total: string; partial: boolean } {
+	const costs = [episode.workerCostUsd, episode.compressorCostUsd, episode.compactionCostUsd];
+	const partial = costs.some(cost => cost === undefined);
+	const reported = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
+	return { total: `${partial ? "≥" : ""}$${reported.toFixed(4)}`, partial };
+}
+
+function dispatchCostLine(episode: EpisodeRecord, { total, partial }: ReturnType<typeof dispatchCost>): string {
 	const usageSources: EpisodeUsage[] = [episode, episode.compressorUsage ?? {}, episode.compactionUsage ?? {}];
 	const quantities = USAGE_FIELDS.map((field) => {
 		let quantity = 0;
@@ -223,14 +231,11 @@ function dispatchCostLine(episode: EpisodeRecord): string {
 		const label = field === "cacheRead" ? "cache read" : field === "cacheWrite" ? "cache write" : field;
 		return `${label} ${complete ? "" : "≥"}${quantity.toLocaleString("en-US")}`;
 	});
-	const sourceCosts = [episode.workerCostUsd, episode.compressorCostUsd, episode.compactionCostUsd];
-	const reportedCost = sourceCosts.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
-	const partialCost = sourceCosts.some((cost) => cost === undefined);
-	const costScope = partialCost ? " across reported calls and models. Some cost was not reported" : " across all calls and models";
+	const costScope = partial ? " across reported calls and models. Some cost was not reported" : " across all calls and models";
 	const model = episode.model ?? "unknown model";
 	const effort = episode.effort ? `@${episode.effort}` : "@unknown effort";
 	const warm = episode.cacheRead !== undefined && episode.cacheRead > 0 ? " | warm" : "";
-	return `Cost: ${partialCost ? "≥" : ""}$${reportedCost.toFixed(4)}${costScope} | tokens: ${quantities.join(", ")} | ended ${model} ${effort}${warm}`;
+	return `Cost: ${total}${costScope} | tokens: ${quantities.join(", ")} | ended ${model} ${effort}${warm}`;
 }
 
 const THREAD_PAGE_ROWS = 20;
@@ -408,15 +413,19 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	const preserveThreadErrors = (run: (
 		...args: [...Parameters<Execute>, (details: DisplayDetails) => void]
 	) => ReturnType<Execute>): Execute => async (...args) => {
+		threadModeWarning(pi, args[4]);
 		let errorDisplay: DisplayDetails = {};
 		try { return await run(...args, details => { errorDisplay = details; }); }
 		catch (error) {
 			const text = error instanceof Error ? error.message : String(error);
 			const name = args[1]?.name;
+			const episode = typeof errorDisplay.episodeId === "string" ? store.episodes.get(errorDisplay.episodeId) : undefined;
 			return { content: [{ type: "text", text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
 				displayFailureReason: text,
+				displayAnswer: "",
 				...errorDisplay,
+				...(episode ? { displayTotalCost: dispatchCost(episode).total } : {}),
 				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
 			} satisfies DisplayDetails };
 		}
@@ -483,8 +492,10 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (description === undefined) throw new Error("description must be visible text of at most 200 characters.");
 			const displayedType = (threadId: string) => displayThreadType(store.threads.get(threadId)?.type ?? type);
 			// Presentation fields are internal display metadata, not a supported consumer contract.
-			const onProgress = (p: DispatchProgress) => {
-				onUpdate?.({
+			const onProgress = onUpdate && ((p: DispatchProgress) => {
+				const episodeId = p.done ? store.threads.get(p.threadId)?.episodeId : undefined;
+				const episode = episodeId === undefined ? undefined : store.episodes.get(episodeId);
+				onUpdate({
 					content: [
 						{
 							type: "text",
@@ -506,9 +517,15 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 						displayWarning: p.displayWarning,
 						displayFailureReason: p.displayFailureReason,
 						displayWarningSummary: p.displayWarningSummary,
+						...(p.displayPreview === undefined ? {} : { displayPreview: p.displayPreview }),
+						...(p.done && p.displayAnswer !== undefined ? { displayAnswer: p.displayAnswer } : {}),
+						...(p.done && p.displayReason !== undefined ? { displayReason: p.displayReason } : {}),
+						...(p.done ? { displaySelectedModel: params.model } : {}),
+						...(episode ? { episodeId, displayTotalCost: dispatchCost(episode).total } : {}),
+						warnings: p.warnings,
 					} satisfies DisplayDetails,
 				});
-			};
+			});
 
 			// Validate the final identifier at report-name construction.
 			const reportName = type === "implementer" && store.currentChange
@@ -570,9 +587,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			const headline = `[episode ${result.episode.id} | thread ${threadId} "${result.thread.name}" | STATUS: ${resultStatus}]`;
 			// Routing notices reach the orchestrator in the tool result.
 			const notices = result.warnings.length > 0 ? `${result.warnings.map((w) => `⚠ ${w}`).join("\n")}\n\n` : "";
-			const cost = dispatchCostLine(result.episode);
+			const cost = dispatchCost(result.episode);
 			return {
-				content: [{ type: "text", text: `${headline}\n${cost}\n\n${notices}${result.episodeText}` }],
+				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notices}${result.episodeText}` }],
 				details: {
 					threadId: result.thread.id,
 					threadName: result.thread.name,
@@ -587,6 +604,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					ranEffort: result.episode.effort,
 					ranEffortUnmeasured: result.episode.effortUnmeasured,
 					...result.display,
+					displaySelectedModel: result.episode.logicalModel,
+					displayTotalCost: cost.total,
 					warnings: result.warnings,
 					usage: result.usage,
 					done: true,

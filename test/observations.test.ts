@@ -21,9 +21,14 @@ import { sanitizeEpisodeRecord, SlateStore, type ThreadRecord } from "../extensi
 import { ThreadManager, type DispatchProgress } from "../extension/threads.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 
-function fixtureRuntime() {
-  const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+function fixtureRuntime(atCompression?: () => void) {
+  const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] },
+    ...(atCompression ? { compressor: { models: [{ model: "fixture", effort: "off" }] } } : {}) } } });
+  return Object.freeze({ ...runtime, validateRoute: async (_ctx, candidate) => {
+    if (!atCompression || candidate.compressorIndex === undefined) return { ok: true } as const;
+    atCompression?.();
+    return { ok: false, kind: "unavailable", reason: "fixture compression route" } as const;
+  } } satisfies typeof runtime);
 }
 
 function temporaryRoot(): string {
@@ -468,6 +473,7 @@ async function dispatchOnce(opts: {
   onProgress?: (update: DispatchProgress) => void;
   onStore?: (store: SlateStore) => void;
   onOpen?: () => void;
+  atCompression?: () => void;
   workerCostUsd?: number;
   sessionFile?: string;
   dispatch?: { task?: string; type?: "reviewer" | "adversarial" | "researcher"; name?: string; threadId?: string };
@@ -475,7 +481,7 @@ async function dispatchOnce(opts: {
   const pi = { appendEntry() {} } as unknown as ExtensionAPI;
   const store = new SlateStore(pi);
   opts.onStore?.(store);
-  const manager = new ThreadManager(store, {}, undefined, fixtureRuntime());
+  const manager = new ThreadManager(store, {}, undefined, fixtureRuntime(opts.atCompression));
   const messages: unknown[] = opts.compact || opts.projection === "detached-startup" ? [
     { role: "user", content: "startup prompt" },
     { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "startup response" }] },
@@ -777,7 +783,8 @@ test("observation distinguishes an empty startup branch from an unanchored branc
   }
 });
 
-test("public dispatch gates each grammar warning by outcome and judgement type", async () => {
+test("public dispatch gates each grammar warning by outcome and judgement type", async t => {
+  const tick = controlProgressTime(t);
   const root = temporaryRoot();
   try {
     const cases = [
@@ -854,6 +861,7 @@ test("public dispatch gates each grammar warning by outcome and judgement type",
       const result = await dispatchOnce({
         root,
         message: item.message,
+        atCompression: item.expected === undefined ? undefined : tick,
         dispatch: { type: item.type },
         onProgress: (update) => progress.push({ ...update, lines: [...update.lines] }),
       });
@@ -898,21 +906,31 @@ test("an older manager keeps its storage folder after the store starts another r
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("dispatch routes observation and judgement warnings through results and progress", async () => {
+function controlProgressTime(t: import("node:test").TestContext) {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  return () => { now += 1000; t.mock.timers.tick(1000); };
+}
+
+test("dispatch routes observation and judgement warnings through results and progress", async t => {
+  const tick = controlProgressTime(t);
   const root = temporaryRoot();
   try {
     const slateDir = join(root, ".pi", "slate");
     mkdirSync(slateDir, { recursive: true });
     const progress: DispatchProgress[] = [];
-    const result = await dispatchOnce({
+    const dispatch = (atCompression: () => void) => dispatchOnce({
       root,
       message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Review complete." }] },
+      atCompression,
       onProgress: (update) => progress.push({ ...update, lines: [...update.lines] }),
       onStore: (store) => {
         mkdirSync(join(slateDir, store.runtimeFolder), { recursive: true });
         writeFileSync(join(slateDir, store.runtimeFolder, "observations"), "not a directory", "utf8");
       },
     });
+    const result = await dispatch(tick);
 
     assert.equal(result.episode.status, "ok");
     assert.equal(existsSync(result.episode.file), true);
@@ -937,6 +955,13 @@ test("dispatch routes observation and judgement warnings through results and pro
     const terminal = progress.findIndex((update) => update.done);
     assert.ok(interimWarning >= 0, "both observation warnings must reach a non-terminal progress update");
     assert.ok(terminal > interimWarning, "observation warnings must precede the terminal update");
+
+    progress.length = 0;
+    await dispatch(() => {});
+    assert.equal(progress.length, 2);
+    assert.equal(progress[0]?.done, false);
+    assert.equal(progress[1]?.done, true);
+    for (const warning of result.warnings) assert.ok(progress[1]?.lines.includes(`⚠ ${warning}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

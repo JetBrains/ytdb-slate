@@ -37,6 +37,7 @@ for (const tool of tools) {
     const result = { content: [{ type: "text", text: `${hostile}${links}\nFULL RESULT` }], details: {
       threadName: args.name, done: false, status: "failed", lines,
       displayActivity: hostile, displayFailure: hostile, warnings: [hostile], extra: hostile,
+      displayAnswer: `${hostile}${links}\nFINAL ANSWER`, ...(tool === "thread" ? { displayFailureReason: `Reason ${hostile}` } : {}),
     } };
     const before = JSON.stringify({ args, result });
     for (const expanded of [false, true]) {
@@ -50,6 +51,11 @@ for (const tool of tools) {
           if (!expanded) {
             assert.doesNotMatch(call, /FULL RESULT|trusted|model|task|progress-/);
             assert.doesNotMatch(rendered, /FULL RESULT|trusted|progress-/);
+          } else if (tool === "thread") {
+            assert.doesNotMatch(call, /trusted|model|task/);
+            assert.doesNotMatch(rendered, /FULL RESULT|progress-/);
+            assert.match(rendered.replace(/[\n|]/g, ""), /https:\/\/evil\.test\/auto/);
+            assert.match(rendered, /^\|FINAL ANSWER/m);
           } else {
             // Destination remains literal text, not an OSC 8 terminal hyperlink.
             assert.match(call.replace(/\n/g, ""), /https:\/\/evil\.test\/path/);
@@ -375,15 +381,16 @@ test("bounded display state keeps failure after the evidence tail moves", () => 
   }
 });
 
-test("expanded streaming shows all progress and full calls while compact context controls status", () => {
+test("expanded thread rows hide arguments while compact context controls status", () => {
   const task = "full task ".repeat(80);
   const call = output(renderCompactCall("thread", { task, type: "reviewer", model: "fixture", context: [] }, theme, { expanded: true }), 10000);
-  assert.ok(call.includes(task));
-  assert.match(call, /"type": "reviewer"/);
-  assert.match(call, /"model": "fixture"/);
-  const result = { content: [{ type: "text", text: "partial content" }], details: { done: false, lines: Array.from({ length: 20 }, (_, n) => "line-" + n), displayActivity: "Tool: read" } };
+  assert.equal(call, "thread");
+  const result = { content: [{ type: "text", text: "partial content" }], details: { done: false,
+    lines: ["old progress"], displayPreview: Array.from({ length: 20 }, (_, n) => "line-" + n).join("\n"), displayActivity: "Tool: read" } };
   const expanded = output(renderCompactResult("thread", result, { expanded: true, isPartial: true }, theme));
-  assert.match(expanded, /running/); assert.match(expanded, /line-0/); assert.match(expanded, /line-19/);
+  assert.match(expanded, /^⏳ thread running\n\|line-0\n/);
+  assert.match(expanded, /\n\|line-19$/);
+  assert.doesNotMatch(expanded, /old progress|partial content|Details:/);
   const final = output(renderCompactResult("thread", result, { expanded: false, isPartial: true }, theme, { isPartial: false }));
   assert.equal(final, "thread");
   assert.match(output(renderCompactResult("thread", { details: { done: true, status: "ok" } }, { expanded: false, isPartial: true }, theme)), /successful/);
@@ -404,7 +411,9 @@ test("warnings from evidence stay hidden outside failures and developer mode", (
     assert.match(view(true), /⚠ Action warning/);
     if (failed) assert.equal(view(false), view(true));
   }
-  assert.match(output(renderCompactResult("thread", result, { expanded: true }, theme)), /repair instructions/);
+  const expanded = output(renderCompactResult("thread", result, { expanded: true }, theme));
+  assert.match(expanded, /\n⚠ repair grammar$/);
+  assert.doesNotMatch(expanded, /repair instructions/);
 });
 
 function registeredTools(manager?: ThreadManager) {
@@ -442,14 +451,15 @@ test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a jo
   }
 });
 
-for (const name of ["thread", "handoff"]) {
+for (const name of ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "thread_status", "thread_result", "handoff"]) {
   test(`${name} uses Pi's box and its three background states`, () => {
     const dark = new URL("../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/dark.json", import.meta.url);
     setThemeInstance(loadThemeFromPath(fileURLToPath(dark), "truecolor"));
     const { registered } = registeredTools();
     const definition = registered.get(name)!;
     const draw = (source: typeof definition, state: "pending" | "success" | "error") => {
-      const host = new ToolExecutionComponent(name, "id", {}, {}, source, { requestRender() {} } as never, "/tmp");
+      const args = name === "slate_log" ? { action: "create", track: "1" } : name === "slate_status" ? { content: "fixture" } : {};
+      const host = new ToolExecutionComponent(name, "id", args, {}, source, { requestRender() {} } as never, "/tmp");
       if (state !== "pending") host.updateResult({ content: [{ type: "text", text: "fixture" }], isError: state === "error" }, false);
       return host.render(80);
     };
@@ -634,18 +644,22 @@ test("recognized malformed details never claim success", () => {
   }
 });
 
-test("expanded running progress keeps only fifty lines and an earlier count", () => {
-  for (const count of [1000, 10000]) {
-    const result = { content: [{ type: "text", text: "partial" }], details: { lines: Array.from({ length: count }, (_, n) => "progress-" + n) } };
-    const rendered = output(renderCompactResult("thread", result, { expanded: true, isPartial: true }, theme), 10000);
-    assert.ok(rendered.length < 2000);
-    assert.match(rendered, new RegExp('"earlierLines": ' + (count - 50)));
-    assert.ok(rendered.includes('"progress-' + (count - 50) + '"'));
-    assert.ok(rendered.includes('"progress-' + (count - 1) + '"'));
-    assert.ok(!rendered.includes('"progress-' + (count - 51) + '"'));
+test("preview and reopened answer keep fifty wrapped lines when the terminal resizes", () => {
+  const display = Array.from({ length: 100 }, (_, n) => `${n}:${"x".repeat(61)}`).join("\n");
+  for (const details of [{ displayStatus: "running", displayPreview: display },
+    JSON.parse(JSON.stringify({ displayStatus: "successful", done: true, displayAnswer: display }))]) {
+    const row = renderCompactResult("thread", { details, content: [{ type: "text", text: "COMPRESSED RESULT" }] }, { expanded: true }, theme);
+    for (const [width, first] of [[80, 50], [40, 75], [80, 50]]) {
+      const lines = row.render(width!);
+      const marked = lines.filter(line => line.startsWith("|"));
+      assert.equal(marked.length, 50);
+      assert.match(marked[0]!, new RegExp(`^\\|${first}:`));
+      assert.equal(marked.join("").match(/99:/g)?.length, 1);
+      assert.ok(lines.every(line => visibleWidth(line) <= width!));
+      assert.doesNotMatch(lines.join("\n"), /COMPRESSED RESULT|Details:/);
+      assert.strictEqual(row.render(width!), lines);
+    }
   }
-  const full = "FULL RESULT ".repeat(1000).trimEnd();
-  assert.ok(output(renderCompactResult("thread", { content: [{ type: "text", text: full }] }, { expanded: true }, theme), 100000).includes(full));
 });
 
 test("failure and prioritized warning summaries stay bounded and separate from repair instructions", () => {
@@ -698,10 +712,10 @@ test("failure reasons prefer diagnostics then tool failure then meaningful episo
   assert.equal(state.failureReason, "Provider unavailable");
 });
 
-test("expanded running validates only its displayed line tail", () => {
+test("expanded rows do not read undisplayed progress lines", () => {
   for (const bad of [42, null, {}, undefined]) {
     const lines = [...Array<string>(100).fill("progress"), bad];
-    for (const tool of tools) {
+    for (const tool of tools.filter(name => name !== "thread")) {
       assert.equal(output(renderCompactResult(tool, { details: { lines } }, { expanded: true, isPartial: true }, theme)),
         `✗ ${tool}: invalid display data`);
     }
@@ -713,8 +727,7 @@ test("expanded running validates only its displayed line tail", () => {
     },
   });
   const text = output(renderCompactResult("thread", { details: { lines, done: false } }, { expanded: true, isPartial: true }, theme));
-  assert.match(text, /running/);
-  assert.match(text, /"earlierLines": 9950/);
+  assert.equal(text, "⏳ thread running");
 });
 
 test("episode retrieval status and singular thread count describe the operation", () => {
@@ -731,19 +744,26 @@ test("registered thread forwards failed terminal progress and final display meta
   const manager = { getConfig: () => ({ threadDevMode: true }), async dispatch(_opts: unknown, _ctx: unknown, _signal: unknown, update: (p: unknown) => void) {
     update({ ...display, threadId: "t1", threadName: "probe", lines: [], usage, done: true, status: "failed" });
     return { display, usage, warnings: [], thread: { id: "t1", name: "probe", type: "reviewer" },
-      episode: { id: "t1.e1", status: "failed", file: "/tmp/e" }, episodeText: "unchanged evidence" };
+      episode: { id: "t1.e1", status: "failed", file: "/tmp/e", logicalModel: "fixture", workerCostUsd: 0.125, model: "p/physical" },
+      episodeText: "unchanged evidence" };
   } } as unknown as ThreadManager;
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
   const result = await tool.execute("call", { type: "reviewer", task: "inspect", description: "Inspect work.", model: "fixture", reason: "test" }, undefined, (update) => {
     updates++;
-    assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
+    assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed",
+      displaySelectedModel: "fixture", warnings: undefined });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));
     assert.match(text, /^✗ probe failed/);
     assert.match(text, /Tool failed: read/); assert.match(text, /Renew credentials/); assert.match(text, /Check results/);
   }, {} as ExtensionToolContext);
   assert.equal(updates, 1);
+  assert.deepEqual(result.content, [{ type: "text", text: '[episode t1.e1 | thread t1 "probe" | STATUS: FAILED]\n' +
+    'Cost: ≥$0.1250 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended p/physical @unknown effort\n\nunchanged evidence' }]);
+  const long = output(tool.renderResult!(result, { expanded: true, isPartial: false }, theme as never, {} as never), 160);
+  assert.match(long, /thread ID: t1 · type: reviewer · selected model: fixture · episode ID: t1\.e1 · total cost: ≥\$0\.1250/);
+  assert.doesNotMatch(long, /p\/physical|unchanged evidence/);
   const text = output(tool.renderResult!(result, { expanded: false, isPartial: false }, theme as never, {} as never));
   assert.match(text, /Tool failed: read/); assert.match(text, /Renew credentials/); assert.match(text, /Check results/);
 });
