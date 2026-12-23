@@ -68,7 +68,7 @@ export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["sess
 	/** First failed admitted operation or Pi command after the startup boundary. */
 	includedOperationFailure(): string | undefined;
 	/** Start a new action without attributing completed startup work to it. */
-	resetIncludedOperationFailure(onFailure?: (reason: string) => void): void;
+	resetIncludedOperationFailure(): void;
 	/** Emit worker session_shutdown once, then dispose even when a handler fails. */
 	shutdownWorker(): Promise<void>;
 };
@@ -764,11 +764,8 @@ export async function openWorkerSession(opts: {
 	const activeManagedOperations = new Set<Promise<unknown>>();
 	const startupManagedOperations = new Set<Promise<unknown>>();
 	let includedFailure: string | undefined;
-	let onIncludedFailure: ((reason: string) => void) | undefined;
 	const recordIncludedFailure = (reason: string) => {
-		if (includedFailure !== undefined) return;
-		includedFailure = reason;
-		onIncludedFailure?.(reason);
+		includedFailure ??= reason;
 	};
 	const extensionError = (error: { extensionPath: string; event: string; error: string }) => {
 		if (
@@ -800,9 +797,8 @@ export async function openWorkerSession(opts: {
 		includedOperationFailure(): string | undefined {
 			return includedFailure;
 		},
-		resetIncludedOperationFailure(onFailure?: (reason: string) => void): void {
+		resetIncludedOperationFailure(): void {
 			includedFailure = undefined;
-			onIncludedFailure = onFailure;
 		},
 		settleManagedOperations(): Promise<void> {
 			if (settlementPromise !== undefined) return settlementPromise;

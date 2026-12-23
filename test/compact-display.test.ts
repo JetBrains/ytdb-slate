@@ -18,6 +18,8 @@ import type { ThreadManager } from "../extension/threads.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import { ActionDisplayProgress, protectDisplay, recordDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
+import { fileURLToPath } from "node:url";
+import { loadThemeFromPath, setThemeInstance, theme as piTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
 const forbidden = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]/;
@@ -425,10 +427,10 @@ test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a jo
   const result = { content: [{ type: "text" as const, text: joined + hostile }],
     details: { threadName: joined, displayStatus: "failed", displayFailureReason: joined, warnings: [joined] }, isError: true };
   assert.equal(registered.size, 9);
-  for (const width of [40, 80, 1]) {
-    assert.ok(new Text(joined, 0, 0).render(width).some(line => visibleWidth(line) > width));
+  assert.ok(new Text(joined, 0, 0).render(40).some(line => visibleWidth(line) > 40));
+  for (const [width, outputPad] of [[2, 1], [3, 1], [40, 1], [80, 1], [7, 3]] as const) {
     for (const [name, definition] of registered) for (const expanded of [false, true]) {
-      const host = new ToolExecutionComponent(name, "id", args, {}, definition, { requestRender() {} } as never, "/tmp");
+      const host = new ToolExecutionComponent(name, "id", args, { outputPad }, definition, { requestRender() {} } as never, "/tmp");
       host.setExpanded(expanded);
       host.updateResult(result, false);
       const lines = host.render(width);
@@ -439,6 +441,27 @@ test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a jo
     }
   }
 });
+
+for (const name of ["thread", "handoff"]) {
+  test(`${name} uses Pi's box and its three background states`, () => {
+    const dark = new URL("../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/dark.json", import.meta.url);
+    setThemeInstance(loadThemeFromPath(fileURLToPath(dark), "truecolor"));
+    const { registered } = registeredTools();
+    const definition = registered.get(name)!;
+    const draw = (source: typeof definition, state: "pending" | "success" | "error") => {
+      const host = new ToolExecutionComponent(name, "id", {}, {}, source, { requestRender() {} } as never, "/tmp");
+      if (state !== "pending") host.updateResult({ content: [{ type: "text", text: "fixture" }], isError: state === "error" }, false);
+      return host.render(80);
+    };
+    for (const [state, color] of [["pending", "toolPendingBg"], ["success", "toolSuccessBg"], ["error", "toolErrorBg"]] as const) {
+      const expected = draw({ ...definition, renderShell: "default" }, state);
+      assert.ok(expected.includes(piTheme.bg(color, " ".repeat(80))), `${name} ${state} background`);
+      const title = expected.map(line => line.replace(/\x1b\[[0-9;]*m/g, "")).find(line => line.trimStart().startsWith(name));
+      assert.ok(title?.startsWith(" " + name), `${name} ${state} margin`);
+      assert.deepEqual(draw(definition, state), expected, `${name} ${state} box`);
+    }
+  });
+}
 
 test("disabled tools keep protected rows without replacing a foreign definition", () => {
   initTheme(undefined, false);
@@ -456,10 +479,10 @@ test("disabled tools keep protected rows without replacing a foreign definition"
     const row = resolve(name, () => undefined);
     assert.ok(row);
     for (const expanded of [false, true]) {
-      const host = new ToolExecutionComponent(name, "id", { id: joined + "\u009b\u009d" }, {}, row, { requestRender() {} } as never, "/tmp");
-      host.setExpanded(expanded);
-      host.updateResult({ content: [{ type: "text", text: joined }], isError: false }, false);
-      for (const width of [40, 80]) {
+      for (const [width, outputPad] of [[2, 1], [3, 1], [40, 1], [80, 1], [7, 3]] as const) {
+        const host = new ToolExecutionComponent(name, "id", { id: joined + "\u009b\u009d" }, { outputPad }, row, { requestRender() {} } as never, "/tmp");
+        host.setExpanded(expanded);
+        host.updateResult({ content: [{ type: "text", text: joined }], isError: false }, false);
         const lines = host.render(width);
         assert.ok(lines.length > 0);
         assert.ok(lines.every(line => visibleWidth(line) <= width));
@@ -546,7 +569,7 @@ test("host renderer boundary never falls back to raw malformed arguments", () =>
     const source = registered.get(name)!;
     assert.ok(source.renderCall); assert.ok(source.renderResult);
     const definition: typeof source = {
-      ...source, renderShell: "self",
+      ...source,
       renderCall: (args, _theme, context) => source.renderCall!(args, theme as never, context),
       renderResult: (result, options, _theme, context) => source.renderResult!(result, options, theme as never, context),
     };
@@ -559,8 +582,10 @@ test("host renderer boundary never falls back to raw malformed arguments", () =>
       for (const partial of [false, true]) {
         host.updateArgs({ name: hostile, context: 42, task: hostile });
         host.updateResult({ content: [{ type: "text", text: hostile + links }], details: null, isError: true }, partial);
-        assert.doesNotMatch(output(host), forbidden);
-        assert.match(output(host), /failed/);
+        const color = piTheme.getBgAnsi(partial ? "toolPendingBg" : "toolErrorBg");
+        const text = output(host).replaceAll(color, "").replaceAll("\x1b[49m", "");
+        assert.doesNotMatch(text, forbidden);
+        assert.match(text, /failed/);
       }
     }
     assert.equal(fallbackCalls, 0);

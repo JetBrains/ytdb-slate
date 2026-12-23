@@ -2474,7 +2474,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   let contract!: WorkerRequestContract;
   let reportCleanup: Parameters<typeof hooks.closing>[0];
   let workerReport!: (message: string) => void;
-  let includedOperationFailure: ((detail: string) => void) | undefined;
+  let includedOperationFailure: string | undefined;
   let entries = 0;
   const session = {
     messages, model: { provider: "test", id: "worker", contextWindow: 10_000 }, thinkingLevel: "off",
@@ -2482,7 +2482,8 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     async setModel(model: { provider: string; id: string; contextWindow: number }) { session.model = model; },
     setThinkingLevel(level: string) { session.thinkingLevel = level; },
     async settleManagedOperations() {},
-    resetIncludedOperationFailure(onFailure?: (message: string) => void) { includedOperationFailure = onFailure; },
+    includedOperationFailure() { return includedOperationFailure; },
+    resetIncludedOperationFailure() { includedOperationFailure = undefined; },
     async abort() {}, shutdownWorker: () => hooks.closing(reportCleanup),
     async sendCustomMessage() {},
     prompt(): Promise<void> { return Promise.resolve(); },
@@ -2556,7 +2557,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
     joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message),
-    includedFailure: (message: string) => includedOperationFailure?.(message) };
+    includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
 
 function startGate() {
@@ -3107,7 +3108,7 @@ test("thread rows report a real wait and restore the saved description", { timeo
 });
 
 for (const scenario of ["retry wait", "replacement", "backup route", "overflow", "load warning",
-  "load warning teardown", "prompt preparation", "no message", "fatal startup", "refusal", "final error", "included operation"] as const) {
+  "load warning teardown", "prompt preparation", "no message", "fatal startup", "refusal", "final error", "included operation", "settled included operation"] as const) {
   test(`thread stop uses decided failure evidence: ${scenario}`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t, scenario === "backup route");
     const stop = new AbortController();
@@ -3121,7 +3122,7 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
       f.hooks.opening = async () => f.report("slate: worker extension failed to load fixture");
     }
     if (scenario === "fatal startup") f.hooks.opening = async () => { throw new Error("fatal startup fixture"); };
-    const settleStop = scenario === "no message" || scenario === "fatal startup" || scenario === "final error";
+    const settleStop = scenario === "no message" || scenario === "fatal startup" || scenario === "final error" || scenario === "settled included operation";
     if (settleStop) f.session.settleManagedOperations = held.hold;
     f.prompt.run = async () => {
       if (scenario === "no message") return;
@@ -3129,7 +3130,10 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
       if (scenario === "refusal") {
         assert.throws(f.refuse, /Slate route contract violation/);
       }
-      if (scenario === "included operation") f.includedFailure("included operation failed");
+      if (scenario === "included operation" || scenario === "settled included operation") {
+        f.includedFailure("included operation failed");
+        if (scenario === "settled included operation") { f.answer("Completed work."); return; }
+      }
       if (scenario === "backup route" && f.entries() === 1) {
         f.answer("", "temporary timeout");
         f.emit({ type: "agent_end", willRetry: true });
@@ -3160,10 +3164,10 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
     const output = await result;
     await teardown;
     if (scenario === "backup route") assert.equal(f.entries(), 2);
-    const expected = settleStop || scenario === "refusal" || scenario === "included operation" ? "failed" : "cancelled";
+    const expected = settleStop || scenario === "refusal" ? "failed" : "cancelled";
     const reason = scenario === "no message" ? "worker produced no assistant message" :
       scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ? "terminal fixture error" :
-      scenario === "refusal" ? "Slate route contract violation." : scenario === "included operation" ? "included operation failed" :
+      scenario === "refusal" ? "Slate route contract violation." : scenario === "settled included operation" ? "included operation failed" :
       "Stopped by the user or by the end of the session.";
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       assert.partialDeepStrictEqual(saved.details, { displayStatus: expected });
@@ -3185,6 +3189,7 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     if (ending === "startup") f.hooks.opening = async () => stop.abort();
     if (ending === "separate failure") f.session.settleManagedOperations = async () => stop.abort();
     f.prompt.run = async () => {
+      if (ending === "storage") f.emit({ type: "tool_execution_end", toolName: "read", isError: true });
       if (ending === "partial" || ending === "storage") f.answer("Completed work.");
       if (ending === "separate failure" || ending === "worker error") f.answer("", "Operation aborted");
       if (ending === "partial") stop.abort();
@@ -3201,7 +3206,9 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
       assert.match(view[0]!.trimEnd(), new RegExp(` ${expected}$`));
       const reason = cancelled ? "Stopped by the user or by the end of the session." :
         ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
-      assert.equal(view[1]!.trim(), reason);
+      if (ending === "storage" && !expanded) {
+        assert.deepEqual(view.slice(1, 3).map(line => line.trim()), ["Tool failed: read", reason]);
+      } else assert.equal(view[1]!.trim(), reason);
     }
   });
 }

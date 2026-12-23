@@ -266,7 +266,10 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 					const resolve = (name: string) => session.extensionRunner.resolveToolRenderers(name, () => base(name));
 					for (const name of lookupNames) {
 						assert.equal(base(name), undefined);
-						assert.equal(resolve(name)?.renderShell, "self");
+						const row = resolve(name);
+						assert.equal(typeof row?.renderCall, "function");
+						assert.equal(typeof row?.renderResult, "function");
+						assert.equal(row?.renderShell, undefined);
 					}
 					const handoff = base("handoff");
 					assert.equal(handoff?.label, "Foreign handoff");
@@ -728,6 +731,7 @@ type MatrixScenario =
 	| "cadence-queued-error"
 	| "cadence-extension-stop"
 	| "included-rejected-call"
+	| "included-rejected-call-then-stop"
 	| "startup-assistant-then-ordinary-success"
 	| "compaction-then-cancel"
 	| "recovery-compaction-refusal"
@@ -893,6 +897,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		}
 		let kind: "tool" | "error" | "overflow" | "text" | "summary" = summarizing ? "summary" : "text";
 		if (!summarizing && state.scenario === "recovery-effort" && provider === "matrix-primary") kind = "error";
+		if (state.scenario === "included-rejected-call-then-stop" && state.primaryCalls === 1) kind = "tool";
 		const retryObservation = state.scenario.startsWith("observation-retry-");
 		if (!summarizing && provider === "matrix-primary" && state.primaryCalls === 2 &&
 			(state.scenario === "included-retry-success" || (retryObservation && state.scenario !== "observation-retry-stop-omit"))) kind = "error";
@@ -972,7 +977,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		} else if (!summarizing && state.scenario === "startup-teardown-completed-tool" && provider === "matrix-primary" && state.primaryCalls === 2) {
 			state.secondRequestEntered?.();
 			void state.secondRequestGate?.then(() => queueMicrotask(publish));
-		} else if (!summarizing && (state.scenario === "startup-assistant-then-ordinary-success" || state.scenario === "startup-unawaited-then-ordinary-success") && provider === "matrix-primary" && state.primaryCalls === 2) {
+		} else if (!summarizing && (state.scenario === "startup-assistant-then-ordinary-success" || state.scenario === "startup-unawaited-then-ordinary-success" || state.scenario === "included-rejected-call-then-stop") && provider === "matrix-primary" && state.primaryCalls === 2) {
 			state.ordinaryRequestEntered?.();
 			void state.ordinaryRequestGate?.then(() => queueMicrotask(publish));
 		} else if (!summarizing && state.scenario === "compaction-then-cancel" && provider === "matrix-primary" && state.primaryCalls >= 4) {
@@ -1210,7 +1215,7 @@ async function runWorkerRequestMatrixScenario(
 			commandRan: false,
 			ordinaryInputStarted: false,
 		} : {}),
-		...(scenario === "startup-assistant-then-ordinary-success" || scenario === "startup-unawaited-then-ordinary-success" ? {
+		...(scenario === "startup-assistant-then-ordinary-success" || scenario === "startup-unawaited-then-ordinary-success" || scenario === "included-rejected-call-then-stop" ? {
 			ordinaryRequestEntered: ordinaryRequestEntered.resolve,
 			ordinaryRequestGate: ordinaryRequestGate.promise,
 		} : {}),
@@ -1345,7 +1350,7 @@ export default function (pi: ExtensionAPI) {
     }
   });
   pi.on("before_agent_start", async (event, ctx) => {
-    if (state.scenario === "included-rejected-call" && !state.rejectedSubmitted) {
+    if (state.scenario.startsWith("included-rejected-call") && !state.rejectedSubmitted) {
       state.rejectedSubmitted = true;
       pi.sendUserMessage("rejected while streaming without deliverAs");
     }
@@ -1569,7 +1574,7 @@ export default function (pi: ExtensionAPI) {
 						: `run ${scenario}`),
 			},
 			ctx,
-			cancelRetry || cancelObservation || scenario === "compaction-then-cancel" || scenario === "startup-caller-cancel-completed-tool" || scenario === "startup-caller-cancel-no-fact" || scenario === "startup-caller-cancel-fact-and-failure"
+			cancelRetry || cancelObservation || scenario === "included-rejected-call-then-stop" || scenario === "compaction-then-cancel" || scenario === "startup-caller-cancel-completed-tool" || scenario === "startup-caller-cancel-no-fact" || scenario === "startup-caller-cancel-fact-and-failure"
 				? cancelController.signal
 				: undefined,
 		);
@@ -1671,6 +1676,13 @@ export default function (pi: ExtensionAPI) {
 			cancelController.abort();
 			startupToolEventGate.resolve();
 			startupOpenGate.resolve();
+			result = await within(dispatch, `${scenario} production ThreadManager dispatch`, 8_000);
+			await manager.disposeAll();
+		} else if (scenario === "included-rejected-call-then-stop") {
+			await within(ordinaryRequestEntered.promise, "the worker continuation after the tool result", 5_000);
+			assert.equal(state.rejectedSubmitted, true);
+			cancelController.abort();
+			ordinaryRequestGate.resolve();
 			result = await within(dispatch, `${scenario} production ThreadManager dispatch`, 8_000);
 			await manager.disposeAll();
 		} else if (scenario === "compaction-then-cancel") {
@@ -2473,6 +2485,14 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(state.primaryCalls, 1, "the rejected call starts no extra provider request");
 		assert.equal(result.episode.status, "failed");
 		assert.match(result.thread.outcomeReason ?? "", /included message call failed: Agent is already processing\. Specify streamingBehavior \('steer' or 'followUp'\) to queue the message\./);
+	});
+
+	await t.test("a stop during the continuation after an included message rejection displays cancelled", { timeout: 15_000 }, async () => {
+		const { result, state } = await runWorkerRequestMatrixScenario("included-rejected-call-then-stop");
+		assert.equal(state.primaryCalls, 2);
+		assert.equal(state.toolCalls, 1);
+		assert.equal(result.episode.status, "failed");
+		assert.equal(result.display?.displayStatus, "cancelled");
 	});
 
 	await t.test("a deferred agent_settled command error fails without relying on a warning pattern", { timeout: 15_000 }, async () => {

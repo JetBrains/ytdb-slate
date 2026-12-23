@@ -528,7 +528,6 @@ export function registerSlateMode(
 
 	pi.registerTool({
 		name: "slate_change",
-		renderShell: "self",
 		label: "Slate change",
 		renderCall: (args, theme, context) => renderCompactCall("slate_change", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("slate_change", result, options, theme, context),

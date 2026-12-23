@@ -438,7 +438,6 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	].join(" ");
 	pi.registerTool({
 		name: "thread",
-		renderShell: "self",
 		label: "Thread",
 		description: threadDescription,
 		prepareLoadout() {
@@ -639,7 +638,6 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	};
 	pi.registerTool({
 		name: "threads",
-		renderShell: "self",
 		label: "Threads",
 		renderCall: (args, theme, context) => renderCompactCall("threads", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("threads", result, options, theme, context),
@@ -663,7 +661,6 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 
 	pi.registerTool({
 		name: "episode",
-		renderShell: "self",
 		label: "Episode",
 		renderCall: (args, theme, context) => renderCompactCall("episode", args, theme, context),
 		renderResult: (result, options, theme, context) => renderCompactResult("episode", result, options, theme, context),

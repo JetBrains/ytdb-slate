@@ -1326,7 +1326,7 @@ export class ThreadManager {
 			terminalCandidates.length = 0;
 			overflowContinuation = undefined;
 			retryingCandidate = undefined;
-			session.resetIncludedOperationFailure?.(recordTerminalFailure);
+			session.resetIncludedOperationFailure?.();
 			// Test doubles that bypass openWorkerFor's callback still receive capture.
 			if (unsubscribe === undefined) unsubscribe = session.subscribe(observeWorkerEvent);
 
@@ -1498,11 +1498,13 @@ export class ThreadManager {
 		} finally {
 			ordinarySucceededBeforeSettlement = workerCallStarted && status === "ok";
 			const ownedSession = session ?? startupSession;
-			if (status === "failed" && diagnostics !== undefined) recordTerminalFailure(diagnostics);
+			// No route attempt follows this decision. A rejected included operation
+			// may leave the ordinary request running until this point.
 			const retainedError = terminalCandidates[0];
-			if (status === "ok" && retainedError !== undefined) {
-				recordTerminalFailure(retainedError.errorMessage ?? `worker stopReason: ${retainedError.stopReason}`);
-			}
+			const decidedFailure = status === "failed" ? diagnostics :
+				ownedSession?.includedOperationFailure?.() ??
+				(retainedError?.errorMessage ?? (retainedError ? `worker stopReason: ${retainedError.stopReason}` : undefined));
+			if (decidedFailure !== undefined) recordTerminalFailure(decidedFailure);
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
 			await ownedSession?.settleManagedOperations?.();

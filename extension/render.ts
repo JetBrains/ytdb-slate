@@ -225,7 +225,6 @@ function recordCallFallback(tool: string, theme: ThemeLike, context?: DisplayCon
 
 export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: unknown) => boolean) {
 	return {
-		renderShell: "self" as const,
 		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
 			try {
 				if (!valid(args)) return recordCallFallback(tool, theme, context);
@@ -267,7 +266,6 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 
 export function defaultRow(tool: string) {
 	return {
-		renderShell: "self" as const,
 		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
 			try {
 				const entries = Object.entries(object(args));
