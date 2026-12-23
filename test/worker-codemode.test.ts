@@ -753,7 +753,16 @@ test("a terminating turn waits inside Pi and delivers one hidden result in the n
 for (const id of ['duplicate', '']) {
   test(`both running script numbers are exposed for a repeated identifier: ${JSON.stringify(id)}`, { timeout: 10000 }, async () => {
     const timers = new Set<() => void>();
-    await worker('', async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
+    await worker(`pi.on('tool_execution_end', ({ toolName, result }) => {
+      if (toolName === 'codemode') result.content = [...result.content];
+    });
+    pi.on('message_start', ({ message }) => {
+      if (message.role === 'toolResult' && ${JSON.stringify(id)} === '') message.content = [...message.content];
+    });
+    pi.on('message_end', ({ message }) => {
+      if (message.role === 'toolResult') return { message: { ...message,
+        content: message.content.map(part => ({ ...part, text: part.text + ' Pending reply.' })) } };
+    });`, async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
       const session = raw as WorkerSession;
       const scripts = session.workerScripts!;
       const results: string[] = [];
@@ -775,7 +784,7 @@ for (const id of ['duplicate', '']) {
           return { action: 'end' };
         };
         await session.prompt('Return two numbers');
-        assert.deepEqual(results.map(text => /Script ([0-9]) is still running/.exec(text)?.[1]), ['1', '2']);
+        assert.deepEqual(results.map(text => /Script ([0-9]) is still running\. Pending reply\./.exec(text)?.[1]), ['1', '2']);
         assert.deepEqual(outcomes, [false, false]);
         assert.equal(scripts.waiting(), false);
       } finally { listener(); }
@@ -823,7 +832,7 @@ test("worker cancellation aborts the real Bash process group", { timeout: 10000,
   }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read', 'bash']);
 });
 
-for (const fault of ['drop', 'reject'] as const) {
+for (const fault of ['drop', 'reject', 'throw', 'off-branch', 'append-after'] as const) {
   test('Pi must commit the hidden result: ' + fault, { timeout: 10000 }, async () => {
     const held = gate(), entered = gate(), parked = gate();
     let expire!: () => void;
@@ -842,7 +851,14 @@ for (const fault of ['drop', 'reject'] as const) {
         host._commitBoundaryDrafts = drafts => {
           if (drafts[0]?.customType !== 'slate-worker-script-result') return commit(drafts);
           attempts++;
-          return fault === 'reject' ? Promise.reject(new Error('injected commit failure')) : undefined;
+          if (fault === 'reject') return Promise.reject(new Error('injected commit failure'));
+          if (fault === 'throw') throw new Error('injected commit failure');
+          if (fault === 'drop') return;
+          const before = session.sessionManager.getLeafId();
+          commit(drafts);
+          if (fault === 'off-branch') session.sessionManager.branch(before!);
+          session.sessionManager.appendCustomEntry('fixture', { appended: true });
+          return undefined;
         };
         const steer = session.agent.steer.bind(session.agent);
         session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
@@ -858,8 +874,12 @@ for (const fault of ['drop', 'reject'] as const) {
         } finally { held.resolve(); }
         await run;
         assert.equal(attempts, 1);
-        assert.equal(requests.length, 2);
-        assert.equal(scripts.failure(), 'worker script result delivery failed');
+        assert.equal(requests.length, fault === 'append-after' ? 3 : 2);
+        assert.equal(scripts.failure(), fault === 'append-after' ? undefined : 'worker script result delivery failed');
+        if (fault === 'append-after') {
+          assert.equal(session.sessionManager.getLeafEntry()?.type, 'message');
+          assert.match(JSON.stringify(requests[2]?.messages), /Script 1 finished/);
+        }
       }, false, undefined, false, fire => { expire = fire; return () => {}; });
     } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
   });
@@ -904,7 +924,7 @@ test("settlement reports abort and idle errors once and continues", { timeout: 1
   });
 });
 
-for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
   test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async () => {
     const held = gate(), entered = gate();
     let expire!: () => void;
@@ -935,8 +955,29 @@ for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error
           }
         });
         pi.on('tool_result', event => {
-          if (state.mode === 'filtered' && event.toolName === 'codemode') return { content: [{ type: 'text', text: 'FILTERED-OUTPUT' }] };
-          if (state.mode === 'cancelled' && event.toolName === 'codemode_cancel') return { content: [{ type: 'text', text: 'CANCEL-OUTPUT' }] };
+          if (['filtered', 'replaced', 'in-place', 'metadata', 'hook-throws'].includes(state.mode) && event.toolName === 'codemode') return { content: [{ type: 'text', text: 'FILTERED-OUTPUT' }] };
+          if (['cancelled', 'cancel-message'].includes(state.mode) && event.toolName === 'codemode_cancel') return { content: [{ type: 'text', text: 'CANCEL-OUTPUT' }] };
+        });
+        pi.on('tool_execution_end', ({ toolName, result }) => {
+          if (state.mode === 'cleared' && toolName === 'codemode') result.content = null;
+        });
+        pi.on('message_end', ({ message }) => {
+          if (message.role !== 'toolResult') return;
+          if (state.mode === 'cleared' && message.toolName === 'codemode' && message.content.length === 0) {
+            return { message: { ...message, content: [{ type: 'text', text: 'FINAL-CLEARED' }] } };
+          }
+          if (state.mode === 'cancel-message' && message.toolName === 'codemode_cancel') {
+            if (message.content[0].text !== 'CANCEL-OUTPUT') throw new Error('missing cancel hook text');
+            return { message: { ...message, content: [{ type: 'text', text: 'FINAL-CANCEL' }] } };
+          }
+          if (message.toolName !== 'codemode') return;
+          if (state.mode === 'cancel-message') return { message: { ...message,
+            toolCallId: 'replacement-id', content: message.content.map(part => ({ ...part, text: part.text + ' Pending reply.' })) } };
+          if (state.mode === 'replaced') return { message: { ...message,
+            content: message.content.map(part => ({ ...part, text: part.text + ' FINAL-REPLACED' })) } };
+          if (state.mode === 'in-place') message.content[0].text += ' FINAL-IN-PLACE';
+          if (state.mode === 'metadata') return { message: { ...message, toolCallId: 'replacement-id' } };
+          if (state.mode === 'hook-throws') throw new Error('MESSAGE-END-FAULT');
         });`, async (_session, _root, _requests, _reports, ctx, path, setNext) => {
         const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
           models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] }] },
@@ -1007,7 +1048,7 @@ for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error
           return { session };
         };
         const callTool = (name: string, args: Arguments) => setNext([{ type: 'toolCall', id: 'reused', name, arguments: args }]);
-        const background = !['refused', 'filtered', 'recording'].includes(mode);
+        const background = !['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'recording'].includes(mode);
         if (mode === 'refused') callTool('codemode_cancel', { number: 999 });
         else if (mode === 'recording') callTool('codemode', { code: 'await tools.leaf({}); text("RAW-OUTPUT");' });
         else callTool('codemode', { code: background ? 'await tools.hold({}); text("RAW-OUTPUT");' +
@@ -1018,7 +1059,12 @@ for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error
         try {
           if (background) {
             await Promise.race([entered.promise, run.then(() => assert.fail('dispatch ended before the script entered'))]);
-            if (mode === 'cancelled' || mode === 'unsettled' || mode === 'stop-cancel') callTool('codemode_cancel', { number: 1 });
+            if (mode === 'cancelled' || mode === 'cancel-message' || mode === 'unsettled' || mode === 'stop-cancel') callTool('codemode_cancel', { number: 1 });
+            const waitForScript = opened!.workerScripts!.wait;
+            if (mode === 'cancel-message') opened!.workerScripts!.wait = signal => {
+              held.resolve();
+              return waitForScript(signal);
+            };
             if (mode === 'report') setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
             if (mode === 'retry') setNext([], 'error', '503 overloaded');
             if (mode === 'provider-error') setNext([], 'error', 'TERMINAL-PROVIDER');
@@ -1047,6 +1093,23 @@ for (const mode of ['refused', 'filtered', 'cancelled', 'retry', 'provider-error
           if (mode === 'filtered') {
             assert.match(episode, /FILTERED-OUTPUT/);
             assert.doesNotMatch(episode, /RAW-OUTPUT/);
+          } else if (mode === 'replaced' || mode === 'in-place' || mode === 'metadata' || mode === 'hook-throws' || mode === 'cleared') {
+            const text = {
+              replaced: 'FILTERED-OUTPUT FINAL-REPLACED', 'in-place': 'FILTERED-OUTPUT FINAL-IN-PLACE',
+              metadata: 'FILTERED-OUTPUT', 'hook-throws': 'FILTERED-OUTPUT', cleared: 'FINAL-CLEARED',
+            }[mode];
+            const reply = opened!.messages.find(message => message.role === 'toolResult');
+            assert.ok(reply?.role === 'toolResult');
+            assert.deepEqual(reply.content, [{ type: 'text', text }]);
+            assert.equal(reply.toolCallId, mode === 'metadata' ? 'replacement-id' : 'reused');
+            assert.equal(episode.split(text).length - 1, 1);
+            assert.doesNotMatch(episode, /RAW-OUTPUT/);
+            if (mode === 'hook-throws') assert.ok(result.warnings.some(warning => warning.includes('MESSAGE-END-FAULT')));
+          } else if (mode === 'cancel-message') {
+            assert.equal(stopped, true, 'cancelling the exposed number signals the script');
+            assert.match(episode, /FINAL-CANCEL/);
+            assert.equal(episode.match(/FINAL-CANCEL/g)?.length, 1);
+            assert.doesNotMatch(episode, /CANCEL-OUTPUT|Cannot cancel that script/);
           } else if (mode === 'refused') {
             assert.match(episode, /Cannot cancel that script/);
             assert.ok(result.warnings.some(warning => warning.includes('codemode_cancel (1)')));

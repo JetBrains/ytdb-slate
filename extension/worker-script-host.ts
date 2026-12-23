@@ -41,19 +41,38 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		}
 	};
 	const processEvents = runEvents.processEvents.bind(agent);
-	const returned = new WeakMap<object, NonNullable<ReturnType<typeof scriptReplyEvidence>>>();
+	type ReplyEvidence = NonNullable<ReturnType<typeof scriptReplyEvidence>>;
+	const returned = new WeakMap<object, ReplyEvidence>();
+	const replies = new WeakMap<object, ReplyEvidence>();
 	runEvents.processEvents = async event => {
 		// Pi clears nested scopes before emitting its public agent_end event.
 		if (event.type === "agent_end") scripts.endRun();
 		if (event.type === "tool_execution_end") {
 			const evidence = scriptReplyEvidence(event.result);
+			await processEvents(event);
 			if (evidence) {
-				// Pi keeps this array on the matching message, in model order.
-				event.result.content = [...event.result.content];
+				// Pi uses this array to build the reply. Give each reply its own array.
+				event.result.content = [...(event.result.content ?? [])];
 				returned.set(event.result.content, evidence);
 			}
+			return;
 		}
+		if (event.type === "message_start" && event.message.role === "toolResult") {
+			const evidence = returned.get(event.message.content);
+			if (evidence) {
+				returned.delete(event.message.content);
+				replies.set(event.message, evidence);
+			}
+		}
+		const reply = event.type === "message_end" && event.message.role === "toolResult" ? event.message : undefined;
+		const evidence = reply && replies.get(reply);
 		await processEvents(event);
+		if (reply && evidence) {
+			// Pi copies the final replacement into the same message object.
+			replies.delete(reply);
+			if (evidence.pending) scripts.expose(evidence.owner);
+			else scripts.recordReply(evidence.owner, { ...reply, details: reply.details });
+		}
 	};
 	const execute = host._executeNestedToolCall.bind(host);
 	host._executeNestedToolCall = async (parent, name, args, options) => {
@@ -95,14 +114,6 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			topLevelEnds = 0;
 			allTerminate = true;
 		}
-		if (event.type === "message_end" && event.message.role === "toolResult") {
-			const evidence = returned.get(event.message.content);
-			if (evidence) {
-				returned.delete(event.message.content);
-				if (evidence.pending) scripts.expose(evidence.owner);
-				else scripts.recordReply(evidence.owner, { ...event.message, details: event.message.details });
-			}
-		}
 		if (event.type === "tool_execution_end" && event.parentToolCallId === undefined) {
 			topLevelEnds++;
 			allTerminate &&= event.result.terminate === true;
@@ -120,10 +131,12 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 				await host._commitBoundaryDrafts([
 					{ type: "custom_message", customType: SCRIPT_RESULT_TYPE, content, display: false },
 				]);
-				const entry = session.sessionManager.getLeafEntry();
-				if (entry?.type !== "custom_message" || entry.id === before || entry.parentId !== before ||
-					entry.customType !== SCRIPT_RESULT_TYPE || entry.display !== false ||
-					JSON.stringify(entry.content) !== JSON.stringify(content)) throw new Error("Pi did not commit the script result");
+				const expected = JSON.stringify(content);
+				const committed = session.sessionManager.getBranch().some(entry =>
+					entry.parentId === before && entry.type === "custom_message" &&
+					entry.customType === SCRIPT_RESULT_TYPE && entry.display === false &&
+					JSON.stringify(entry.content) === expected);
+				if (!committed) throw new Error("Pi did not commit the script result");
 			});
 			if (delivery !== false) {
 				if (await delivery) return { action: "continue" };
