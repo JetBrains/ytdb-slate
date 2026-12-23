@@ -25,6 +25,8 @@ async function worker(
   checkpointOnly = false,
   onReport?: (message: string) => void,
   successfulCompression = false,
+  scriptSchedule?: Parameters<typeof openWorkerSession>[0]['testOnlyScriptSchedule'],
+  selectedTools = ['read'],
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "wc-"));
   const env = { agent: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE, pool: process.env.PI_CODEMODE_MAX_WORKERS };
@@ -85,8 +87,8 @@ async function worker(
       session = Object.assign(created.session, { async shutdownWorker() { created.session.dispose(); } });
       await session.bindExtensions({ mode: 'print' });
     } else {
-      session = await openWorkerSession({ ctx, tools: ["read"], extensionPaths: [fixture],
-        testOnlyNestedWarningMs: 15,
+      session = await openWorkerSession({ ctx, tools: selectedTools, extensionPaths: [fixture],
+        testOnlyNestedWarningMs: 15, testOnlyScriptSchedule: scriptSchedule,
         report: message => { reports.push(message); onReport?.(message); } });
     }
     // Drive real model tool calls without substituting Pi's tool pipeline.
@@ -149,7 +151,7 @@ test("worker codemode keeps normal declarations and has no models or discovered 
     const output = await script(session, `text(typeof models); return await tools.read({ path: 'data.txt' });`);
     assert.match(output, /undefined/);
     assert.match(output, /normal tool bytes/);
-    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "read"]);
+    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "codemode_cancel", "read"]);
     assert.match(await call(session, "read", { path: "data.txt" }), /normal tool bytes/);
     const paths = session.resourceLoader.getExtensions().extensions.map(ext => ext.path);
     assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
@@ -160,7 +162,7 @@ test("worker codemode keeps normal declarations and has no models or discovered 
 
 test("worker extension deactivation of owned codemode stays silent", { timeout: 10000 }, async () => {
   await worker("pi.on('session_start', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== 'codemode')));", async (session, _root, _requests, reports) => {
-    assert.deepEqual(session.getActiveToolNames(), ["read"]);
+    assert.deepEqual(session.getActiveToolNames(), ["read", "codemode_cancel"]);
     assert.equal(session.getAllTools().find(tool => tool.name === 'codemode')?.sourceInfo.path, '<inline:slate-worker-codemode>');
     assert.deepEqual(reports, []);
   });
@@ -282,21 +284,20 @@ test("forwarding tools cannot call nested Slate tools", { timeout: 20000 }, asyn
 test("retained codemode executeTool cannot reach an inactive target after the script returns", { timeout: 20000 }, async () => {
   await worker(`register('deferred', { exposure: 'deferred' });
     pi.on('session_start', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== 'deferred')));`, async (session, root) => {
-    const component = session.resourceLoader.getExtensions().extensions.find(extension => extension.path === '<inline:slate-worker-codemode>');
-    assert.ok(component);
-    const definition = component.tools.get('codemode')!.definition;
-    const execute = definition.execute;
+    const runner = session.extensionRunner;
+    const toolContext = runner.createToolContext.bind(runner);
     let retained: ExtensionToolContext['executeTool'] | undefined;
-    definition.execute = async (id, args, signal, update, ctx) => {
-      retained = ctx.executeTool.bind(ctx);
-      return execute(id, args, signal, update, ctx);
+    runner.createToolContext = (id, signal) => {
+      const ctx = toolContext(id, signal);
+      if (id.startsWith('slate-script-')) retained = ctx.executeTool.bind(ctx);
+      return ctx;
     };
     assert.match(await script(session, 'text("SCRIPT-RETURNED");'), /SCRIPT-RETURNED/);
     assert.ok(retained, 'the completed owned codemode call supplied its real tool context');
     assert.ok(!session.getActiveToolNames().includes('deferred'));
     const outcome = await retained('deferred', {});
     assert.equal(outcome.isError, true);
-    assert.match(JSON.stringify(outcome.result.content), /Slate scripts cannot call inactive tool/);
+    assert.match(JSON.stringify(outcome.result.content), /cannot prove that the nested call belongs to an open script/);
     assert.equal(existsSync(join(root, 'executed')), false);
   });
 });
@@ -525,7 +526,8 @@ test("real nested identifiers and reminder state follow the hook and execution c
         if (event.type === 'tool_execution_end') state.ends.push({ toolCallId: event.toolCallId,
           parentToolCallId: event.parentToolCallId, handled: session.workerReminderHandledToolResult() });
       });
-      for (const parent of ['', 'parent']) {
+      let priorOwner: string | undefined;
+      for (const parent of ['', 'parent', 'parent']) {
         state.hooks.length = 0;
         state.calls.length = 0;
         state.starts.length = 0;
@@ -535,21 +537,21 @@ test("real nested identifiers and reminder state follow the hook and execution c
           code: 'await tools.bridge({}); await tools.leaf({}); text("OUTER");',
         } }]);
         await session.prompt('Run script');
-        assert.deepEqual(state.starts.map(event => event.toolCallId), [parent, `${parent}/1`, `${parent}/1/1`, `${parent}/2`]);
-        assert.deepEqual(state.starts.map(event => event.parentToolCallId), [undefined, parent, `${parent}/1`, parent]);
+        const owner = state.starts[1]!.parentToolCallId!;
+        assert.match(owner, /^slate-script-[\w-]+$/);
+        assert.notEqual(owner, priorOwner);
+        priorOwner = owner;
+        const first = `${owner}/1`, child = `${first}/1`, second = `${owner}/2`;
+        assert.deepEqual(state.starts.map(event => event.toolCallId), [parent, first, child, second]);
+        assert.deepEqual(state.starts.map(event => event.parentToolCallId), [undefined, owner, first, owner]);
         const nestedCalls = state.calls.filter(event => event.toolCallId !== parent);
-        assert.deepEqual(nestedCalls.map(event => event.toolCallId), [`${parent}/1`, `${parent}/1/1`, `${parent}/2`]);
-        if (parent === '') {
-          for (const event of [...nestedCalls, ...state.hooks].filter(event => event.toolCallId === '/1' || event.toolCallId === '/2')) {
-            assert.equal(Object.hasOwn(event, 'parentToolCallId'), false);
-          }
-        }
-        assert.deepEqual(state.ends.map(event => event.toolCallId), [`${parent}/1/1`, `${parent}/1`, `${parent}/2`, parent]);
-        assert.deepEqual(state.ends.map(event => event.parentToolCallId), [`${parent}/1`, parent, parent, undefined]);
+        assert.deepEqual(nestedCalls.map(event => event.toolCallId), [first, child, second]);
+        assert.deepEqual(nestedCalls.map(event => event.parentToolCallId), [owner, first, owner]);
+        assert.deepEqual(state.ends.map(event => event.toolCallId), [child, first, second, parent]);
+        assert.deepEqual(state.ends.map(event => event.parentToolCallId), [first, owner, owner, undefined]);
         const nestedHooks = state.hooks.filter(event => event.toolCallId !== parent);
-        assert.deepEqual(nestedHooks.map(event => event.toolCallId), [`${parent}/1/1`, `${parent}/1`, `${parent}/2`]);
-        assert.equal(nestedHooks[0]!.parentToolCallId, `${parent}/1`);
-        for (const event of nestedHooks.slice(1)) assert.equal(event.parentToolCallId, parent || undefined);
+        assert.deepEqual(nestedHooks.map(event => event.toolCallId), [child, first, second]);
+        assert.deepEqual(nestedHooks.map(event => event.parentToolCallId), [first, owner, owner]);
         if (parent === '') assert.deepEqual(state.ends.slice(0, 3).map(event => event.handled), [false, false, false]);
         assert.equal(session.messages.filter(isWorkerReminderMessage).length - before, 1);
       }
@@ -605,10 +607,13 @@ test("manager retains compact nested outcomes and counts only outer failures", {
         const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
           thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
           observeSession?: (session: WorkerSession) => void;
+          recordScript: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScript']>;
+          recordScriptNested: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScriptNested']>;
         }): Promise<{ session: WorkerSession }> };
         internals.openWorkerFor = async args => {
           const session = await openWorkerSession({ ctx, tools: ['read'], extensionPaths: [path],
-            requestContract: args.requestContract, onCreated: args.observeSession });
+            requestContract: args.requestContract, onCreated: args.observeSession,
+            recordScript: args.recordScript, recordScriptNested: args.recordScriptNested });
           internals.live.set(args.thread.id, session);
           return { session };
         };
@@ -668,20 +673,85 @@ test("detached nested-only results do not set reminder evidence or rearm after a
       const session = raw as WorkerSession;
       session.subscribe(event => { if (event.type === 'tool_execution_end' && event.toolName === 'held') ended.resolve(); });
       try {
-        await script(session, 'await tools.bridge({}); text("outer");');
+        const run = script(session, 'await tools.bridge({}); text("outer");');
         await entered.promise;
-        assert.equal(session.messages.filter(isWorkerReminderMessage).length, 1);
         release.resolve();
         await ended.promise;
-        // A subsequent real nested call has no outer result to supply a reminder.
+        await run;
+        assert.equal(session.messages.filter(isWorkerReminderMessage).length, 1);
+        // A retained call is refused after its owning script ends.
         const before = session.messages.length;
-        await state.execute!();
+        const late = await state.execute!() as { isError: boolean };
+        assert.equal(late.isError, true);
         assert.equal(session.messages.filter(isWorkerReminderMessage).length, 1);
         assert.equal(workerReminderDeliveryMissing(session.messages, session.workerReminderHandledToolResult(), false), false);
         assert.equal(session.messages.slice(before).filter(isWorkerReminderMessage).length, 0);
       } finally { release.resolve(); }
     });
   } finally { release.resolve(); delete (globalThis as Record<symbol, unknown>)[symbol]; }
+});
+
+test("a terminating turn waits inside Pi and delivers one hidden result in the next request", { timeout: 10000 }, async () => {
+  const held = gate(), entered = gate(), parked = gate();
+  let expire!: () => void;
+  const key = Symbol.for('slate-script-delivery');
+  (globalThis as Record<symbol, unknown>)[key] = { held: held.promise, entered: entered.resolve };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-script-delivery')];
+      register('leaf', { executionMode: 'sequential' });
+      register('held', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+        state.entered(); await state.held; return (await ctx.executeTool('leaf', {})).result;
+      }});
+      register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });`,
+      async (raw, _root, requests, _reports, _ctx, _fixture, setNext) => {
+        const session = raw as WorkerSession;
+        const steer = session.agent.steer.bind(session.agent);
+        session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+        const scripts = session.workerScripts!;
+        const wait = scripts.wait;
+        scripts.wait = signal => { parked.resolve(); return wait(signal); };
+        setNext([{ type: 'toolCall', id: 'same-id', name: 'codemode', arguments: { code: 'await tools.held({}); text("BACKGROUND-RESULT");' } }]);
+        const run = session.prompt('Start background work');
+        try {
+          await entered.promise;
+          setNext([{ type: 'toolCall', id: 'same-id', name: 'finish', arguments: {} }]);
+          expire();
+          await Promise.race([parked.promise, run.then(() => assert.fail('Pi closed before settlement'))]);
+          assert.equal(requests.length, 2);
+          assert.doesNotMatch(JSON.stringify(session.messages.filter(message => message.role === 'toolResult')), /BACKGROUND-RESULT/u);
+        } finally { held.resolve(); }
+        await run;
+        assert.equal(requests.length, 3);
+        const messages = session.messages.filter(message => message.role === 'custom' && message.customType === 'slate-worker-script-result');
+        assert.equal(messages.length, 1);
+        assert.ok(messages[0] && 'display' in messages[0]);
+        assert.equal(messages[0].display, false);
+        assert.match(JSON.stringify(requests[2]?.messages.at(-1)), /Begin Script data.*BACKGROUND-RESULT.*End Script data/);
+      }, false, undefined, false, fire => { expire = fire; return () => {}; });
+  } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+test("worker cancellation aborts the real Bash process group", { timeout: 10000, skip: process.platform === 'win32' }, async () => {
+  let expire!: () => void;
+  await worker('', async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
+    const command = "sh -c 'touch started; sleep 1; touch survivor'";
+    const code = `await tools.bash({command: ${JSON.stringify(command)}});`;
+    setNext([{ type: 'toolCall', id: 'bash-owner', name: 'codemode', arguments: { code } }]);
+    const run = session.prompt('Start a shell and cancel it');
+    try {
+      for (let i = 0; i < 250 && !existsSync(join(root, 'started')); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(existsSync(join(root, 'started')), true);
+      setNext([{ type: 'toolCall', id: 'bash-cancel', name: 'codemode_cancel', arguments: { number: 1 } }]);
+      expire();
+      await run;
+      const outputs = session.messages.filter(message => message.role === 'toolResult').map(message => JSON.stringify(message));
+      assert.match(outputs[0]!, /Script 1 is still running/);
+      assert.match(outputs[1]!, /Script (failed|aborted)/);
+      assert.doesNotMatch(outputs[1]!, /Cannot cancel/);
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      assert.equal(existsSync(join(root, 'survivor')), false);
+    } finally { await session.abort(); }
+  }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read', 'bash']);
 });
 
 test("checkpoint blocks nested codemode through the real nested tool pipeline", { timeout: 20000 }, async () => {

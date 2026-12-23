@@ -6,7 +6,7 @@ export const NESTED_SETTLEMENT_WARNING_PREFIX = "slate: nested tool call has not
 export const WORKER_NESTED_CLOSED_REASON = "Slate worker tool admission is closed.";
 
 /** Own nested admission and terminal evidence for one worker session. */
-export function createWorkerNestedLifecycle(warn: (message: string) => void, warningMs = NESTED_SETTLEMENT_WARNING_MS) {
+export function createWorkerNestedLifecycle(warn: (message: string) => void, warningMs = NESTED_SETTLEMENT_WARNING_MS, scriptOwns = (_parent: string) => false) {
 	let open = true;
 	const calls = new Map<string, { unadmitted: number; admitted: number; name: string }>();
 	let pending = 0;
@@ -14,7 +14,7 @@ export function createWorkerNestedLifecycle(warn: (message: string) => void, war
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const extension: ExtensionFactory = (pi) => {
 		pi.on("tool_execution_start", (event) => {
-			if (typeof event.parentToolCallId !== "string") return;
+			if (typeof event.parentToolCallId !== "string" || scriptOwns(event.parentToolCallId)) return;
 			const entry = calls.get(event.toolCallId);
 			if (entry) entry.unadmitted++;
 			else calls.set(event.toolCallId, { unadmitted: 1, admitted: 0, name: event.toolName });
@@ -30,7 +30,7 @@ export function createWorkerNestedLifecycle(warn: (message: string) => void, war
 			return undefined;
 		});
 		pi.on("tool_execution_end", (event) => {
-			if (typeof event.parentToolCallId !== "string") return;
+			if (typeof event.parentToolCallId !== "string" || scriptOwns(event.parentToolCallId)) return;
 			const entry = calls.get(event.toolCallId);
 			if (!entry) return;
 			if (entry.unadmitted > 0) entry.unadmitted--;

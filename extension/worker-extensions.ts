@@ -126,7 +126,8 @@ export const SLATE_TOOL_NAMES = ["thread", "threads", "episode", "slate_change",
 export const PI_BUILTIN_TOOL_NAMES = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 /** Worker extensions cannot replace orchestrator tools, built-ins, or owned codemode. */
-const COLLISION_NAMES = new Set([...SLATE_TOOL_NAMES, ...PI_BUILTIN_TOOL_NAMES, "codemode"]);
+export const OWNED_SCRIPT_TOOLS = ["codemode", "codemode_cancel"];
+const COLLISION_NAMES = new Set([...SLATE_TOOL_NAMES, ...PI_BUILTIN_TOOL_NAMES, ...OWNED_SCRIPT_TOOLS]);
 
 /** Slate's package identity. A unit test pins this constant to package.json. */
 export const SLATE_PACKAGE_NAME = "ytdb-slate";

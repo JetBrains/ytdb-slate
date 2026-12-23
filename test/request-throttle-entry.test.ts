@@ -60,6 +60,8 @@ function workerSessionStub(initialModel?: unknown) {
     requestFailed: requestFailed.promise,
     finishPrompt() { promptRelease.resolve(); },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -94,7 +96,9 @@ function workerSessionStub(initialModel?: unknown) {
     },
     async abort() { requestAbort.abort(); },
     async bindExtensions() {},
-    extensionRunner: { async emit() {}, onError() { return () => {}; } },
+    extensionRunner: { async emit() {}, onError() { return () => {}; }, createToolContext() {} },
+    _commitBoundaryDrafts() {},
+    _executeNestedToolCall() {},
     dispose() {},
     async setModel() {},
     setThinkingLevel() {},

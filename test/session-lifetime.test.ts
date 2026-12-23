@@ -46,6 +46,8 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     messages,
     get delegatedRequests() { return delegatedRequests; },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -74,7 +76,9 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     },
     async abort() {},
     async bindExtensions() {},
-    extensionRunner: { async emit() {} },
+    extensionRunner: { async emit() {}, createToolContext() {} },
+    _commitBoundaryDrafts() {},
+    _executeNestedToolCall() {},
     dispose() { counter.disposed++; },
     async setModel(model: unknown) { (this as { model?: unknown }).model = model; return true; },
     setThinkingLevel(level: string) { this.thinkingLevel = level; },

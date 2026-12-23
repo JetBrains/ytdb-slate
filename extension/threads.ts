@@ -53,7 +53,8 @@ import {
 	type WorkerRequestContract,
 	type WorkerSession,
 } from "./worker.ts";
-import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
+import { EMPTY_WORKER_EXTENSION_SET, OWNED_SCRIPT_TOOLS, type WorkerExtensionSet } from "./worker-extensions.ts";
+import type { ScriptFact } from "./worker-scripts.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
@@ -652,6 +653,8 @@ export class ThreadManager {
 		 * failed result can still read the startup work of its own session.
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
+		recordScript: (fact: ScriptFact) => void;
+		recordScriptNested: (name: string, failed: boolean) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
@@ -691,6 +694,8 @@ export class ThreadManager {
 					changeGuidance: args.changeGuidance,
 					report: args.report,
 					reportCleanup: args.reportCleanup,
+					recordScript: args.recordScript,
+					recordScriptNested: args.recordScriptNested,
 					onCreated: (created) => {
 						opening = created;
 						args.observeSession?.(created);
@@ -1021,6 +1026,8 @@ export class ThreadManager {
 			reportedRefusal === undefined;
 		let completedWorkerText: string | undefined;
 		let latestAssistant: WorkerAssistantMsg | undefined;
+		let latestScriptReport: WorkerAssistantMsg | undefined;
+		let sawScript = false;
 		// Keep observed errors outside Pi's projected history. A retry or a successful
 		// overflow continuation supersedes only the attempt it actually replaces.
 		const terminalCandidates: WorkerAssistantMsg[] = [];
@@ -1111,6 +1118,12 @@ export class ThreadManager {
 			return { status: "ok" as const, diagnostics: undefined, final };
 		};
 
+		const recordNested = (name: string, failed: boolean) => {
+			const counts = nestedToolCounts.get(name) ?? { failed: 0, succeeded: 0 };
+			counts[failed ? "failed" : "succeeded"]++;
+			nestedToolCounts.set(name, counts);
+			completedFacts.addNestedTool(name, failed);
+		};
 		const observeWorkerEvent = (event: { type: string; [k: string]: unknown }) => {
 			retryEvidence.observe(event);
 			if (event.type === "message_update") {
@@ -1122,12 +1135,10 @@ export class ThreadManager {
 			} else if (event.type === "tool_execution_end") {
 				const tool = event as unknown as { toolName: string; result: unknown; isError: boolean };
 				if (tool.isError) display.toolFailed(tool.toolName);
+				const scripts = (session ?? startupSession)?.workerScripts;
 				if (typeof event.parentToolCallId === "string") {
-					const counts = nestedToolCounts.get(tool.toolName) ?? { failed: 0, succeeded: 0 };
-					counts[tool.isError ? "failed" : "succeeded"]++;
-					nestedToolCounts.set(tool.toolName, counts);
-					completedFacts.addNestedTool(tool.toolName, tool.isError);
-				} else {
+					if (!scripts?.owns(event.parentToolCallId)) recordNested(tool.toolName, tool.isError);
+				} else if (!scripts || !OWNED_SCRIPT_TOOLS.includes(tool.toolName)) {
 					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
 					if (tool.isError) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				}
@@ -1159,6 +1170,9 @@ export class ThreadManager {
 				const msg = (event as unknown as { message: WorkerAssistantMsg }).message;
 				if (msg.role !== "assistant") return;
 				latestAssistant = msg;
+				if (!signal?.aborted && (session ?? startupSession)?.workerScripts?.canReport() &&
+					msg.stopReason === "stop" && !msg.content?.some(part => part.type === "toolCall") &&
+					msg.content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) latestScriptReport = msg;
 				if (retryingCandidate !== undefined && retryingCandidate !== msg) {
 					const replaced = terminalCandidates.indexOf(retryingCandidate);
 					if (replaced !== -1) terminalCandidates.splice(replaced, 1);
@@ -1247,6 +1261,12 @@ export class ThreadManager {
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
 					},
+					recordScript: ({ number, outcome, result, cause }) => {
+						sawScript = true;
+						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result);
+						if (outcome === "failure") toolErrors.set("codemode", (toolErrors.get("codemode") ?? 0) + 1);
+					},
+					recordScriptNested: recordNested,
 					observeSession: (created) => {
 						startupSession = created;
 						if (unsubscribe === undefined) unsubscribe = created.subscribe(observeWorkerEvent);
@@ -1282,6 +1302,7 @@ export class ThreadManager {
 			// Startup assistant messages remain completed facts, but they cannot
 			// classify the ordinary task or a slash command that returns no response.
 			latestAssistant = undefined;
+			latestScriptReport = undefined;
 			executionReport = undefined;
 			terminalCandidates.length = 0;
 			overflowContinuation = undefined;
@@ -1457,9 +1478,16 @@ export class ThreadManager {
 		} finally {
 			ordinarySucceededBeforeSettlement = workerCallStarted && status === "ok";
 			const ownedSession = session ?? startupSession;
+			const scriptFailure = ownedSession?.workerScripts?.failure() ??
+				(ownedSession?.workerHasQueuedWork?.() ? "worker has queued work" :
+					sawScript && latestAssistant?.stopReason === "length" ? "worker response is incomplete" : undefined);
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
 			await ownedSession?.settleManagedOperations?.();
+			if (scriptFailure !== undefined && !signal?.aborted) {
+				status = "failed";
+				diagnostics = diagnostics ? `${diagnostics}. ${scriptFailure}` : scriptFailure;
+			}
 			if (session === undefined) session = startupSession;
 			if (lastExecution === undefined) lastExecution = requestContract.latestAccepted();
 			settlementRefusal = captureRefusal();
@@ -1549,6 +1577,7 @@ export class ThreadManager {
 			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
+		if (sawScript && latestScriptReport === undefined) routeWarn("slate: no complete worker report exists.");
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
 		const listedTools = failedTools.slice(0, 5).map((name) => `${headerField(name, 80) ?? "(unknown)"} (${toolErrors.get(name)})`);
@@ -1664,9 +1693,9 @@ export class ThreadManager {
 		};
 		try {
 			// Failed opens never save an action boundary. Use their existing history slice.
-			const finalMessage = session && startupLeaf !== undefined
+			const finalMessage = (sawScript ? latestScriptReport : undefined) ?? (session && startupLeaf !== undefined
 				? projectedActionAnswer(session.sessionManager, startupLeaf)
-				: lastAssistantMessage(actionMessages);
+				: lastAssistantMessage(actionMessages));
 			observation = captureObservation(ctx.cwd, episodeId, finalMessage ? (finalMessage.content ?? []) : undefined, this.runtimeFolder);
 			const warningsBeforeObservation = warnings.length;
 			if (!observation.stored && observation.reason === "write-failed" && "warning" in observation) routeWarn(observation.warning);

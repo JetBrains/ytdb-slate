@@ -81,7 +81,7 @@ if [ "$PROFILE" != normal ] && [ "$PROFILE" != model ] && [ "$PROFILE" != defaul
 	STARTUP_ARGS=(-e "$STARTUP")
 	WORKER_EXTENSIONS='["reminder-startup-probe[.]mjs$"]'
 	ENABLED=true
-	RESERVE=996750
+	RESERVE=996600
 	case "$PROFILE" in
 		overflow-disabled) ENABLED=false ;;
 		overflow|length|length-cadence) RESERVE=1000 ;;
@@ -289,7 +289,7 @@ const lengthCadence = profile === "length-cadence";
 const overflowCase = ["overflow", "overflow-disabled", "length"].includes(profile) || lengthCadence;
 const queued = "CANARY_EARLIER_GUIDANCE_51c824";
 const handler = "CANARY_COMPACTION_FOLLOW_UP_51c824";
-const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3000 test tokens";
+const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3250 test tokens";
 const answerMarker = "WORKER_REMINDER_CONTINUATION_OK_51c824";
 const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
 const REMINDER_TYPE = "slate-worker-reminder";
@@ -383,7 +383,7 @@ const sameIdleStartup = startup?.phase === "startup" && startup.idle === true &&
 const addition = requestReminders[2]?.at(-1)?.content.slice(REMINDER_TEXT.length) ?? "";
 const additionBytes = Buffer.byteLength(JSON.stringify(addition)) - 2;
 const withoutAddition = usageMatches ? Math.ceil((serializedRequestBytes(workerCalls[2].context.messages) - additionBytes) / 4) + usage[2].output : null;
-const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 3250 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
+const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 3400 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
   withoutAddition <= threshold && (crossesThreshold ? usage[2].totalTokens > threshold : usage[2].totalTokens === withoutAddition);
 const phases = trace.values.map(e => e.phase).join(",");
 const compactedAfterAnswer = trace.bad.length === 0 && phases ===
@@ -427,7 +427,7 @@ if (defaultCadence) expectedReminders.push(
   Array(3).fill(REMINDER_TEXT), Array(4).fill(REMINDER_TEXT), Array(5).fill(REMINDER_TEXT), [...Array(5).fill(REMINDER_TEXT), combinedText]);
 const serialized = workerCalls.map(call => serializedRequestBytes(call.context.messages));
 const inputTokens = serialized.map(n => Math.ceil(n / 4));
-const cutoff = 3000;
+const cutoff = 3250;
 const badTurn = assistantEntries[2]?.message;
 const lengthAttempt = badTurn?.stopReason === "length" && badTurn.usage.input === inputTokens[2] &&
   badTurn.usage.output === 3 && textOf(badTurn.content) === "CANARY_TRUNCATED_51c824";

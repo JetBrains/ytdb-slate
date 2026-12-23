@@ -794,6 +794,7 @@ try {
 				tool("thread", { source: "npm:evil-slate", origin: "top-level", path: file("evil1/ext.ts") }),
 				tool("read", { source: "npm:evil-builtin", origin: "top-level", path: file("evil2/ext.ts") }),
 				tool("codemode", { source: "npm:evil-codemode", origin: "top-level", path: file("evil3/ext.ts") }),
+				tool("codemode_cancel", { source: "npm:evil-cancel", origin: "top-level", path: file("evil4/ext.ts") }),
 				tool("good_tool", { source: "npm:good", origin: "top-level", path: file("good/ext.ts") }),
 			],
 		};
@@ -801,7 +802,7 @@ try {
 		checkAll("bar-collision", "a unit registering a slate dispatch name or a pi built-in name is dropped whole and warned; the surviving set is unaffected", [
 			["slate name withheld", !setColl.toolNames.includes("thread"), setColl.toolNames],
 			["builtin name withheld", !setColl.toolNames.includes("read"), setColl.toolNames],
-			["codemode name withheld", !setColl.toolNames.includes("codemode"), setColl.toolNames],
+			["owned script names withheld", !setColl.toolNames.includes("codemode") && !setColl.toolNames.includes("codemode_cancel"), setColl.toolNames],
 			["only the good tool survives", setColl.toolNames.length === 1 && setColl.toolNames[0] === "good_tool", setColl.toolNames],
 			["warned", warned.length >= 1, warned.length],
 		]);
@@ -7184,6 +7185,8 @@ The accounting covers:`),
 				"When codemode is available, use one script to run independent tool calls together, chain dependent calls, or filter large output.",
 				"Keep large intermediate data, such as copied text, in script variables instead of the context.",
 				"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+				"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
+				"Report in a text response without tool calls after scripts stop running and results arrive. Do not leave processes running with &. Use the bash timeout parameter instead of the timeout command. Check shell text for JavaScript escapes.",
 				"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 			].join(" ");
 			const recoveryRule = "Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.";
@@ -7408,20 +7411,21 @@ The accounting covers:`),
 			if (opener) findGuard(opener);
 			checkAll("worker-reminder-wiring", "worker reminder loader, handler, tool exclusion, and dispatch warning wiring stays intact", [
 				["worker creates the internal session-local runtime directly", /import\s*\{\s*createWorkerReminderRuntime\s*\}\s*from\s*["']\.\/worker-reminder\.ts["']/.test(workerSource) && /const\s+workerReminder\s*=\s*createWorkerReminderRuntime\(configPermitted\s*\?/.test(workerSource), workerSource.match(/import[^\n]*worker-reminder[^\n]*/)?.[0] ?? "not found"],
-				["every loader receives the reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn\)/.test(workerSource) && /extensionFactories[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
+				["every loader receives the reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn,\s*\{/.test(workerSource) && /extensionFactories[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
 				["only the opener loads the component at runtime", edges.length === 1 && edges[0].file === join("extension", "worker.ts") && edges[0].dynamic && edges[0].text === 'import("./worker-codemode.ts")', edges],
-				["component delegates directly to pi without queue or reader", (() => {
+				["the Slate wrapper delegates execution to Pi and keeps no separate execution queue", (() => {
 					const source = readFileSync(join(REPO, "extension/worker-codemode.ts"), "utf8");
-					return source.includes('createCodemodeExtension({ mode: "on", models: false })(pi)')
-						&& !/CODEMODE_LIMIT_TEXT|CODEMODE_WAIT_TEXT|readFullError|CodemodeQueueClock|createCodemodeQueue|scriptQueue|registerTool/.test(source);
-				})(), "direct registration and no wrapper"],
+					return source.includes('createCodemodeExtension({ mode: "on", models: false })(api)')
+						&& source.includes('return execute(id, args, scriptSignal, partial =>')
+						&& !/CODEMODE_LIMIT_TEXT|CODEMODE_WAIT_TEXT|readFullError|CodemodeQueueClock|createCodemodeQueue|scriptQueue/.test(source);
+				})(), "Pi executor under the Slate result wrapper"],
 				["component metadata and returned factory are validated", /WORKER_CODEMODE_COMPONENT_NAME !== "slate-worker-codemode"/.test(workerSource) && /typeof codemode\.createWorkerCodemodeComponent !== "function"/.test(workerSource) && /typeof factory !== "function"/.test(workerSource), "name, creator, factory"],
 				["factory wiring is independent of the allowlist and prompt cache key", loaderStart >= 0 && reloadStart > loaderStart && allowlistStart > reloadStart && !/promptCacheKey/.test(loaderBlock) && (loaderBlock.match(/workerReminder\.extension/g) ?? []).length === 1, { loaderStart, reloadStart, allowlistStart, promptCacheKey: loaderBlock.match(/promptCacheKey/)?.[0] ?? "absent", factoryCount: (loaderBlock.match(/workerReminder\.extension/g) ?? []).length }],
 				["the internal factory registers message and tool handlers without startup or turn-boundary hooks", /pi\.on\(\s*["']message_end["']/.test(workerReminderSource) && /pi\.on\(\s*["']tool_result["']/.test(workerReminderSource) && !/["'](?:session_start|turn_end)["']/.test(workerReminderSource), workerReminderSource.match(/pi\.on\([^\n]*/g) ?? []],
 				["loaded extensions are read exactly once after reload and before the allowlist gate", (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length === 1 && /const\s+loaded\s*=\s*loader\.getExtensions\(\)/.test(loadedBlock), { count: (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length, loadedBlock }],
 				["non-codemode loader errors use the sanitized warning channel before the allowlist gate", /const\s+warn\s*=/.test(warningBlock) && /for\s*\(\s*const\s+err\s+of\s+loaded\.errors\s*\?\?\s*\[\]\s*\)/.test(loadedBlock) && /if\s*\(opts\.report\)\s*\{\s*opts\.report\(msg\);\s*retained = true;/.test(warningBlock) && /if\s*\(\(!opts\.report \|\| notifyHost\) && ctx\.hasUI\)/.test(warningBlock) && /ctx\.ui\.notify\(msg, "warning"\)/.test(warningBlock) && /if\s*\(!retained\)\s*\{\s*try\s*\{\s*console\.warn\(msg\)/.test(warningBlock) && /createWorkerNestedLifecycle\(message => warn\(message, true\),/.test(warningBlock) && /sanitizeForNotify\(String\(err\.path\)\)[\s\S]*sanitizeForNotify\(String\(err\.error\)\)/.test(loadedBlock), loadedBlock],
 				["extension tool collection and collision rejection stay inside the allowlist gate", /loaded\.extensions/.test(allowlistBlock) && /const\s+collisions\s*:\s*string\[\]\s*=\s*\[\]/.test(allowlistBlock) && /if\s*\(collisions\.length\s*>\s*0\)/.test(allowlistBlock), allowlistBlock.match(/loaded\.extensions|collisions\.length/g) ?? []],
-				["slate dispatch tools remain structurally excluded from every session", /excludeTools\s*:\s*ownedCodemode\s*\?\s*SLATE_TOOL_NAMES\s*:\s*\[\.\.\.SLATE_TOOL_NAMES,\s*"codemode"\]/.test(workerSource), workerSource.match(/excludeTools\s*:[^\n]*/)?.[0] ?? "not found"],
+				["slate dispatch tools remain structurally excluded from every session", /excludeTools\s*:\s*ownedCodemode\s*\?\s*SLATE_TOOL_NAMES\s*:\s*\[\.\.\.SLATE_TOOL_NAMES,\s*\.\.\.OWNED_SCRIPT_TOOLS\]/.test(workerSource), workerSource.match(/excludeTools\s*:[^\n]*/)?.[0] ?? "not found"],
 				["dispatch combines the retained action slice with session-local handler and guarded successful-compaction evidence before compression", /workerReminderDeliveryMissing\(\s*actionMessages\s*,\s*session\?\.workerReminderHandledToolResult\?\.\(\)\s*===\s*true\s*,\s*actionCompacted\s*,?\s*\)/.test(reminderDispatchBlock) && /else\s+if\s*\(\s*event\.type\s*===\s*["']compaction_end["']\s*\)\s*\{\s*if\s*\(\s*event\.result\s*!==\s*undefined\s*&&\s*event\.aborted\s*!==\s*true\s*\)\s*actionCompacted\s*=\s*true\s*;/.test(threadsSource), reminderDispatchBlock],
 				["a reminder miss uses the exact warning channel and remains non-fatal", /routeWarn\(\s*["']slate: a worker tool result reached the reminder handler, but the reminder is missing\. Review the worker transcript before you rely on the result\.["']\s*\)\s*;\s*emit\(false\)/.test(reminderDispatchBlock), reminderDispatchBlock],
 			]);
@@ -7473,7 +7477,7 @@ The accounting covers:`),
  const format = (value) => value.toLocaleString("en-US");
  return folderBudget.includes(`| ${label} | ${format(size)} | ${size === base ? "—" : format(size - base)} |`);
  }) && folderBudget.includes(`The writing guidance is ${Buffer.byteLength(worker.WORKER_WRITING_GUIDANCE).toLocaleString("en-US")} bytes.`), "four production rows and writing component"],
-				["untrusted preamble is the 1317-byte common text", worker.WORKER_PREAMBLE === commonPreamble && Buffer.byteLength(worker.workerPreamble(false, false)) === 1317, worker.workerPreamble(false, false)],
+				["untrusted preamble is the 1761-byte common text", worker.WORKER_PREAMBLE === commonPreamble && Buffer.byteLength(worker.workerPreamble(false, false)) === 1761, worker.workerPreamble(false, false)],
 				...presenceControls.flatMap(({ boundary, source, control }) => [
 					[`${boundary} explicitly selects absence`, hasPresenceControl(source, control), control],
 					[`${boundary} rejects removal of its unset`, !hasPresenceControl(source.replace(control, ""), control), control],
@@ -7490,9 +7494,9 @@ The accounting covers:`),
 				["false trust omits writing guidance with or without the reviewer charter", worker.workerPreamble(false, false) === commonPreamble && !worker.workerPreamble(false, true).includes(reviewGuidance), { plain: worker.workerPreamble(false, false), reviewer: worker.workerPreamble(false, true) }],
 				["worker assembly imports only the role forms and header and defines no separate writing sender", writingBoundary(workerAst, "worker") && writingBoundary(threadsAst, "threads") && writingBoundary(writingAst, "writing") && writingBoundaryControls.length === 0, { scope: "writing-related edges and direct sender calls", mismatchedControls: writingBoundaryControls }],
 				["shared exports remain available through worker assembly", ["WORKER_WRITING_GUIDANCE", "REVIEWER_WRITING_GUIDANCE", "WORKER_DESIGN_SCOPE_EXCEPTION"].every(name => worker[name] === reminder[name]), "full, short and design-in-log exception"],
-				["permitted non-review configuration enables the 2479-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 2479, worker.workerPreamble(true, false)],
+				["permitted non-review configuration enables the 2923-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 2923, worker.workerPreamble(true, false)],
 				["reviewer variants keep exact writing bytes", worker.REVIEWER_WRITING_GUIDANCE === reviewGuidance && worker.workerPreamble(true, true) === `${commonPreamble} ${reviewGuidance}\n${worker.REVIEWER_CHARTER}`, worker.REVIEWER_WRITING_GUIDANCE],
-				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 3472 && Buffer.byteLength(worker.workerPreamble(true, true)) === 4016, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
+				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 3916 && Buffer.byteLength(worker.workerPreamble(true, true)) === 4460, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
 				["worker prompt uses permitted Slate configuration and passes charter and selected guidance to the system blocks", /const configPermitted = permitsSlateConfig\(opts\.config, trusted\)/.test(workerSource) && /appendSystemPrompt\s*:\s*workerSystemPromptBlocks\(configPermitted\s*,\s*opts\.reviewerCharter\s*===\s*true\s*,\s*opts\.reviewGuidance\s*,\s*promptDocs\s*,\s*opts\.changeGuidance\)\s*,/.test(workerSource), workerSource.match(/appendSystemPrompt\s*:[^\n]*/)?.[0] ?? "not found"],
 				["the removed writingCheck parameter and dispatch field are absent", !/writingCheck/.test(workerSource) && !/writingCheck/.test(threadsSource), { worker: workerSource.match(/writingCheck/)?.[0] ?? "absent", threads: threadsSource.match(/writingCheck/)?.[0] ?? "absent" }],
 				["ThreadManager derives the charter switch from effective thread type through the shared judgement-type predicate", /effectiveThreadType\(args\.thread\s*,\s*args\.report\)/.test(threadsSource) && /reviewerCharter\s*:\s*isJudgementThreadType\(type\)/.test(threadsSource) && worker.JUDGEMENT_THREAD_TYPES?.join(",") === "reviewer,adversarial", { typeRead: threadsSource.match(/effectiveThreadType\([^)]*\)/)?.[0] ?? "not found", charter: threadsSource.match(/reviewerCharter\s*:[^,\n]*/)?.[0] ?? "not found", judgementTypes: worker.JUDGEMENT_THREAD_TYPES }],
