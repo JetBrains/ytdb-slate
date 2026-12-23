@@ -1,23 +1,36 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export interface WorkerMcpGrant {
+	readonly definition: string;
+	readonly allowsTool: (tool: string) => boolean;
+}
+
 export interface WorkerMcpPermissions {
 	readonly serverNames: readonly string[];
-	readonly entriesFor: (server: string) => readonly string[] | undefined;
+	readonly grantFor: (server: string) => WorkerMcpGrant | undefined;
 }
 
-const permissionsByConfig = new WeakMap<object, WorkerMcpPermissions>();
-const noPermissions: WorkerMcpPermissions = Object.freeze({
-	serverNames: Object.freeze([]),
-	entriesFor: () => undefined,
-});
-
-export function workerMcpPermissions(config: object): WorkerMcpPermissions {
-	return permissionsByConfig.get(config) ?? noPermissions;
+export function createWorkerMcpPermissions(grants: ReadonlyMap<string, WorkerMcpGrant>): WorkerMcpPermissions {
+	const snapshot = new Map([...grants].map(([name, grant]) => [name, Object.freeze({ ...grant })]));
+	return Object.freeze({
+		serverNames: Object.freeze([...snapshot.keys()]),
+		grantFor: (server: string) => snapshot.get(server),
+	});
 }
 
-export function bindWorkerMcpPermissions(config: object, value: unknown, warn: (message: string) => void): void {
+export const NO_WORKER_MCP = createWorkerMcpPermissions(new Map());
+
+export function hasBuiltinMcp(pi: Pick<ExtensionAPI, "getCommands">): boolean {
+	return pi.getCommands?.().some(command => command.sourceInfo?.path === "builtin:mcp") ?? false;
+}
+
+export type WorkerMcpList = ReadonlyMap<string, readonly string[]> | undefined | null;
+
+export function readWorkerMcpList(value: unknown, warn: (message: string) => void): WorkerMcpList {
 	if (value === undefined) return;
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
 		warn("slate: workerMcp must map server names to lists of tool entries.");
-		return;
+		return null;
 	}
 	const entriesByServer = new Map<string, readonly string[]>();
 	for (const [server, entries] of Object.entries(value)) {
@@ -27,6 +40,7 @@ export function bindWorkerMcpPermissions(config: object, value: unknown, warn: (
 		}
 		if (!Array.isArray(entries)) {
 			warn(`slate: workerMcp for "${server}" must be a list of tool entries.`);
+			entriesByServer.set(server, Object.freeze([]));
 			continue;
 		}
 		const valid: string[] = [];
@@ -34,12 +48,9 @@ export function bindWorkerMcpPermissions(config: object, value: unknown, warn: (
 			if (typeof entry === "string" && entry.length > 0) valid.push(entry);
 			else warn(`slate: workerMcp ignored tool entry ${index + 1} for "${server}". Use a nonempty string.`);
 		}
-		if (valid.length > 0) entriesByServer.set(server, Object.freeze(valid));
+		entriesByServer.set(server, Object.freeze(valid));
 	}
-	permissionsByConfig.set(config, Object.freeze({
-		serverNames: Object.freeze([...entriesByServer.keys()]),
-		entriesFor: (server: string) => entriesByServer.get(server),
-	}));
+	return entriesByServer;
 }
 
 /** Compare a valid entry with a whole original tool name. */
@@ -69,18 +80,18 @@ export function assertWorkerMcpRequest(value: unknown): asserts value is readonl
 	}
 }
 
-export function selectWorkerMcpServers(permissions: WorkerMcpPermissions, value: unknown): string[] {
+export function selectWorkerMcpServers(permissions: WorkerMcpPermissions | undefined, value: unknown): string[] {
 	assertWorkerMcpRequest(value);
 	const names = [...new Set(value)];
 	for (const server of names) {
-		if (!permissions.entriesFor(server)) {
-			throw new Error(`This action cannot request MCP server ${JSON.stringify(server)}. Set at least one valid tool entry for that server in workerMcp. No worker started.`);
+		if (!permissions?.grantFor(server)) {
+			throw new Error(`This action cannot request MCP server ${JSON.stringify(server)}. It was not available at session start or a setting closes access. The definition may be missing, disabled, or rejected by pi. The name may be too long or a permission list may restrict access. Built-in MCP may be off or replaced, or only an extension may register the server. Slate settings may be invalid or Slate may have failed to prepare definitions. Check the MCP status in pi and the Slate warnings from session start. Reload after correcting the problem. No worker started.`);
 		}
 	}
 	return names;
 }
 
-export function renderWorkerMcpGuidance(permissions: WorkerMcpPermissions, enabled: boolean): string | undefined {
-	if (!enabled || permissions.serverNames.length === 0) return undefined;
+export function renderWorkerMcpGuidance(permissions: WorkerMcpPermissions): string | undefined {
+	if (permissions.serverNames.length === 0) return undefined;
 	return `Model Context Protocol (MCP) servers provide external tools. Use mcpServers to request only the servers the action needs: ${permissions.serverNames.join(", ")}.`;
 }

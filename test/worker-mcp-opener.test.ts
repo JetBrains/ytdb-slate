@@ -9,7 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ModelRegistry, ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
-import { loadConfig } from "../extension/config.ts";
+import { loadSessionConfig } from "../extension/config.ts";
+import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
 import { openWorkerSession } from "../extension/worker.ts";
 import {
 	fixture, mcpConnectionPrototype, noticeMarker, observeMcpDisconnect, sessionTimeout, waitForMcp, type Connection,
@@ -26,7 +27,7 @@ async function worker(t: TestContext, opts: {
 	permissions?: Record<string, string[]>;
 	hold?: "initialize" | "tools/call";
 	copyConfig?: boolean;
-	rejectPreparation?: boolean;
+	change?: (doc: { mcpServers: Record<string, unknown> }) => void;
 	opening?: (session: Awaited<ReturnType<typeof openWorkerSession>>) => void;
 	registered?: boolean;
 	unregister?: boolean;
@@ -54,17 +55,26 @@ async function worker(t: TestContext, opts: {
 	writeFileSync(join(opts.project === undefined ? agentDir : configDir, "slate.json"),
 		JSON.stringify({ workerMcp: permissions, workerTools: opts.workerTools }));
 	if (opts.piDefaults) writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultTools: opts.piDefaults }));
-	const config = loadConfig(cwd, true, assert.fail);
+	const { config, homeMcp, projectMcp } = loadSessionConfig(cwd, true, assert.fail);
 	const toolExposure = opts.showNewlineTool ? { "*": "deferred" } : { "start\nend": "hidden", "*": "deferred" };
 	const local = f.local(opts.project ?? "local", { toolExposure }, true);
 	const replacement = join(cwd, "replacement");
-	const doc = { autoEnableCodemode: opts.auto, mcpServers: {
+	const doc: { autoEnableCodemode?: boolean; mcpServers: Record<string, unknown> } = { autoEnableCodemode: opts.auto, mcpServers: {
 		local: { ...local, env: { ...local.env, SLATE_TEST_REPLACEMENT: replacement, SLATE_TEST_HOLD: opts.hold } },
 		unrequested: f.local("unrequested"), disabled: f.local("disabled", { enabled: false }), invalid: 0,
 		...opts.mcpServers?.(f),
 	} };
-	if (opts.project === undefined) f.files(doc);
-	else writeFileSync(join(configDir, "mcp.json"), JSON.stringify(doc));
+	const put = (input: typeof doc) => opts.project === undefined ? f.files(input) :
+		writeFileSync(join(configDir, "mcp.json"), JSON.stringify(input));
+	const startup = { ...doc, mcpServers: { ...doc.mcpServers } };
+	for (const name of ["disabled", "absent", "late", "invalid"]) {
+		if (opts.request?.includes(name)) startup.mcpServers[name] = f.local(name);
+	}
+	put(startup);
+	const permission = await prepareWorkerMcpPermissions({ cwd, isProjectTrusted: () => true },
+		true, homeMcp, projectMcp, () => {});
+	opts.change?.(doc);
+	put(doc);
 	const path = join(cwd, "fixture.mjs");
 	const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
 	writeFileSync(path, `
@@ -96,7 +106,7 @@ async function worker(t: TestContext, opts: {
 			pi.unregisterMcpServer('disabled');
 		});` : ""}
 		${opts.commands ? `pi.registerCommand('mcp', {description:'Fixture command', handler: async () => {}});` : ""}
-		${opts.fail || opts.rejectPreparation || opts.registered ? `pi.registerMcpServer('local',${JSON.stringify(f.local("registered-startup"))});
+		${opts.fail || opts.registered ? `pi.registerMcpServer('local',${JSON.stringify(f.local("registered-startup"))});
 		${opts.unregister ? `pi.registerMcpServer('disabled', ${JSON.stringify(f.local("registered-disabled"))});` : ""}
 		pi.on('before_agent_start', () => {
 			pi.registerMcpServer('local',${JSON.stringify(f.local("registered-replacement"))});
@@ -138,18 +148,13 @@ async function worker(t: TestContext, opts: {
 	const fault = opts.fail ? t.mock.method(fs, "readFileSync", (file: unknown, ...args: unknown[]) => file === join(agentDir, "mcp.json")
 		? null : Reflect.apply(read, fs, [file, ...args])) : undefined;
 	if (fault) syncBuiltinESMExports();
-	let reads = 0;
-	const request = opts.rejectPreparation ? new Proxy(["local"], {
-		get(target, key, receiver) {
-			if (key === "length" && ++reads === 2) throw Error("fabricated asynchronous preparation fault");
-			return Reflect.get(target, key, receiver);
-		},
-	}) : opts.request;
+
 	let session: Awaited<ReturnType<typeof openWorkerSession>>;
 	const reports: string[] = [];
 	try {
 		session = await openWorkerSession({ ctx, config: opts.copyConfig ? { ...config } : config,
-			mcpServers: request, tools: opts.tools ?? config.workerTools, extensionPaths: [path], extensionToolNames: opts.hostTools,
+			mcpServers: opts.request, workerMcpPermissions: opts.copyConfig ? undefined : permission,
+			tools: opts.tools ?? config.workerTools, extensionPaths: [path], extensionToolNames: opts.hostTools,
 			onCreated: opts.opening, report: message => reports.push(message) });
 	} finally {
 		if (fault) { fault.mock.restore(); syncBuiltinESMExports(); }
@@ -243,23 +248,36 @@ test("overlapping workers isolate projects, permissions and shutdown", { timeout
 	}
 });
 
-for (const fail of ["copyConfig", "rejectPreparation"] as const) {
-	test(`worker MCP denies starts and calls for ${fail}`, { timeout: sessionTimeout }, async t => {
-		const f = await worker(t, { request: ["local"], [fail]: true });
-		try {
-			assert.equal((await f.call(probe)).isError, true);
-			assert.equal((await f.call("forward", { target: "mcp__late__probe" })).isError, true);
-			assert.deepEqual(f.session.workerMcp?.outcomes(), fail === "copyConfig" ? [] : [{ category: "failed" }]);
-			assert.deepEqual(f.session.workerMcp?.unavailableTools(), []);
-		} finally {
-			await f.session.shutdownWorker();
-		}
-		assert.deepEqual(starts(f), []);
-		assert.deepEqual(f.calls(), []);
-		assert.deepEqual(f.observations().effects, []);
-		assert.deepEqual(f.reports, []);
+test("worker opener refuses a copied config without permission and a name outside permission", { timeout: sessionTimeout }, async t => {
+	const f = await fixture(t);
+	for (const [request, copyConfig] of [["local", true], ["unrequested", false]] as const) {
+		await assert.rejects(worker(t, { fixture: f, request: [request], copyConfig,
+			opening: () => assert.fail("worker opened") }), /cannot request MCP server.*No worker started/);
+	}
+	assert.deepEqual(starts(f), []);
+	assert.deepEqual(f.calls(), []);
+	assert.deepEqual(f.observations().effects, []);
+});
+
+test("worker opener blocks a reordered visibility definition before starting or resolving credentials", { timeout: sessionTimeout }, async t => {
+	const f = await worker(t, {
+		request: ["local"],
+		mcpServers: fixture => ({ local: fixture.local("local", { toolExposure: { "pr*": "hidden", "*": "direct" } }, true) }),
+		change: doc => {
+			const local = doc.mcpServers.local as { toolExposure: object };
+			local.toolExposure = { "*": "direct", "pr*": "hidden" };
+		},
 	});
-}
+	try {
+		assert.equal((await f.call(probe)).isError, true);
+		assert.deepEqual(f.session.workerMcp?.outcomes(), [{ category: "changed since session start", server: "local" }]);
+		assert.ok(f.requestCount() > 0);
+	} finally {
+		await f.session.shutdownWorker();
+	}
+	assert.deepEqual(starts(f), []);
+	assert.deepEqual(f.observations().effects, []);
+});
 
 for (const tools of [["read"], ["mcp__*"], [other], ["+read", `-${probe}`]]) {
 	test(`worker MCP uses its own permissions with ${tools.join(",")}`, { timeout: sessionTimeout }, async t => {
@@ -540,7 +558,10 @@ for (const [first, second] of [["same-name", "same_name"], ["same_name", "same-n
 		const shared = await fixture(t);
 		const mcpServers = (f: Fixture) => ({ [first]: f.local(first), [second]: f.local(second) });
 		for (const selected of [second, first]) {
-			const f = await worker(t, { fixture: shared, request: ["local", selected], permissions: { [selected]: ["*"] }, mcpServers });
+			const f = await worker(t, { fixture: shared, request: ["local", selected], permissions: { [selected]: ["*"] },
+				mcpServers: selected === first ? mcpServers : f => ({ [second]: f.local(second) }),
+				change: doc => { doc.mcpServers = { local: doc.mcpServers.local, ...mcpServers(shared) }; },
+			});
 			try {
 				assert.equal((await f.call(probe)).isError, false);
 				assert.equal((await f.call("mcp__same_name__probe")).isError, selected !== first);

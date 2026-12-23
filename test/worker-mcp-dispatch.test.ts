@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { ModelRegistry, ModelRuntime, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
-import { loadConfig } from "../extension/config.ts";
+import {
+  createAgentSessionFromServices, createAgentSessionServices, createMcpExtension, ModelRegistry, ModelRuntime,
+  SessionManager, SettingsManager, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import slateExtension from "../extension/index.ts";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools, type AssistantMessage } from "@earendil-works/pi-ai";
+import { loadSessionConfig } from "../extension/config.ts";
+import { prepareWorkerMcpPermissions } from "../extension/worker-mcp-definitions.ts";
 import { headerField } from "../extension/episodes.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { sanitizeForNotify } from "../extension/notify.ts";
@@ -36,18 +41,18 @@ function observeOpening(t: TestContext, manager: ThreadManager, observe: (sessio
   });
 }
 
-async function harness(t: TestContext) {
+async function harness(t: TestContext, missing = false) {
   const f = await fixture(t);
   const replacement = join(f.cwd, "replacement");
   const local = f.local("local", { toolExposure: { "start\nend": "hidden", "*": "deferred" } }, true);
-  f.files({ mcpServers: {
+  const base = {
     local: { ...local, env: { ...local.env, SLATE_TEST_REPLACEMENT: replacement } },
     unrequested: f.local("unrequested"), unpermitted: f.local("unpermitted"),
-  } });
+  };
+  f.files({ mcpServers: missing ? { ...base, missing: f.local("missing") } : base });
   writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({ workerMcp: {
     local: ["probe", "bad<", "start*end", "echo_ok"], unrequested: ["*"], missing: ["*"],
   } }));
-  const config = loadConfig(f.cwd, true, assert.fail);
   const forward = join(f.cwd, "forward.mjs");
   writeFileSync(forward, `export default pi => pi.registerTool({
     name: 'forward', label: 'Forward', description: 'Forward a test call',
@@ -57,6 +62,7 @@ async function harness(t: TestContext) {
   const host = await ModelRuntime.create({ authPath: join(f.agentDir, "auth.json"), modelsPath: null,
     modelsStorePath: join(f.agentDir, "models-store.json"), allowModelNetwork: false, refreshOnCreate: false });
   const declared: string[][] = [];
+  const prompts: (string | undefined)[] = [];
   const listed: number[] = [];
   const results: { tool: string; error?: boolean }[][] = [];
   const steps: { content: AssistantMessage["content"]; stopReason: Stop; before?: Step }[] = [];
@@ -65,6 +71,7 @@ async function harness(t: TestContext) {
     models: [{ id: "worker", name: "Worker", reasoning: false, input: ["text"], contextWindow: 100_000, maxTokens: 1000,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(model, context) {
+      prompts.push(getCurrentSystemPrompt(context.messages));
       declared.push(getCurrentTools(context.messages).map(tool => tool.name).sort());
       listed.push(f.wire().filter(row => row.method === "tools/list").length);
       results.push(context.messages.filter(message => message.role === "toolResult")
@@ -95,11 +102,15 @@ async function harness(t: TestContext) {
     content: [{ type: "toolCall", id: `call-${id++}`, name, arguments: parameters }], stopReason: "toolUse", before,
   });
   const finish = (before?: Step) => steps.push({ content: [{ type: "text" as const, text: "complete" }], stopReason: "stop", before });
-  function dispatch(settings = config) {
+  async function dispatch(settings?: object) {
+    const { config, homeMcp, projectMcp } = loadSessionConfig(f.cwd, true, assert.fail);
+    const permission = await prepareWorkerMcpPermissions(ctx, false, homeMcp, projectMcp, assert.fail);
+    if (missing) f.files({ mcpServers: base });
     let tool!: ToolDefinition;
     const api = { appendEntry() {}, registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as unknown as ExtensionAPI;
     const store = new SlateStore(api);
-    const manager = new ThreadManager(store, settings, () => ({ paths: [forward], units: [], toolNames: ["forward"] }), runtime);
+    const manager = new ThreadManager(store, settings ?? config, () => ({ paths: [forward], units: [], toolNames: ["forward"] }),
+      runtime, undefined, undefined, undefined, permission);
     registerSlateTools(api, store, () => manager);
     t.after(() => manager.disposeAll(), { timeout: 5000 });
     const finalLines: string[] = [];
@@ -113,7 +124,7 @@ async function harness(t: TestContext) {
       return result;
     } };
   }
-  return { ...f, replacement, dispatch, declared, listed, results, call, ctx, finish, fail: () => steps.push({ content: [], stopReason: "error" as const }) };
+  return { ...f, replacement, dispatch, declared, listed, results, call, ctx, host, prompts, finish, fail: () => steps.push({ content: [], stopReason: "error" as const }) };
 }
 
 function resultText(result: Awaited<ReturnType<ToolDefinition["execute"]>>) {
@@ -132,9 +143,41 @@ function assertReport(result: Awaited<ReturnType<ToolDefinition["execute"]>>, wa
   assert.ok(resultText(result).split("\n").includes(`⚠ ${warning}`), warning);
 }
 
+test("real pi session start shares the default MCP permission with guidance, dispatch and the opener", { timeout: sessionTimeout }, async t => {
+  const f = await harness(t);
+  writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({
+    orchestratorModeDefault: true,
+    router: { models: { include: [], add: [{
+      model: "fixture", preferredProvider: provider, providers: { [provider]: "worker" },
+      effort: "off", capabilityRating: 50, costRating: 50, guidelines: [], cautions: [],
+    }] }, compressor: { models: [{ model: "fixture", effort: "off" }] } },
+  }));
+  f.files({ mcpServers: { local: f.local("local", { exposure: "direct" }, true), disabled: f.local("disabled", { enabled: false }) } });
+  const services = await createAgentSessionServices({
+    cwd: f.cwd, agentDir: f.agentDir, modelRuntime: f.host,
+    settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
+    resourceLoaderOptions: { noSkills: true, noPromptTemplates: true, noThemes: true, extensionFactories: [
+      slateExtension, { name: "mcp", builtin: true, replaceable: true, factory: createMcpExtension() },
+    ] },
+  });
+  const { session } = await createAgentSessionFromServices({ services, model: f.ctx.model!, sessionManager: SessionManager.inMemory(f.cwd) });
+  try {
+    await session.bindExtensions({ mode: "tui" });
+    await waitForMcp(() => f.startRows().length === 1, "pi did not start the main server");
+    f.call("thread", { ...args, mcpServers: ["local"] });
+    f.call(probe);
+    await session.prompt("Run the worker.");
+    assert.match(f.prompts[0] ?? "", /servers the action needs: local\./);
+    assert.deepEqual(f.calls(), ["probe"]);
+    assert.deepEqual(f.startRows().map(row => row.args[1]), ["local", "local"]);
+  } finally {
+    await session.dispose();
+  }
+});
+
 test("dispatch rejects an unpermitted server and calls only the permitted tool", { timeout: sessionTimeout }, async t => {
   const f = await harness(t);
-  const d = f.dispatch();
+  const d = await f.dispatch();
   for (const model of [args.model, "unknown"]) {
     await assert.rejects(d.execute({ model, mcpServers: ["local", "unpermitted"] }), /cannot request MCP server "unpermitted".*No worker started\./);
   }
@@ -160,14 +203,14 @@ test("dispatch rejects an unpermitted server and calls only the permitted tool",
 
 test("dispatch leaves the worker tool set unchanged with no MCP request", { timeout: sessionTimeout }, async t => {
   const f = await harness(t);
-  await f.dispatch({}).execute();
+  await (await f.dispatch({})).execute();
   const baseline = f.declared[0];
   assert.ok(baseline);
   assert.ok(baseline.includes("read"));
   assert.ok(baseline.includes("forward"));
   for (const params of [{}, { mcpServers: [] }]) {
     const index = f.declared.length;
-    const result = await f.dispatch().execute(params);
+    const result = await (await f.dispatch()).execute(params);
     assert.deepEqual(f.declared[index], baseline);
     assert.match(resultText(result), /STATUS: OK/);
     assert.doesNotMatch(resultText(result), /MCP server/);
@@ -178,12 +221,12 @@ test("dispatch leaves the worker tool set unchanged with no MCP request", { time
 
 for (const fail of [false, true]) {
   test(`dispatch reports hidden and undeclarable tools on ${fail ? "failure" : "success"}`, { timeout: sessionTimeout }, async t => {
-    const f = await harness(t);
+    const f = await harness(t, true);
     f.call(probe);
     f.call("forward", { target: "mcp__local__start_end" });
     f.call("forward", { target: "mcp__local__bad" });
     if (fail) f.fail();
-    const result = await f.dispatch().execute({ mcpServers: ["local", "missing"] });
+    const result = await (await f.dispatch()).execute({ mcpServers: ["local", "missing"] });
     assert.match(resultText(result), fail ? /STATUS: FAILED/ : /STATUS: OK/);
     assertReport(result, unavailable("local", '"start\\nend"', "hidden"));
     assertReport(result, unavailable("local", '"bad<"', "not declarable"));
@@ -198,8 +241,8 @@ for (const fail of [false, true]) {
 }
 
 test("dispatch quotes an unmapped original tool name in the caller result", { timeout: sessionTimeout }, async t => {
-  const f = await harness(t);
-  const d = f.dispatch();
+  const f = await harness(t, true);
+  const d = await f.dispatch();
   type Opening = (args: unknown) => Promise<{ session: Awaited<ReturnType<typeof openWorkerSession>> }>;
   const owner = d.manager as unknown as { openWorkerFor: Opening };
   const open = owner.openWorkerFor.bind(owner);
@@ -240,7 +283,7 @@ test("dispatch reports a tool demoted on reconnect and does not declare it again
   f.call("mcp__local__echo_ok_a466c7a5");
   f.call("forward", { target: probe });
   f.call("mcp__local__added");
-  const result = await f.dispatch().execute(request);
+  const result = await (await f.dispatch()).execute(request);
   assert.match(resultText(result), /STATUS: OK/);
   assertReport(result, unavailable("local", '"probe"', "not declarable"));
   assert.ok(f.declared[0]?.includes(probe));
@@ -265,7 +308,7 @@ for (const late of ["hidden", "not declarable"] as const) {
     f.files({ mcpServers: { local: list.config } });
     writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({ workerMcp: { local: ["*"] } }));
     if (late === "not declarable") list.send([{ tools: ["probe", "other"] }]);
-    const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+    const d = await f.dispatch();
     let state: Opened["workerMcp"];
     observeOpening(t, d.manager, session => { state = session.workerMcp; });
     if (late === "not declarable") f.call(probe);
@@ -290,7 +333,7 @@ test("dispatch reports late tools on an unbilled worker failure", { timeout: ses
   const f = await harness(t);
   const list = f.orderedLists("local", { exposure: "hidden" });
   f.files({ mcpServers: { local: list.config } });
-  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  const d = await f.dispatch();
   observeOpening(t, d.manager, session => {
     t.mock.method(session, "prompt", async () => { throw Error("Fixture prompt failed before billing"); });
     const shutdown = session.shutdownWorker.bind(session);
@@ -330,7 +373,7 @@ for (const failure of ["thread record", "early episode"] as const) {
     const f = await harness(t);
     const list = f.orderedLists("local", { exposure: "hidden" });
     f.files({ mcpServers: { local: list.config } });
-    const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+    const d = await f.dispatch();
     if (failure === "thread record") {
       list.send([{ tools: ["probe"] }]);
       const save = d.store.save.bind(d.store);
@@ -369,7 +412,7 @@ test("dispatch reports a tool demoted during successful worker shutdown", { time
   const first = { tools: ["probe"] };
   list.send([first]);
   f.files({ mcpServers: { local: list.config } });
-  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  const d = await f.dispatch();
   let observed = false;
   observeOpening(t, d.manager, session => {
     observeShutdown(t, session, async () => {
@@ -403,7 +446,7 @@ test("dispatch bounds and escapes each server report", { timeout: sessionTimeout
   f.files({ mcpServers: { local: local.config, second: second.config, third: third.config } });
   writeFileSync(join(f.agentDir, "slate.json"), JSON.stringify({ workerMcp: { local: ["*"], second: ["*"], third: ["*"] } }));
   f.finish();
-  const d = f.dispatch(loadConfig(f.cwd, true, assert.fail));
+  const d = await f.dispatch();
   observeOpening(t, d.manager, session =>
     waitForMcp(() => session.workerMcp?.unavailableTools().length === 46, "Hidden tool lists did not arrive"));
 
@@ -430,7 +473,7 @@ test("dispatch bounds and escapes each server report", { timeout: sessionTimeout
 
 test("manager reads the caller's MCP request once and keeps its validated copy", { timeout: sessionTimeout }, async t => {
   const f = await harness(t);
-  const { manager } = f.dispatch();
+  const { manager } = await f.dispatch();
   const names = ["local"];
   let reads = 0;
   const action = manager.dispatch({ ...args, type: "general", get mcpServers() { reads++; return names; } }, f.ctx, undefined);

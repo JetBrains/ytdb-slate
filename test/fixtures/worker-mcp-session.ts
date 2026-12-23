@@ -10,8 +10,7 @@ import {
 	createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createCodemodeExtension,
 	createMcpExtension, SessionManager, SettingsManager, type LoadedMcpConfig,
 } from "@earendil-works/pi-coding-agent";
-import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../../extension/worker-mcp-definitions.ts";
-import { bindWorkerMcpPermissions, workerMcpPermissions } from "../../extension/worker-mcp.ts";
+import { prepareWorkerMcpDefinitions, selectWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../../extension/worker-mcp-definitions.ts";
 import { reply } from "./worker-mcp-wire.ts";
 
 export const sessionTimeout = 20_000;
@@ -189,9 +188,9 @@ export async function fixture(t: TestContext) {
 		};
 	}
 	async function prepare(request: readonly string[], permitted = request) {
-		const holder = {};
-		bindWorkerMcpPermissions(holder, Object.fromEntries(permitted.map(name => [name, ["*"]])), assert.fail);
-		return prepareWorkerMcpDefinitions(cwd, request, workerMcpPermissions(holder));
+		const check = await prepareWorkerMcpDefinitions(cwd);
+		return (ctx: Parameters<typeof check>[0]) =>
+			selectWorkerMcpDefinitions(check(ctx), request.filter(name => permitted.includes(name)), entry => entry);
 	}
 	async function run(check?: Check, { trusted = true, injectFailure = false, notices }: { trusted?: boolean; injectFailure?: boolean; notices?: string[] } = {}) {
 		assert.deepEqual(liveChildren(), []);

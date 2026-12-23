@@ -2,13 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CONFIG_DIR_NAME, DefaultResourceLoader, getAgentDir, SettingsManager,
-	type ExtensionAPI, type ExtensionContext, type LoadedMcpConfig, type McpServerConfig, type McpServerEntry,
+	type ExtensionAPI, type ExtensionContext, type LoadedMcpConfig, type McpExposure, type McpServerConfig, type McpServerEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { WorkerMcpPermissions } from "./worker-mcp.ts";
+import {
+	createWorkerMcpPermissions, matchesWorkerMcpEntry, NO_WORKER_MCP,
+	type WorkerMcpGrant, type WorkerMcpList, type WorkerMcpPermissions,
+} from "./worker-mcp.ts";
 
 type Context = Pick<ExtensionContext, "cwd" | "isProjectTrusted">;
 type Problem = { category: "configuration problem"; server?: string };
-type Unavailable = { category: "disabled" | "not defined"; server: string };
+type Unavailable = { category: "disabled" | "not defined" | "changed since session start"; server: string };
 export type WorkerMcpDefinitions =
 	| { status: "ready"; config: LoadedMcpConfig; outcomes: (Problem | Unavailable)[] }
 	| { status: "failed"; outcomes: [{ category: "failed" }] };
@@ -47,16 +50,12 @@ function checkEntry(api: ExtensionAPI, name: string, candidate: unknown): McpSer
 	return accepted.config;
 }
 
-function compose(api: ExtensionAPI, ctx: Context, agentDir: string,
-	requested: ReadonlySet<string>, permitted: ReadonlySet<string>): WorkerMcpDefinitions {
+function compose(api: ExtensionAPI, ctx: Context, agentDir: string): WorkerMcpDefinitions {
 	const entries = new Map<string, McpServerEntry>();
-	const outcomes: (Problem | Unavailable)[] = [];
-	const rejected = new Set<string>();
+	const outcomes: Problem[] = [];
 	let autoEnableCodemode: boolean | undefined;
 
 	function reject(server: string) {
-		if (!requested.has(server)) return;
-		rejected.add(server);
 		outcomes.push({ category: "configuration problem", server });
 	}
 
@@ -111,27 +110,15 @@ function compose(api: ExtensionAPI, ctx: Context, agentDir: string,
 	acceptFile(join(agentDir, "mcp.json"), "global");
 	const projectConfig = ctx.isProjectTrusted() ? join(ctx.cwd, CONFIG_DIR_NAME, "mcp.json") : undefined;
 	if (projectConfig) acceptFile(projectConfig, "project");
-	const servers = [...entries.values()].filter(({ name, config }) =>
-		config.enabled !== false && requested.has(name) && permitted.has(name));
-	for (const name of requested) {
-		if (!permitted.has(name)) continue;
-		const entry = entries.get(name);
-		if (entry?.config.enabled === false) outcomes.push({ category: "disabled", server: name });
-		else if (!entry && !rejected.has(name)) outcomes.push({ category: "not defined", server: name });
-	}
-	const config: LoadedMcpConfig = { servers, errors: [] };
+	const config: LoadedMcpConfig = { servers: [...entries.values()], errors: [] };
 	if (autoEnableCodemode !== undefined) config.autoEnableCodemode = autoEnableCodemode;
 	if (projectConfig !== undefined) config.projectConfig = projectConfig;
 	return ready(config, outcomes);
 }
 
-/** Prepare one action's entry check. Call the returned function once with pi's context. */
-export async function prepareWorkerMcpDefinitions(cwd: string, request: readonly string[], permissions: WorkerMcpPermissions):
-Promise<(ctx: Context) => WorkerMcpDefinitions> {
-	if (!request.length) return () => ready({ servers: [], errors: [] });
+/** Prepare a connection-free entry check. Call it once with pi's context. */
+export async function prepareWorkerMcpDefinitions(cwd: string): Promise<(ctx: Context) => WorkerMcpDefinitions> {
 	try {
-		const requested = new Set(request);
-		const permitted = new Set(permissions.serverNames);
 		const agentDir = getAgentDir();
 		let check: ExtensionAPI | undefined = await prepareEntryCheck(cwd, agentDir);
 		return ctx => {
@@ -139,7 +126,7 @@ Promise<(ctx: Context) => WorkerMcpDefinitions> {
 			check = undefined;
 			if (!current) return failed();
 			try {
-				return compose(current, ctx, agentDir, requested, permitted);
+				return compose(current, ctx, agentDir);
 			} catch {
 				return failed();
 			}
@@ -147,4 +134,78 @@ Promise<(ctx: Context) => WorkerMcpDefinitions> {
 	} catch {
 		return failed;
 	}
+}
+
+export function selectWorkerMcpDefinitions(
+	result: WorkerMcpDefinitions, names: readonly string[], select: (entry: McpServerEntry) => McpServerEntry | undefined,
+): WorkerMcpDefinitions {
+	if (result.status === "failed") return result;
+	const requested = new Set(names);
+	const outcomes = result.outcomes.filter(({ server }) => server === undefined || requested.has(server));
+	const rejected = new Set(outcomes.map(({ server }) => server));
+	const available = new Map(result.config.servers.map(entry => [entry.name, entry]));
+	const servers: McpServerEntry[] = [];
+	for (const entry of result.config.servers) {
+		if (!requested.has(entry.name) || entry.config.enabled === false) continue;
+		const selected = select(entry);
+		if (selected) servers.push(selected);
+	}
+	for (const server of requested) {
+		const entry = available.get(server);
+		if (entry?.config.enabled === false) outcomes.push({ category: "disabled", server });
+		else if (!entry && !rejected.has(server)) outcomes.push({ category: "not defined", server });
+	}
+	return ready({ ...result.config, servers }, outcomes);
+}
+
+const directUnlessHidden = (exposure?: McpExposure): McpExposure => exposure === "hidden" ? "hidden" : "direct";
+
+export function workerMcpDefinition(entry: McpServerEntry) {
+	const config = {
+		...entry.config,
+		exposure: directUnlessHidden(entry.config.exposure),
+		// Pi checks exact keys before patterns. Inherited keys are not overrides.
+		toolExposure: Object.setPrototypeOf(Object.fromEntries(Object.entries(entry.config.toolExposure ?? {}).map(([name, exposure]) =>
+			[name, directUnlessHidden(exposure)])), null),
+	};
+	// Check every file field and the exact worker configuration. Keep pattern order.
+	return { entry: { ...entry, config }, signature: JSON.stringify([entry.config, config]) };
+}
+
+export async function prepareWorkerMcpPermissions(
+	ctx: Context, builtin: boolean, home: WorkerMcpList, project: WorkerMcpList, warn: (message: string) => void,
+): Promise<WorkerMcpPermissions> {
+	if (!builtin && !home) return NO_WORKER_MCP;
+	const check = await prepareWorkerMcpDefinitions(ctx.cwd);
+	const result = check(ctx);
+	if (result.status === "failed") {
+		warn("slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.");
+		return NO_WORKER_MCP;
+	}
+	if (!builtin) {
+		for (const { server } of result.outcomes) {
+			if (server === undefined) warn("slate: Skipped a worker MCP server file at session start.");
+			else if (home?.has(server) || project?.has(server)) {
+				warn("slate: Rejected a worker MCP definition for a server in a permission list at session start.");
+			}
+		}
+	}
+	const grants = new Map<string, WorkerMcpGrant>();
+	for (const entry of result.config.servers) {
+		const { name, config } = entry;
+		if (name.length > 64) {
+			warn("slate: Ignored a worker MCP server name longer than 64 characters.");
+			continue;
+		}
+		if (config.enabled === false || home === null || project === null) continue;
+		const homeEntries = home?.get(name);
+		const projectEntries = project?.get(name);
+		if ((home && !homeEntries?.length) || (project && !projectEntries?.length)) continue;
+		grants.set(name, {
+			definition: workerMcpDefinition(entry).signature,
+			allowsTool: tool => (homeEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true)
+				&& (projectEntries?.some(pattern => matchesWorkerMcpEntry(pattern, tool)) ?? true),
+		});
+	}
+	return createWorkerMcpPermissions(grants);
 }

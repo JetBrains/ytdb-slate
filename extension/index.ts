@@ -37,7 +37,9 @@ import { join } from "node:path";
 import { createChangeFolder } from "./artifact-names.ts";
 import { createChangeDirectory } from "./slate-files.ts";
 import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadConfig, permitsSlateConfig } from "./config.ts";
+import { loadSessionConfig, permitsSlateConfig } from "./config.ts";
+import { hasBuiltinMcp } from "./worker-mcp.ts";
+import { prepareWorkerMcpPermissions } from "./worker-mcp-definitions.ts";
 import { commitCodemodeLimit, sanitizeMaxConcurrent } from "./concurrency.ts";
 import { createNativeNotificationChannel, stopNativeNotificationHelpers } from "./notification-native.ts";
 import type { CompressorRetryPolicy } from "./logical-model-adapters.ts";
@@ -135,7 +137,11 @@ export default function (pi: ExtensionAPI) {
 		// Select permitted Slate sources without changing pi project trust.
 		const trusted = ctx.isProjectTrusted();
 		const warn = (msg: string) => (ctx.hasUI ? ctx.ui.notify(msg, "warning") : console.warn(msg));
-		const config = loadConfig(ctx.cwd, trusted, warn);
+		const { config, homeMcp, projectMcp } = loadSessionConfig(ctx.cwd, trusted, warn);
+		const mcpWarnings: string[] = [];
+		const workerMcp = await prepareWorkerMcpPermissions(ctx, hasBuiltinMcp(pi), homeMcp, projectMcp, msg => mcpWarnings.push(msg));
+		if (epoch !== logicalSessionEpoch || !lifecycleRecoveryOwnership.isCurrentLifecycle()) return;
+		for (const msg of mcpWarnings) warn(msg);
 		try {
 			compressorRetryPolicy = Object.freeze(SettingsManager.create(ctx.cwd, getAgentDir(), {
 				projectTrusted: trusted,
@@ -210,7 +216,7 @@ export default function (pi: ExtensionAPI) {
 			promptCacheKey: createSessionPromptCacheKey(),
 			requestThrottle: createRequestThrottle(requestThrottleSettings),
 		};
-		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
+		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope, undefined, workerMcp);
 		commitCodemodeLimit(config.maxConcurrent);
 		manager = nextManager;
 		store.restore(ctx);
@@ -293,5 +299,6 @@ export default function (pi: ExtensionAPI) {
 		undefined,
 		lookupTools,
 		handoffTool,
+		() => manager.workerMcp,
 	);
 }

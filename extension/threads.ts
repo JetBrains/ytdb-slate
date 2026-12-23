@@ -55,7 +55,7 @@ import {
 } from "./worker.ts";
 import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
-import { selectWorkerMcpServers, workerMcpPermissions } from "./worker-mcp.ts";
+import { NO_WORKER_MCP, selectWorkerMcpServers, type WorkerMcpPermissions } from "./worker-mcp.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
 import { loadImplementationReviewGuidance, validateReviewPerspectives, type ReviewFileReader } from "./review-perspectives.ts";
@@ -369,6 +369,7 @@ export class ThreadManager {
 	/** Captured by value so an older dispatch never writes into a replacement session's folder. */
 	private readonly runtimeFolder: string;
 	private readonly readReviewFile: ReviewFileReader;
+	readonly workerMcp: WorkerMcpPermissions;
 
 	constructor(
 		store: SlateStore,
@@ -380,8 +381,10 @@ export class ThreadManager {
 		// Shared cache key and request throttle for this parent session.
 		sessionScope: ThreadSessionScope = {},
 		readReviewFile?: ReviewFileReader,
+		workerMcp = NO_WORKER_MCP,
 	) {
 		this.store = store;
+		this.workerMcp = workerMcp;
 		this.independentEnabled = config.workflow?.asyncThreadScheduling === true;
 		this.runtimeFolder = store.runtimeFolder;
 		this.config = config;
@@ -527,7 +530,7 @@ export class ThreadManager {
 			key !== "mcpServers" && Object.prototype.propertyIsEnumerable.call(opts, key)
 				? [[key, Reflect.get(opts, key)]] : [],
 		)) as Omit<DispatchOptions, "mcpServers">;
-		const mcpServers = selectWorkerMcpServers(workerMcpPermissions(this.config), request);
+		const mcpServers = selectWorkerMcpServers(this.workerMcp, request);
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
@@ -695,6 +698,7 @@ export class ThreadManager {
 					model: args.open.model,
 					tools: args.tools,
 					mcpServers: args.mcpServers,
+					workerMcpPermissions: this.workerMcp,
 					promptDocs: this.config.workerPromptDocs,
 					config: this.config,
 					extensionPaths: extensions.paths,

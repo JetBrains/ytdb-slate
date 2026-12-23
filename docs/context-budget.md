@@ -149,12 +149,12 @@ reminder fires. Later requests resend it with the rest of the conversation.
 ## What always-loaded tool definitions cost the budget
 
 The registered `thread` tool description is 973 UTF-8 bytes. Its serialized
-parameter schema is 2,379 bytes from `JSON.stringify(parameters)`. The schema
+parameter schema is 2,512 bytes from `JSON.stringify(parameters)`. The schema
 requires logical `model` and `reason`. It includes the bounded `context` list,
 the optional implementer `trackNumber` with canonical dotted identifiers,
 the built-in `reviewPerspectives` list, and the 200-character reason limit.
 The optional `mcpServers` list names Model Context Protocol (MCP) servers.
-The two values total 3,352 bytes before provider
+The two values total 3,485 bytes before provider
 framing. The figure excludes the tool name, prompt text, and outer serialization.
 
 ## Compaction policy

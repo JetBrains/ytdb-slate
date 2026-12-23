@@ -6,8 +6,9 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
-import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../extension/worker-mcp-definitions.ts";
-import { bindWorkerMcpPermissions, workerMcpPermissions } from "../extension/worker-mcp.ts";
+import { prepareWorkerMcpDefinitions, prepareWorkerMcpPermissions, selectWorkerMcpDefinitions, type WorkerMcpDefinitions } from "../extension/worker-mcp-definitions.ts";
+
+import { hasBuiltinMcp, readWorkerMcpList, type WorkerMcpList } from "../extension/worker-mcp.ts";
 
 const secret = "fabricated-secret-value";
 const broken = { command: secret, enabled: secret };
@@ -33,10 +34,11 @@ function fixture(t: TestContext) {
 		}
 		rmSync(root, { recursive: true, force: true });
 	});
-	function prepare(request = ["one"], permit = names) {
-		const holder = {};
-		bindWorkerMcpPermissions(holder, Object.fromEntries(permit.map(name => [name, ["*"]])), assert.fail);
-		return prepareWorkerMcpDefinitions(cwd, request, workerMcpPermissions(holder));
+	async function prepare(request = ["one"], permit = names) {
+		if (!request.length) return (): WorkerMcpDefinitions => ({ status: "ready", config: { servers: [], errors: [] }, outcomes: [] });
+		const check = await prepareWorkerMcpDefinitions(cwd);
+		return (ctx: Parameters<typeof check>[0]) =>
+			selectWorkerMcpDefinitions(check(ctx), request.filter(name => permit.includes(name)), entry => entry);
 	}
 	function file(index: 0 | 1, value: unknown) {
 		writeFileSync(paths[index], typeof value === "string" ? value : JSON.stringify(value));
@@ -51,6 +53,73 @@ function ready(outcome: WorkerMcpDefinitions) {
 	assert.deepEqual(outcome.config.errors, []);
 	return outcome;
 }
+
+test("worker MCP detects the built-in command by provenance, not its name", () => {
+	const active = (name: string, path: string) => hasBuiltinMcp({
+		getCommands: () => [{ name, source: "extension", sourceInfo: { path, source: "builtin", scope: "temporary", origin: "top-level" } }],
+	});
+	assert.equal(active("mcp:1", "builtin:mcp"), true);
+	assert.equal(active("mcp", "/fixture/adapter.ts"), false);
+	assert.equal(hasBuiltinMcp({ getCommands: () => [] }), false);
+});
+
+test("worker MCP applies both lists without requiring a common tool match", async t => {
+	const f = fixture(t);
+	const long = "z".repeat(65);
+	f.file(0, config({ one: good, two: good, three: good, four: good, disabled: { ...good, enabled: false }, [long]: good }));
+	f.file(1, config({ project: good }));
+	const warn = (message: string) => warnings.push(message);
+	const warnings: string[] = [];
+	const list = (entries: object) => readWorkerMcpList(entries, assert.fail);
+	const home = list({ one: ["read*"], two: ["get"], three: ["*"] });
+	const project = list({ one: ["read_issue"], two: ["check"], four: ["*"] });
+	const resolve = (active: boolean, h?: WorkerMcpList, p?: WorkerMcpList) =>
+		prepareWorkerMcpPermissions(f.context(), active, h, p, warn);
+	assert.deepEqual((await resolve(true)).serverNames, ["one", "two", "three", "four", "project"]);
+	assert.match(warnings.at(-1)!, /longer than 64 characters/);
+	assert.deepEqual((await resolve(false, home)).serverNames, ["one", "two", "three"]);
+	assert.deepEqual((await resolve(false, undefined, project)).serverNames, []);
+	for (const closed of [null, list({})]) {
+		assert.deepEqual((await resolve(true, closed, project)).serverNames, []);
+		assert.deepEqual((await resolve(true, home, closed)).serverNames, []);
+		assert.deepEqual((await resolve(false, closed, project)).serverNames, []);
+	}
+	const permission = await resolve(true, home, project);
+	assert.deepEqual(permission.serverNames, ["one", "two"]);
+	assert.equal(permission.grantFor("one")?.allowsTool("read_issue"), true);
+	assert.equal(permission.grantFor("one")?.allowsTool("read_other"), false);
+	assert.equal(permission.grantFor("two")?.allowsTool("get"), false);
+	assert.equal(permission.grantFor("two")?.allowsTool("check"), false);
+});
+
+test("worker MCP ignores untrusted project definitions and warns about permitted source problems", async t => {
+	const f = fixture(t);
+	const warnings: string[] = [];
+	const warn = (message: string) => warnings.push(message);
+	f.file(0, config({ one: good, two: broken, three: broken }));
+	f.file(1, config({ one: { enabled: false }, project: good }));
+	const check = (trusted: boolean, builtin: boolean, home?: WorkerMcpList) =>
+		prepareWorkerMcpPermissions(f.context(trusted), builtin, home, undefined, warn);
+	assert.deepEqual((await check(false, true)).serverNames, ["one"]);
+	assert.deepEqual((await check(true, true)).serverNames, ["project"]);
+	assert.deepEqual(warnings, []);
+	f.file(1, "{" + secret);
+	const home = readWorkerMcpList({ one: ["*"], two: ["*"] }, assert.fail);
+	assert.deepEqual((await check(true, false, home)).serverNames, ["one"]);
+	assert.deepEqual(warnings, [
+		"slate: Rejected a worker MCP definition for a server in a permission list at session start.",
+		"slate: Skipped a worker MCP server file at session start.",
+	]);
+	assert.deepEqual((await check(true, true, home)).serverNames, ["one"]);
+	assert.equal(warnings.length, 2);
+	assert.deepEqual((await prepareWorkerMcpPermissions(f.context(), false, home, null, warn)).serverNames, []);
+	assert.equal(warnings.length, 4, "a closed project setting does not hide composition warnings");
+	const failed = await prepareWorkerMcpPermissions({
+		cwd: f.context().cwd, isProjectTrusted: () => { throw Error(secret); },
+	}, true, home, undefined, warn);
+	assert.deepEqual(failed.serverNames, []);
+	assert.equal(warnings.at(-1), "slate: Could not prepare worker MCP definitions at session start. Worker MCP access is closed.");
+});
 
 const rows = [
 	{ name: "missing files", count: 0, outcomes: [{ category: "not defined", server: "one" }] },

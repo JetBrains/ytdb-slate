@@ -7527,7 +7527,7 @@ The accounting covers:`),
 	// still the difference between "the fix is wired" and "the fix compiles".
 	await section("wiring", async () => {
 		const src = readFileSync(join(REPO, "extension", "index.ts"), "utf8");
-		check("wiring", /loadConfig\(ctx\.cwd, trusted, warn\)/.test(src) && /trusted: permitsSlateConfig\(config, trusted\)/.test(src) && /createLogicalRuntime\(\{/.test(src) && /projectConfig: config/.test(src) && /for \(const error of logicalRuntime\.criticalErrors\)/.test(src), "session start passes permitted merged config into one logical runtime and reports every critical error", src.match(/createLogicalRuntime\([\s\S]{0,500}/)?.[0]);
+		check("wiring", /const \{ config, homeMcp, projectMcp \} = loadSessionConfig\(ctx\.cwd, trusted, warn\)/.test(src) && /trusted: permitsSlateConfig\(config, trusted\)/.test(src) && /createLogicalRuntime\(\{/.test(src) && /projectConfig: config/.test(src) && /for \(const error of logicalRuntime\.criticalErrors\)/.test(src), "session start passes permitted merged config into one logical runtime and reports every critical error", src.match(/createLogicalRuntime\([\s\S]{0,500}/)?.[0]);
 	});
 
 	// =========================================================================

@@ -54,7 +54,7 @@ import { RequestThrottleAbort, type RequestThrottle } from "./request-throttle.t
 import { createWorkerReminderRuntime } from "./worker-reminder.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
-import { workerMcpPermissions } from "./worker-mcp.ts";
+import { NO_WORKER_MCP, selectWorkerMcpServers, type WorkerMcpPermissions } from "./worker-mcp.ts";
 import type { WorkerMcpState } from "./worker-mcp-session.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
@@ -495,6 +495,7 @@ export async function openWorkerSession(opts: {
 	model?: string; // "provider/id"
 	tools?: string[];
 	mcpServers?: readonly string[]; // Validated request names.
+	workerMcpPermissions?: WorkerMcpPermissions; // Parent session permission.
 	promptDocs?: string[]; // role-guideline doc paths, cwd-relative (default none)
 	config?: SlateConfig; // loader identity permits home-only settings without project trust
 	extensionPaths?: string[]; // absolute worker-extension load units (package dirs or entry files); default none
@@ -513,6 +514,8 @@ export async function openWorkerSession(opts: {
 	deferShutdownOnOpenFailure?: boolean; // ThreadManager persists captured startup facts before shutdown
 }): Promise<OpenedWorkerSession> {
 	const { ctx } = opts;
+	const permissions = opts.workerMcpPermissions ?? NO_WORKER_MCP;
+	const request = selectWorkerMcpServers(permissions, opts.mcpServers);
 	const agentDir = getAgentDir();
 
 	// Trust propagation (mirrors vanilla pi's runtime SettingsManager): when no
@@ -563,10 +566,8 @@ export async function openWorkerSession(opts: {
 	// joins appendSystemPrompt entries with "\n\n". A standalone caller still
 	// needs project trust. Only the loader can authorize a home-only view.
 	const configPermitted = permitsSlateConfig(opts.config, trusted);
-	const workerMcp = opts.mcpServers?.length
-		? await (await import("./worker-mcp-session.ts")).prepareWorkerMcpSession(
-			ctx.cwd, opts.mcpServers, workerMcpPermissions(configPermitted ? opts.config ?? {} : {}),
-		)
+	const workerMcp = request.length
+		? await (await import("./worker-mcp-session.ts")).prepareWorkerMcpSession(ctx.cwd, request, permissions)
 		: undefined;
 	const docPaths = trusted ? opts.promptDocs : opts.config?.workerPromptDocs;
 	const promptDocs = configPermitted ? loadPromptDocs(ctx.cwd, docPaths ?? []) : [];

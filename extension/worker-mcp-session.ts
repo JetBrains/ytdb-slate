@@ -1,9 +1,11 @@
 import {
-	createMcpExtension, type ExtensionFactory, type LoadedMcpConfig, type McpExposure, type ToolDefinition,
+	createMcpExtension, type ExtensionFactory, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
-import { prepareWorkerMcpDefinitions, type WorkerMcpDefinitions } from "./worker-mcp-definitions.ts";
-import { matchesWorkerMcpEntry, type WorkerMcpPermissions } from "./worker-mcp.ts";
+import {
+	prepareWorkerMcpDefinitions, selectWorkerMcpDefinitions, workerMcpDefinition, type WorkerMcpDefinitions,
+} from "./worker-mcp-definitions.ts";
+import type { WorkerMcpPermissions } from "./worker-mcp.ts";
 
 type UnavailableTool = {
 	server: string;
@@ -16,25 +18,8 @@ export interface WorkerMcpState {
 	unavailableTools(): readonly UnavailableTool[];
 }
 
-const directUnlessHidden = (exposure?: McpExposure): McpExposure => exposure === "hidden" ? "hidden" : "direct";
-
-function directConfiguration(config: LoadedMcpConfig): LoadedMcpConfig {
-	return {
-		...config,
-		autoEnableCodemode: false,
-		servers: config.servers.map(entry => ({ ...entry, config: {
-			...entry.config,
-			exposure: directUnlessHidden(entry.config.exposure),
-			// Pi resolves exact and pattern overrides in this order. Inherited keys are not overrides.
-			toolExposure: Object.setPrototypeOf(Object.fromEntries(Object.entries(entry.config.toolExposure ?? {}).map(([name, exposure]) =>
-				[name, directUnlessHidden(exposure)])), null),
-		} })),
-	};
-}
-
 export async function prepareWorkerMcpSession(cwd: string, request: readonly string[], permissions: WorkerMcpPermissions) {
-	const failed = (): WorkerMcpDefinitions => ({ status: "failed", outcomes: [{ category: "failed" }] });
-	const check = await prepareWorkerMcpDefinitions(cwd, request, permissions).catch(() => failed);
+	const check = await prepareWorkerMcpDefinitions(cwd);
 	let composition: WorkerMcpDefinitions | undefined;
 	const unavailable = new Map<string, UnavailableTool>();
 	const state: WorkerMcpState = {
@@ -59,10 +44,17 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 			if (after.length !== wanted.size || after.some(tool => !wanted.has(tool))) pi.setActiveTools([...wanted]);
 		};
 		createMcpExtension({ loadConfig(ctx) {
-			composition = check(ctx);
+			const changed: { category: "changed since session start"; server: string }[] = [];
+			composition = selectWorkerMcpDefinitions(check(ctx), request, entry => {
+				const current = workerMcpDefinition(entry);
+				if (permissions.grantFor(entry.name)?.definition === current.signature) return current.entry;
+				changed.push({ category: "changed since session start", server: entry.name });
+				return undefined;
+			});
 			if (composition.status === "failed") return { errors: [], servers: [], autoEnableCodemode: false };
+			composition.outcomes.push(...changed);
 			for (const entry of composition.config.servers) selected.add(entry.name);
-			return directConfiguration(composition.config);
+			return { ...composition.config, autoEnableCodemode: false };
 		} })({
 			...pi,
 			registerCommand() {},
@@ -89,7 +81,7 @@ export async function prepareWorkerMcpSession(cwd: string, request: readonly str
 					return;
 				}
 				if (slash < 1 || !selected.has(server) ||
-					!permissions.entriesFor(server)?.some(entry => matchesWorkerMcpEntry(entry, tool))) {
+					!permissions.grantFor(server)?.allowsTool(tool)) {
 					owners.delete(name);
 					hide();
 					return;
