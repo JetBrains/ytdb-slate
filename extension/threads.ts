@@ -521,8 +521,12 @@ export class ThreadManager {
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
-		const { mcpServers: request, ...actionOptions } = Object.hasOwn(opts, "mcpServers")
-			? opts : { ...opts, mcpServers: undefined };
+		// An object rest element can make Node 22 call the excluded getter again.
+		const request = Object.hasOwn(opts, "mcpServers") ? opts.mcpServers : undefined;
+		const actionOptions = Object.fromEntries(Reflect.ownKeys(opts).flatMap((key) =>
+			key !== "mcpServers" && Object.prototype.propertyIsEnumerable.call(opts, key)
+				? [[key, Reflect.get(opts, key)]] : [],
+		)) as Omit<DispatchOptions, "mcpServers">;
 		const mcpServers = selectWorkerMcpServers(workerMcpPermissions(this.config), request);
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
