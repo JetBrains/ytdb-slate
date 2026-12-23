@@ -17,6 +17,8 @@ import {
 	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
 	type ExtensionToolContext,
+	type ExtensionAPI,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import {
 	createAssistantMessageEventStream,
@@ -35,6 +37,7 @@ import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
+import { CANCELLED_REASON, renderThreadResult } from "../extension/render.ts";
 import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
@@ -248,6 +251,30 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		}
 	}
 	if (scenario === "print") {
+		await t.test("disabled tools resolve safe renderers without claiming foreign handoff", async () => {
+			setKey(false);
+			for (const custom of [false, true]) {
+				const owner = join(root, `foreign-handoff-${custom}.mjs`);
+				writeFileSync(owner, `export default pi => pi.registerTool({
+					name: "handoff", label: "Foreign handoff", description: "Foreign handoff", parameters: { type: "object" },
+					${custom ? 'renderCall() { return { render() { return ["foreign row"]; } }; },' : ""}
+					async execute() { return { content: [] }; }
+				});`);
+				const session = await open({}, [fixture, owner]);
+				try {
+					const base = (name: string) => session.getToolDefinition(name);
+					const resolve = (name: string) => session.extensionRunner.resolveToolRenderers(name, () => base(name));
+					for (const name of lookupNames) {
+						assert.equal(base(name), undefined);
+						assert.equal(resolve(name)?.renderShell, "self");
+					}
+					const handoff = base("handoff");
+					assert.equal(handoff?.label, "Foreign handoff");
+					assert.equal(typeof handoff?.renderCall === "function", custom);
+					assert.strictEqual(session.extensionRunner.resolveToolRenderers("handoff", () => handoff), handoff);
+				} finally { await session.dispose(); }
+			}
+		});
 		for (const hook of ["turn_start", "tool_result", "mode_exit"] as const) {
 			await t.test(`${hook} does not offer disabled lookups`, async () => {
 				const extension = join(root, `${hook}.ts`);
@@ -2003,6 +2030,96 @@ test("worker role selection renders the exact cadence form in the real provider 
 		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [409, 409, short ? 956 : 1589], role);
 	}
 });
+
+for (const phase of ["retry wait", "prompt preparation"] as const) {
+	test(`real worker stop during ${phase} renders cancelled`, { timeout: 10_000 }, async t => {
+		const root = mkdtempSync(join(tmpdir(), "slate-stop-row-host-"));
+		const agent = join(root, "agent");
+		const project = join(root, "project");
+		mkdirSync(agent);
+		mkdirSync(project);
+		writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 3000 } }));
+		for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" })) {
+			const previous = process.env[key];
+			process.env[key] = value;
+			t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+		}
+		const entered = deferred(), release = deferred();
+		const key = Symbol.for(`stop-row-fixture:${root}`);
+		const globals = globalThis as Record<symbol, unknown>;
+		globals[key] = { entered, release };
+		const input = join(root, "slow-input.mjs");
+		writeFileSync(input, `export default pi => pi.on("input", async () => {
+			const { entered, release } = globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(key))})];
+			entered.resolve();
+			await release.promise;
+		});`);
+		const model = { ...matrixModel("stop-row", "fixture"), reasoning: false };
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
+		let requests = 0;
+		const stream: ProviderStreams["streamSimple"] = selected => {
+			requests++;
+			const error = matrixMessage(selected, "error");
+			error.errorMessage = "503 service unavailable";
+			const output = createAssistantMessageEventStream();
+			output.push({ type: "error", reason: "error", error });
+			output.end();
+			return output;
+		};
+		modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
+		} } }));
+		const ctx = {
+			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
+			sessionManager: { getSessionId: () => "stop-row" },
+		} as ExtensionToolContext;
+		const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{
+			model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: model.provider,
+			providers: { [model.provider]: model.id }, guidelines: [], cautions: [],
+		}] } } } });
+		const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+		const manager = new ThreadManager(store, loadConfig(project, true, () => {}),
+			() => ({ units: [], paths: phase === "prompt preparation" ? [input] : [], toolNames: [] }), runtime);
+		const stop = new AbortController();
+		t.after(async () => {
+			stop.abort();
+			release.resolve();
+			try { await manager.disposeAll(); }
+			finally {
+				delete globals[key];
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+		if (phase === "retry wait") {
+			const access = manager as unknown as { openWorkerFor: ThreadManager["openWorkerFor"] };
+			const open = access.openWorkerFor.bind(manager);
+			access.openWorkerFor = args => open({ ...args, observeSession(worker) {
+				args.observeSession?.(worker);
+				worker.subscribe(event => { if (event.type === "auto_retry_start") entered.resolve(); });
+			} });
+		}
+		let tool!: ToolDefinition;
+		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
+		const result = Promise.resolve(tool.execute("thread", {
+			task: "Perform the fixture task.", description: "Run a fixture.", type: "general", model: "fixture", reason: "fixture",
+		}, stop.signal, undefined, ctx));
+		await within(entered.promise, phase);
+		stop.abort();
+		release.resolve();
+		const output = await within(result, "cancelled tool result");
+		assert.equal(requests, phase === "retry wait" ? 1 : 0);
+		assert.equal(output.isError, true);
+		assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+		assert.equal(store.threads.get("t1")?.status, "cancelled");
+		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
+		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
+			const view = renderThreadResult(saved, { expanded }, theme).render(120);
+			assert.equal(view[0]!.trim(), "✗ t1 cancelled");
+			assert.equal(view[1]!.trim(), CANCELLED_REASON);
+		}
+	});
+}
 
 test("real worker reopening keeps ordinary records but starts fresh cadence", { timeout: 15_000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-cadence-reopen-host-"));

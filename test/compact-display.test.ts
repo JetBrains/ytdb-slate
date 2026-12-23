@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import slateExtension from "../extension/index.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { RECORD_WRITE_REASONS } from "../extension/record-admission.ts";
 import { registerSlateMode } from "../extension/mode.ts";
@@ -436,6 +437,91 @@ test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a jo
       assert.doesNotMatch(lines.join("\n").replace(/\x1b\[[0-9;]*m/g, ""), forbidden);
       assert.strictEqual(host.render(width), lines);
     }
+  }
+});
+
+test("disabled tools keep protected rows without replacing a foreign definition", () => {
+  initTheme(undefined, false);
+  type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
+  const resolvers: Resolver[] = [];
+  const registered: string[] = [];
+  slateExtension({ registerToolRenderer(fn: Resolver) { resolvers.push(fn); },
+    registerTool(tool: { name: string }) { registered.push(tool.name); },
+    registerCommand() {}, on() {} } as unknown as ExtensionAPI);
+  assert.equal(resolvers.length, 1);
+  const resolve = resolvers[0]!;
+  const joined = "क्".repeat(90) + "क";
+  for (const name of ["thread_status", "thread_result", "handoff"]) {
+    assert.ok(!registered.includes(name));
+    const row = resolve(name, () => undefined);
+    assert.ok(row);
+    for (const expanded of [false, true]) {
+      const host = new ToolExecutionComponent(name, "id", { id: joined + "\u009b\u009d" }, {}, row, { requestRender() {} } as never, "/tmp");
+      host.setExpanded(expanded);
+      host.updateResult({ content: [{ type: "text", text: joined }], isError: false }, false);
+      for (const width of [40, 80]) {
+        const lines = host.render(width);
+        assert.ok(lines.length > 0);
+        assert.ok(lines.every(line => visibleWidth(line) <= width));
+        assert.doesNotMatch(lines.join("\n"), /[\u009b\u009d]/u);
+      }
+    }
+  }
+  for (const foreign of [{}, { renderCall: () => new Text("foreign") }]) {
+    assert.strictEqual(resolve("handoff", () => foreign), foreign);
+  }
+});
+
+test("thread renders labels independently of other arguments", () => {
+  for (const expanded of [false, true]) {
+    for (const context of [null, "t1.e1", 42]) {
+      assert.equal(output(renderCompactCall("thread", { description: "Read files", context }, theme, { expanded })).split("\n")[0], "thread Read files");
+      assert.equal(output(renderCompactCall("thread", { name: "old", context }, theme, { expanded })).split("\n")[0], "thread old");
+    }
+    for (const args of [{ description: "Read files", get context() { throw new Error(hostile); } },
+      { name: "Read files", get description() { throw new Error(hostile); } }]) {
+      const view = output(renderCompactCall("thread", args, theme, { expanded }));
+      assert.equal(view.split("\n")[0], "thread Read files");
+      assert.doesNotMatch(view, forbidden);
+    }
+  }
+});
+
+test("thread matches only Pi stop text and falls back to the call name", () => {
+  for (const expanded of [false, true]) {
+    for (const [message, stopped] of [["Operation aborted", true], ["Aborted after 1 retry attempt", true],
+      ["Aborted after 2 retry attempts", true], ["Aborted after 321 retry attempts", true],
+      ["Aborted after 1 retry attempts", false], ["Aborted after 0 retry attempts", false],
+      ["Aborted after 2 retry attempts\n", false], ["Worker: Operation aborted", false]] as const) {
+      const result = { content: [{ type: "text", text: message }], isError: true };
+      const context = { args: { name: "named\u009b" } };
+      assert.equal(output(renderCompactResult("thread", result, { expanded }, theme, context)).split("\n")[0],
+        `✗ named ${stopped ? "cancelled" : "failed"}`);
+      assert.equal(output(renderCompactResult("thread", { ...result, details: { displayStatus: "failed" } }, { expanded }, theme, context)).split("\n")[0],
+        "✗ named failed");
+    }
+  }
+});
+
+test("thread rows preserve width after encoding unpaired surrogates", () => {
+  const name = "a" + "😀".repeat(40);
+  const details = { threadName: name, displayStatus: "failed", displayStatusReason: "x" + "😀".repeat(100) + "\ud800" + hostile };
+  for (const expanded of [false, true]) {
+    const row = renderCompactResult("thread", { details, content: [{ type: "text", text: "\udc00" }] }, { expanded }, theme);
+    for (const width of [40, 80, 180]) for (const line of row.render(width)) {
+      const decoded = Buffer.from(line).toString();
+      assert.equal(visibleWidth(decoded), visibleWidth(line));
+      assert.equal(decoded, line);
+      assert.doesNotMatch(line, forbidden);
+    }
+  }
+  assert.equal(protectDisplay("a\ud800b\udc00c"), "a�b�c");
+});
+
+test("older thread rows without outcome or execution do not claim status", () => {
+  for (const details of [{ done: true }, { threadName: "saved" }, undefined]) for (const expanded of [false, true]) {
+    const view = output(renderCompactResult("thread", { details }, { expanded, isPartial: true }, theme));
+    assert.equal(view.split("\n")[0], details && "threadName" in details ? "saved" : "thread");
   }
 });
 

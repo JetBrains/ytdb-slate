@@ -486,7 +486,7 @@ test("dispatch call lines omit routine type and model details", () => {
   }
 });
 
-test("thread tool populates type details for progress and completion", async () => {
+test("thread tool populates type details for progress and completion", { timeout: 3_000 }, async () => {
   const reviewer = record({ id: "t1", name: "reviewer", type: "reviewer" });
   const { registered } = toolsFixture([reviewer]);
   const threadTool = registered.get("thread");
@@ -505,7 +505,8 @@ test("thread tool populates type details for progress and completion", async () 
       details?: { type?: string; done?: boolean };
     }) => updates.push(update),
     ctx,
-  ) as { content: Array<{ type: string; text: string }>; details: { type?: string } };
+  ) as { isError?: boolean; content: Array<{ type: string; text: string }>; details: { type?: string } };
+  assert.notEqual(result.isError, true);
 
   assert.equal(updates.length, 2);
   assert.deepEqual(updates.map((update) => update.details?.done), [false, true]);

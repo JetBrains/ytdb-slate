@@ -457,6 +457,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
+				if (Object.prototype.hasOwnProperty.call(original, "description") && typeof original.description !== "string") {
+					throw new Error("description must be visible text of at most 200 characters.");
+				}
 			}
 			return args as Static<typeof parameters>;
 		},
@@ -486,7 +489,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					content: [
 						{
 							type: "text",
-							text: `[${p.threadName}] ${p.done ? (p.status ?? "done") : "running"}\n${p.lines.slice(-8).join("\n")}`,
+							text: `[${p.threadName}] ${p.done ? (p.status ?? "done") : (p.displayStatus ?? "running")}\n${p.lines.slice(-8).join("\n")}`,
 						},
 					],
 					details: {

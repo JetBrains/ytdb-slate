@@ -187,7 +187,7 @@ function harness(t: test.TestContext) {
 	let sessionId = "successor";
 	const api = {
 		on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) { events.set(name, [...(events.get(name) ?? []), fn]); },
-		registerTool() {}, registerCommand(name: string, command: { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> }) { commands.set(name, command); },
+		registerTool() {}, registerToolRenderer() {}, registerCommand(name: string, command: { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> }) { commands.set(name, command); },
 		getActiveTools: () => active, setActiveTools(names: string[]) { active = names; },
 		getAllTools: () => [{ name: "read" }, { name: "thread" }, { name: "slate_change" }],
 		getThinkingLevel: () => undefined, sendMessage() {},
@@ -1056,7 +1056,7 @@ test("folder-flush failure gives a command warning instead of plain success", { 
 	const notices: Array<{ text: string; type: string }> = [];
 	let command: ((arg: string, ctx: ExtensionContext) => Promise<void>) | undefined;
 	const pi = {
-		on() {}, registerTool() {}, registerCommand(_name: string, c: { handler: typeof command }) { command = c.handler; },
+		on() {}, registerTool() {}, registerToolRenderer() {}, registerCommand(_name: string, c: { handler: typeof command }) { command = c.handler; },
 		getActiveTools: () => [], setActiveTools() {}, getAllTools: () => [], appendEntry() {},
 	} as unknown as ExtensionAPI;
 	const store = new SlateStore(pi);

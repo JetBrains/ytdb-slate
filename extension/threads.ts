@@ -864,8 +864,10 @@ export class ThreadManager {
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			await this.semaphore.acquire(independent ? signal : undefined,
-				() => retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON)), () => {
+			await this.semaphore.acquire(independent ? signal : undefined, () => {
+				display.status = "cancelled";
+				retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON));
+			}, () => {
 					try {
 						onProgress?.({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
 							lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 } });
@@ -1016,10 +1018,13 @@ export class ThreadManager {
 		let workerCallStarted = false;
 		let observationOrder = 0;
 		let cancellationObservation: { kind: "caller" | "session owner" | "session teardown"; order: number } | undefined;
+		// Startup cancellation ordering affects the stored outcome, not the row.
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
-		let failureBeforeStop: string | undefined;
-		const failuresBeforeStop = new WeakSet<WorkerAssistantMsg>();
+		let terminalFailureBeforeStop: string | undefined;
+		const recordTerminalFailure = (reason: string) => {
+			if (!signal?.aborted && !this.teardownStarted) terminalFailureBeforeStop ??= reason;
+		};
 		const reportedStartupDetails: string[] = [];
 		const startupWarningPrefix = "slate: worker extension startup failed — ";
 		const lifecycleWarnings: string[] = [];
@@ -1071,7 +1076,7 @@ export class ThreadManager {
 		/** The selected logical route. It changes only after proved physical exhaustion. */
 		let logicalRoute = initialRoute;
 		let lastExecution: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
-		const requestContract = createWorkerRequestContract(independent ? signal : undefined);
+		const requestContract = createWorkerRequestContract(independent ? signal : undefined, recordTerminalFailure);
 		let stoppedAtSettlement = false;
 		/** An apply-time rejection ends a blocking dispatch without an episode unless work completed. */
 		let aborted: DispatchAbort | undefined;
@@ -1202,7 +1207,6 @@ export class ThreadManager {
 				}
 				if (msg.stopReason === "error" || msg.stopReason === "aborted") {
 					terminalCandidates.push(msg);
-					if (!signal?.aborted && !this.teardownStarted) failuresBeforeStop.add(msg);
 				}
 				const emittedText = completedFacts.addAssistant(msg.content, msg.stopReason);
 				if (/\S/u.test(emittedText)) completedWorkerText = emittedText;
@@ -1276,6 +1280,7 @@ export class ThreadManager {
 					observeStartupFailure: (detail) => {
 						if (this.teardownStarted) observeCancellation("session teardown");
 						observeStartupFailure();
+						recordTerminalFailure(detail);
 						// worker.ts rethrows this exact aggregate after reporting each handler
 						// error. Only that replay is redundant. Loader warnings do not cover
 						// a later direct failure, such as a built-in-tool collision.
@@ -1321,7 +1326,7 @@ export class ThreadManager {
 			terminalCandidates.length = 0;
 			overflowContinuation = undefined;
 			retryingCandidate = undefined;
-			session.resetIncludedOperationFailure?.();
+			session.resetIncludedOperationFailure?.(recordTerminalFailure);
 			// Test doubles that bypass openWorkerFor's callback still receive capture.
 			if (unsubscribe === undefined) unsubscribe = session.subscribe(observeWorkerEvent);
 
@@ -1347,7 +1352,6 @@ export class ThreadManager {
 				workerCallStarted = true;
 				await promptRun;
 			} catch (error) {
-				if (!signal?.aborted && !this.teardownStarted) failureBeforeStop = error instanceof Error ? error.message : String(error);
 				thrown = { error };
 			}
 			lastExecution = requestContract.latestAccepted();
@@ -1469,7 +1473,7 @@ export class ThreadManager {
 			// behaviour of becoming a FAILED episode, because by then the action was
 			// attempted; a DispatchAbort is raised only from the pre-prompt routing
 			// phase, where nothing has been spent, so it must not manufacture work.
-			if (!signal?.aborted && !this.teardownStarted) failureBeforeStop ??= error instanceof Error ? error.message : String(error);
+			recordTerminalFailure(error instanceof Error ? error.message : String(error));
 			if (this.teardownStarted) observeCancellation("session teardown");
 			if (error instanceof DispatchAbort) {
 				aborted = signal?.aborted === true
@@ -1494,7 +1498,11 @@ export class ThreadManager {
 		} finally {
 			ordinarySucceededBeforeSettlement = workerCallStarted && status === "ok";
 			const ownedSession = session ?? startupSession;
-			if (!signal?.aborted && !this.teardownStarted) failureBeforeStop ??= ownedSession?.includedOperationFailure?.();
+			if (status === "failed" && diagnostics !== undefined) recordTerminalFailure(diagnostics);
+			const retainedError = terminalCandidates[0];
+			if (status === "ok" && retainedError !== undefined) {
+				recordTerminalFailure(retainedError.errorMessage ?? `worker stopReason: ${retainedError.stopReason}`);
+			}
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
 			await ownedSession?.settleManagedOperations?.();
@@ -1527,12 +1535,10 @@ export class ThreadManager {
 			}
 			stoppedAtSettlement = independent && signal?.aborted === true;
 			const stopped = signal?.aborted === true || this.teardownStarted;
-			const terminalBeforeStop = terminalCandidates.find(message => failuresBeforeStop.has(message));
-			const priorReason = reportedRefusal ?? failureBeforeStop ??
-				(terminalBeforeStop && (terminalBeforeStop.errorMessage ?? `worker stopReason: ${terminalBeforeStop.stopReason}`));
-			const separateFailure = (startupFailureOrder !== undefined && !startupCancellation()) || priorReason !== undefined;
-			if (stopped && separateFailure) display.statusReason = priorReason ?? startupFailureDetail;
-			display.status = stopped && !separateFailure ? "cancelled" : status === "failed" || aborted ? "failed" : "successful";
+			if (stopped && terminalFailureBeforeStop !== undefined) display.statusReason = terminalFailureBeforeStop;
+			display.status = stopped
+				? terminalFailureBeforeStop === undefined ? "cancelled" : "failed"
+				: status === "failed" || aborted ? "failed" : "successful";
 			captureExecutionReports = false;
 			unsubscribe?.();
 			if (onAbort) signal?.removeEventListener("abort", onAbort);

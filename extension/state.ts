@@ -296,7 +296,7 @@ export function displayLabel(value: unknown): string {
 	if (typeof value !== "string") return "";
 	const label = value.replace(/[\n\r\t\v\f\u0085\u2028\u2029]/gu, " ")
 		.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, "").trim();
-	return /[^\p{White_Space}\p{Mark}]/u.test(label) ? label : "";
+	return /[^\p{White_Space}\p{Mark}\u2800]/u.test(label) ? label : "";
 }
 
 export function threadDescription(value: unknown): string | undefined {

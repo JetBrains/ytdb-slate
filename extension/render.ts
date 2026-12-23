@@ -18,6 +18,7 @@ type DisplayContext = {
 	isError?: boolean;
 	argsComplete?: boolean;
 	executionStarted?: boolean;
+	args?: unknown;
 	keyHint?: (key: "app.tools.expand", description: string) => string;
 };
 type DisplayOptions = { expanded: boolean; isPartial?: boolean; threadDevMode?: boolean };
@@ -57,9 +58,14 @@ function validDetails(value: unknown): boolean {
 
 /** Remove control characters individually so removal cannot assemble an escape. */
 export function protectDisplay(value: string, oneLine = false): string {
-	const input = oneLine ? value.replace(/[\r\n\t\u2028\u2029]/g, " ") : value;
+	const wellFormed = replaceUnpairedSurrogates(value);
+	const input = oneLine ? wellFormed.replace(/[\r\n\t\u2028\u2029]/g, " ") : wellFormed;
 	const clean = input.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]/g, "");
 	return oneLine ? clean.replace(/[\n\t\u2028\u2029]/g, " ") : clean;
+}
+
+function replaceUnpairedSurrogates(value: string): string {
+	return value.replace(/[\ud800-\udfff]/gu, "\ufffd");
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -67,7 +73,7 @@ function object(value: unknown): Record<string, unknown> {
 		? value as Record<string, unknown> : {};
 }
 function short(value: unknown, limit = 160): string {
-	return typeof value === "string" ? protectDisplay(value, true).slice(0, limit) : "";
+	return typeof value === "string" ? replaceUnpairedSurrogates(protectDisplay(value, true).slice(0, limit)) : "";
 }
 function strings(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
@@ -109,15 +115,25 @@ function callText(tool: string, label: string, args: unknown, theme: ThemeLike, 
 	return new RowText(context?.expanded ? `${title}\n${inspection(args)}` : title);
 }
 
+function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
+	try { return data[key]; } catch { return undefined; }
+}
+
 export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	try {
 		const data = object(args);
-		if (args === null || typeof args !== "object" || Array.isArray(args) ||
+		if (args === null || typeof args !== "object" || Array.isArray(args)) return failedDisplay(tool, theme);
+		const threadLabel = tool === "thread" ? threadDescription(readLabelField(data, "description")) || short(readLabelField(data, "name"), 60) : "";
+		if (threadLabel) {
+			try { return callText(tool, threadLabel, args, theme, context); }
+			catch { return callText(tool, threadLabel, args, theme); }
+		}
+		if (
 			["name", "task", "action"].some((key) => data[key] !== undefined && typeof data[key] !== "string") ||
 			(data.context !== undefined && (!Array.isArray(data.context) || data.context.some((item) => typeof item !== "string")))) {
 			return failedDisplay(tool, theme);
 		}
-		const label = tool === "thread" ? threadDescription(data.description) || short(data.name, 60) : tool === "slate_change" ? short(data.action, 20) : "";
+		const label = tool === "slate_change" ? short(data.action, 20) : "";
 		return callText(tool, label, args, theme, context);
 	} catch {
 		return failedDisplay(tool, theme);
@@ -133,13 +149,15 @@ export function renderCompactResult(
 		const details = object(data.details);
 		const error = context?.isError === true || data.isError === true;
 		const errorText = error ? contentText(result) : undefined;
-		const abortedBeforeSlate = details.displayStatus === undefined && errorText === "Operation aborted";
+		const abortedBeforeSlate = details.displayStatus === undefined && details.status === undefined && details.done !== true &&
+			(errorText === "Operation aborted" || errorText === "Aborted after 1 retry attempt" ||
+				(errorText !== undefined && /^Aborted after (?:[2-9]|[1-9][0-9]+) retry attempts$(?![\s\S])/u.test(errorText)));
 		const cancelled = tool === "thread" && (details.displayStatus === "cancelled" || abortedBeforeSlate);
 		const failed = cancelled || error || (tool !== "episode" && details.status === "failed") ||
 			(tool === "thread" && details.displayStatus === "failed");
 		const partial = !failed && details.done !== true && (context?.isPartial ?? options.isPartial) === true;
 		const expanded = context?.expanded ?? options.expanded;
-		const name = tool === "thread" ? short(details.threadName, 60) || tool : tool;
+		const name = tool === "thread" ? short(details.threadName, 60) || short(readLabelField(object(context?.args), "name"), 60) || tool : tool;
 		const status = cancelled ? "cancelled" : failed ? "failed" : tool !== "thread" ? (partial ? "running" : "done") :
 			details.displayStatus === "waiting" ? "waiting" : details.displayStatus === "running" || (partial && details.done === false) ? "running" :
 				details.displayStatus === "successful" || (details.done === true && details.status === "ok") ? "successful" : "";
@@ -156,8 +174,18 @@ export function renderCompactResult(
 			if (tail?.some((line) => typeof line !== "string")) return failedDisplay(tool, theme);
 			const inspected = tail
 				? { ...details, lines: tail, earlierLines: Math.max(0, (lines as unknown[]).length - 50) } : data.details;
+			const progressHeader = `[${details.threadName}] ${status}\n`;
+			let body = errorReason ?? errorText ?? contentText(result);
+			let expandedDetails = inspected;
+			if (tool === "thread" && streaming && (status === "waiting" || status === "running") &&
+				details.displayStatus === status && body.startsWith(progressHeader)) {
+				body = body.slice(progressHeader.length);
+				const progressDetails = { ...object(inspected) };
+				delete progressDetails.displayStatus;
+				expandedDetails = progressDetails;
+			}
 			if (tool === "thread" && reason) text += `\n  ${reason}`;
-			text += `\n${protectDisplay(errorReason ?? errorText ?? contentText(result))}\nDetails:\n${inspection(inspected)}`;
+			text += `\n${protectDisplay(body)}\nDetails:\n${inspection(expandedDetails)}`;
 		} else {
 			if (partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
 			const showDiagnostics = tool !== "thread" || options.threadDevMode === true || failed;

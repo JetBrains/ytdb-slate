@@ -59,7 +59,7 @@ interface RegisteredThreadTool {
     signal: AbortSignal | undefined,
     onUpdate: undefined,
     ctx: ExtensionContext,
-  ): Promise<unknown>;
+  ): Promise<{ isError?: boolean }>;
 }
 
 function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: RegisteredThreadTool; calls: DispatchOptions[] } {
@@ -91,7 +91,7 @@ function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: Registere
 
 const ctx = { sessionManager: { getSessionId: () => "thread-type" }, modelRegistry: { find: (provider: string, id: string) => provider === "test" && id === "worker" ? { provider, id } : undefined, hasConfiguredAuth: () => true, getAvailable: async () => [] } } as unknown as ExtensionContext;
 
-test("thread tool enforces the creation type and publishes the closed vocabulary", async () => {
+test("thread tool enforces the creation type and publishes the closed vocabulary", { timeout: 3_000 }, async () => {
   const { tool, calls } = registeredThreadTool();
   const allowed = "researcher, reviewer, adversarial, implementer, general";
   assert.match(tool.description, /See the `type` parameter for the thread-type choices and their meanings\./);
@@ -137,10 +137,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   }
 
   for (const type of THREAD_TYPES) {
-    await tool.execute(type, { ...TEST_ROUTE, task: `create ${type}`, description: "Run work.", type }, undefined, undefined, ctx);
+    assert.notEqual((await tool.execute(type, { ...TEST_ROUTE, task: `create ${type}`, description: "Run work.", type }, undefined, undefined, ctx)).isError, true);
   }
   assert.deepEqual(calls.map((call) => call.type), [...THREAD_TYPES]);
-  await tool.execute("selected", { ...TEST_ROUTE, task: "review", description: "Review work.", type: "reviewer", reviewPerspectives: ["Security reviewer"] }, undefined, undefined, ctx);
+  assert.notEqual((await tool.execute("selected", { ...TEST_ROUTE, task: "review", description: "Review work.", type: "reviewer", reviewPerspectives: ["Security reviewer"] }, undefined, undefined, ctx)).isError, true);
   assert.deepEqual(calls.at(-1)?.reviewPerspectives, ["Security reviewer"]);
 });
 
@@ -152,12 +152,21 @@ test("thread descriptions require visible text and accept at most 200 characters
     assert.partialDeepStrictEqual(result, { isError: true, content: [{ type: "text", text: "description must be visible text of at most 200 characters." }] });
   }
   assert.equal(calls.length, 0);
-  await tool.execute("limit", { ...base, description: "🍎".repeat(200) }, undefined, undefined, ctx);
+  assert.notEqual((await tool.execute("limit", { ...base, description: "🍎".repeat(200) }, undefined, undefined, ctx)).isError, true);
   assert.equal(calls[0]?.description, "🍎".repeat(200));
   assert.equal(calls[0]?.task, "x");
 });
 
-test("thread tool returns a failed episode with failed status", async () => {
+test("thread rejects a blank Braille description but accepts dotted Braille", { timeout: 3_000 }, async () => {
+  const { tool, calls } = registeredThreadTool();
+  const args = { ...TEST_ROUTE, task: "read", type: "general" };
+  assert.equal((await tool.execute("blank", { ...args, description: " \u2800\u2800 " }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls.length, 0);
+  assert.notEqual((await tool.execute("dot", { ...args, description: "\u2800⠁" }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls[0]?.description, "\u2800⠁");
+});
+
+test("thread tool returns a failed episode with failed status", { timeout: 3_000 }, async () => {
   const { tool } = registeredThreadTool("failed");
   const result = await tool.execute("failed", { ...TEST_ROUTE, task: "x", description: "Run work.", type: "general" }, undefined, undefined, ctx) as {
     content: Array<{ text: string }>;

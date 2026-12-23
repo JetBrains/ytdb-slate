@@ -68,7 +68,7 @@ export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["sess
 	/** First failed admitted operation or Pi command after the startup boundary. */
 	includedOperationFailure(): string | undefined;
 	/** Start a new action without attributing completed startup work to it. */
-	resetIncludedOperationFailure(): void;
+	resetIncludedOperationFailure(onFailure?: (reason: string) => void): void;
 	/** Emit worker session_shutdown once, then dispose even when a handler fails. */
 	shutdownWorker(): Promise<void>;
 };
@@ -273,7 +273,7 @@ export interface WorkerRequestContract {
 }
 
 /** One action-local request owner. It stores only the latest accepted pair. */
-export function createWorkerRequestContract(ownerSignal?: AbortSignal): WorkerRequestContract {
+export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -282,7 +282,11 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal): WorkerRe
 	const fail = (): never => { throw new Error(WORKER_REQUEST_CONTRACT_ERROR); };
 	// One attempted request was blocked here. The message is constant, so a later
 	// refusal cannot replace the first one with different text.
-	const refuse = (): never => { refused = WORKER_REQUEST_CONTRACT_ERROR; return fail(); };
+	const refuse = (): never => {
+		refused = WORKER_REQUEST_CONTRACT_ERROR;
+		onRefusal?.(refused);
+		return fail();
+	};
 	return {
 		invalidationSignal: invalidation.signal,
 		ownerSignal,
@@ -760,6 +764,12 @@ export async function openWorkerSession(opts: {
 	const activeManagedOperations = new Set<Promise<unknown>>();
 	const startupManagedOperations = new Set<Promise<unknown>>();
 	let includedFailure: string | undefined;
+	let onIncludedFailure: ((reason: string) => void) | undefined;
+	const recordIncludedFailure = (reason: string) => {
+		if (includedFailure !== undefined) return;
+		includedFailure = reason;
+		onIncludedFailure?.(reason);
+	};
 	const extensionError = (error: { extensionPath: string; event: string; error: string }) => {
 		if (
 			!managedAdmissionOpen &&
@@ -772,7 +782,7 @@ export async function openWorkerSession(opts: {
 		const phase = error.event === "session_start" ? "startup" : lifecyclePhase;
 		if (phase === "startup") startupErrors.push(detail);
 		if (phase === "running" && error.event === "command") {
-			includedFailure ??= `slate: worker extension running failed — ${detail}`;
+			recordIncludedFailure(`slate: worker extension running failed — ${detail}`);
 		}
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
@@ -790,8 +800,9 @@ export async function openWorkerSession(opts: {
 		includedOperationFailure(): string | undefined {
 			return includedFailure;
 		},
-		resetIncludedOperationFailure(): void {
+		resetIncludedOperationFailure(onFailure?: (reason: string) => void): void {
 			includedFailure = undefined;
+			onIncludedFailure = onFailure;
 		},
 		settleManagedOperations(): Promise<void> {
 			if (settlementPromise !== undefined) return settlementPromise;
@@ -848,7 +859,9 @@ export async function openWorkerSession(opts: {
 			(error: unknown) => {
 				activeManagedOperations.delete(operation);
 				startupManagedOperations.delete(operation);
-				if (lifecyclePhase === "running") includedFailure ??= `included message call failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`;
+				if (lifecyclePhase === "running") {
+					recordIncludedFailure(`included message call failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+				}
 			},
 		);
 		return operation;

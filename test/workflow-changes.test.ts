@@ -278,6 +278,7 @@ function harness(t: import("node:test").TestContext, trusted = true) {
     on(name: string, handler: (event: any, ctx: ExtensionContext) => unknown) { events.set(name, [...(events.get(name) ?? []), handler]); },
     registerCommand(name: string, command: { handler: (args: string, ctx: ExtensionContext) => unknown }) { commands.set(name, command); },
     registerTool(tool: Tool & { name: string }) { tools.set(tool.name, tool); },
+    registerToolRenderer() {},
     getActiveTools: () => active,
     setActiveTools(names: string[]) { active = names; },
     getAllTools: () => [...tools.values()],
@@ -631,7 +632,7 @@ test("implementer receives its report path and approved method with and without 
   const guidanceBytes: number[] = [];
   for (const source of [undefined, "change-20261004T000000Z-" + "d".repeat(32)]) {
     store.sourceChange = source;
-    await thread.execute("id", { ...call, trackNumber: 3 }, undefined, undefined, {});
+    assert.notEqual((await thread.execute("id", { ...call, trackNumber: 3 }, undefined, undefined, {})).isError, true);
     assert.match(task!, new RegExp(`slate-changes/${store.currentChange}/track-3-implementer-report.md`));
     assert.equal(task!.includes("<number>"), false);
     assertReportMethod(task!);
@@ -646,7 +647,7 @@ test("implementer receives its report path and approved method with and without 
     const originalTask = task!;
     assert.ok(readFileSync(CHANGE_RECORDS_DOC, "utf8").includes("Implementers write only their own reports and assigned implementation maps."));
     for (const fix of ["Agentic-review fix", "User-review fix"]) {
-      await thread.execute("id", { ...call, task: fix, trackNumber: 3 }, undefined, undefined, {});
+      assert.notEqual((await thread.execute("id", { ...call, task: fix, trackNumber: 3 }, undefined, undefined, {})).isError, true);
       assertMapMethod(task!);
       assertReportMethod(task!);
     }
@@ -742,7 +743,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
   for (const source of [false, true]) for (const role of ["Implementer", "Fixer"]) {
     store.sourceChange = source ? "change-20261004T000000Z-" + "d".repeat(32) : undefined;
     const task = role === "Fixer" ? "Agentic-review fix" : "Make the fix";
-    await thread!.execute("id", { type: "implementer", task, description: "Make the fix.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {});
+    assert.notEqual((await thread!.execute("id", { type: "implementer", task, description: "Make the fix.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {})).isError, true);
     assertMapMethod(rendered);
     assertReportMethod(rendered);
     assert.doesNotMatch(rendered, /record-write-pending\.md|RECORD_WRITE_PENDING_DOC/);
@@ -824,6 +825,11 @@ test("dispatch validates original and changed identifiers through real Pi prepar
     { type: "toolCall", id: "test", name: "thread", arguments: args as never },
     { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall: hook ? async (context) => { await hook(context); return undefined; } : undefined },
   );
+  for (const description of [null, 42, false, "\u2800"]) {
+    const result = await invoke({ ...call, description, trackNumber: "1" });
+    assert.equal(result.isError, true, String(description));
+    assert.deepEqual(tasks, []);
+  }
   const { description: _description, ...missingDescription } = call;
   const missing = await invoke({ ...missingDescription, trackNumber: "1" });
   assert.equal(missing.isError, true);

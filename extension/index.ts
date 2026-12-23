@@ -61,6 +61,7 @@ import {
 import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
+import { defaultRow } from "./render.ts";
 import {
 	createWorkerExtensionResolver,
 	EMPTY_WORKER_EXTENSION_SET,
@@ -113,6 +114,12 @@ export default function (pi: ExtensionAPI) {
 
 	let manager = new ThreadManager(store, {}, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 
+	pi.registerToolRenderer((name, next) => {
+		const definition = next();
+		if (definition !== undefined) return definition;
+		if (name === "thread_status" || name === "thread_result" || name === "handoff") return defaultRow(name);
+		return undefined;
+	});
 	registerSlateTools(pi, store, () => manager);
 	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 

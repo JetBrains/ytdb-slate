@@ -121,6 +121,7 @@ class CapturingExtensionApi {
   }
 
   registerCommand(): void {}
+  registerToolRenderer(): void {}
   registerTool(tool: RegisteredTool): void { this.tools.set(tool.name, tool); }
   getActiveTools(): string[] { return []; }
   setActiveTools(): void {}
@@ -242,7 +243,7 @@ test("one main session gives every worker the same cache key and one shared requ
   assert.equal(second.delegatedRequests, 0, "a cancelled waiter must never delegate its request");
 
   first.finishPrompt();
-  await firstDispatch;
+  assert.notEqual((await firstDispatch).isError, true);
   assert.deepEqual(warnings, []);
 });
 
@@ -260,7 +261,7 @@ test("a second main session issues a new cache key and an empty request budget",
   assert.equal(oldWorker.delegatedRequests, 1);
   const firstKey = await cacheKeyOf(oldWorker);
   oldWorker.finishPrompt();
-  await oldDispatch;
+  assert.notEqual((await oldDispatch).isError, true);
 
   // The first live request in a new main session must delegate immediately. A
   // second live request must then wait on that new session's own threshold.
@@ -292,7 +293,7 @@ test("a second main session issues a new cache key and an empty request budget",
   assert.equal(blockedWorker.delegatedRequests, 0);
 
   freshWorker.finishPrompt();
-  await freshDispatch;
+  assert.notEqual((await freshDispatch).isError, true);
   assert.equal(opened.length, 3);
   assert.deepEqual(warnings, []);
 });

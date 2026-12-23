@@ -16,6 +16,8 @@ import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
+import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
+import { initTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchResult } from "../extension/threads.ts";
 import { openWorkerSession, type WorkerSession, changeGuidance, isJudgementThreadType, workerSystemPromptBlocks, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract } from "../extension/worker.ts";
@@ -843,7 +845,7 @@ test("ThreadManager carries no pause rejection", () => {
   assert.equal(/this\.store\.paused/.test(source), false);
   assert.equal(source.includes("Slate is paused for handoff"), false);
 });
-test("removed fields are absent from the schema and rejected before creation", async () => {
+test("removed fields are absent from the schema and rejected before creation", { timeout: 3_000 }, async () => {
   let threadTool: any;
   const pi = { registerTool(tool: any) { if (tool.name === "thread") threadTool = tool; } } as ExtensionAPI;
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
@@ -2472,12 +2474,15 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   let contract!: WorkerRequestContract;
   let reportCleanup: Parameters<typeof hooks.closing>[0];
   let workerReport!: (message: string) => void;
+  let includedOperationFailure: ((detail: string) => void) | undefined;
   let entries = 0;
   const session = {
     messages, model: { provider: "test", id: "worker", contextWindow: 10_000 }, thinkingLevel: "off",
     subscribe(listener: (event: Record<string, unknown>) => void) { listeners.add(listener); return () => listeners.delete(listener); },
     async setModel(model: { provider: string; id: string; contextWindow: number }) { session.model = model; },
     setThinkingLevel(level: string) { session.thinkingLevel = level; },
+    async settleManagedOperations() {},
+    resetIncludedOperationFailure(onFailure?: (message: string) => void) { includedOperationFailure = onFailure; },
     async abort() {}, shutdownWorker: () => hooks.closing(reportCleanup),
     async sendCustomMessage() {},
     prompt(): Promise<void> { return Promise.resolve(); },
@@ -2489,6 +2494,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
       thread: ThreadRecord;
       requestContract: WorkerRequestContract;
       observeSession(session: unknown): void;
+      observeStartupFailure?(detail: string): void;
       report(message: string): void;
       reportCleanup?: Parameters<typeof hooks.closing>[0];
     }): Promise<{ session: typeof session }>;
@@ -2508,7 +2514,11 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     internals.requestContracts.set(args.thread.id, contract);
     internals.live.set(args.thread.id, session);
     args.observeSession(session);
-    await hooks.opening();
+    try { await hooks.opening(); }
+    catch (error) {
+      args.observeStartupFailure?.(String((error as Error).message));
+      throw error;
+    }
     return { session };
   };
   const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
@@ -2543,8 +2553,10 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     joinOnCleanup(action.terminal);
     return action;
   };
-  return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate,
-    joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message) };
+  const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
+  return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
+    joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message),
+    includedFailure: (message: string) => includedOperationFailure?.(message) };
 }
 
 function startGate() {
@@ -3031,6 +3043,7 @@ for (const scenario of ["success", "success with async scheduling", "success wit
       closing.release();
       const output = await result;
       const status = mode === "success" ? "ok" : "failed";
+      if (mode === "success") assert.notEqual(output.isError, true);
       assert.partialDeepStrictEqual(output.details, { episodeId: "t1.e1", status, displayStatus: status === "ok" ? "successful" : "failed" });
       assert.partialDeepStrictEqual(updates.at(-1), { done: true, threadId: "t1", status });
       assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
@@ -3058,21 +3071,108 @@ for (const scenario of ["success", "success with async scheduling", "success wit
 test("thread rows report a real wait and restore the saved description", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t);
   for (const full of [false, true]) {
-    const updates: string[] = [];
+    initTheme(undefined, false);
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    const updates: Array<Parameters<NonNullable<Parameters<typeof tool.execute>[3]>>[0]> = [];
     if (full) await f.internals.semaphore.acquire();
-    const action = f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, undefined, p => {
-      updates.push(p.displayStatus!);
-      if (p.displayStatus === "waiting") f.internals.semaphore.release();
-    }));
+    const action = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
+    if (full) {
+      await nextTurn();
+      assert.equal(f.internals.semaphore.waiters.length, 1);
+      f.internals.semaphore.release();
+    }
     const result = await action;
-    assert.equal(updates[0], full ? "waiting" : "running");
-    assert.equal(updates.includes("waiting"), full);
-    assert.equal(updates.at(-1), "successful");
+    assert.notEqual(result.isError, true);
+    const status = (update: typeof updates[number]) => (update.details as { displayStatus?: string }).displayStatus;
+    assert.equal(status(updates[0]!), full ? "waiting" : "running");
+    assert.equal(updates.map(status).includes("waiting"), full);
+    assert.equal(status(updates.at(-1)!), "successful");
+    for (const update of updates.filter(update => status(update) !== "successful")) {
+      const expected = status(update);
+      assert.match(update.content[0]?.type === "text" ? update.content[0].text : "", new RegExp(`^\\[[^\\]]+\\] ${expected}\\n`));
+      for (const expanded of [false, true]) {
+        const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+        row.setExpanded(expanded);
+        row.markExecutionStarted();
+        row.updateResult({ ...update, isError: false }, true);
+        const rendered = row.render(120).join("\n");
+        assert.deepEqual(rendered.match(/\b(?:waiting|running|successful|failed|cancelled)\b/gu), [expected]);
+      }
+    }
     const restored = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
     restored.adoptSnapshot(f.store.snapshot(), f.ctx);
-    assert.equal(restored.threads.get(result.thread.id)?.description, f.opts.description);
+    assert.equal(restored.threads.get((result.details as { threadId: string }).threadId)?.description, f.opts.description);
   }
 });
+
+for (const scenario of ["retry wait", "replacement", "backup route", "overflow", "load warning",
+  "load warning teardown", "prompt preparation", "no message", "fatal startup", "refusal", "final error", "included operation"] as const) {
+  test(`thread stop uses decided failure evidence: ${scenario}`, { timeout: 3_000 }, async (t) => {
+    const f = startFixture(t, scenario === "backup route");
+    const stop = new AbortController();
+    const held = f.gate();
+    const neverStarted = scenario === "prompt preparation";
+    if (neverStarted) {
+      const prompt = f.session.prompt;
+      f.session.prompt = async () => { await held.hold(); return prompt(); };
+    }
+    if (scenario === "load warning" || scenario === "load warning teardown") {
+      f.hooks.opening = async () => f.report("slate: worker extension failed to load fixture");
+    }
+    if (scenario === "fatal startup") f.hooks.opening = async () => { throw new Error("fatal startup fixture"); };
+    const settleStop = scenario === "no message" || scenario === "fatal startup" || scenario === "final error";
+    if (settleStop) f.session.settleManagedOperations = held.hold;
+    f.prompt.run = async () => {
+      if (scenario === "no message") return;
+      if (scenario === "final error") { f.answer("", "terminal fixture error"); return; }
+      if (scenario === "refusal") {
+        assert.throws(f.refuse, /Slate route contract violation/);
+      }
+      if (scenario === "included operation") f.includedFailure("included operation failed");
+      if (scenario === "backup route" && f.entries() === 1) {
+        f.answer("", "temporary timeout");
+        f.emit({ type: "agent_end", willRetry: true });
+        f.emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1 });
+        f.answer("", "temporary timeout");
+        f.emit({ type: "agent_end", willRetry: false });
+        f.emit({ type: "auto_retry_end", success: false, attempt: 1 });
+        return;
+      }
+      if (scenario === "retry wait" || scenario === "replacement") {
+        f.answer("", "503 service unavailable");
+        f.emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1 });
+      }
+      if (scenario === "overflow") {
+        f.answer("", "prompt is too long");
+        f.emit({ type: "compaction_end", reason: "overflow", willRetry: true, result: {} });
+      }
+      await held.hold();
+      if (scenario === "replacement") f.answer("", "Operation aborted");
+    };
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    const result = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, stop.signal, undefined, f.ctx as ExtensionToolContext)));
+    await held.entered;
+    const teardown = scenario === "load warning teardown" ? f.manager.disposeAll() : undefined;
+    if (!teardown) stop.abort();
+    held.release();
+    const output = await result;
+    await teardown;
+    if (scenario === "backup route") assert.equal(f.entries(), 2);
+    const expected = settleStop || scenario === "refusal" || scenario === "included operation" ? "failed" : "cancelled";
+    const reason = scenario === "no message" ? "worker produced no assistant message" :
+      scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ? "terminal fixture error" :
+      scenario === "refusal" ? "Slate route contract violation." : scenario === "included operation" ? "included operation failed" :
+      "Stopped by the user or by the end of the session.";
+    for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
+      assert.partialDeepStrictEqual(saved.details, { displayStatus: expected });
+      const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
+      assert.equal(view[0]!.trimEnd().split(" ").at(-1), expected);
+      assert.equal(view[1]!.trim(), reason);
+    }
+  });
+}
 
 for (const ending of ["startup", "partial", "separate failure", "worker error", "storage"] as const) {
   test(`thread row retains its selected status after ${ending}`, { timeout: 3_000 }, async (t) => {
@@ -3083,10 +3183,11 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
     if (ending === "startup") f.hooks.opening = async () => stop.abort();
+    if (ending === "separate failure") f.session.settleManagedOperations = async () => stop.abort();
     f.prompt.run = async () => {
       if (ending === "partial" || ending === "storage") f.answer("Completed work.");
       if (ending === "separate failure" || ending === "worker error") f.answer("", "Operation aborted");
-      if (ending === "partial" || ending === "separate failure") stop.abort();
+      if (ending === "partial") stop.abort();
     };
     const output = await f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, stop.signal, undefined, f.ctx as ExtensionToolContext)));
     const cancelled = ending === "startup" || ending === "partial";
@@ -3098,8 +3199,9 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.match(view[0]!.trimEnd(), new RegExp(` ${expected}$`));
-      if (cancelled) assert.match(view[1]!, /Stopped by the user or by the end of the session\./);
-      if (ending === "separate failure") assert.match(view[1]!, /Operation aborted/);
+      const reason = cancelled ? "Stopped by the user or by the end of the session." :
+        ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
+      assert.equal(view[1]!.trim(), reason);
     }
   });
 }
@@ -3133,12 +3235,20 @@ for (const status of ["successful", "failed", "cancelled"] as const) {
     };
     const first = await f.independent();
     await task.entered;
-    const waiting = await f.independent();
+    let display: unknown;
+    const waiting = await f.independent({ ...f.opts, onErrorDisplay(details) { display = details; } });
     const second = await f.independent();
     f.manager.stopIndependent(waiting.id);
     assert.equal(f.internals.semaphore.waiters.length, 1);
     assert.equal(f.store.threads.get(waiting.id)?.status, "cancelled");
     await assert.rejects(waiting.terminal, /cancelled by the session owner/);
+    assert.partialDeepStrictEqual(display, { displayStatus: "cancelled" });
+    const stopped = { details: display, isError: true };
+    for (const saved of [stopped, JSON.parse(JSON.stringify(stopped))]) for (const expanded of [false, true]) {
+      const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
+      assert.equal(view[0]!.trimEnd().split(" ").at(-1), "cancelled");
+      assert.equal(view[1]!.trim(), "Stopped by the user or by the end of the session.");
+    }
     assert.equal(await waiting.start, undefined);
     for (const read of [lookup.status, lookup.result]) {
       assert.partialDeepStrictEqual((await read(waiting.id)).details, { status: "cancelled", outcomeReason: "cancelled by the session owner", episodeId: undefined, complete: true });

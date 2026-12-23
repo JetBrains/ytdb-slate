@@ -16,6 +16,7 @@ class Api {
   tools = new Map<string, any>();
   on(name: string, handler: Handler) { this.handlers.set(name, [...this.handlers.get(name) ?? [], handler]); }
   registerTool(tool: any) { this.tools.set(tool.name, tool); }
+  registerToolRenderer() {}
   registerCommand() {}
   getActiveTools() { return []; }
   setActiveTools() {}
@@ -251,7 +252,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
       import slate from ${JSON.stringify(new URL("../extension/index.ts", import.meta.url).href)};
       const handlers = new Map();
       slate({ on(name, handler) { if (!handlers.has(name)) handlers.set(name, handler); },
-        registerTool() {}, registerCommand() {}, getActiveTools() { return []; },
+        registerTool() {}, registerToolRenderer() {}, registerCommand() {}, getActiveTools() { return []; },
         setActiveTools() {}, getAllTools() { return []; }, appendEntry() {},
         sendMessage() {}, getThinkingLevel() {} });
       await handlers.get("session_start")({}, {
