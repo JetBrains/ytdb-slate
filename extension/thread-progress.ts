@@ -7,10 +7,10 @@ export class ThreadProgress<T> {
 	private next = -Infinity;
 	private closed = false;
 	private readonly send: (value: T) => void;
-	private readonly warn: (error: unknown) => boolean;
+	private readonly warn: (error: unknown, value?: T) => void;
 	private readonly now: () => number;
 
-	constructor(send: (value: T) => void, warn: (error: unknown) => boolean, now = () => performance.now()) {
+	constructor(send: (value: T) => void, warn: (error: unknown, value?: T) => void, now = () => performance.now()) {
 		this.send = send;
 		this.warn = warn;
 		this.now = now;
@@ -32,10 +32,12 @@ export class ThreadProgress<T> {
 			}
 		}
 		this.next = this.now() + 1000;
-		try { this.send(snapshot()); }
-		catch (error) {
-			const changed = this.warn(error);
-			if (changed && !this.pending) this.update(snapshot);
+		let value: T | undefined;
+		try {
+			value = snapshot();
+			this.send(value);
+		} catch (error) {
+			this.warn(error, value);
 		}
 	}
 

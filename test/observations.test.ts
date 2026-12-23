@@ -783,7 +783,7 @@ test("observation distinguishes an empty startup branch from an unanchored branc
   }
 });
 
-test("public dispatch gates each grammar warning by outcome and judgement type", async t => {
+test("public dispatch gates each grammar warning by outcome and judgement type", { timeout: 5000 }, async t => {
   const tick = controlProgressTime(t);
   const root = temporaryRoot();
   try {
@@ -913,7 +913,7 @@ function controlProgressTime(t: import("node:test").TestContext) {
   return () => { now += 1000; t.mock.timers.tick(1000); };
 }
 
-test("dispatch routes observation and judgement warnings through results and progress", async t => {
+test("dispatch routes observation and judgement warnings through results and progress", { timeout: 5000 }, async t => {
   const tick = controlProgressTime(t);
   const root = temporaryRoot();
   try {

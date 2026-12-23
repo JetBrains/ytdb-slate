@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ThreadProgress, threadModeWarning } from "../extension/thread-progress.ts";
@@ -10,24 +11,19 @@ const theme = { fg: (_: string, text: string) => text, bold: (text: string) => t
 test("one timer delivers the latest snapshot without another event and stops at the end", t => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	const sent: { lines: string[] }[] = [];
-	const lines = ["waiting"];
-	const snapshot = () => ({ lines: [...lines] });
+	const snapshot = (...lines: string[]) => () => ({ lines });
 	const progress = new ThreadProgress<{ lines: string[] }>(value => sent.push(value), () => assert.fail("unexpected warning"), Date.now);
-	progress.update(snapshot);
-	lines.push("running");
-	progress.update(snapshot);
+	progress.update(snapshot("waiting"));
+	progress.update(snapshot("waiting", "running"));
 	t.mock.timers.tick(999);
 	assert.deepEqual(sent, [{ lines: ["waiting"] }]);
-	lines.push("worker response");
-	progress.update(snapshot);
+	progress.update(snapshot("waiting", "running", "worker response"));
 	t.mock.timers.tick(1);
 	assert.deepEqual(sent[1], { lines: ["waiting", "running", "worker response"] });
-	lines.push("another tool");
-	progress.update(snapshot);
-	lines.push("done");
-	progress.update(snapshot, true);
+	progress.update(snapshot("another tool"));
+	progress.update(snapshot("done"), true);
 	assert.deepEqual(sent.map(value => value.lines.at(-1)), ["waiting", "worker response", "done"]);
-	progress.update(snapshot);
+	progress.update(snapshot("late"));
 	t.mock.timers.tick(10_000);
 	assert.equal(sent.length, 3);
 });
@@ -38,14 +34,28 @@ test("closing clears a pending update", t => {
 		const progress = new ThreadProgress(value => sent.push(String(value)), () => false, Date.now);
 		progress.update(() => "waiting");
 		progress.update(() => "running");
+		const handle = t.mock.method(globalThis, "clearTimeout");
 		progress.close();
+		assert.ok(handle.mock.calls[0]?.arguments[0]);
 		t.mock.timers.tick(1000);
 		progress.update(() => "cancelled", true);
 		t.mock.timers.tick(1000);
 		assert.deepEqual(sent, ["waiting"]);
 });
 
-test("a timer callback failure becomes one warning and the next snapshot carries it", t => {
+test("a pending timer does not keep a child alive", () => {
+	const module = new URL("../extension/thread-progress.ts", import.meta.url);
+	const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+		import { ThreadProgress } from ${JSON.stringify(module.href)};
+		const progress = new ThreadProgress(console.log, () => {});
+		progress.update(() => "first");
+		progress.update(() => "pending");
+	`], { timeout: 3000, encoding: "utf8" });
+	assert.equal(child.status, 0, String(child.error ?? child.stderr));
+	assert.equal(child.stdout, "first\n");
+});
+
+test("a timer callback failure becomes one warning and the next change carries it", t => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	const sent: string[] = [];
 	const warnings: unknown[] = [];
@@ -66,6 +76,8 @@ test("a timer callback failure becomes one warning and the next snapshot carries
 	assert.deepEqual(sent, ["waiting"]);
 	fail = false;
 	t.mock.timers.tick(1000);
+	assert.deepEqual(sent, ["waiting"]);
+	progress.update(() => warnings.length > 0 ? "warned" : "running");
 	assert.deepEqual(sent, ["waiting", "warned"]);
 	progress.close();
 });
@@ -163,7 +175,24 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 	const legacy = renderThreadResult({ details: { done: true, status: "ok", ranModel: "physical", episodeId: "e1" } }, { expanded: true }, theme);
 	assert.deepEqual(legacy.render(100).map(line => line.trimEnd()), ["✓ thread successful", "episode ID: e1"]);
 	const noAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "" } }, { expanded: true }, theme);
-	assert.equal(noAnswer.render(100)[1]?.trimEnd(), "|The worker gave no final answer.");
+	assert.equal(noAnswer.render(100)[1]?.trimEnd(), "The worker gave no final answer.");
+	const sameAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "The worker gave no final answer." } }, { expanded: true }, theme);
+	assert.equal(sameAnswer.render(100)[1]?.trimEnd(), "|The worker gave no final answer.");
+});
+
+test("a failed expanded row uses the failed tool or a plain fallback", () => {
+	for (const displayFailure of ["Tool failed: read", undefined]) {
+		const result = { details: { displayStatus: "failed", displayReason: "", displayFailure } };
+		const view = renderThreadResult(result, { expanded: true }, theme).render(80);
+		assert.deepEqual(view.map(line => line.trim()), ["✗ thread failed", displayFailure ?? "Action failed."]);
+	}
+});
+
+test("a cancelled row with two explicit reasons keeps both", () => {
+	const result = { details: { displayStatus: "cancelled", displayStatusReason: "first reason", displayReason: "second reason" } };
+	const view = renderThreadResult(result, { expanded: true }, theme).render(80);
+	assert.deepEqual(view.map(line => line.trim()), ["✗ thread cancelled",
+		"Stopped by the user or by the end of the session.", "first reason", "second reason"]);
 });
 
 test("the regular-mode warning uses the current terminal and a mark in any branch", { timeout: 3000 }, async () => {

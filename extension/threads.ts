@@ -150,6 +150,7 @@ export interface DispatchProgress {
 	displayWarning?: boolean;
 	displayFailureReason?: string;
 	displayWarningSummary?: string;
+	displayWaitingWarning?: string;
 	displayPreview?: string;
 	displayAnswer?: string;
 	displayReason?: string;
@@ -350,7 +351,6 @@ export class ThreadManager {
 	private closingWorkers = new Set<Promise<void>>();
 	/** Dispatch finalizers that manager teardown must join before it can return. */
 	private actionFinalizers = new Map<string, Promise<void>>();
-	private actionProgress = new Set<ThreadProgress<DispatchProgress>>();
 	private readonly independentEnabled: boolean;
 	private readonly independentStops = new Map<string, AbortController>();
 	private quitting = false;
@@ -857,18 +857,21 @@ export class ThreadManager {
 		const cleanupWarnings: string[] = [];
 		const lines: string[] = [];
 		const progressWarnings: string[] = [];
-		const progress = onProgress && new ThreadProgress(onProgress, error => {
+		const progress = onProgress && new ThreadProgress(onProgress, (error, update) => {
 			let detail = "unknown error";
 			try { detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200); } catch { /* Keep the fallback. */ }
 			const message = `slate: progress callback failed — ${detail}`;
-			if (progressWarnings.includes(message)) return false;
+			if (update?.displayStatus === "waiting") {
+				display.waitingWarning = message;
+				display.warn(message);
+				return;
+			}
+			if (progressWarnings.includes(message)) return;
 			display.warn(message);
 			progressWarnings.push(message);
 			warnings.push(message);
 			lines.push(`⚠ ${message}`);
-			return true;
 		});
-		if (progress) this.actionProgress.add(progress);
 		const retainEarlyOutcome = (reason: string) => {
 			if (thread.status !== "queued" && thread.status !== "running") return;
 			thread.status = signal?.aborted ? "cancelled" : "failed";
@@ -933,10 +936,7 @@ export class ThreadManager {
 					}
 				}
 			} finally {
-				if (progress) {
-					progress.close();
-					this.actionProgress.delete(progress);
-				}
+				progress?.close();
 				if (temporary) this.store.actionTemporaryOwners.delete(temporary);
 				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
 					this.finalWarnings.set(thread, [...warnings, ...cleanupWarnings]);
@@ -1013,6 +1013,13 @@ export class ThreadManager {
 		let startupSession: OpenedWorkerSession | undefined;
 		let shutdownPromise: Promise<void> | undefined;
 		const closeOwnedWorker = () => shutdownPromise ??= this.closeWorker(thread.id, session ?? startupSession);
+		const closeBeforeFinal = async () => {
+			try { await closeOwnedWorker(); }
+			catch (error) {
+				emit(true, "failed");
+				throw error;
+			}
+		};
 		let unsubscribe: (() => void) | undefined;
 		let onAbort: (() => void) | undefined;
 		let messagesBefore = 0;
@@ -1687,7 +1694,7 @@ export class ThreadManager {
 				if (!independent && saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
-				await closeOwnedWorker();
+				await closeBeforeFinal();
 				emit(true, "failed");
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
@@ -1711,7 +1718,7 @@ export class ThreadManager {
 			this.store.workerCostUsd += totalActionCost;
 			let saveError: unknown;
 			try { this.saveAction(thread, ctx, independent, "save terminal state"); } catch (error) { saveError = error; }
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 			if (saveError !== undefined) {
 				emit(true, "failed");
 				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
@@ -1858,7 +1865,7 @@ export class ThreadManager {
 			if (!independent && saveError !== undefined) {
 				thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 			}
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 			const safeEpisodeId = sanitizeForNotify(episodeId, 80);
 			lines.push(`✗ slate could not store episode ${safeEpisodeId}.`);
 			emit(true, "failed");
@@ -1908,7 +1915,7 @@ export class ThreadManager {
 		} catch (error) {
 			saveError = error;
 		} finally {
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 		}
 		if (saveError !== undefined) {
 			emit(true, "failed");

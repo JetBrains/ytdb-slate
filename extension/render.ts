@@ -37,6 +37,7 @@ export interface DisplayDetails {
 	displayFailureReason?: string;
 	displayWarning?: boolean;
 	displayWarningSummary?: string;
+	displayWaitingWarning?: string;
 	displayPreview?: string;
 	displayAnswer?: string;
 	displayReason?: string;
@@ -131,20 +132,56 @@ function fullLine(value: unknown): string {
 function inspection(value: unknown): string {
 	return protectDisplay(JSON.stringify(value, null, 2) ?? "(none)");
 }
-// Pi can wrap a joined character onto a line that is still wider than the screen.
+const rowSegments = new Intl.Segmenter();
+
+function fitRowLine(line: string, width: number, prefix = ""): string {
+	// Keep theme color sequences. Test the first visible text against the adjacent character.
+	const color = /^(?:\x1b\[[0-9;:]*m)+/u.exec(line)?.[0] ?? "";
+	const text = line.slice(color.length);
+	if (text.charCodeAt(0) > 127) {
+		const adjacent = prefix || " ";
+		const joined = rowSegments.segment(adjacent + text).containing(0)?.segment.length ?? 1;
+		if (joined > 1) line = color + text.slice(joined - 1);
+	}
+	const fits = (body: string) => {
+		const boxed = " " + prefix + body;
+		const right = Math.max(0, width + 2 - visibleWidth(boxed));
+		return visibleWidth(prefix + body) <= width && visibleWidth(boxed + " ".repeat(right)) <= width + 2;
+	};
+	if (fits(line)) return prefix + line;
+	const clipped = truncateToWidth(line, width - prefix.length, "…");
+	return fits(clipped) ? prefix + clipped : prefix || ".";
+}
+
 class RowText extends Text {
-	private fitted?: { source: readonly string[]; width: number; lines: string[] };
-	constructor(text: string) { super(text, 0, 0); }
+	private fitted?: { width: number; lines: string[] };
+	private readonly sourceText: string;
+	private readonly indent: boolean;
+	private readonly mark: boolean;
+	constructor(text: string, indent = false, mark = false) {
+		super(text, 0, 0);
+		this.sourceText = text;
+		this.indent = indent;
+		this.mark = mark;
+	}
+	override invalidate(): void {
+		super.invalidate();
+		this.fitted = undefined;
+	}
 	override render(width: number): string[] {
 		if (width < 1) return [];
-		const source = super.render(width);
-		if (this.fitted?.source === source && this.fitted.width === width) return this.fitted.lines;
-		const lines = source.map(line => {
-			if (visibleWidth(line) <= width) return line;
-			const clipped = truncateToWidth(line, width, "…");
-			return visibleWidth(clipped) <= width ? clipped : ".";
-		});
-		this.fitted = { source, width, lines };
+		if (this.fitted?.width === width) return this.fitted.lines;
+		const lines = this.mark
+			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
+				.map(line => width === 1 ? "|" : fitRowLine(line, width, "|"))
+			: this.indent
+				? this.sourceText.split("\n").flatMap(text => new Text(text, 0, 0).render(width).flatMap((line, index) => {
+					if (index === 0) return [fitRowLine(line, width)];
+					if (width === 1) return [" "];
+					return new Text(line.trimEnd(), 0, 0).render(width - 1).map(part => fitRowLine(part, width, " "));
+				}))
+				: super.render(width).map(line => fitRowLine(line, width));
+		this.fitted = { width, lines };
 		return lines;
 	}
 }
@@ -155,7 +192,7 @@ function failedDisplay(tool: string, theme: ThemeLike): Text {
 
 function callText(tool: string, label: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	const title = theme.fg("toolTitle", theme.bold(tool)) + (label ? ` ${label}` : "");
-	return new RowText(context?.expanded && tool !== "thread" ? `${title}\n${inspection(args)}` : title);
+	return new RowText(context?.expanded && tool !== "thread" ? `${title}\n${inspection(args)}` : title, tool === "thread");
 }
 
 class ThreadRow extends RowText {
@@ -165,23 +202,17 @@ class ThreadRow extends RowText {
 	private cache?: { width: number; lines: string[] };
 
 	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[]) {
-		super(status);
-		this.reason = new RowText(reason);
-		this.marked = new RowText(marked);
-		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line));
+		super(status, true);
+		this.reason = new RowText(reason, true);
+		this.marked = new RowText(marked, false, true);
+		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line, true));
 	}
 
 	override render(width: number): string[] {
 		if (width < 1) return [];
 		if (this.cache?.width === width) return this.cache.lines;
-		const innerWidth = Math.max(1, width - 1);
-		const slateLines = (lines: string[]) => lines.map((line, index) => width === 1
-			? line === "|" ? " " : line
-			: index > 0 || line.startsWith("|") ? ` ${line}` : line);
-		const screen = this.marked.render(innerWidth).slice(-DISPLAY_LINES);
-		const lines = [...slateLines(super.render(innerWidth)), ...slateLines(this.reason.render(innerWidth)),
-			...screen.map(line => width === 1 ? "|" : `|${line}`),
-			...this.warningsAndFacts.flatMap(row => slateLines(row.render(innerWidth)))];
+		const lines = [...super.render(width), ...this.reason.render(width), ...this.marked.render(width),
+			...this.warningsAndFacts.flatMap(row => row.render(width))];
 		this.cache = { width, lines };
 		return lines;
 	}
@@ -193,11 +224,14 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 	const statusReason = fullLine(details.displayStatusReason);
 	const fullReason = fullLine(details.displayReason);
 	const reason = status === "cancelled" ? CANCELLED_REASON :
-		statusReason || fullReason || fullLine(details.displayFailureReason) || fullLine(errorText);
-	const extraReason = status !== "cancelled" && errorText !== undefined && fullReason && fullReason !== reason ? fullReason : "";
+		statusReason || fullReason || fullLine(details.displayFailureReason) || fullLine(errorText) ||
+		(status === "failed" ? fullLine(details.displayFailure) || "Action failed." : "");
 	const body = live ? details.displayPreview : finished ? details.displayAnswer : undefined;
 	const marked = typeof body === "string" ? workerTextTail([{ type: "text", text: body }], !live) : "";
-	const warnings = strings(details.warnings).map(warning => `⚠ ${fullLine(warning)}`);
+	const messages = strings(details.warnings);
+	const waitingWarning = fullLine(details.displayWaitingWarning);
+	if (waitingWarning && !messages.some(message => fullLine(message) === waitingWarning)) messages.unshift(waitingWarning);
+	const warnings = messages.map(warning => `⚠ ${fullLine(warning)}`);
 	if (warnings.length === 0 && details.displayWarning === true) {
 		warnings.push(`⚠ ${fullLine(details.displayWarningSummary) || "Action warning."}`);
 	}
@@ -210,8 +244,10 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		});
 		if (available.length) warnings.push(available.join(" · "));
 	}
-	return new ThreadRow(title, [reason, extraReason].filter(Boolean).map(line => `  ${line}`).join("\n"),
-		marked || (typeof body === "string" && status === "successful" ? "The worker gave no final answer." : ""), warnings);
+	const reported = status !== "cancelled" || statusReason ? [reason, statusReason, fullReason] : [reason];
+	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
+	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
+	return new ThreadRow(title, reasons.join("\n"), marked, warnings);
 }
 
 function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
@@ -297,7 +333,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return new RowText(text);
+		return new RowText(text, tool === "thread");
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -399,6 +435,7 @@ export class ActionDisplayProgress {
 	warning = false;
 	failureReason = "";
 	warningSummary = "";
+	waitingWarning?: string;
 	private warningPriority = 0;
 	private preview = "";
 	private answer?: string;
@@ -449,6 +486,7 @@ export class ActionDisplayProgress {
 			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),
 			displayActivity: this.activity, displayFailure: this.failure,
 			displayFailureReason: this.failureReason, displayWarning: this.warning,
-			displayWarningSummary: this.warningSummary };
+			displayWarningSummary: this.warningSummary,
+			...(this.waitingWarning === undefined ? {} : { displayWaitingWarning: this.waitingWarning }) };
 	}
 }

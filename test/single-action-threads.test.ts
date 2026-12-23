@@ -17,6 +17,7 @@ import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { initTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchProgress, type DispatchResult } from "../extension/threads.ts";
@@ -2501,7 +2502,6 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     }): Promise<{ session: typeof session }>;
     semaphore: { active: number; waiters: unknown[]; acquire(): Promise<void>; release(): void };
     actionFinalizers: Map<string, Promise<void>>;
-    actionProgress: Set<unknown>;
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
   const prompt = { run: async () => { answer("worker output"); } };
@@ -3144,7 +3144,6 @@ for (const finish of ["stop", "teardown"] as const) {
       now += 5000;
       t.mock.timers.tick(5000);
       assert.equal(updates.length, count);
-      assert.equal(f.internals.actionProgress.size, 0);
     } finally {
       held.release();
       await returned;
@@ -3155,22 +3154,39 @@ for (const finish of ["stop", "teardown"] as const) {
 test("a successful compact thread reports regular display mode only through a session notification", { timeout: 3000 }, async t => {
   const f = startFixture(t);
   initTheme(undefined, false);
-  const entries: unknown[] = [];
+  const sessionDir = join(f.ctx.cwd, "test-sessions");
+  let sessionManager = SessionManager.create(f.ctx.cwd, sessionDir);
+  const root = sessionManager.appendCustomEntry("fixture-root");
+  sessionManager.appendMessage({ role: "user", content: "fixture", timestamp: 1 });
+  sessionManager.appendMessage({ role: "assistant", content: [], timestamp: 2, api: "openai-responses", provider: "test",
+    model: "worker", stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
   const notified: [string, string][] = [];
   let tool!: ToolDefinition;
   const pi = {
     registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; },
-    appendEntry(customType: string, data: string) { entries.push({ type: "custom", customType, data }); },
+    appendEntry(customType: string, data: string) { sessionManager.appendCustomEntry(customType, data); },
   };
-  const ctx = { ...f.ctx, mode: "tui", hasUI: true, sessionManager: {
-    getSessionId: () => "regular-mode-success", getEntries: () => entries,
+  const ctx = { ...f.ctx, mode: "tui", hasUI: true, get sessionManager() {
+    return sessionManager;
   }, ui: {
     setWidget(_key: string, factory?: (tui: { mode: string }) => unknown) { factory?.({ mode: "regular" }); },
     notify(message: string, level: string) { notified.push([message, level]); throw new Error("notification failure"); },
   } } as unknown as ExtensionToolContext;
   registerSlateTools(pi as unknown as ExtensionAPI, f.store, () => f.manager);
   const updates: unknown[] = [];
-  for (const id of ["first", "second"]) {
+  for (const id of ["first", "second", "fork"]) {
+    if (id === "second") {
+      sessionManager = SessionManager.open(sessionManager.getSessionFile()!, sessionDir);
+      sessionManager.branch(root);
+      assert.ok(!sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "slate-thread-regular-mode-warning"));
+    }
+    if (id === "fork") {
+      assert.equal(notified.length, 1);
+      const original = sessionManager.getSessionId();
+      sessionManager = SessionManager.forkFrom(sessionManager.getSessionFile()!, f.ctx.cwd, sessionDir);
+      assert.notEqual(sessionManager.getSessionId(), original);
+    }
     const result = await f.joinOnCleanup(Promise.resolve(tool.execute(id, f.opts, undefined, update => updates.push(update), ctx)));
     assert.notEqual(result.isError, true);
     assert.doesNotMatch(JSON.stringify(result.details), /regular display mode/u);
@@ -3183,14 +3199,75 @@ test("a successful compact thread reports regular display mode only through a se
     assert.doesNotMatch(rendered, /regular display mode/u);
   }
   assert.doesNotMatch(JSON.stringify(updates), /regular display mode/u);
-  assert.deepEqual(notified, [['pi uses the regular display mode. When a part of a thread row outside the visible area changes, pi clears the terminal history and prints the session again. The screen can flicker and the scroll position can move. To avoid this, set "tuiMode" to "fullscreen" in the pi settings.', "warning"]]);
-  assert.equal(entries.length, 1);
+  const expected = ['pi uses the regular display mode. When a part of a thread row outside the visible area changes, pi clears the terminal history and prints the session again. The screen can flicker and the scroll position can move. To avoid this, set "tuiMode" to "fullscreen" in the pi settings.', "warning"];
+  assert.deepEqual(notified, [expected, expected]);
+  assert.equal(sessionManager.getEntries().filter(entry => entry.type === "custom" &&
+    entry.customType === "slate-thread-regular-mode-warning" && entry.data === sessionManager.getSessionId()).length, 1);
+});
+
+test("the registered thread row shows complete events and keeps saved warnings and physical fields", { timeout: 3000 }, async t => {
+  const f = startFixture(t);
+  const hold = f.gate();
+  initTheme(undefined, false);
+  let tool!: ToolDefinition;
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const storeEpisode = f.store.episodes.set.bind(f.store.episodes);
+  t.mock.method(f.store.episodes, "set", (id: string, episode: Parameters<typeof storeEpisode>[1]) =>
+    storeEpisode(id, Object.assign(episode, { effortUnmeasured: true as const })));
+  const keys = ["command", "pattern", "query", "path", "file_path", "filePath", "filename", "url", "code", "script"];
+  f.prompt.run = async () => {
+    f.emit({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "hidden delta" }] },
+      assistantMessageEvent: { type: "text_delta", delta: "hidden delta" } });
+    f.emit({ type: "message_end", message: { role: "assistant", content: [
+      { type: "thinking", thinking: "hidden thought", text: "hidden thought" }, { type: "text", text: "complete message" }] } });
+    for (const [index, key] of keys.entries()) {
+      f.emit({ type: "tool_execution_start", toolName: key === "code" ? "codemode" : "example",
+        ...(key === "path" ? { parentToolCallId: "script-id" } : {}),
+        args: { [key]: `allowed-${index}-end`, unlisted: "hidden argument" } });
+    }
+    f.emit({ type: "tool_execution_start", toolName: "unlisted-only", args: { unlisted: "hidden argument" } });
+    f.report("first warning");
+    f.report("second warning");
+    f.answer("worker output");
+    await hold.hold();
+  };
+  const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+  row.setExpanded(true);
+  row.markExecutionStarted();
+  const result = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, undefined,
+    update => row.updateResult({ ...update, isError: false }, true), f.ctx as ExtensionToolContext)));
+  await hold.entered;
+  now += 1000;
+  t.mock.timers.tick(1000);
+  const live = row.render(120).join("\n");
+  assert.match(live, /\|complete message/u);
+  assert.match(live, /\|codemode: allowed-8-end/u);
+  assert.match(live, /\|example: allowed-3-end/u);
+  assert.ok(stripTerminalSequences(live).split("\n").some(line => line.trim() === "|unlisted-only"));
+  assert.doesNotMatch(live, /hidden (?:delta|thought|argument)/u);
+  for (const index of keys.keys()) assert.equal(live.split(`allowed-${index}-end`).length, 2);
+  hold.release();
+  const output = await result;
+  const saved = JSON.parse(JSON.stringify(output));
+  assert.partialDeepStrictEqual(saved.details, { ranModel: "test/worker", ranEffortUnmeasured: true, displaySelectedModel: "fixture",
+    warnings: ["first warning", "second warning"], displayAnswer: "worker output" });
+  assert.equal(saved.details.displayPreview, undefined);
+  row.updateResult({ ...saved, isError: false }, false);
+  const ended = row.render(120).join("\n");
+  assert.match(ended, /⚠ first warning/u);
+  assert.match(ended, /⚠ second warning/u);
+  assert.doesNotMatch(ended, /complete message|allowed-/u);
 });
 
 for (const finish of ["success", "stop", "teardown"] as const) {
   test(`a waiting update failure reaches the ${finish} result without leaving a timer`, { timeout: 3000 }, async t => {
     const f = startFixture(t);
     const controller = new AbortController();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const timers = t.mock.method(globalThis, "setTimeout");
     await f.internals.semaphore.acquire();
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
@@ -3201,18 +3278,134 @@ for (const finish of ["success", "stop", "teardown"] as const) {
     }, f.ctx as ExtensionToolContext)));
     await nextTurn();
     assert.equal(f.internals.semaphore.waiters.length, 1);
-    assert.equal(f.internals.actionProgress.size, 1);
+    assert.equal(timers.mock.calls.length, 0, "a waiting callback failure must not schedule a timer");
     const teardown = finish === "teardown" ? f.manager.disposeAll() : undefined;
     if (finish === "stop") controller.abort();
     f.internals.semaphore.release();
     const output = await result;
     await teardown;
+    t.mock.timers.tick(5000);
     const warning = "slate: progress callback failed — waiting output failed";
-    assert.deepEqual((output.details as { warnings: string[] }).warnings, [warning]);
-    assert.equal(f.internals.actionProgress.size, 0);
+    assert.deepEqual((output.details as { warnings: string[] }).warnings, []);
     assert.equal(updates.length, finish === "success" ? 2 : 1);
     assert.equal(output.isError === true, finish !== "success");
-    if (finish === "success") assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", /⚠ slate: progress callback failed — waiting output failed/);
+    if (finish === "success") {
+      const episode = readFileSync(f.store.episodes.get("t1.e1")!.file, "utf8");
+      assert.deepEqual(output.content, [{ type: "text", text:
+        '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
+        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n' + episode }]);
+    } else {
+      assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." }]);
+    }
+    for (const update of updates as DispatchProgress[]) {
+      assert.deepEqual(update.warnings, []);
+      assert.ok(update.lines.every(line => !line.includes(warning)));
+    }
+    initTheme(undefined, false);
+    for (const saved of [output, JSON.parse(JSON.stringify(output))]) {
+      const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+      row.setExpanded(true);
+      row.updateResult(saved, false);
+      assert.equal(row.render(120).join("\n").split(warning).length - 1, 1);
+    }
+  });
+}
+
+test("a running update still reports the same error text that a waiting update threw", { timeout: 3000 }, async t => {
+  const f = startFixture(t);
+  const held = f.gate();
+  await f.internals.semaphore.acquire();
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.prompt.run = async () => { await held.hold(); f.answer("worker output"); };
+  let tool!: ToolDefinition;
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+  const errors: string[] = [];
+  const execution = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, undefined, update => {
+    const progress = update.details as DispatchProgress;
+    if (progress.done) return;
+    if (progress.displayStatus === "running") assert.equal(progress.displayWaitingWarning, "slate: progress callback failed — same error");
+    errors.push(progress.displayStatus!);
+    throw new Error("same error");
+  }, f.ctx as ExtensionToolContext)));
+  await nextTurn();
+  f.internals.semaphore.release();
+  await held.entered;
+  now += 1000;
+  t.mock.timers.tick(1000);
+  held.release();
+  const output = await execution;
+  assert.deepEqual(errors, ["waiting", "running"]);
+  const warning = "slate: progress callback failed — same error";
+  assert.partialDeepStrictEqual(output.details, { warnings: [warning], displayWaitingWarning: warning });
+  assert.equal((output.content[0] as { text: string }).text.split(warning).length - 1, 1);
+  initTheme(undefined, false);
+  const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+  row.setExpanded(true);
+  row.updateResult({ ...output, isError: false }, false);
+  assert.equal(row.render(120).join("\n").split(warning).length - 1, 1);
+});
+
+for (const ending of ["stop", "teardown", "settlement", "storage and close"] as const) {
+  test(`dispatch handles a pending timer after ${ending}`, { timeout: 3000 }, async t => {
+    const f = startFixture(t);
+    const held = f.gate();
+    const controller = new AbortController();
+    const updates: DispatchProgress[] = [];
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const scheduled = t.mock.method(globalThis, "setTimeout");
+    const cleared = t.mock.method(globalThis, "clearTimeout");
+    if (ending === "stop" || ending === "teardown") {
+      f.prompt.run = async () => {
+        f.emit({ type: "tool_execution_start", toolName: "read", args: { path: "pending" } });
+        await held.hold();
+      };
+    } else if (ending === "settlement") {
+      let calls = 0;
+      f.session.settleManagedOperations = async () => {
+        if (++calls === 1) { await held.hold(); throw new Error("settlement fixture"); }
+      };
+    } else {
+      f.prompt.run = async () => { await held.hold(); f.answer("", "worker outcome"); };
+      f.hooks.closing = async () => { throw new Error("shutdown test failure"); };
+      mkdirSync(join(f.ctx.cwd, ".pi", "slate", f.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    }
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
+    const result = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, controller.signal,
+      update => updates.push(update.details as DispatchProgress), f.ctx as ExtensionToolContext)));
+    await held.entered;
+    const teardown = ending === "teardown" ? f.manager.disposeAll() : undefined;
+    if (ending === "stop") controller.abort();
+    held.release();
+    const output = await result;
+    assert.equal(output.isError, true);
+    await teardown;
+    const handle = scheduled.mock.calls.find(call => call.arguments[1] === 1000)?.result;
+    assert.ok(handle);
+    assert.ok(cleared.mock.calls.some(call => call.arguments[0] === handle), "pending handle was not cleared");
+    const count = updates.length;
+    now += 5000;
+    t.mock.timers.tick(5000);
+    assert.equal(updates.length, count);
+    if (ending === "storage and close") {
+      assert.partialDeepStrictEqual(updates.at(-1), { done: true, status: "failed" });
+      assert.deepEqual(output.content, [{ type: "text", text: "shutdown test failure" }]);
+    } else {
+      assert.ok(updates.every(update => !update.done));
+    }
+    if (ending === "settlement") {
+      assert.deepEqual(output.content, [{ type: "text", text: "settlement fixture" }]);
+      assert.partialDeepStrictEqual(output.details, { displayAnswer: "worker output", displayReason: "settlement fixture" });
+      initTheme(undefined, false);
+      const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+      row.setExpanded(true);
+      row.updateResult({ ...output, isError: true }, false);
+      assert.match(row.render(120).join("\n"), /\|worker output/u);
+    }
   });
 }
 
@@ -3283,6 +3476,7 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.equal(view[0]!.trimEnd().split(" ").at(-1), expected);
       assert.equal(view[1]!.trim(), reason);
+      if (scenario === "settled included operation" && expanded) assert.equal(view[2]!.trim(), "cancelled by the caller");
     }
   });
 }
@@ -3310,7 +3504,6 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     assert.equal(output.isError === true, ending === "startup" || ending === "storage" || ending === "separate failure");
     if (ending === "storage") assert.deepEqual(output.content, [{ type: "text", text: "Slate stored episode t1.e1, but could not save its thread record: store fixture." }]);
     if (ending === "partial" || ending === "storage") assert.partialDeepStrictEqual(output.details, { displayAnswer: "Completed work." });
-    assert.equal(f.internals.actionProgress.size, 0);
     if (ending === "partial") assert.equal(f.store.threads.get("t1")?.status, "failed");
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);

@@ -20,7 +20,7 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-decad6aa828fe09428498cdc3625e28c80a6cf846da326072b457e2753bb01cc  docs/configuration.md
+c012844403d80f47e3854526aec293a611ed561b4c3e565303c0d5969febbea1  docs/configuration.md
 
 c33fd2b27158583cd43941b07747b4a1e99d618f02cf0a06aa0d1e8ecd9ee4f3  docs/context-budget.md
 

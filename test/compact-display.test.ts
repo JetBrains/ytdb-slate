@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, Text, TuiMainScreen, visibleWidth, type Terminal } from "@earendil-works/pi-tui";
 import slateExtension from "../extension/index.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { RECORD_WRITE_REASONS } from "../extension/record-admission.ts";
@@ -447,6 +447,72 @@ test("actual Slate tool rows fit the terminal even when Pi Text cannot wrap a jo
       for (const line of lines) assert.ok(visibleWidth(line) <= width, `${name} at ${width} columns, expanded=${expanded}`);
       assert.doesNotMatch(lines.join("\n").replace(/\x1b\[[0-9;]*m/g, ""), forbidden);
       assert.strictEqual(host.render(width), lines);
+    }
+  }
+});
+
+test("regular mode redraw measures the marked text and the box margin together", t => {
+  const dark = new URL("../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/dark.json", import.meta.url);
+  setThemeInstance(loadThemeFromPath(fileURLToPath(dark), "truecolor"));
+  const root = mkdtempSync(join(tmpdir(), "slate-redraw-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { registered } = registeredTools();
+  class Screen extends TuiMainScreen {
+    draw() { this.doRender(); }
+  }
+  const segmenter = new Intl.Segmenter();
+  const joins = ["\u0301\u093e\u093e", "\u0338", "\u20e0", "\u20e3", "\u0489", "\u0334", "\ufe0f", "\u200d", "\u1161"];
+  const marks = [...Array.from({ length: 0x2200 }, (_, point) => String.fromCodePoint(point)).filter(char => /\p{Mark}/u.test(char))];
+  let seed = 369;
+  const sampled = Array.from({ length: 192 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return marks[seed % marks.length]!;
+  });
+  for (const width of [40, 80, 120, 2, 3]) {
+    for (const name of ["thread", "episode"]) {
+      const terminal = { columns: width, rows: 200, write() {}, stop() { assert.fail("regular mode stopped"); }, hideCursor() {}, showCursor() {} } as unknown as Terminal;
+      const screen = new Screen(terminal, false, root);
+      const row = new ToolExecutionComponent(name, "id", {}, {}, registered.get(name)!, screen, "/tmp");
+      screen.addChild(row);
+      row.setExpanded(true);
+      row.markExecutionStarted();
+      row.updateResult({ content: [{ type: "text", text: "initial" }], details: { displayStatus: "running" }, isError: false }, true);
+      screen.draw();
+      const check = (input: string) => {
+        row.updateResult({ content: [{ type: "text", text: input }],
+          details: { displayStatus: "running", displayPreview: input }, isError: false }, true);
+        screen.draw();
+        const lines = row.render(width);
+        assert.ok(lines.every(line => visibleWidth(line) <= width), `${name}, width ${width}`);
+        const marked = lines.map(stripTerminalSequences).filter(line => line.startsWith(" |"));
+        if (name === "thread") {
+          assert.ok(marked.length);
+          for (const line of marked) assert.equal(segmenter.segment(line.slice(1)).containing(0)?.segment, "|");
+        }
+      };
+      check(name === "thread" ? "echo hi\n\u0301\u093e\u093eend" : "abc\n\u0301\u093e\u093eend");
+      for (const join of joins) check(`abc\n${join}end\n${"x".repeat(width)} ${join}wrapped`);
+      for (let i = 0; i < sampled.length; i += 24) check(sampled.slice(i, i + 24).map(mark => mark + "end").join("\n"));
+    }
+  }
+});
+
+test("wrapped thread call and compact error cannot start in the status column", () => {
+  initTheme(undefined, false);
+  const { registered } = registeredTools();
+  for (const width of [40, 80]) for (const token of ["✓ n successful", "⏳", "⚠", "✗", "thread ID:", "|"]) {
+    const label = "x".repeat(width - 9) + " " + token;
+    for (const expanded of [false, true]) for (const args of [{ description: label }, { name: label }]) {
+      const shortName = args.name !== undefined && width === 80;
+      const effectiveArgs = shortName ? { name: "界".repeat(35) + "a " + token } : args;
+      const row = new ToolExecutionComponent("thread", "id", effectiveArgs, {}, registered.get("thread")!, { requestRender() {} } as never, "/tmp");
+      row.setExpanded(expanded);
+      const call = row.render(width).map(stripTerminalSequences);
+      assert.ok(call.some(line => line.startsWith("  " + token)), JSON.stringify({ width, token, call }));
+      if (!expanded) {
+        row.updateResult({ content: [{ type: "text", text: "x".repeat(width - 4) + " " + token }], isError: true }, false);
+        assert.ok(row.render(width).map(stripTerminalSequences).some(line => line.startsWith("  " + token)));
+      }
     }
   }
 });

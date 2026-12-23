@@ -517,6 +517,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 						displayWarning: p.displayWarning,
 						displayFailureReason: p.displayFailureReason,
 						displayWarningSummary: p.displayWarningSummary,
+						...(p.displayWaitingWarning === undefined ? {} : { displayWaitingWarning: p.displayWaitingWarning }),
 						...(p.displayPreview === undefined ? {} : { displayPreview: p.displayPreview }),
 						...(p.done && p.displayAnswer !== undefined ? { displayAnswer: p.displayAnswer } : {}),
 						...(p.done && p.displayReason !== undefined ? { displayReason: p.displayReason } : {}),
