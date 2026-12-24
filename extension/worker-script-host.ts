@@ -6,13 +6,21 @@ import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, type WorkerScript
 type ExecuteNested = (parent: string, ...args: Parameters<ExtensionToolContext["executeTool"]>) => ReturnType<ExtensionToolContext["executeTool"]>;
 type RunNested = (call: Awaited<ReturnType<ExecuteNested>>["toolCall"], parent: string,
 	signal?: AbortSignal, update?: NonNullable<Parameters<ExecuteNested>[3]>["onUpdate"]) => ReturnType<ExecuteNested>;
+type NestedRecorder = { constructor: new () => NestedRecorder };
+type NestedScope = { nextId: number; holdsQueue: boolean; recorder: NestedRecorder };
 type NestedRunner = {
-	scopes: Map<string, { nextId: number }>;
+	scopes: Map<string, NestedScope>;
 	clear(): void;
-	host: { runToolCall: RunNested };
+	takeRecord(id: string): unknown;
+	host: {
+		runToolCall: RunNested;
+		isSequential(): boolean;
+		getTools(): { name: string; executionMode?: string }[];
+	};
 };
 type PiScriptHost = {
 	_executeNestedToolCall: ExecuteNested;
+	_findLastAssistantMessage(): unknown;
 	_nestedToolCalls?: NestedRunner;
 	_commitBoundaryDrafts(drafts: [{ type: "custom_message"; customType: string; content: ReturnType<typeof scriptReply>["content"]; display: false }]): void | Promise<void>;
 };
@@ -24,7 +32,8 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	type Event = Parameters<Parameters<typeof agent.subscribe>[0]>[0];
 	const runEvents = agent as unknown as { processEvents(event: Event): Promise<void> };
 	const finishTurn = agent.finishTurn;
-	if (typeof host._executeNestedToolCall !== "function" || typeof host._commitBoundaryDrafts !== "function" ||
+	if (typeof host._executeNestedToolCall !== "function" || typeof host._findLastAssistantMessage !== "function" ||
+		typeof host._commitBoundaryDrafts !== "function" ||
 		typeof finishTurn !== "function" || typeof agent.hasQueuedMessages !== "function" ||
 		typeof runEvents.processEvents !== "function" ||
 		typeof session.extensionRunner.createToolContext !== "function") {
@@ -39,40 +48,60 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		}
 		return runner.scopes;
 	};
-	let hasResponse = false;
-	const canRunNested = () => {
-		if (!hasResponse) return false;
-		const assistant = agent.state.messages.findLast(message => message.role === "assistant");
-		return assistant?.role === "assistant" && assistant.stopReason !== "error" && assistant.stopReason !== "aborted";
-	};
+	const canRunNested = () => host._findLastAssistantMessage() !== undefined;
 	let delayed = 0;
-	let requestedResponse = false;
+	const directParents = new Map<string, number>();
+	const retainedAllocators = new WeakSet<NestedScope>();
+	const running = new AsyncLocalStorage<{ id: string; scope: NestedScope }>();
+	const runningDirect = new Set<string>();
 	let boundRunner: NestedRunner | undefined;
 	const bindRunner = () => {
 		const runner = host._nestedToolCalls;
 		if (!runner || runner === boundRunner) return;
 		boundRunner = runner;
+		const isOpenScope = (id: string) => scripts.owns(id) || runningDirect.has(id);
+		const retainAllocator = (id: string, scope: NestedScope) => {
+			// Open calls keep their record. New calls share only the next identifier.
+			const Recorder = scope.recorder.constructor;
+			const fresh = { ...scope, recorder: new Recorder() };
+			retainedAllocators.add(fresh);
+			runner.scopes.set(id, fresh);
+		};
 		runner.clear = () => {
-			for (const parent of runner.scopes.keys()) {
-				if (!scripts.owns(parent)) runner.scopes.delete(parent);
+			for (const [id, scope] of runner.scopes) {
+				if (isOpenScope(id)) continue;
+				if (directParents.has(id)) retainAllocator(id, scope);
+				else runner.scopes.delete(id);
 			}
+		};
+		const takeRecord = runner.takeRecord.bind(runner);
+		runner.takeRecord = id => {
+			if (isOpenScope(id)) return undefined;
+			const scope = runner.scopes.get(id);
+			const result = takeRecord(id);
+			if (scope && directParents.has(id)) retainAllocator(id, scope);
+			return result;
 		};
 		const runNested = runner.host.runToolCall.bind(runner.host);
 		runner.host.runToolCall = async (call, parent, signal, update) => {
-			if (!scripts.owns(parent)) return runNested(call, parent, signal, update);
+			const scope = runner.scopes.get(call.id);
+			const run = () => runNested(call, parent, signal, update);
+			if (!scripts.owns(parent)) {
+				runningDirect.add(call.id);
+				try { return await run(); }
+				finally { runningDirect.delete(call.id); }
+			}
 			if (!signal?.aborted && !scripts.stopped() && !canRunNested()) {
 				delayed++;
 				scripts.wake();
 				try {
 					while (!signal?.aborted && !scripts.stopped() && !canRunNested()) await scripts.wait(signal);
-				} finally {
-					if (--delayed === 0) requestedResponse = false;
-				}
+				} finally { delayed--; }
 			}
 			if (signal?.aborted || scripts.stopped()) {
 				return { toolCall: call, result: scriptReply("Slate stopped the nested call.", true), isError: true };
 			}
-			return runNested(call, parent, signal, update);
+			return scope?.holdsQueue ? running.run({ id: call.id, scope }, run) : run();
 		};
 	};
 	const executionOwner = new AsyncLocalStorage<string>();
@@ -88,9 +117,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	const returned = new WeakMap<object, ReplyEvidence>();
 	const replies = new WeakMap<object, ReplyEvidence>();
 	runEvents.processEvents = async event => {
-		if (event.type === "agent_end" || event.type === "agent_start") hasResponse = false;
 		if (event.type === "message_end" && event.message.role === "assistant") {
-			hasResponse = event.message.stopReason !== "error" && event.message.stopReason !== "aborted";
 			await processEvents(event);
 			scripts.wake();
 			return;
@@ -131,14 +158,36 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	};
 	host._executeNestedToolCall = async (parent, name, args, options) => {
 		const owned = scripts.owns(parent);
-		if (!owned && executionOwner.getStore() === undefined) return execute(parent, name, args, options);
+		if (!owned && executionOwner.getStore() === undefined) {
+			directParents.set(parent, (directParents.get(parent) ?? 0) + 1);
+			const scope = scopeMap()?.get(parent);
+			if (scope) retainedAllocators.delete(scope);
+			try { return await execute(parent, name, args, options); }
+			finally {
+				const remaining = directParents.get(parent)! - 1;
+				if (remaining > 0) directParents.set(parent, remaining);
+				else {
+					directParents.delete(parent);
+					const scopes = scopeMap();
+					const remainingScope = scopes?.get(parent);
+					if (remainingScope && retainedAllocators.has(remainingScope)) scopes?.delete(parent);
+				}
+			}
+		}
+		const scopes = scopeMap();
+		const parentScope = scopes?.get(parent);
+		const caller = running.getStore();
+		const queue = boundRunner?.host;
 		let refusal: string | undefined;
 		if (!owned) refusal = "Slate cannot prove that the nested call belongs to an open script.";
 		else if (OWNED_SCRIPT_TOOLS.includes(name)) refusal = `Slate blocks nested ${name} calls. Call tools from the current script.`;
 		else if (SLATE_TOOL_NAMES.includes(name)) refusal = `Slate scripts cannot call the Slate tool "${name}".`;
-		// An open parent scope tells Pi if the parent already holds the queue.
-		else if (!scripts.direct(parent) && !scopeMap()?.has(parent)) refusal = "Slate cannot prove that the nested call's parent is open.";
-		const admission = refusal ? undefined : scripts.admit(parent, { id: `${parent}/${scopeMap()?.get(parent)?.nextId ?? 1}`, name });
+		else if (!scripts.direct(parent) && !parentScope) refusal = "Slate cannot prove that the nested call's parent is open.";
+		else if (caller?.scope.holdsQueue && scopes?.get(caller.id) === caller.scope && !parentScope?.holdsQueue &&
+			(queue?.isSequential() || queue?.getTools().find(tool => tool.name === name)?.executionMode === "sequential")) {
+			refusal = "Slate refused a nested call that would wait for its own parent.";
+		}
+		const admission = refusal ? undefined : scripts.admit(parent, { id: `${parent}/${parentScope?.nextId ?? 1}`, name });
 		if (!admission) {
 			if (!scripts.stopped()) recordNested(name, true);
 			return { toolCall: { id: `${parent}/0`, type: "toolCall", name, arguments: {} },
@@ -197,10 +246,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 				continue;
 			}
 			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
-			if (delayed > 0 && !canRunNested() && !requestedResponse) {
-				requestedResponse = true;
-				return { action: "continue" };
-			}
+			if (delayed > 0 && !canRunNested()) return { action: "continue" };
 			await scripts.wait(signal);
 		}
 		return prior;
