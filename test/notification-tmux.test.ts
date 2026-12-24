@@ -27,10 +27,9 @@ function scratch(t: TestContext) {
 }
 function excludeFakeTmuxFromCoverage(t: TestContext) {
 	const execFile = childProcess.execFile;
-	const execute = t.mock.method(childProcess, "execFile", ((file: string, args: readonly string[],
+	return t.mock.method(childProcess, "execFile", ((file: string, args: readonly string[],
 		options: childProcess.ExecFileOptionsWithBufferEncoding, callback: (error: childProcess.ExecFileException | null, stdout: Buffer, stderr: Buffer) => void) =>
 		execFile(file, args, { ...options, env: { ...options.env, NODE_V8_COVERAGE: undefined } }, callback)) as typeof childProcess.execFile);
-	t.after(() => execute.mock.restore());
 }
 function fakeQuery(t: TestContext, reply: Buffer | Error | "pending") {
 	let callback!: (error: Error | null, stdout: Buffer, stderr: Buffer) => void;
@@ -314,7 +313,7 @@ test("query settlement guard blocks spawning after an already resolved cached lo
 });
 
 test("real execFile bounds stdout and stderr and returns successful framed bytes", { timeout: 3000 }, async (t) => {
-	excludeFakeTmuxFromCoverage(t);
+	const coverage = excludeFakeTmuxFromCoverage(t);
 	const f = scratch(t), signal = new AbortController().signal;
 	const keepAlive = setTimeout(() => {}, 2500);
 	try {
@@ -324,6 +323,7 @@ test("real execFile bounds stdout and stderr and returns successful framed bytes
 		}
 		writeFileSync(f.executable, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(framed("Konsole 24.08.0").toString())});\n`);
 		assert.deepEqual(await queryTmuxClients(f.environment, signal), ["Konsole"]);
+		coverage.mock.restore();
 		const execute = t.mock.method(childProcess, "execFile", () => { throw new Error("PRIVATE spawn failure"); });
 		try { await assert.rejects(queryTmuxClients(f.environment, signal), /query failed/); }
 		finally { execute.mock.restore(); }
