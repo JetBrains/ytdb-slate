@@ -32,7 +32,9 @@ import { sanitizeForNotify } from "./notify.ts";
 import type { RequestThrottle } from "./request-throttle.ts";
 import { planSessionOpen, type SessionOpenDecision } from "./logical-model-runtime.ts";
 import {
+	displayLabel,
 	effectiveThreadType,
+	MAX_STEP_CHARACTERS,
 	parseThreadType,
 	sanitizeDispatchReason,
 	resolveEpisodeFile,
@@ -149,6 +151,7 @@ export interface DispatchProgress {
 	displayStatus?: RowStatus;
 	displayStatusReason?: string;
 	displayActivity?: string;
+	displayStep?: string;
 	displayFailure?: string;
 	displayWarning?: boolean;
 	displayFailureReason?: string;
@@ -189,7 +192,7 @@ interface WorkerAssistantMsg {
 		totalTokens?: number;
 		cost?: { total?: number };
 	};
-	content?: Array<{ type: string; text?: string }>;
+	content?: Array<{ type: string; text?: string; name?: string }>;
 }
 
 /**
@@ -673,6 +676,7 @@ export class ThreadManager {
 		 * failed result can still read the startup work of its own session.
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
+		onStep?: (label: string) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
@@ -710,6 +714,7 @@ export class ThreadManager {
 					reviewerCharter: isJudgementThreadType(type),
 					reviewGuidance: args.reviewGuidance,
 					changeGuidance: args.changeGuidance,
+					onStep: args.onStep,
 					report: args.report,
 					reportCleanup: args.reportCleanup,
 					onCreated: (created) => {
@@ -1008,7 +1013,7 @@ export class ThreadManager {
 		const emit = (done: boolean, status?: "ok" | "failed") => {
 			if (done && status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
 			progress?.update(() => ({ threadId: thread.id, threadName: thread.name, lines: [...lines], usage: { ...usage }, done, status,
-				...display.details(), warnings: [...warnings], ...(!done ? { displayPreview: display.previewText(), displayAnswer: undefined } : {}),
+				...display.details(!done), warnings: [...warnings], ...(!done ? { displayPreview: display.previewText(), displayAnswer: undefined } : {}),
 				displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status }), done);
 		};
 
@@ -1173,8 +1178,15 @@ export class ThreadManager {
 			return { status: "ok" as const, diagnostics: undefined, final };
 		};
 
+		const isStep = (name: unknown, parent?: unknown) =>
+			(session ?? startupSession)?.isWorkerStepCall?.(name, parent) === true;
+		// Remember delivery ownership so a later registration cannot change what counted as work.
+		const workMessages = new WeakMap<object, WorkerAssistantMsg | null>();
+		const isWorkResult = (message: { role: string }) => message.role === "toolResult" && !workMessages.has(message);
 		const observeWorkerEvent = (event: { type: string; [k: string]: unknown }) => {
 			retryEvidence.observe(event);
+			if ((event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
+				isStep(event.toolName, event.parentToolCallId)) return;
 			if (event.type === "message_update") {
 				// Streaming deltas are deliberately not completed facts.
 			} else if (event.type === "tool_execution_start") {
@@ -1222,8 +1234,14 @@ export class ThreadManager {
 				};
 				addCompactionUsage(compactionEvent.result?.usage);
 			} else if (event.type === "message_end") {
-				const msg = (event as unknown as { message: WorkerAssistantMsg }).message;
+				const msg = (event as unknown as { message: WorkerAssistantMsg & { toolName?: string } }).message;
+				if (msg.role === "toolResult" && isStep(msg.toolName)) workMessages.set(msg, null);
 				if (msg.role !== "assistant") return;
+				const content = msg.content?.filter(part => part.type !== "toolCall" || !isStep(part.name));
+				const removedStep = content?.length !== msg.content?.length;
+				const justSteps = removedStep && !content?.some(part => part.type === "toolCall" ||
+					(part.type === "text" && /\S/u.test(part.text ?? "")));
+				if (removedStep) workMessages.set(msg, justSteps ? null : { ...msg, content });
 				latestAssistant = msg;
 				if (retryingCandidate !== undefined && retryingCandidate !== msg) {
 					const replaced = terminalCandidates.indexOf(retryingCandidate);
@@ -1238,7 +1256,7 @@ export class ThreadManager {
 				if (msg.stopReason === "error" || msg.stopReason === "aborted") {
 					terminalCandidates.push(msg);
 				}
-				const emittedText = completedFacts.addAssistant(msg.content, msg.stopReason);
+				const emittedText = completedFacts.addAssistant(content, msg.stopReason);
 				if (/\S/u.test(emittedText)) completedWorkerText = emittedText;
 				usage.turns++;
 				usage.input += msg.usage?.input ?? 0;
@@ -1257,11 +1275,13 @@ export class ThreadManager {
 					reportedContextTokens = contextTokens;
 					usage.contextTokens = contextTokens;
 				}
-				display.response();
-				display.previewMessage(msg.content);
-				const text = emittedText.replace(/\s+/g, " ").trim();
-				if (text) lines.push(text.length > 120 ? `${text.slice(0, 120)}...` : text);
-				emit(false);
+				if (!justSteps) {
+					display.response();
+					display.previewMessage(content);
+					const text = emittedText.replace(/\s+/g, " ").trim();
+					if (text) lines.push(text.length > 120 ? `${text.slice(0, 120)}...` : text);
+					emit(false);
+				}
 			}
 		};
 
@@ -1317,6 +1337,12 @@ export class ThreadManager {
 						// a later direct failure, such as a built-in-tool collision.
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
+					},
+					onStep: (value) => {
+						const label = displayLabel(value, MAX_STEP_CHARACTERS);
+						if (!label || label === display.step) return;
+						display.step = label;
+						emit(false);
 					},
 					observeSession: (created) => {
 						startupSession = created;
@@ -1415,7 +1441,7 @@ export class ThreadManager {
 						contextWindow: recoverySession.model?.contextWindow,
 					});
 			if (initialAttempt.kind === "retry-exhausted") {
-				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter((message) => (message as { role?: unknown }).role === "toolResult");
+				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter(isWorkResult);
 				const recoveryAttempts = new Set<WorkerAssistantMsg>();
 				if (outcome.final !== undefined) recoveryAttempts.add(outcome.final);
 				const recovery = await executeRecovery({
@@ -1424,7 +1450,7 @@ export class ThreadManager {
 					validateSwitch: (candidate) => this.logicalRuntime!.validateRoute(ctx, candidate),
 					attempt: async ({ candidate, retainedToolResults: retained }) => {
 						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
-						const beforeToolResults = recoverySession.messages.filter((message) => (message as { role?: unknown }).role === "toolResult");
+						const beforeToolResults = recoverySession.messages.filter(isWorkResult);
 						if (retained.some((message) => !beforeToolResults.includes(message))) {
 							return { kind: "unknown" as const, reason: "A retained tool result disappeared before logical recovery." };
 						}
@@ -1657,7 +1683,10 @@ export class ThreadManager {
 			emit(false);
 		}
 		const compressionMessages = messagesForCompression(
-			actionMessages,
+			actionMessages.flatMap(message => {
+				const work = workMessages.get(message);
+				return work === null ? [] : [work ?? message];
+			}),
 			prompt !== opts.task ? prompt : undefined,
 		);
 

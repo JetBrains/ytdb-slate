@@ -513,6 +513,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 						...(p.displayStatus === undefined ? {} : { displayStatus: p.displayStatus }),
 						...(p.displayStatusReason === undefined ? {} : { displayStatusReason: p.displayStatusReason }),
 						displayActivity: p.displayActivity,
+						...(!p.done && p.displayStep ? { displayStep: p.displayStep } : {}),
 						displayFailure: p.displayFailure,
 						displayWarning: p.displayWarning,
 						displayFailureReason: p.displayFailureReason,

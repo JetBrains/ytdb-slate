@@ -29,7 +29,7 @@ const HANDLER_SUCCESS = WORKER_SUCCESS + "\nExact handler follow-up answer.";
 const HOST_SUCCESS = "WORKER_REMINDER_DISPATCH_OK_51c824";
 const REMINDER_TYPE = "slate-worker-reminder";
 const REMINDER_TEXT =
-	"Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables.";
+	"Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables. Send a step before each new group of actions in the same message as its first calls.";
 function compressedEpisode(texts: string[]) {
 	const markers = [PROFILE === "overflow-disabled" && !texts.some(text => text.includes(WORKER_SUCCESS))
 		? OVERFLOW_ERROR : "WORKER_REMINDER_CONTINUATION_OK_51c824", "ALPHA_CANARY_RESULT", "BETA_CANARY_RESULT"];
@@ -174,8 +174,11 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 		}
 		return reply([{ type: "text", text: "WORKER_HISTORY_SUMMARY_51c824" }], "stop", 100);
 	}
+	const step = (id: string) => ({ type: "toolCall", id: `worker-step-${id}`, name: "slate_step",
+		arguments: { label: `STEP_CANARY_${id}` } } as const);
 	if (kind === "worker" && prior === 0) {
 		return reply([
+			...(PROFILE === "normal" ? [step("first")] : []),
 			{ type: "toolCall", id: "worker-read-alpha", name: "read", arguments: { path: "alpha.txt" } },
 			{ type: "toolCall", id: "worker-read-beta", name: "read", arguments: { path: "beta.txt" } },
 		], "toolUse", 200);
@@ -183,6 +186,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	if (kind === "worker" && prior === 1) {
 		return reply([
 			{ type: "toolCall", id: "worker-read-again", name: "read", arguments: { path: "alpha.txt" } },
+			...(PROFILE === "normal" ? [step("second")] : []),
 		], "toolUse", 210);
 	}
 	if (kind === "worker" && LENGTH_CADENCE) {

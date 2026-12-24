@@ -82,13 +82,15 @@ if [ "$PROFILE" != normal ] && [ "$PROFILE" != model ] && [ "$PROFILE" != defaul
 	WORKER_EXTENSIONS='["reminder-startup-probe[.]mjs$"]'
 	ENABLED=true
 	RESERVE=996750
+	KEEP_RECENT=240
 	case "$PROFILE" in
 		overflow-disabled) ENABLED=false ;;
-		overflow|length|length-cadence) RESERVE=1000 ;;
+		overflow|length) RESERVE=1000 ;;
+		length-cadence) RESERVE=1000; KEEP_RECENT=300 ;;
 	esac
 	STEERING=""
 	[ "$PROFILE" != steer-all ] || STEERING=',"steeringMode":"all"'
-	printf '%s\n' "{\"compaction\":{\"enabled\":$ENABLED,\"reserveTokens\":$RESERVE,\"keepRecentTokens\":240},\"retry\":{\"enabled\":false}$STEERING}" > "$AGENT/settings.json" || die "could not write canary policy"
+	printf '%s\n' "{\"compaction\":{\"enabled\":$ENABLED,\"reserveTokens\":$RESERVE,\"keepRecentTokens\":$KEEP_RECENT},\"retry\":{\"enabled\":false}$STEERING}" > "$AGENT/settings.json" || die "could not write canary policy"
 	cat > "$STARTUP" <<'JS' || die "could not write startup fixture"
 import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -293,7 +295,7 @@ const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3000
 const answerMarker = "WORKER_REMINDER_CONTINUATION_OK_51c824";
 const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
 const REMINDER_TYPE = "slate-worker-reminder";
-const REMINDER_TEXT = "Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables.";
+const REMINDER_TEXT = "Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables. Send a step before each new group of actions in the same message as its first calls.";
 const MISS_WARNING = "slate: a worker tool result reached the reminder handler, but the reminder is missing";
 function jsonLines(file) {
   if (!file || !fs.existsSync(file)) return { values: [], bad: ["missing file"] };
@@ -317,7 +319,7 @@ const toolResults=workerMessages.filter((message)=>message?.role==="toolResult")
 const customEntries=workerEntries.filter((entry)=>entry?.type==="custom_message"&&entry.customType===REMINDER_TYPE);
 const assistantEntries=workerEntries.filter((entry)=>entry?.type==="message"&&entry.message?.role==="assistant");
 const indexOfEntry=(entry)=>workerEntries.indexOf(entry);
-const toolIndexes=workerEntries.map((entry,i)=>entry?.type==="message"&&entry.message?.role==="toolResult"?i:-1).filter((i)=>i>=0);
+const toolIndexes=workerEntries.map((entry,i)=>entry?.type==="message"&&entry.message?.role==="toolResult"&&entry.message.toolName!=="slate_step"?i:-1).filter((i)=>i>=0);
 const customIndexes=customEntries.map(indexOfEntry);
 const assistantIndexes=assistantEntries.map(indexOfEntry);
 const hostToolResults=host.values.filter((entry)=>entry?.type==="message"&&entry.message?.role==="toolResult"&&entry.message.toolName==="thread");
@@ -396,7 +398,7 @@ const compactedAfterAnswer = trace.bad.length === 0 && phases ===
 const second=customEntries[1]?.content;
 const increment=typeof second==="string"?second.slice(REMINDER_TEXT.length):"";
 const exactCombined = (text) => typeof text === "string" && text.startsWith(REMINDER_TEXT + "\n\n") &&
-  bytes(text) === 1493 && createHash("sha256").update(text.slice(REMINDER_TEXT.length + 2)).digest("hex") ===
+  bytes(text) === 1578 && createHash("sha256").update(text.slice(REMINDER_TEXT.length + 2)).digest("hex") ===
     "843d2b18183011d985de68e1d38e8d5cea6be77530ecca33a976c101f629af2f";
 const combinedText = combined ? second : lengthCadence || defaultCadence ? customEntries.at(-1)?.content : undefined;
 const containsReminder=(value)=>value.includes(REMINDER_TEXT)||/slate-(?:worker|writing)-reminder(?![-A-Za-z0-9_])/.test(value)||
@@ -406,7 +408,11 @@ const savedLines=workerFile?fs.readFileSync(workerFile,"utf8").split("\n").filte
 }):[];
 const extraReadRounds = defaultCadence ? [3, 4, 5, 6] : lengthCadence ? [4, 5] : [];
 const roundId = round => `worker-read-round-${round}`;
-const expectedToolResults={"worker-read-alpha":["read","ALPHA_CANARY_RESULT"],"worker-read-beta":["read","BETA_CANARY_RESULT"],"worker-read-again":["read","ALPHA_CANARY_RESULT"],
+const normalStep = profile === "normal";
+const expectedToolResults={
+  ...(normalStep ? {"worker-step-first":["slate_step","Step received."]} : {}),
+  "worker-read-alpha":["read","ALPHA_CANARY_RESULT"],"worker-read-beta":["read","BETA_CANARY_RESULT"],"worker-read-again":["read","ALPHA_CANARY_RESULT"],
+  ...(normalStep ? {"worker-step-second":["slate_step","Step received."]} : {}),
   ...(modelExtra ? {"worker-read-extra":["read","BETA_CANARY_RESULT"]} : {}),
   ...Object.fromEntries(extraReadRounds.map(round => [roundId(round), ["read", "ALPHA_CANARY_RESULT"]]))};
 const cleanToolResults=toolResults.map((message)=>message.toolCallId).join(",")===Object.keys(expectedToolResults).join(",")&&toolResults.every((message)=>{
@@ -500,11 +506,14 @@ const result={
     call.kind !== "unknown" && call.provider === "slate-worker-reminder-fake" && call.model === "worker-reminder-model") &&
     workerCalls.every(call => !call.context.messages.some(m => m.content.startsWith("The previous attempt was interrupted by a model API failure."))),
   oneDispatch:hostToolResults.length===1&&threadResult?.details?.status===expectedStatus&&textOf(threadResult?.content).includes("STATUS: " + expectedStatus.toUpperCase()),
-  workerRequests:workerCalls.length===expectedStops.length&&assistantEntries.length===expectedStops.length&&firstToolCalls.length===2&&
+  workerRequests:workerCalls.length===expectedStops.length&&assistantEntries.length===expectedStops.length&&firstToolCalls.length===(normalStep ? 3 : 2)&&
+    workerCalls.every(call => call.context.tools.includes("slate_step"))&&
     [firstToolCalls, assistantEntries[1]?.message?.content?.filter(part => part.type === "toolCall")].every((batch, i) =>
       JSON.stringify(batch?.map(call => [call.name, call.id, call.arguments])) === JSON.stringify(i === 0 ? [
+        ...(normalStep ? [["slate_step", "worker-step-first", {label: "STEP_CANARY_first"}]] : []),
         ["read", "worker-read-alpha", {path: "alpha.txt"}], ["read", "worker-read-beta", {path: "beta.txt"}],
-      ] : [["read", "worker-read-again", {path: "alpha.txt"}]])) &&
+      ] : [["read", "worker-read-again", {path: "alpha.txt"}],
+        ...(normalStep ? [["slate_step", "worker-step-second", {label: "STEP_CANARY_second"}]] : [])])) &&
     extraReadRounds.every(round => {
       const content = assistantEntries[round - 1]?.message?.content;
       return content?.length === 1 && JSON.stringify(content.map(p => [p.type, p.name, p.id, p.arguments])) ===
@@ -523,9 +532,9 @@ const result={
       toolIndexes[3 + i] < customIndexes[2 + i] && customIndexes[2 + i] < assistantIndexes[round]),
   continuationReminder:JSON.stringify(requestReminders.map((round)=>round.map((message)=>message.content)))===
     JSON.stringify(expectedReminders) && (profile !== "normal" ||
-      (savedLines.map(line => bytes(line) + 1).join(",") === (combined ? "499,1679" : "499,499") &&
+      (savedLines.map(line => bytes(line) + 1).join(",") === (combined ? "584,1764" : "584,584") &&
         requestReminders.map(round => round.map(message => message.bytes).join(":")).join(",") ===
-          (combined ? ",409,409:1589" : ",409,409:409"))),
+          (combined ? ",494,494:1674" : ",494,494:494"))),
   byteCosts:{
     content:customEntries.map((entry)=>bytes(entry.content)),
     savedJsonl:savedLines.map((line)=>bytes(line)+1),
@@ -539,10 +548,10 @@ const result={
     !textOf(threadResult?.content).includes(MISS_WARNING),
   compressorClean:compressorCalls.length===1&&
     !compressorCalls[0].context.messages.some(message => containsReminder(message.content) || containsReminder(message.customType??"") ||
-      message.content.includes("WORKER_HISTORY_SUMMARY_51c824")) &&
+      message.content.includes("WORKER_HISTORY_SUMMARY_51c824") || /STEP_CANARY_|Step received\.|slate_step/.test(message.content)) &&
     ordinaryMarkers.every(marker => compressorCalls[0].context.messages.some(message => message.content.includes(marker))),
   episodeClean:typeof episodeFile==="string"&&/^runtime-\d{8}T\d{6}Z-[0-9a-f]{32}\/episodes\/t\d+\.e1\.md$/.test(episodeFile.slice((project+"/.pi/slate/").length))&&episodeFile.startsWith(project+"/.pi/slate/")&&episodeText.length>0&&
-    !containsReminder(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
+    !containsReminder(episodeText) && !/STEP_CANARY_|Step received\.|slate_step/.test(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
   configBoundary:JSON.stringify(config.workerExtensions)===(profile === "normal" || profile === "model" || defaultCadence ? '[]' : '["reminder-startup-probe[.]mjs$"]')&&config.cacheKeyEnabled===false&&
     config.router?.models?.add?.[0]?.model==="worker-reminder-canary"&&config.router?.compressor?.models?.[0]?.model==="claude-sonnet-5.5"&&
     !Object.hasOwn(config,"episodeModel")&&!Object.hasOwn(config,"modelFailover"),

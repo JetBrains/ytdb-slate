@@ -400,13 +400,16 @@ validation, and recovery.
 
 Slate queues one hidden tool reminder per eligible tool round. When writing
 is due and permitted, the same reminder adds the role's writing guidance.
-Use Pi 1.6.0 to reproduce these UTF-8 byte counts.
+Use pi 1.11.0 to reproduce these UTF-8 byte counts.
+The table includes the step sentence.
+When a worker extension owns the step tool name, each size is 85 bytes smaller.
+An announcement from Slate's step tool alone sends no reminder.
 
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
-| Tools only | 330 | 383 | 409 | 499 |
-| Tools with full writing guidance | 1,493 | 1,563 | 1,589 | 1,679 |
-| Tools with short writing guidance | 875 | 930 | 956 | 1,046 |
+| Tools only | 415 | 468 | 494 | 584 |
+| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
+| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
 
 The standalone writing form includes its header. It uses 1,180 bytes for
 the full form and 562 for the short form. Slate caps it at 1,180 content bytes

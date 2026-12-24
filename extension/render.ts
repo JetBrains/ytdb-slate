@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
 import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { threadDescription } from "./state.ts";
+import { displayLabel, MAX_STEP_CHARACTERS, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -33,6 +33,7 @@ export interface DisplayDetails {
 	lines?: string[];
 	warnings?: readonly string[];
 	displayActivity?: string;
+	displayStep?: string;
 	displayFailure?: string;
 	displayFailureReason?: string;
 	displayWarning?: boolean;
@@ -305,6 +306,8 @@ export function renderCompactResult(
 			? errorText?.split("\n\nReceived arguments:\n", 1)[0] : undefined;
 		let text = status ? theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`) : name;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
+		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
+		if (step) text = `Step: ${step}\n${text}`;
 		if (expanded && tool === "thread") {
 			return longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]);
 		}
@@ -318,7 +321,7 @@ export function renderCompactResult(
 				? { ...details, lines: tail, earlierLines: Math.max(0, (lines as unknown[]).length - 50) } : data.details;
 			text += `\n${protectDisplay(errorText ?? contentText(result))}\nDetails:\n${inspection(inspected)}`;
 		} else {
-			if (partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
+			if (!step && partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
 			const showDiagnostics = tool !== "thread" || options.threadDevMode === true || failed;
 			const failure = showDiagnostics ? short(details.displayFailure) : "";
 			if (failure) text += `\n  ${failure}`;
@@ -434,6 +437,7 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 export class ActionDisplayProgress {
 	status?: RowStatus;
 	statusReason?: string;
+	step?: string;
 	activity = "";
 	failure = "";
 	warning = false;
@@ -483,8 +487,8 @@ export class ActionDisplayProgress {
 			this.warningPriority = priority;
 		}
 	}
-	details(): DisplayDetails {
-		return { ...(this.status === undefined ? {} : { displayStatus: this.status }),
+	details(live = false): DisplayDetails {
+		return { ...(live && this.step ? { displayStep: this.step } : {}), ...(this.status === undefined ? {} : { displayStatus: this.status }),
 			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
 			...(this.reason === undefined ? {} : { displayReason: this.reason }),
 			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),

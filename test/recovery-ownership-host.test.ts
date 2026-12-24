@@ -42,6 +42,8 @@ import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extensio
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
+
+const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 
 function deferred(): { promise: Promise<void>; resolve(): void } {
@@ -961,7 +963,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 			const { messages } = _context as { messages: Array<{ content?: unknown }> };
 			const texts = messages.map(message => extractContextText({ messages: [message] }));
 			cadence.push({ provider, messages: texts,
-				reminderBytes: messages.flatMap((message, i) => texts[i]?.startsWith(WORKER_REMINDER_TEXT) ? [Buffer.byteLength(JSON.stringify(message))] : []),
+				reminderBytes: messages.flatMap((message, i) => texts[i]?.startsWith(TOOLS_WITH_STEP) ? [Buffer.byteLength(JSON.stringify(message))] : []),
 				stop: output.stopReason, error: output.errorMessage });
 		}
 		const events = createAssistantMessageEventStream();
@@ -1950,20 +1952,20 @@ test("worker cadence skips retry errors and survives same-session failover", { t
 			]);
 			assert.deepEqual(state.cadenceCalls?.filter(c => c.error).map(c => c.error),
 				failover ? ["Connection error.", "Connection error."] : ["Connection error."]);
-			assert.equal(state.cadenceCalls?.[1]?.messages.filter(m => m === WORKER_REMINDER_TEXT).length, 1);
+			assert.equal(state.cadenceCalls?.[1]?.messages.filter(m => m === TOOLS_WITH_STEP).length, 1);
 			assert.deepEqual(state.cadenceCalls?.[2]?.messages, state.cadenceCalls?.[1]?.messages, "Pi retries the same accepted context");
-			const combined = cadence === 2 ? WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE : WORKER_REMINDER_TEXT;
-			const reminders = (messages: string[]) => messages.filter(message => message.startsWith(WORKER_REMINDER_TEXT));
+			const combined = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
+			const reminders = (messages: string[]) => messages.filter(message => message.startsWith(TOOLS_WITH_STEP));
 			assert.deepEqual(state.cadenceCalls?.map(c => reminders(c.messages)), [
-				[], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT], ...(failover ? [[WORKER_REMINDER_TEXT]] : []),
-				[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, combined],
+				[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], ...(failover ? [[TOOLS_WITH_STEP]] : []),
+				[TOOLS_WITH_STEP, TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined],
 			]);
 			assert.deepEqual(state.cadenceCalls?.map(c => c.messages.some(message => message.startsWith("The previous attempt was interrupted by a model API failure."))),
 				expectedRoutes.map(route => route === "fallback"));
 			const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 			assert.equal(entries.filter(entry => entry.type === "session").length, 1);
 			assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]), [
-				[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [combined, false],
+				[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false],
 			]);
 			assert.equal(state.compactionCalls, 0);
 			assert.equal(state.toolCalls, 3);
@@ -1983,14 +1985,14 @@ test("a failed turn leaves cadence unchanged for real queued work", { timeout: 1
 			["matrix-primary", "toolUse", undefined], ["matrix-primary", "toolUse", undefined], ["matrix-primary", "stop", undefined],
 		]);
 		assert.deepEqual(calls.map(c => c.messages.includes("Canary ordinary queued work.")), [false, false, true, true, true]);
-		const last = cadence === 2 ? WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE : WORKER_REMINDER_TEXT;
-		assert.deepEqual(calls.map(c => c.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT))), [
-			[], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT],
-			[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, last],
+		const last = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
+		assert.deepEqual(calls.map(c => c.messages.filter(m => m.startsWith(TOOLS_WITH_STEP))), [
+			[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP],
+			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, last],
 		]);
 		const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 		assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-			[[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [last, false]]);
+			[[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [last, false]]);
 		assert.equal(state.toolCalls, 3);
 		assert.equal(state.compactionCalls, 0);
 		assert.equal(result.episode.status, "failed");
@@ -2008,7 +2010,7 @@ test("an extension can stop a worker before a due reminder reaches a provider", 
 		assert.deepEqual(state.cadenceCalls?.map(c => [c.provider, c.stop]), [
 			["matrix-primary", "toolUse"], ["matrix-primary", "toolUse"],
 		]);
-		assert.deepEqual(state.cadenceCalls?.map(c => c.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT))), [[], [WORKER_REMINDER_TEXT]]);
+		assert.deepEqual(state.cadenceCalls?.map(c => c.messages.filter(m => m.startsWith(TOOLS_WITH_STEP))), [[], [TOOLS_WITH_STEP]]);
 		const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 		assert.deepEqual(entries.filter(e => e.type === "message" && e.message.role === "toolResult")
 			.map(e => [e.message.toolCallId, e.message.content, e.message.isError]), [
@@ -2016,7 +2018,7 @@ test("an extension can stop a worker before a due reminder reaches a provider", 
 			["cadence-tool-1", [{ type: "text", text: "Operation aborted" }], true],
 		]);
 		assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-			[[WORKER_REMINDER_TEXT, false]]);
+			[[TOOLS_WITH_STEP, false]]);
 		assert.match(result.episodeText, /retained matrix tool result/);
 		assert.match(result.episodeText, /Operation aborted/);
 		assert.ok(result.warnings.includes("slate: completed tool calls failed: host_probe (1)."));
@@ -2028,18 +2030,18 @@ test("worker role selection renders the exact cadence form in the real provider 
 	for (const role of THREAD_TYPES) {
 		const { state, transcript, result } = await runWorkerRequestMatrixScenario("cadence-retry", false, undefined, 2, role);
 		const body = role === "reviewer" || role === "adversarial" ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE;
-		const combined = WORKER_REMINDER_TEXT + "\n\n" + body;
+		const combined = TOOLS_WITH_STEP + "\n\n" + body;
 		assert.equal(result.episode.status, "ok", role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT)),
-			[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, combined], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(m => m.startsWith(TOOLS_WITH_STEP)),
+			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined], role);
 		const lines = transcript.split("\n").filter(line => line && JSON.parse(line).customType === WORKER_REMINDER_CUSTOM_TYPE);
 		assert.deepEqual(lines.map(line => {
 			const entry = JSON.parse(line);
 			return [entry.content, entry.display];
-		}), [[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [combined, false]], role);
+		}), [[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false]], role);
 		const short = role === "reviewer" || role === "adversarial";
-		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [499, 499, short ? 1046 : 1679], role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [409, 409, short ? 956 : 1589], role);
+		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, short ? 1131 : 1764], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, short ? 1041 : 1674], role);
 	}
 });
 
@@ -2212,7 +2214,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const index = received.length;
 		await worker.prompt("CADENCE_PROMPT " + label + (read ? " read" : ""));
 		assert.equal(received.length - index, read ? 2 : 1);
-		return received.at(-1)?.filter(m => m.startsWith(WORKER_REMINDER_TEXT));
+		return received.at(-1)?.filter(m => m.startsWith(TOOLS_WITH_STEP));
 	};
 
 	await prompt(trusted, "first tool-free");
@@ -2220,11 +2222,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	await prompt(denied, "denied tool-free");
 	await prompt(projectOnly, "untrusted tool-free one");
 	await prompt(projectOnly, "untrusted tool-free two");
-	assert.deepEqual(await prompt(projectOnly, "untrusted project settings", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(trusted, "first trusted", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(home, "authenticated home", true), [WORKER_REMINDER_TEXT + "\n\n" + REVIEWER_WRITING_GUIDANCE]);
-	assert.deepEqual(await prompt(denied, "copied home", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(trusted, "second trusted", true), [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(projectOnly, "untrusted project settings", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(trusted, "first trusted", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(home, "authenticated home", true), [TOOLS_WITH_STEP + "\n\n" + REVIEWER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(denied, "copied home", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(trusted, "second trusted", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const sessionFile = trusted.sessionFile;
 	assert.ok(sessionFile);
 	const original = readFileSync(sessionFile, "utf8");
@@ -2233,8 +2235,8 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	const reopened = await open(true, loadConfig(project, true, warn), sessionFile);
 	assert.equal(reopened.sessionFile, sessionFile);
 	assert.deepEqual(JSON.parse(JSON.stringify(reopened.sessionManager.buildSessionProjection().messages)), projected);
-	assert.deepEqual(await prompt(reopened, "fresh counter", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(reopened, "continuing counter", true), [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(reopened, "fresh counter", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(reopened, "continuing counter", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const appended = readFileSync(sessionFile, "utf8");
 	assert.ok(appended.startsWith(original));
 	const suffix = appended.slice(original.length).trim().split("\n").map(line => JSON.parse(line));
@@ -2243,7 +2245,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	assert.deepEqual(suffix.filter(e => e.type === "message" && e.message.role === "assistant" && e.message.stopReason === "stop")
 		.map(e => e.message.content), Array.from({ length: 2 }, () => [{ type: "text", text: "CADENCE_SAVED_ANSWER" }]));
 	assert.deepEqual(suffix.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-		[[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE, false]]);
+		[[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE, false]]);
 });
 
 test("production ThreadManager and real Pi workers guard preflight, later-turn, recovery, and compaction requests", { timeout: 60_000 }, async (t) => {

@@ -592,12 +592,18 @@ test("production dispatch excludes hidden action messages at the compressor boun
     const lookalike = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: writing.content }] };
     const completed = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "completed fact" }] };
     const tool = { role: "toolResult", content: [{ type: "text", text: "tool fact" }] };
+    const step = { type: "toolCall", id: "step", name: "slate_step", arguments: { label: "step fact" } };
+    const stepResult = { role: "toolResult", toolName: "slate_step", toolCallId: step.id, content: [{ type: "text", text: "step result" }] };
+    const mixed = { ...lookalike, content: [...lookalike.content, step] };
     for (const contextEpisodeIds of [[], ["t99.e1"]]) for (const rewritten of [false, true]) {
       const manager = new IsolatedManager(store, {}, undefined, fixtureRuntime());
       const internal = manager as any;
       const session = {
         messages: [] as unknown[], model: { provider: "test", id: "worker" }, thinkingLevel: "off",
-        subscribe() { return () => {}; }, setThinkingLevel() {}, async abort() {}, dispose() {},
+        listener: (_event: Record<string, unknown>) => {},
+        subscribe(listener: (event: Record<string, unknown>) => void) { session.listener = listener; return () => {}; },
+        isWorkerStepCall(name: unknown) { return name === step.name; },
+        setThinkingLevel() {}, async abort() {}, dispose() {},
         async sendCustomMessage(message: object) { session.messages.push({ role: "custom", ...message }); },
         async prompt(prompt: string) {
           assert.doesNotMatch(prompt, /DISPLAY ONLY/);
@@ -605,7 +611,8 @@ test("production dispatch excludes hidden action messages at the compressor boun
           // A history rewrite can move retained context into the action slice.
           if (rewritten) session.messages.unshift(user);
           else session.messages.push(user);
-          session.messages.push(completed, writing, lookalike, tool);
+          for (const message of [mixed, stepResult]) session.listener({ type: "message_end", message });
+          session.messages.push(completed, writing, mixed, stepResult, tool);
         },
       };
       internal.openWorkerFor = async (args: any) => {
@@ -628,6 +635,8 @@ test("production dispatch excludes hidden action messages at the compressor boun
       ], `compressor messages with prior episodes=${contextEpisodeIds.length} and rewrite=${rewritten}`);
       assert.equal(session.messages.filter((message) => (message as any).customType === ACTION_TEMPORARY_MESSAGE_TYPE).length, 1);
       assert.equal(result.episode.task, "compress action");
+      assert.ok(session.messages.includes(stepResult));
+      assert.ok(mixed.content.includes(step));
     }
     assert.equal(calls.length, 4, "every production dispatch reaches the compressor stub");
   } finally { delete (globalThis as any)[key]; rmSync(root, { recursive: true, force: true }); }
@@ -2475,6 +2484,8 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   let contract!: WorkerRequestContract;
   let reportCleanup: Parameters<typeof hooks.closing>[0];
   let workerReport!: (message: string) => void;
+  let workerStep: ((label: string) => void) | undefined;
+  let ownsStep = false;
   let includedOperationFailure: string | undefined;
   let entries = 0;
   const session = {
@@ -2487,6 +2498,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     resetIncludedOperationFailure() { includedOperationFailure = undefined; },
     async abort() {}, shutdownWorker: () => hooks.closing(reportCleanup),
     async sendCustomMessage() {},
+    isWorkerStepCall(name: unknown, parent?: unknown) { return ownsStep && name === "slate_step" && parent === undefined; },
     prompt(): Promise<void> { return Promise.resolve(); },
   };
   const internals = manager as unknown as {
@@ -2497,6 +2509,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
       requestContract: WorkerRequestContract;
       observeSession(session: unknown): void;
       observeStartupFailure?(detail: string): void;
+      onStep?(label: string): void;
       report(message: string): void;
       reportCleanup?: Parameters<typeof hooks.closing>[0];
     }): Promise<{ session: typeof session }>;
@@ -2513,6 +2526,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     contract = args.requestContract;
     reportCleanup = args.reportCleanup;
     workerReport = args.report;
+    workerStep = args.onStep;
     internals.requestContracts.set(args.thread.id, contract);
     internals.live.set(args.thread.id, session);
     args.observeSession(session);
@@ -2558,6 +2572,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
     joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message),
+    ownStep: () => { ownsStep = true; }, step: (label: string) => workerStep?.(label),
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
 
@@ -2973,11 +2988,25 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   const f = startFixture(t, true);
   const recovery = f.gate();
   const reports = f.countStartPublications();
+  const stepResult = { role: "toolResult", toolName: "slate_step", toolCallId: "recover-step",
+    content: [{ type: "text", text: "STEP-RECOVERY-RESULT" }] };
+  f.ownStep();
+  f.hooks.route = async ({ provider }) => {
+    if (provider !== "backup") return;
+    const index = f.session.messages.indexOf(stepResult);
+    if (index >= 0) f.session.messages.splice(index, 1);
+  };
   const subscribe = f.session.subscribe;
   let emit!: Parameters<typeof subscribe>[0];
   f.session.subscribe = (listener) => { emit = listener; return subscribe(listener); };
   f.prompt.run = async () => {
     if (f.entries() === 1) {
+      const step = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "slate_step",
+        id: stepResult.toolCallId, arguments: { label: "STEP-RECOVERY-LABEL" } }] };
+      f.session.messages.push(step, stepResult);
+      emit({ type: "message_end", message: step });
+      emit({ type: "tool_execution_end", toolName: stepResult.toolName, result: stepResult, isError: false });
+      emit({ type: "message_end", message: stepResult });
       emit({ type: "agent_end", willRetry: true });
       emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: "temporary timeout" });
       emit({ type: "agent_end", willRetry: false });
@@ -2990,7 +3019,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   };
   const { start, terminal } = f.start();
   assert.equal(await start, "t1");
-  await recovery.entered;
+  assert.equal(await Promise.race([recovery.entered.then(() => "entered backup"), terminal.then(() => "ended early")]), "entered backup");
   recovery.release();
   const result = await terminal;
   assert.equal(result.episode.status, "ok");
@@ -2998,6 +3027,8 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   assert.equal(f.entries(), 2);
   assert.equal(await start, result.thread.id);
   assert.deepEqual(reports, [result.thread.id]);
+  assert.doesNotMatch(result.episodeText, /STEP-RECOVERY-|slate_step/);
+  assert.deepEqual(result.warnings, []);
 });
 
 for (const scenario of ["success", "success with async scheduling", "success with scheduling off", "abort before", "abort before with scheduling off", "abort before with async scheduling", "abort after", "abort after with scheduling off", "abort after with async scheduling", "failed episode", "failed episode with retained work"] as const) {
@@ -3556,7 +3587,11 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
       assert.match(view[0]!.trimEnd(), new RegExp(` ${expected}$`));
       const reason = cancelled ? "Stopped by the user or by the end of the session." :
         ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
-      if (ending === "storage" && !expanded) {
+      if (ending === "startup") {
+        const reasons = view.slice(1).map(line => line.trim()).filter(Boolean)
+          .filter(line => !line.startsWith("thread ID:"));
+        assert.deepEqual(reasons, [reason]);
+      } else if (ending === "storage" && !expanded) {
         assert.deepEqual(view.slice(1, 3).map(line => line.trim()), ["Tool failed: read", reason]);
       } else assert.equal(view[1]!.trim(), reason);
       if (ending === "separate failure" && expanded) {
@@ -3567,6 +3602,114 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
         assert.match(view.join("\n"), /thread ID: t1 · type: general · selected model: fixture · episode ID: t1\.e1 · total cost:/u);
         assert.match(view.join("\n"), /completed tool calls failed: read/u);
       }
+    }
+  });
+}
+
+test("live steps use the row timer, normalize labels, and disappear at the end", { timeout: 3000 }, async t => {
+  const f = startFixture(t);
+  const held = f.gate();
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.ownStep();
+  f.prompt.run = async () => {
+    f.step(` \t\x1b\u200b\n${"🧪".repeat(119)} x${"x".repeat(100_000)}`);
+    await held.hold();
+    f.answer("worker output");
+  };
+  let tool!: ToolDefinition;
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+    f.store, () => f.manager);
+  const updates: Array<Parameters<NonNullable<Parameters<ToolDefinition["execute"]>[3]>>[0]> = [];
+  const run = f.joinOnCleanup(Promise.resolve(tool.execute("run", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
+  await held.entered;
+  assert.equal(updates.length, 1);
+  const first = "🧪".repeat(119);
+  now += 1000;
+  t.mock.timers.tick(1000);
+  assert.partialDeepStrictEqual(updates[1]?.details, { displayStep: first, lines: [], displayPreview: "", displayActivity: "" });
+  f.step("\x1b\u200d\u034f\u2800\u0300");
+  now += 1000;
+  t.mock.timers.tick(1000);
+  assert.equal(updates.length, 2);
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: first });
+  initTheme(undefined, false);
+  for (const expanded of [false, true]) {
+    const row = new ToolExecutionComponent("thread", "run", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+    row.setExpanded(expanded);
+    row.updateResult({ ...updates[1]!, isError: false }, true);
+    const lines = row.render(300).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+    assert.match(lines[0]!, /^thread Run the task\./u);
+    assert.equal(lines[1], `Step: ${first}`);
+    assert.match(lines[2]!, /running$/u);
+  }
+  f.step("another step");
+  f.step("a pending step");
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "another step" });
+  held.release();
+  const finished = await run;
+  assert.equal(Object.hasOwn(finished.details as object, "displayStep"), false);
+  assert.equal(Object.hasOwn(updates.at(-1)?.details as object, "displayStep"), false);
+  assert.equal(updates.length, 4);
+});
+
+for (const outcome of ["stop", "empty success", "provider error", "extension"] as const) {
+  test(`step evidence at ${outcome} matches the action without an announcement`, { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-20T00:00:00Z") });
+    const run = async (hasStep: boolean) => {
+      const fixture = startFixture(t);
+      const abort = new AbortController();
+      let tool!: ToolDefinition;
+      registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+        fixture.store, () => fixture.manager);
+      if (outcome !== "extension") fixture.ownStep();
+      const marker = "STEP-PRIVATE-LABEL";
+      const args = { label: marker };
+      const name = "slate_step";
+      const id = "step-id";
+      const billed = outcome !== "stop";
+      const result = { content: [{ type: "text", text: "STEP-PRIVATE-RESULT" }] };
+      fixture.prompt.run = async () => {
+        const assistant = { role: "assistant", stopReason: "toolUse", usage: billed ? { cost: { total: 0 } } : {},
+          content: hasStep ? [{ type: "toolCall", id, name, arguments: args }] : [] };
+        fixture.session.messages.push(assistant);
+        fixture.emit({ type: "message_end", message: assistant });
+        if (hasStep) {
+          fixture.emit({ type: "tool_execution_start", toolName: name, toolCallId: id, args });
+          if (outcome !== "extension") fixture.step(marker);
+          fixture.emit({ type: "tool_execution_end", toolName: name, toolCallId: id, result, isError: true });
+          const message = { role: "toolResult", toolName: name, toolCallId: id, ...result };
+          fixture.session.messages.push(message);
+          fixture.emit({ type: "message_end", message });
+        }
+        if (outcome === "stop") abort.abort();
+        else fixture.answer("", outcome === "provider error" ? "Provider error fixture" : undefined);
+      };
+      const updates: Array<Parameters<NonNullable<Parameters<ToolDefinition["execute"]>[3]>>[0]> = [];
+      const output = await fixture.joinOnCleanup(Promise.resolve(tool.execute("run", fixture.opts, abort.signal,
+        update => updates.push(update), fixture.ctx as ExtensionToolContext)));
+      const record = fixture.store.threads.get("t1");
+      assert.ok(record);
+      const episode = fixture.store.episodes.get("t1.e1");
+      assert.equal(updates.some(update => Object.hasOwn(update.details as object, "displayStep")), false,
+        "the action completes inside the update interval");
+      assert.equal(Object.hasOwn(output.details as object, "displayStep"), false);
+      if (outcome === "empty success") {
+        const reopened = JSON.parse(JSON.stringify(output));
+        const view = renderCompactResult("thread", reopened, { expanded: true }, { fg: (_, text) => text, bold: text => text });
+        assert.ok(view.render(120).some(line => line.includes("The worker gave no final answer.")));
+      }
+      if (outcome === "provider error") assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", /Provider error fixture/);
+      return { output: output.content, status: record.status, outcomeReason: record.outcomeReason,
+        warnings: (output.details as { warnings?: string[] }).warnings, episodeStatus: episode?.status };
+    };
+    const before = await run(false);
+    const after = await run(true);
+    if (outcome === "extension") assert.match(JSON.stringify(after), /completed tool calls failed: slate_step/);
+    else {
+      assert.deepEqual(after, before);
+      assert.doesNotMatch(JSON.stringify(after), /STEP-PRIVATE|slate_step/);
     }
   });
 }

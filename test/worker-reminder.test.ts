@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { DefaultResourceLoader, type AgentSession, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { openWorkerSession, type WorkerSession } from "../extension/worker.ts";
-import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
+import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "../extension/writing-reminder.ts";
 import {
 	isWorkerReminderMessage,
 	createWorkerReminderRuntime,
@@ -31,6 +31,7 @@ interface SentMessage {
 function reminderFixture(
 	send?: (message: unknown, options: unknown) => void,
 	writing?: Parameters<typeof createWorkerReminderRuntime>[0],
+	step?: Parameters<typeof createWorkerReminderRuntime>[1],
 ): {
 	emit: (name: string, event: unknown) => void;
 	completedTurn: (reason: unknown) => void;
@@ -49,7 +50,7 @@ function reminderFixture(
 		},
 	} as unknown as ExtensionAPI;
 
-	const runtime = createWorkerReminderRuntime(writing);
+	const runtime = createWorkerReminderRuntime(writing, step);
 	runtime.extension(api);
 	return {
 		completedTurn: runtime.completedTurn,
@@ -69,6 +70,24 @@ const toolResult = {
 	details: { source: "fixture" },
 	isError: false,
 };
+
+test("a completed step-only turn advances writing cadence but leaves reminder evidence empty", () => {
+	const fixture = reminderFixture(undefined, { interval: 1, standalone: `${WRITING_REMINDER_HEADER}\n\nWrite clearly.` },
+		{ isCall: name => name === "slate_step", available: () => true });
+	fixture.emit("message_end", { message: { role: "assistant" } });
+	fixture.emit("tool_result", { ...toolResult, toolName: "slate_step" });
+	assert.equal(fixture.handledToolResult(), false);
+	assert.deepEqual(fixture.sent, []);
+	fixture.completedTurn("toolUse");
+	fixture.emit("message_end", { message: { role: "assistant" } });
+	fixture.emit("tool_result", toolResult);
+	assert.equal(fixture.handledToolResult(), true);
+	assert.deepEqual(fixture.sent, [{
+		message: { customType: WORKER_REMINDER_CUSTOM_TYPE, display: false, content: WORKER_REMINDER_TEXT +
+			" Send a step before each new group of actions in the same message as its first calls.\n\nWrite clearly." },
+		options: { deliverAs: "steer" },
+	}]);
+});
 
 test("worker reminder contract is exact and separate from the writing reminder", () => {
 	const runtime = createWorkerReminderRuntime();

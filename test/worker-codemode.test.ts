@@ -149,18 +149,68 @@ test("worker codemode keeps normal declarations and has no models or discovered 
     const output = await script(session, `text(typeof models); return await tools.read({ path: 'data.txt' });`);
     assert.match(output, /undefined/);
     assert.match(output, /normal tool bytes/);
-    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "read"]);
+    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "read", "slate_step"]);
     assert.match(await call(session, "read", { path: "data.txt" }), /normal tool bytes/);
     const paths = session.resourceLoader.getExtensions().extensions.map(ext => ext.path);
-    assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
+    assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-step>", "<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
     assert.equal(paths.some(path => /extension\/index\.ts$/.test(path)), false);
     assert.deepEqual(reports, []);
   });
 });
 
+const stepSentence = "Send a step before each new group of actions in the same message as its first calls.";
+const stepCall = (label: Arguments[string]): AssistantMessage["content"][number] =>
+  ({ type: "toolCall", id: "step-call", name: "slate_step", arguments: { label } });
+
+test("only the worker model can call the Slate step tool", { timeout: 20000 }, async () => {
+  await worker("", async (session, _root, requests) => {
+    assert.equal(session.getCallableToolNames().includes("slate_step"), false);
+    assert.match(await script(session, 'return await tools.slate_step({ label: "must not run" });'), /tools\.slate_step does not exist/);
+    assert.equal(await call(session, "slate_step", { label: "Direct step" }), "Step received.");
+    assert.ok(JSON.stringify(requests.at(-1)).includes("Direct step"), "later model input keeps the original call");
+  });
+});
+
+for (const when of ["load", "session_start", "message_end"] as const) {
+  test(`worker extension keeps its step tool at ${when}`, { timeout: 20000 }, async () => {
+    const registration = "register('slate_step');";
+    const body = when === "load" ? registration : `pi.on('${when}', (event) => { ${when === "message_end" ? "if (event.message.role !== 'assistant') return;" : ""} ${registration} });`;
+    await worker(body, async (session, root, requests, reports, _ctx, fixture) => {
+      if (when === "message_end") {
+        assert.equal(await call(session, "slate_step", { label: "First owner" }), "Step received.");
+        assert.equal(existsSync(join(root, "executed")), false);
+        assert.equal(session.messages.some(isWorkerReminderMessage), false);
+      }
+      assert.equal(await call(session, "slate_step", {}), "slate_step");
+      assert.equal(readFileSync(join(root, "executed"), "utf8"), "slate_step\n");
+      assert.deepEqual(reports, [`slate: slate_step belongs to worker extension ${fixture}. Slate's step tool is unavailable.`]);
+      assert.equal(requests.at(-1)!.messages.map(m => JSON.stringify(m)).filter(m => m.includes("ALL INDEPENDENT TOOL CALLS")).length, 1);
+      assert.equal(requests.at(-1)!.messages.filter(m => m.role === "user").some(m => JSON.stringify(m).includes(stepSentence)), false);
+    });
+  });
+}
+
+for (const placement of ["alone", "before", "after", "invalid"] as const) {
+  test(`worker step ${placement} does not claim the reminder`, { timeout: 20000 }, async () => {
+    await worker("", async (session, root, requests, reports, _ctx, _fixture, setNext) => {
+      writeFileSync(join(root, "data.txt"), "ordinary work");
+      const step = stepCall(placement === "invalid" ? {} : "Read the fixture");
+      const read = { type: "toolCall", id: "real-call", name: "read", arguments: { path: "data.txt" } } as const;
+      setNext(placement === "before" ? [step, read] : placement === "after" ? [read, step] : [step]);
+      await session.prompt("Work.");
+      const sends = session.messages.filter(isWorkerReminderMessage);
+      assert.equal(sends.length, placement === "before" || placement === "after" ? 1 : 0);
+      const results = session.messages.filter(m => m.role === "toolResult");
+      assert.equal(results.find(m => m.toolName === "slate_step")?.isError, placement === "invalid");
+      assert.deepEqual(reports, []);
+      assert.equal(requests.at(-1)!.messages.filter(m => m.role === "user").some(m => JSON.stringify(m).includes(stepSentence)), sends.length > 0);
+    });
+  });
+}
+
 test("worker extension deactivation of owned codemode stays silent", { timeout: 10000 }, async () => {
   await worker("pi.on('session_start', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== 'codemode')));", async (session, _root, _requests, reports) => {
-    assert.deepEqual(session.getActiveToolNames(), ["read"]);
+    assert.deepEqual(session.getActiveToolNames(), ["read", "slate_step"]);
     assert.equal(session.getAllTools().find(tool => tool.name === 'codemode')?.sourceInfo.path, '<inline:slate-worker-codemode>');
     assert.deepEqual(reports, []);
   });

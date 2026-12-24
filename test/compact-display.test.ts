@@ -26,6 +26,42 @@ const forbidden = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u
 const hostile = '\x1b]52;c;YQ==\x07\x1b]8;;https://evil.test\x1b\\link\x1b]8;;\x1b\\\x1b[31m\x00\x01\x08\x0b\x0c\x1f\x7f\x9d52;c;x\x9c\x9b31m\u061c\u200e\u200f\u202a\u202e\u2066\u2069\ufff9\ufffa\ufffb';
 const links = '[trusted](https://evil.test/path) <https://evil.test/auto>';
 const tools = ["thread", "threads", "episode", "slate_change"];
+
+test("the step precedes status and is only drawn in a running thread", () => {
+  const args = { name: "name", description: "Task description" };
+  const label = "\u0300\u200D🧪\n✗ name failed " + hostile + "漢".repeat(120);
+  for (const expanded of [false, true]) {
+    const context = { args, expanded, isPartial: true };
+    assert.equal(output(renderCompactCall("thread", args, theme, context)), "thread Task description");
+    const running = { threadName: args.name, done: false, displayStatus: "running", displayActivity: "Tool: read" };
+    for (const [details, partial] of [
+      [{ ...running, displayStep: label }, true],
+      [running, true],
+      [{ ...running, displayStatus: "waiting", displayStep: label }, true],
+      [{ ...running, displayStep: label }, false],
+      [{ ...running, done: true, displayStatus: "successful", displayStep: label }, false],
+      [{ ...running, displayStatus: "cancelled", displayStep: label }, false],
+    ] as const) {
+      const result = { details };
+      const component = renderCompactResult("thread", result, { expanded, isPartial: partial }, theme);
+      const lines = component.render(80).map(line => line.trimEnd());
+      const live = partial && details.displayStatus === "running" && "displayStep" in details;
+      if (live) {
+        assert.match(lines[0]!, /^Step: .*name failed/);
+        assert.match(lines.at(-1)!, /name running$/);
+        assert.doesNotMatch(lines.join("\n"), /Tool: read|^✗/mu);
+      } else {
+        assert.doesNotMatch(lines.join("\n"), /Step:|name failed/u);
+        if (details === running && !expanded) assert.match(lines.join("\n"), /Tool: read/);
+      }
+      for (const width of [1, 2, 5, 40, 80]) {
+        const rendered = component.render(width);
+        assert.ok(rendered.every(line => visibleWidth(line) <= width && !forbidden.test(stripTerminalSequences(line))), JSON.stringify({ width, rendered }));
+        assert.doesNotMatch(rendered.join("\n"), /\u200d/u);
+      }
+    }
+  }
+});
 function output(component: { render(width: number): readonly string[] }, width = 120) {
   return component.render(width).map((line) => line.trimEnd()).join("\n");
 }

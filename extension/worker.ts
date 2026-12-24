@@ -3,7 +3,7 @@
  *
  * A worker loads NO skills, prompt templates, or themes (DefaultResourceLoader
  * no* options), and by default no project or discovered extensions. Slate
- * supplies internal reminder, nested-call lifecycle, and codemode components. The structural excludeTools guard
+ * supplies internal reminder, step, nested-call lifecycle, and codemode components. The structural excludeTools guard
  * keeps orchestrator tools out (depth-1 guard). It inherits the HOST session's
  * project-trust state via an explicit SettingsManager, so untrusted projects get
  * neither project-local settings nor the project SYSTEM.md override in workers.
@@ -52,6 +52,7 @@ import type { LogicalModelEffort } from "./logical-model-definitions.ts";
 import type { RecoveryCandidate } from "./logical-model-recovery.ts";
 import { RequestThrottleAbort, type RequestThrottle } from "./request-throttle.ts";
 import { createWorkerReminderRuntime } from "./worker-reminder.ts";
+import { createWorkerStep, WORKER_STEP_COMPONENT, WORKER_STEP_SOURCE, WORKER_STEP_TOOL } from "./worker-step.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
@@ -74,6 +75,7 @@ export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["sess
 };
 
 type OpenedWorkerSession = WorkerSession & {
+	isWorkerStepCall(name: unknown, parent?: unknown): boolean;
 	workerReminderCompletedTurn: ReturnType<typeof createWorkerReminderRuntime>["completedTurn"];
 };
 
@@ -507,6 +509,7 @@ export async function openWorkerSession(opts: {
 	requestContract?: WorkerRequestContract; // action-local expected pair and accepted attribution
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
+	onStep?: (label: string) => void;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
 	reportCleanup?: WorkerCleanupReport;
 	onCreated?: (session: OpenedWorkerSession) => void; // publish ownership and install capture before session_start begins
@@ -568,10 +571,12 @@ export async function openWorkerSession(opts: {
 	// Absolute units come from the host resolver, never from JSON path fields.
 	// Pi still controls which extensions are present in the host registry.
 	const extensionPaths = configPermitted ? (opts.extensionPaths ?? []) : [];
+	const step = createWorkerStep(opts.onStep);
+	let stepAvailable = () => false;
 	const workerReminder = createWorkerReminderRuntime(configPermitted ? {
 		interval: opts.config?.writing?.remindTurns,
 		standalone: `${WRITING_REMINDER_HEADER}\n\n${opts.reviewerCharter === true ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE}`,
-	} : undefined);
+	} : undefined, { isCall: step.isCall, available: () => stepAvailable() });
 	const warn = (msg: string, notifyHost = false) => {
 		let retained = false;
 		try {
@@ -622,6 +627,7 @@ export async function openWorkerSession(opts: {
 		noExtensions: true,
 		additionalExtensionPaths: extensionPaths.length > 0 ? extensionPaths : undefined,
 		extensionFactories: [
+			{ name: WORKER_STEP_COMPONENT, factory: step.extension, hidden: true },
 			{
 				name: "slate-worker-reminder",
 				factory: workerReminder.extension,
@@ -647,9 +653,12 @@ export async function openWorkerSession(opts: {
 	});
 	await loader.reload();
 	const loaded = loader.getExtensions();
+	const stepOwner = loaded.extensions?.find(ext => ext.tools?.has(WORKER_STEP_TOOL))?.path;
 	// Codemode load failures get their own warning. Other loader errors also warn.
 	for (const err of loaded.errors ?? []) {
 		if (err.path === codemodePath) { codemodeFailure = err.error; continue; }
+		if (err.path === WORKER_STEP_SOURCE && stepOwner !== undefined && stepOwner !== WORKER_STEP_SOURCE &&
+			err.error === `Tool "${WORKER_STEP_TOOL}" conflicts with ${stepOwner}`) continue;
 		warn(`slate: worker extension failed to load — ${sanitizeForNotify(String(err.path))}: ${sanitizeForNotify(String(err.error))}`);
 	}
 	const ownedCodemode = codemodeFailure === undefined && (loaded.extensions ?? []).some(ext =>
@@ -721,8 +730,9 @@ export async function openWorkerSession(opts: {
 		...(extensionPaths.length > 0 ? (opts.extensionToolNames ?? []) : []),
 	].filter(name => !isCodemode(name));
 	if (ownedCodemode) appendedTools.push("codemode");
+	appendedTools.push(WORKER_STEP_TOOL);
 	const workerTools = [...new Set([
-		...baseTools.filter(name => !isCodemode(name)),
+		...baseTools.filter(name => !isCodemode(name) && !/^(?:[+-])?slate_step$/.test(name)),
 		...appendedTools.map(name => modifierTools ? `+${name}` : name),
 	])];
 	const { session } = await createAgentSession({
@@ -755,6 +765,22 @@ export async function openWorkerSession(opts: {
 		sessionManager,
 		settingsManager,
 	});
+	let warnedStepCollision = false;
+	stepAvailable = () => {
+		const owner = session.getAllTools?.().find(tool => tool.name === WORKER_STEP_TOOL)?.sourceInfo.path;
+		if (owner !== undefined && owner !== WORKER_STEP_SOURCE && !warnedStepCollision) {
+			warnedStepCollision = true;
+			warn(`slate: ${WORKER_STEP_TOOL} belongs to worker extension ${sanitizeForNotify(owner)}. Slate's step tool is unavailable.`);
+		}
+		return owner === WORKER_STEP_SOURCE && session.getActiveToolNames().includes(WORKER_STEP_TOOL);
+	};
+	const prepareRequest = session.agent.prepareRequest?.bind(session.agent);
+	session.agent.prepareRequest = async (request, signal) => {
+		const prepared = await prepareRequest?.(request, signal);
+		stepAvailable();
+		step.capture((prepared?.context ?? request.context).tools);
+		return prepared ?? undefined;
+	};
 	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";
 	const startupErrors: string[] = [];
 	let startupPromise: Promise<void> | undefined;
@@ -785,6 +811,7 @@ export async function openWorkerSession(opts: {
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
 	const workerSession = Object.assign(session, {
+		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
 		workerReminderCompletedTurn: workerReminder.completedTurn,
 		closeManagedOperations(): void {
@@ -898,6 +925,7 @@ export async function openWorkerSession(opts: {
 		// createAgentSession loads extension factories but does not emit session_start.
 		// Binding completes startup and refreshes tools registered by those handlers.
 		await session.bindExtensions({ mode: "print", onError: extensionError });
+		stepAvailable();
 		// A startup handler may start a message call without awaiting it. Its
 		// follow-up handlers may admit more calls while the startup phase is open.
 		// Keep the phase open through Pi idle and drain the whole admitted chain.
