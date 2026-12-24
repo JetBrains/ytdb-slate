@@ -8,7 +8,7 @@ import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
-const { renderLayoutFrame } = await import(new URL("layout.js", import.meta.resolve("@earendil-works/pi-tui")).href);
+import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
 const empty = "No threads are running. This panel shows running threads and their tasks.";
 const clean = (line: string) => stripTerminalSequences(line).replace(/[\u200e\u2066\u2069]/gu, "");
 const examples = [
@@ -94,7 +94,50 @@ test("cell boundaries, complete times, hostile labels and model details", () => 
 	assert.match(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[0]!, / \u200e\| \u2066\u200e1 running, 1 waiting/u);
 });
 
-function fixture(t: TestContext, mode = "tui", initialMode = "fullscreen") {
+test("vertical separator forms become slashes at each range border", () => {
+	const ranges = [
+		[0x2502, 0x2503], [0x2506, 0x2507], [0x250a, 0x254b], [0x254e, 0x254f], [0x2551, 0x2570],
+		[0x2575], [0x2577], [0x2579], [0x257b], [0x257d], [0x257f], [0x2588, 0x2590], [0x2595],
+		[0x1fb70, 0x1fb75], [0x1fb7c, 0x1fb7f], [0x1fb87, 0x1fb8b], [0x1fb94], [0x1fbaf], [0x1fbb7, 0x1fbb8], [0x1cc90], [0x1ce13, 0x1ce15],
+		[0x237f], [0x2385], [0x239b, 0x23ae], [0x23b8, 0x23b9], [0x23be, 0x23cc], [0x23d0], [0x23ed, 0x23ef], [0x23f8], [0x23fd],
+		[0x2223, 0x2226], [0x22a2, 0x22a3], [0x22a6, 0x22af], [0x22d5], [0x22f3, 0x22f4], [0x22fb, 0x22fc],
+		[0x2ade], [0x2ae2, 0x2ae6], [0x2aef, 0x2af0], [0x2af2, 0x2af6], [0x2afc], [0x2afe, 0x2aff],
+		[0x2980], [0x298b, 0x2990], [0x2999, 0x299a], [0x29b6, 0x29b7], [0x29cf, 0x29d0], [0x29de], [0x2758, 0x275a], [0x2772, 0x2773],
+		[0x007c], [0x00a6], [0x01c0, 0x01c3], [0x02c8], [0x02cc], [0x05c0], [0x07ca], [0x1175], [0x16c1], [0x2016], [0x20d2, 0x20d3],
+		[0x2e20, 0x2e21], [0x2e3e], [0x2e55, 0x2e58], [0x2f01], [0x2f05], [0x300c, 0x300f], [0x3163], [0x31d1], [0x31da], [0x4e28], [0x4e85], [0xfe31, 0xfe34],
+		[0xff3b], [0xff3d], [0xff5c], [0xff62, 0xff63], [0xffdc], [0xffe8],
+	];
+	const draw = (label: string) => clean(renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 120, 15)[0]!);
+	for (const [first, last = first] of ranges) {
+		for (const point of new Set([first!, last!])) {
+			assert.equal(draw(`a${String.fromCodePoint(point)}b`), "t1 0:00 a/b", point.toString(16));
+		}
+	}
+	assert.equal(draw("lI1ا ━ ┄ ┈ ╌ ═ ╱ ╶ ▔ ░ 🭶"), "t1 0:00 lI1ا ━ ┄ ┈ ╌ ═ ╱ ╶ ▔ ░ 🭶");
+});
+
+test("normalization preserves decomposed syllables and accents", () => {
+	const label = "한국어 기록".normalize("NFD") + " a\u030db\u030ec\u0329d\u0348";
+	const line = renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 80, 15)[0]!;
+	assert.equal(clean(line), "t1 0:00 " + label.normalize("NFC"));
+});
+
+test("joined spacing characters cannot move adjacent entries", () => {
+	for (const hostile of ["ൎ", "ᄀ"]) {
+		const line = renderThreadPanel({ running: [
+			{ id: "t1", label: hostile.repeat(200), started: now },
+			{ id: "t3", label: "Check output", started: now },
+		], waiting: 0 }, now, 80, 15)[0]!;
+		const prefix = line.slice(0, line.indexOf("|"));
+		assert.equal([...prefix].reduce((sum, point) => sum + visibleWidth(point), 0), 25, hostile);
+		assert.match(clean(line), / \| t3 0:00 Check output$/u);
+	}
+	const label = "हिन्दी தமிழ் മലയാളം ภาษาไทย ພາສາລາວ 한국어 العربية 👩🏽‍💻 🇹🇭 ✈️";
+	const line = renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 240, 15)[0]!;
+	assert.equal(line, "\u2066t1 0:00 " + label + "\u2069");
+});
+
+function fixture(t: TestContext, mode = "tui", initialMode = "fullscreen", chat: Component = new VStack([new Text("transcript", 0, 0)])) {
 	let state: ThreadOccupancy = { running: [], waiting: 0 };
 	let now = 0;
 	let tick: (() => void) | undefined;
@@ -119,12 +162,12 @@ function fixture(t: TestContext, mode = "tui", initialMode = "fullscreen") {
 	});
 	t.mock.method(performance, "now", () => now);
 
-	const initial = new VStack([new Text("transcript", 0, 0)]);
+	const initial = chat;
 	const tui = {
 		mode: initialMode,
 		stopped: false,
 		layoutRoot: initial as Component | undefined,
-		implicitScrollView: new Spacer(0),
+		implicitScrollView: new Spacer(0) as Component,
 		terminal: { columns: 100, height: 40, get rows() {
 			if (failRows) throw new Error("rows");
 			return this.height;
@@ -331,6 +374,124 @@ test("opaque replacement ends the panel without modifying the replacement", (t) 
 	f.panel.setMode(true, f.ctx);
 	assert.equal(f.tick, undefined);
 	assert.equal(f.notices.length, 1);
+});
+
+test("renderer change accepts a fresh Pi layout with opaque leaves", (t) => {
+	const old = panelViewport();
+	const f = fixture(t, "tui", "fullscreen", old.root);
+	f.panel.setMode(true, f.ctx);
+	const wrapped = f.tui.layoutRoot!;
+	assert.equal(f.draw()[0], empty);
+	const replacement = panelViewport();
+	f.tui.mode = "regular";
+	f.tui.mode = "fullscreen";
+	f.tui.layoutRoot = replacement.root;
+	f.tui.implicitScrollView = replacement.transcript;
+	f.advance();
+	f.advance();
+	assert.equal(f.draw().filter(line => line === empty).length, 1);
+	assert.equal(f.notices.length, 0);
+	assert.ok(!wrapped.render(100).map(clean).includes(empty));
+	f.panel.shutdown();
+});
+
+test("known Pi layouts remount once and only a new opaque wrapper ends the panel", (t) => {
+	for (const shape of ["direct", "older removed", "older restored", "new searchable", "new opaque", "changed regions", "new renderer"]) {
+		const chat = panelViewport();
+		const f = fixture(t, "tui", "fullscreen", chat.root);
+		const foreign = new Text("foreign", 0, 0);
+		const older = new VStack([foreign, chat.root]);
+		if (shape.startsWith("older")) f.tui.layoutRoot = older;
+		f.panel.setMode(true, f.ctx);
+		assert.equal(f.draw().filter(line => line === empty).length, 1);
+		const next = panelViewport();
+		f.tui.layoutRoot = shape === "older restored" ? older
+			: shape === "new searchable" ? new VStack([foreign, chat.root])
+			: shape === "new opaque" ? { render: width => chat.root.render(width), invalidate() {} }
+			: shape === "new renderer" ? next.root : chat.root;
+		if (shape === "changed regions") chat.replace();
+		if (shape === "new renderer") f.tui.implicitScrollView = next.transcript;
+		f.advance();
+		const once = f.tui.layoutRoot;
+		f.advance();
+		assert.equal(f.tui.layoutRoot, once, shape);
+		assert.equal(f.draw().filter(line => line === empty).length, shape === "new opaque" ? 0 : 1, shape);
+		assert.equal(f.notices.length, shape === "new opaque" ? 1 : 0, shape);
+		f.panel.shutdown();
+		t.mock.restoreAll();
+	}
+});
+
+test("off and timer remount preserve foreign children added to Slate's stack", (t) => {
+	const chat = panelViewport();
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	f.panel.setMode(true, f.ctx);
+	const first = f.tui.layoutRoot as VStack;
+	first.addChild(new Text("foreign added", 0, 0));
+	f.panel.setMode(false, f.ctx);
+	assert.ok(f.tui.layoutRoot === first, "mode off keeps the changed stack");
+	assert.ok(f.draw().includes("foreign added"));
+	assert.ok(!f.draw().includes(empty));
+	f.panel.setMode(true, f.ctx);
+	const second = f.tui.layoutRoot as VStack;
+	second.removeChild(second.children[0]!);
+	second.addChild(new Text("foreign after removal", 0, 0));
+	f.advance();
+	assert.notEqual(f.tui.layoutRoot, second);
+	assert.equal(f.notices.length, 0);
+	assert.equal(f.draw().filter(line => line === empty).length, 1);
+	f.panel.shutdown();
+	assert.equal(f.tui.layoutRoot, second);
+	assert.ok(f.draw().includes("foreign added"));
+	assert.ok(f.draw().includes("foreign after removal"));
+	assert.ok(!f.draw().includes(empty));
+});
+
+for (const hidden of [false, true]) test(`timer compares at drawn width (hidden: ${hidden})`, (t) => {
+	const f = fixture(t);
+	f.panel.setMode(true, f.ctx);
+	let shown = true;
+	f.tui.layoutRoot = new HStack([
+		{ component: f.tui.layoutRoot!, basis: 50, shrink: 0, visible: () => shown },
+		{ component: new Text("other", 0, 0), basis: 50, shrink: 0 },
+	]);
+	assert.match(f.draw()[0]!, /No threads .*…/u);
+	const before = f.renders;
+	if (hidden) {
+		shown = false;
+		f.setState({ running: [], waiting: 2 });
+	}
+	for (let i = 0; i < 4; i++) {
+		f.advance();
+		assert.ok(!f.draw().some(line => line.includes("waiting")));
+	}
+	assert.equal(f.renders, before + Number(hidden));
+	if (hidden) {
+		shown = true;
+		assert.match(f.draw()[0]!, /0 running, 2 waiting/u);
+		f.advance();
+		assert.equal(f.renders, before + 1);
+	}
+	f.panel.shutdown();
+});
+
+test("resize draws with current height and a wide count reduces the column count", (t) => {
+	const f = fixture(t);
+	f.tui.terminal.columns = 78;
+	f.setState({ running, waiting: 123_456_789 });
+	f.setNow(now);
+	f.panel.setMode(true, f.ctx);
+	for (let height = 1; height <= 40; height++) {
+		f.tui.terminal.height = height;
+		const limit = Math.min(3, Math.floor(height / 5));
+		const lines = f.draw();
+		const panel = lines.slice(0, limit);
+		assert.ok(panel.every(line => line.split(" | ").length === 2));
+		if (limit) assert.match(panel.at(-1)!, / \| 8 running, 123456789 waiting$/u);
+		assert.equal(panel.flatMap(line => [...line.matchAll(/t\d+ /gu)]).length, Math.max(0, 2 * limit - 1));
+		assert.equal(lines[limit], "transcript");
+	}
+	f.panel.shutdown();
 });
 
 test("mode changes update the panel before a throwing save", { timeout: 1000 }, async (t) => {

@@ -1,7 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI, Container, Spacer, Text, VStack, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { prepareRowLine, protectDisplay } from "./render.ts";
-import { displayLabel } from "./state.ts";
 import type { ThreadOccupancy } from "./threads.ts";
 
 export const THREAD_PANEL_WIDGET = "slate-thread-panel";
@@ -9,14 +8,54 @@ const EMPTY = "No threads are running. This panel shows running threads and thei
 const LTR = "\u200e";
 const ISOLATE = "\u2066";
 const END_ISOLATE = "\u2069";
-const VERTICAL = /[|¦ǀǁˈˌ\u030d\u030e\u0329\u0348׀ߊᅵᛁ‖\u20d2\u20d3∣∥⍿⎅⎜⎟⎢⎥⎪⎮⎸⎹⏐⏽│┃┆┇┊┋╎╏║╵╷╹╻╽╿❘❙❚⦀⫯⫰⫴⫵⫶⸾︱︲｜￨\u{1cc90}\u{1ce13}-\u{1ce15}]/gu;
+const VERTICAL = new RegExp(`[${[
+	// Box Drawing, including corners, junctions and short vertical ends.
+	"2502-2503 2506-2507 250a-254b 254e-254f 2551-2570 2575 2577 2579 257b 257d 257f",
+	// Block Elements and Symbols for Legacy Computing.
+	"2588-2590 2595 1fb70-1fb75 1fb7c-1fb7f 1fb87-1fb8b 1fb94 1fbaf 1fbb7-1fbb8 1cc90 1ce13-1ce15",
+	// Miscellaneous Technical, including brackets built from pieces.
+	"237f 2385 239b-23ae 23b8-23b9 23be-23cc 23d0 23ed-23ef 23f8 23fd",
+	// Mathematical Operators, Supplemental Mathematical Operators and Miscellaneous Mathematical Symbols.
+	"2223-2226 22a2-22a3 22a6-22af 22d5 22f3-22f4 22fb-22fc",
+	"2ade 2ae2-2ae6 2aef-2af0 2af2-2af6 2afc 2afe-2aff",
+	"2980 298b-2990 2999-299a 29b6-29b7 29cf-29d0 29de",
+	// Dingbats, CJK brackets, vertical forms and width variants.
+	"2758-275a 2772-2773 2e20-2e21 2e3e 2e55-2e58 2f01 2f05 300c-300f 31d1 31da 4e28 4e85 fe31-fe34 ff3b ff3d ff5c ff62-ff63 ffe8",
+	// Hangul letter I, Latin clicks, Hebrew paseq and other single strokes.
+	"007c 00a6 01c0-01c3 02c8 02cc 05c0 07ca 1175 16c1 2016 20d2-20d3 3163 ffdc",
+].join(" ").replace(/[0-9a-f]+/gu, hex => `\\u{${hex}}`).replaceAll(" ", "")}]`, "gu");
+const segments = new Intl.Segmenter();
+const emoji = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\ufe0e\ufe0f]/u;
+const panelSpace = /^[\p{White_Space}\u2800]$/u;
+const standardEmoji = new RegExp(String.raw`^\p{RGI_Emoji}$`, "v");
+const labelSpecial = new RegExp(String.raw`\p{RGI_Emoji}|[\p{White_Space}\u2800\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]`, "gv");
 
 type Dim = (text: string) => string;
 const plain: Dim = (text) => text;
 const cut = (text: string, width: number) => stripTerminalSequences(truncateToWidth(text, width, "…"));
 
+function splitSpacing(text: string): string {
+	if (/^[\x20-\x7e]*$/u.test(text)) return text;
+	let result = "";
+	for (const { segment } of segments.segment(text)) {
+		const points = [...segment];
+		const widths = points.map(visibleWidth);
+		if (points.length > 1 && !emoji.test(segment) && widths.reduce((sum, width) => sum + width, 0) > visibleWidth(segment)) {
+			// End a group only before a spacing character. Keep its accents attached.
+			result += points.map((point, i) => i > 0 && widths[i] ? LTR + point : point).join("");
+		} else result += segment;
+	}
+	return result;
+}
+
 function label(value: string | undefined): string {
-	return prepareRowLine(protectDisplay(displayLabel(value), true), " ").replace(/ +/gu, " ").replace(VERTICAL, "/");
+	// Keep format characters only inside standard emoji sequences.
+	const plainText = (value ?? "").normalize("NFC")
+		.replace(labelSpecial, point => panelSpace.test(point) ? " " : standardEmoji.test(point) ? point : "")
+		.replace(/ +/gu, " ").trim();
+	if (!/[^\p{White_Space}\p{Mark}]/u.test(plainText)) return "";
+	const text = prepareRowLine(protectDisplay(plainText, true), " ").replace(VERTICAL, "/");
+	return splitSpacing(text);
 }
 
 function duration(ms: number): string {
@@ -97,18 +136,21 @@ interface PanelTui extends TUI {
 	setLayoutRoot?(root: Component): void;
 }
 
-function search(root: Component, part: Component): { present: boolean; opaque: boolean } {
+function describeLayout(component: Component): LayoutNode | undefined {
+	return (component as Component & { [LAYOUT_NODE]?: () => LayoutNode })[LAYOUT_NODE]?.();
+}
+
+function search(root: Component, part?: Component, prior?: ReadonlySet<Component>) {
 	const pending = [root];
 	const seen = new Set<Component>();
 	let opaque = false;
 	while (pending.length) {
 		const component = pending.pop()!;
-		if (component === part) return { present: true, opaque };
-		if (seen.has(component)) continue;
+		if (component === part) return { present: true, opaque, seen };
+		if (seen.has(component) || prior?.has(component)) continue;
 		seen.add(component);
-		const describe = (component as Component & { [LAYOUT_NODE]?: () => LayoutNode })[LAYOUT_NODE];
-		if (describe) {
-			const node = describe.call(component);
+		const node = describeLayout(component);
+		if (node) {
 			if (node.type === "scroll" && node.component) pending.push(node.component);
 			else if ((node.type === "vstack" || node.type === "hstack") && node.entries) {
 				for (let i = node.entries.length - 1; i >= 0; i--) pending.push(node.entries[i]!.component);
@@ -117,7 +159,7 @@ function search(root: Component, part: Component): { present: boolean; opaque: b
 			for (const child of component.children) pending.push(child);
 		} else if (component.render !== Text.prototype.render && component.render !== Spacer.prototype.render) opaque = true;
 	}
-	return { present: false, opaque };
+	return { present: false, opaque, seen };
 }
 
 const NOTICE = "slate: The running thread panel is unavailable in this session.";
@@ -135,13 +177,14 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 		let host: PanelTui | undefined;
 		let theme: Theme | undefined;
 		let timer: ReturnType<typeof setInterval> | undefined;
-		let restore: { wrapper: VStack; root: Component; part: Component } | undefined;
+		let restore: { wrapper: VStack; root: Component; part: Component; entries: readonly unknown[]; prior: ReadonlySet<Component> } | undefined;
 		let renderer: Component | undefined;
 		let stopped = false;
 		let notified = false;
 		let snapshot: ThreadOccupancy;
 		let now: number;
-		let lastDraw: { width: number; columns: number; text: string } | undefined;
+		let lastDraw: { width: number; columns: number } | undefined;
+		let lastText = "";
 		const notice = () => {
 			if (notified) return;
 			notified = true;
@@ -154,7 +197,10 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 			clearInterval(timer);
 			try {
 				if (host?.mode === "fullscreen" && restore) {
-					if (host.layoutRoot === restore.wrapper) host.setLayoutRoot?.(restore.root);
+					const { wrapper, root, entries } = restore;
+					const currentEntries = describeLayout(wrapper)?.entries;
+					const released = currentEntries?.length === entries.length && currentEntries.every((entry, i) => entry === entries[i]);
+					if (host.layoutRoot === wrapper && released) host.setLayoutRoot?.(root);
 					else host.requestRender();
 				}
 			} catch {
@@ -190,7 +236,8 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 						if (!visible() || restore?.part !== part) return [];
 						const { rows, columns } = host!.terminal;
 						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text));
-						lastDraw = { width, columns, text: lines.map(stripTerminalSequences).join("\n") };
+						lastDraw = { width, columns };
+						lastText = lines.map(stripTerminalSequences).join("\n");
 						return lines;
 					} catch {
 						fail();
@@ -207,11 +254,12 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 				typeof root.render !== "function" || typeof root.invalidate !== "function" || typeof host.stopped !== "boolean") {
 				throw new Error(NOTICE);
 			}
-			if (restore) {
-				const { present, opaque } = search(root, restore.part);
-				if (present) return false;
-				// A new renderer cannot inherit Slate's old wrapper from Pi.
-				if (renderer === host.implicitScrollView && opaque) throw new Error(NOTICE);
+			const { present, opaque, seen } = search(root, restore?.part);
+			if (present) return false;
+			// A new renderer cannot inherit Slate's wrapper. On the same renderer,
+			// only an opaque branch outside the prior layout can hide the part.
+			if (restore && opaque && renderer === host.implicitScrollView && search(root, restore.part, restore.prior).opaque) {
+				throw new Error(NOTICE);
 			}
 			renderer = host.implicitScrollView;
 			const part = createPart();
@@ -221,9 +269,10 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 			]);
 			// A parent can measure this stack through render. On the normal screen,
 			// the part returns no lines and Pi still gets the original transcript.
-			wrapper.render = (width) => [...part.render(width), ...root.render(width)];
-			restore = { wrapper, root, part };
+			wrapper.render = (width) => wrapper.children.flatMap(child => child.render(width));
+			restore = { wrapper, root, part, entries: describeLayout(wrapper)!.entries!.slice(), prior: seen };
 			lastDraw = undefined;
+			lastText = "";
 			host.setLayoutRoot(wrapper);
 			return true;
 		};
@@ -235,7 +284,10 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 				const { columns, rows } = host!.terminal;
 				const width = lastDraw?.columns === columns ? lastDraw.width : columns;
 				const text = renderThreadPanel(snapshot, now, width, rows).join("\n");
-				if (text !== (lastDraw?.text ?? "")) host!.requestRender();
+				if (text !== lastText) {
+					lastText = text;
+					host!.requestRender();
+				}
 			} catch { fail(); }
 		};
 		try {

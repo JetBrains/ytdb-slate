@@ -11,6 +11,15 @@ import { ThreadManager } from "../extension/threads.ts";
 import type { WorkerRequestContract } from "../extension/worker.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 
+async function within<T>(promise: Promise<T>, message: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(message)), 500);
+	});
+	try { return await Promise.race([promise, deadline]); }
+	finally { clearTimeout(timer); }
+}
+
 const opts = { type: "general" as const, model: "luna-6", reason: "Check slot state", task: "Check state", description: "Check the worker" };
 
 function launch(t: TestContext, maxConcurrent = 1, recover = false) {
@@ -79,13 +88,24 @@ function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 	};
 	t.after(async () => {
 		for (const release of gates.values()) release();
-		try { await manager.disposeAll(); }
+		try { await within(manager.disposeAll(), "manager cleanup did not settle"); }
 		finally { rmSync(cwd, { recursive: true, force: true }); }
 	});
 	return { manager, internals, store, ctx, opened, end, holding: (id: string) => gates.has(id),
-		start: (signal?: AbortSignal) => manager.dispatchWithStart(opts, ctx, signal),
+		start: (signal?: AbortSignal, description = opts.description) => manager.dispatchWithStart({ ...opts, description }, ctx, signal),
 		independent: () => manager.dispatchIndependent(opts, ctx) };
 }
+test("occupancy uses the generated thread name when there is no description", { timeout: 3000 }, async (t) => {
+	const f = launch(t);
+	const work = f.start(undefined, "");
+	const id = await work.start;
+	const record = f.store.threads.get(id!);
+	assert.ok(record?.name);
+	assert.equal(f.manager.occupancy().running[0]?.label, record.name);
+	f.end(id!);
+	await work.terminal;
+});
+
 const ids = (manager: ThreadManager) => manager.occupancy().running.map(t => t.id);
 
 test("blocking and independent stopped waiters do not count or open", { timeout: 3000 }, async (t) => {
@@ -168,7 +188,7 @@ test("failed saves do not retain slots and refusal never takes one", { timeout: 
 	await assert.rejects(f.start().terminal, /running save fixture/u);
 	assert.deepEqual(f.manager.occupancy(), { running: [], waiting: 0 });
 	const last = f.start();
-	assert.equal(await last.start, "t2");
+	assert.equal(await within(last.start, "the next worker did not receive the slot"), "t2");
 	f.end("t2");
 	await assert.rejects(last.terminal, /terminal save fixture/u);
 	assert.deepEqual(f.manager.occupancy(), { running: [], waiting: 0 });
