@@ -19,6 +19,13 @@ import { createWorkerCodemodeComponent, WORKER_CODEMODE_COMPONENT_NAME } from ".
 type TestWorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & { shutdownWorker(): Promise<void> };
 type Arguments = Extract<AssistantMessage["content"][number], { type: "toolCall" }>["arguments"];
 
+// Pi can finish an offline catalog read after session shutdown. Remove only
+// fixture roots created by this process once pending file operations end.
+const fixtureRoots = new Set<string>();
+process.once('exit', () => {
+  for (const root of fixtureRoots) rmSync(root, { recursive: true, force: true });
+});
+
 async function worker(
   body: string,
   run: (session: TestWorkerSession, root: string, requests: TranscriptContext[], reports: string[], ctx: ExtensionContext, fixture: string, setNext: (content: AssistantMessage['content'], reason?: Exclude<AssistantMessage['stopReason'], 'pending'>, error?: string) => void) => Promise<void>,
@@ -30,6 +37,7 @@ async function worker(
   recordScriptNested?: Parameters<typeof openWorkerSession>[0]['recordScriptNested'],
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "wc-"));
+  fixtureRoots.add(root);
   const env = { agent: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE, pool: process.env.PI_CODEMODE_MAX_WORKERS };
   process.env.PI_CODING_AGENT_DIR = join(root, "agent");
   process.env.PI_OFFLINE = "1";
@@ -413,7 +421,7 @@ test("nested settlement joins detached calls and blocks late nested and top-leve
         assert.equal(rejected.isError, true);
         assert.ok(JSON.stringify(rejected.result.content).includes(WORKER_NESTED_CLOSED_REASON));
         assert.equal(state.bodies, 1, 'late repeated call never enters its body');
-        assert.equal(ids[0], 'call-0/2', 'the first call keeps its identifier while it is open');
+        assert.equal(ids[0], 'call-0/1', 'Pi reuses the direct identifier after run end');
         assert.ok((await call(session, 'held', {})).includes(WORKER_NESTED_CLOSED_REASON));
         assert.equal(state.bodies, 1, 'closed top-level call never enters its body');
         const topLevel = await session.extensionRunner.emitToolCall({ type: 'tool_call', toolName: 'held', toolCallId: '', input: {} });
@@ -933,11 +941,11 @@ test("settlement reports abort and idle errors once and continues", { timeout: 1
   });
 });
 
-for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-ready', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
   test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async () => {
     const held = gate(), entered = gate();
     const exhausted = mode === 'retry-exhausted' || mode === 'retry-ready-exhausted';
-    const retry = mode === 'retry' || mode === 'retry-cancel' || exhausted;
+    const retry = mode === 'retry' || mode === 'retry-ready' || mode === 'retry-cancel' || exhausted;
     let expire!: () => void;
     let opened: WorkerSession | undefined;
     const controller = new AbortController();
@@ -1020,12 +1028,13 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           if (retry) {
             session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10 });
           }
-          if (mode === 'retry-ready-exhausted') {
+          if (mode === 'retry-ready' || mode === 'retry-ready-exhausted') {
             const finish = session.agent.finishTurn!;
             session.agent.finishTurn = async (turn, signal) => {
               if (turn.message.role === 'assistant' && turn.message.errorMessage === '503 overloaded') {
                 held.resolve();
                 await session.workerScripts!.join();
+                assert.ok(session.workerScripts!.waiting(), 'ready result still needs delivery');
               }
               return (await finish(turn, signal)) ?? undefined;
             };
@@ -1177,7 +1186,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             assert.ok(cancelled?.role === 'toolResult' && cancelled.toolName === 'codemode_cancel' && !cancelled.isError);
             assert.equal(stopped, true, 'the cancel tool signalled the original script');
             assert.equal(opened!.workerScripts!.waiting(), false);
-          } else if (mode === 'retry') {
+          } else if (mode === 'retry' || mode === 'retry-ready') {
             assert.equal(result.episode.status, 'ok', episode);
             assert.ok(retried);
             assert.equal(stopped, false);
@@ -1367,29 +1376,176 @@ test('a nested recorder error does not replace the tool outcome', { timeout: 100
   });
 });
 
-test('a sequential child cannot use its parallel ancestor to wait on itself', { timeout: 10000 }, async () => {
-  await worker(`let outer;
-    register('outer', { executionMode: 'parallel', execute: async (_id, _args, _signal, _update, ctx) => {
-      outer = ctx.executeTool;
-      return (await outer('inner', {})).result;
-    }});
-    register('inner', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
-      let timer;
-      const wrong = await Promise.race([outer('bridge', {}), new Promise(resolve => {
-        timer = setTimeout(() => resolve({ result: { content: [{ type: 'text', text: 'SELF-WAIT' }] } }), 500);
-      })]).finally(() => clearTimeout(timer));
-      const right = await ctx.executeTool('leaf', {});
-      const parallel = await outer('free', {});
-      return { content: [...wrong.result.content, ...right.result.content, ...parallel.result.content], details: undefined };
-    }});
-    register('bridge', { executionMode: 'parallel', execute: async () => (await outer('leaf', {})).result });
-    register('leaf', { executionMode: 'sequential' });
-    register('free', { executionMode: 'parallel' });`, async (session, root) => {
-    const result = await script(session, 'text(await tools.outer({}));');
-    assert.match(result, /would wait for its own parent/);
-    assert.equal(readFileSync(join(root, 'executed'), 'utf8'), 'leaf\nfree\n');
+for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detached', 'drain'] as const) {
+  test('nested queue follows the caller chain: ' + mode, { timeout: 10000 }, async () => {
+    const started = gate(), release = gate(), escape = gate(), leafEnded = gate();
+    const key = Symbol.for('slate-test-chain');
+    (globalThis as Record<symbol, unknown>)[key] = { mode, started: started.resolve, release: release.promise, escape: escape.promise };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-chain')];
+        const ok = { content: [], details: undefined };
+        const fallback = state.escape.then(() => ok);
+        let outer, job, drain, ready;
+        const queued = new Promise(resolve => { ready = resolve; });
+        register('outer', { executionMode: 'parallel', execute: async (_id, _args, _signal, _update, ctx) => {
+          outer = ctx.executeTool;
+          if (state.mode === 'drain') {
+            ready();
+            await state.escape;
+            return job ? (await job).result : ok;
+          }
+          const { result } = await outer('inner', {});
+          return state.mode === 'detached' ? (await job).result : result;
+        }});
+        register('inner', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+          if (state.mode === 'finished child') {
+            await ctx.executeTool('starter', {});
+            drain();
+          } else if (state.mode === 'detached') {
+            job = outer('leaf', {});
+            await state.escape;
+            return ok;
+          } else {
+            state.started(); await state.release;
+            job = outer(state.mode === 'script bridge' ? 'bridge' : 'leaf', {});
+          }
+          return Promise.race([job.then(outcome => outcome.result), fallback]);
+        }});
+        register('starter', { execute: async () => {
+          job = new Promise(resolve => { drain = resolve; }).then(() => outer('leaf', {}));
+          return ok;
+        }});
+        register('bridge', { executionMode: 'parallel', execute: async () => (await outer('leaf', {})).result });
+        register('drain', { executionMode: 'sequential', execute: async () => {
+          await queued;
+          job = outer('leaf', {});
+          await state.escape;
+          return ok;
+        }});
+        register('leaf', { executionMode: 'sequential' });`, async session => {
+        if (mode === 'direct') session.agent.toolExecution = 'sequential';
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf') leafEnded.resolve();
+        });
+        const run = mode === 'direct' || mode === 'stop' ? call(session, 'outer', {}) : script(session,
+          mode === 'drain' ? 'await Promise.all([tools.outer({}), tools.drain({})]).then(text);' : 'text(await tools.outer({}));');
+        let shutdown: Promise<void> | undefined;
+        try {
+          if (mode === 'direct' || mode === 'stop' || mode === 'script bridge') {
+            await within(started.promise, 'sequential tool started');
+            if (mode === 'stop') shutdown = session.shutdownWorker();
+            release.resolve();
+          }
+          await within(leafEnded.promise, 'leaf ended while its caller chain held the queue');
+          if (mode === 'detached' || mode === 'drain') escape.resolve();
+          const text = await within(run, 'nested call finished');
+          if (shutdown) await within(shutdown, 'worker shut down');
+          assert.match(text, mode === 'stop' ? /Operation aborted|Slate worker tool admission is closed/ : /leaf/);
+          assert.doesNotMatch(text, /would wait for its own parent/);
+        } finally {
+          escape.resolve(); release.resolve();
+          await run;
+          await shutdown;
+        }
+      });
+    } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
   });
+}
+
+test('a repeated direct identifier does not strand an open holder (RG3)', { timeout: 10000 }, async () => {
+  const entered = gate(), escape = gate();
+  const key = Symbol.for('slate-test-repeat-child');
+  (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, ready: entered.promise, escape: escape.promise };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-repeat-child')];
+      const ok = { content: [], details: undefined };
+      let starter, hold;
+      register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
+        await ctx.executeTool('starter', {});
+        await state.ready;
+        await starter('shadow', {});
+        state.shadowDone();
+        return (await hold).result;
+      }});
+      const shadow = new Promise(resolve => { state.shadowDone = resolve; });
+      register('starter', { execute: async (_id, _args, _signal, _update, ctx) => {
+        starter = ctx.executeTool;
+        hold = starter('hold', {});
+        return ok;
+      }});
+      register('hold', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+        state.entered(); await shadow;
+        return Promise.race([ctx.executeTool('leaf', {}).then(outcome => outcome.result), state.escape.then(() => ok)]);
+      }});
+      register('shadow', { executionMode: 'parallel' });
+      register('leaf', { executionMode: 'sequential' });`, async session => {
+      const ids: string[] = [];
+      session.subscribe(event => {
+        if (event.type === 'tool_execution_start' && ['hold', 'shadow'].includes(event.toolName)) ids.push(event.toolCallId);
+      });
+      const run = call(session, 'outer', {});
+      try {
+        assert.equal(await within(run, 'open holder completed'), 'leaf');
+        assert.equal(ids.length, 2);
+        assert.equal(ids[0], ids[1]);
+      } finally { escape.resolve(); await run; }
+    });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
 });
+
+for (const mode of ['unrelated', 'closed caller'] as const) {
+  test('independent sequential calls keep their queue order: ' + mode, { timeout: 10000 }, async () => {
+    const entered = gate(), launch = gate(), release = gate(), leafStarts = gate(), linger = gate();
+    const order: string[] = [];
+    const key = Symbol.for('slate-test-chain-order');
+    (globalThis as Record<symbol, unknown>)[key] = { mode, entered: entered.resolve, launch: launch.promise,
+      release: release.promise, order, linger: linger.resolve, lingering: linger.promise };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-chain-order')];
+        const ok = { content: [], details: undefined };
+        let pending;
+        register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
+          if (state.mode === 'closed caller') await ctx.executeTool('starter', {});
+          const holder = ctx.executeTool('hold', {});
+          if (state.mode === 'unrelated') pending = state.launch.then(() => ctx.executeTool('leaf', {}));
+          await Promise.all([holder, pending]);
+          return ok;
+        }});
+        register('starter', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+          pending = ctx.executeTool('linger', {});
+          await state.lingering;
+          return ok;
+        }});
+        register('linger', { executionMode: 'parallel', execute: async (_id, _args, _signal, _update, ctx) => {
+          state.linger(); await state.launch;
+          return (await ctx.executeTool('leaf', {})).result;
+        }});
+        register('hold', { executionMode: 'sequential', execute: async () => {
+          state.order.push('holder starts'); state.entered(); await state.release;
+          state.order.push('holder ends'); return ok;
+        }});
+        register('leaf', { executionMode: 'sequential', execute: async () => {
+          state.order.push('leaf runs'); return ok;
+        }});`, async session => {
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') leafStarts.resolve();
+        });
+        const run = call(session, 'outer', {});
+        try {
+          await within(entered.promise, 'holder started');
+          launch.resolve();
+          await within(leafStarts.promise, 'leaf submitted');
+          // Let Pi resume from the start event and make its queue decision.
+          await new Promise<void>(resolve => setImmediate(resolve));
+          assert.deepEqual(order, ['holder starts']);
+          release.resolve();
+          await within(run, 'both sequential calls finished');
+          assert.deepEqual(order, ['holder starts', 'holder ends', 'leaf runs']);
+        } finally { launch.resolve(); release.resolve(); await run; }
+      });
+    } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
 
 test('a direct result cannot remove a running script scope', { timeout: 10000 }, async () => {
   const entered = gate(), held = gate();
@@ -1437,9 +1593,9 @@ test('a direct result cannot remove a running script scope', { timeout: 10000 },
 
 for (const order of ['stop', 'later script'] as const) {
   test('direct forwarding scope survives run end: ' + order, { timeout: 10000 }, async () => {
-    const entered = gate(), release = gate(), queued = gate();
+    const entered = gate(), release = gate(), queued = gate(), escape = gate();
     const key = Symbol.for('slate-test-direct-forward');
-    (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, release: release.promise };
+    (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, release: release.promise, escape: escape.promise };
     try {
       await worker(`const state = globalThis[Symbol.for('slate-test-direct-forward')];
         register('detach', { execute: async (_id, _args, _signal, _update, ctx) => {
@@ -1448,12 +1604,8 @@ for (const order of ['stop', 'later script'] as const) {
         }});
         register('hold', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
           state.entered(); await state.release;
-          const child = ctx.executeTool('leaf', {});
-          // Release the fixture even if Pi queues the child behind this tool.
-          let timer;
-          try { return (await Promise.race([child, new Promise(resolve => {
-            timer = setTimeout(() => resolve({ result: { content: [{ type: 'text', text: 'SELF-WAIT' }] } }), 500);
-          })])).result; } finally { clearTimeout(timer); }
+          return Promise.race([ctx.executeTool('leaf', {}).then(child => child.result),
+            state.escape.then(() => ({ content: [], details: undefined }))]);
         }});
         register('leaf', { executionMode: 'sequential' });`, async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
         const session = raw as WorkerSession;
@@ -1484,28 +1636,25 @@ for (const order of ['stop', 'later script'] as const) {
           }
           release.resolve();
           const outcome = JSON.stringify(await within(first, 'first direct call settled'));
-          assert.doesNotMatch(outcome, /SELF-WAIT/);
           await within(run, 'settlement');
           await within(session.workerScripts!.join(), 'script join');
-          assert.equal(new Set(ids).size, ids.length);
-          const host = session as unknown as { _nestedToolCalls: { scopes: Map<string, unknown> } };
-          assert.equal(host._nestedToolCalls.scopes.has('reused'), false, 'the last call releases the retained allocator');
+          assert.ok(ids.includes('reused/1/1'), 'the first direct call reached its child');
           if (order === 'stop') assert.ok(outcome.includes(WORKER_NESTED_CLOSED_REASON));
           else {
             assert.match(outcome, /"text":"leaf"/);
             const records = session.messages.flatMap(message => message.role === 'toolResult' && message.toolName === 'detach'
               ? [message.nestedCalls?.calls.map(call => call.id)] : []);
-            assert.deepEqual(records, [['reused/1'], ['reused/2']]);
+            assert.deepEqual(records, [['reused/1'], ['reused/1']]);
             assert.ok(session.messages.some(message => message.role === 'toolResult' && message.toolName === 'codemode' && !message.isError));
           }
         } finally {
-          release.resolve();
+          release.resolve(); escape.resolve();
           session.workerScripts!.stop();
           await session.abort();
           await run;
         }
       });
-    } finally { release.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+    } finally { release.resolve(); escape.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
   });
 }
 
@@ -1579,7 +1728,8 @@ for (const end of ['abort', 'retry'] as const) test('a sequential forwarding par
 
 for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queued', 'own abort', 'stop'] as const) {
   test('compaction and nested work: ' + mode, { timeout: 10000 }, async () => {
-    const entered = gate(), queued = gate(), release = gate();
+    const entered = gate(), queued = gate(), release = gate(), leafEnded = gate(), nextResponse = gate();
+    const abortDelayed = mode === 'cancel delayed' || mode === 'own abort';
     let expire!: () => void;
     let compacted = false;
     let cancelled: ReturnType<NonNullable<WorkerSession['workerScripts']>['cancel']> | undefined;
@@ -1607,6 +1757,14 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
         });`, async (raw, root, requests, _reports, _ctx, _fixture, setNext) => {
         const session = raw as WorkerSession;
         const scripts = session.workerScripts!;
+        if (mode === 'cancel delayed') {
+          // Keep the script running until the nested call settles. The real
+          // script runner can end on its own abort and wake the call early.
+          const submit = scripts.submit;
+          const nested = session as unknown as { _executeNestedToolCall(owner: string, name: string, args: object):
+            Promise<{ result: Awaited<ReturnType<typeof scripts.submit>> }> };
+          scripts.submit = (_run, ...args) => submit(async owner => (await nested._executeNestedToolCall(owner, 'hold', {})).result, ...args);
+        }
         const steer = session.agent.steer.bind(session.agent);
         session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
         session.subscribe(event => {
@@ -1614,7 +1772,13 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
             leafStarted = true;
             queued.resolve();
           }
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf' && event.isError) leafEnded.resolve();
         });
+        const prepare = session.agent.prepareRequest;
+        session.agent.prepareRequest = async (...args) => {
+          if (abortDelayed && requests.length === 2) await nextResponse.promise;
+          return (await prepare?.(...args)) ?? undefined;
+        };
         const wait = scripts.wait;
         scripts.wait = signal => {
           const sleeping = wait(signal);
@@ -1626,8 +1790,10 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
               release.resolve();
             }
             else {
-              if (mode === 'own abort') controller.abort();
-              if (mode === 'cancel delayed' && leafStarted && signal !== turnSignal) cancelled ??= scripts.cancel(1);
+              if (leafStarted && signal !== turnSignal) {
+                if (mode === 'own abort') controller.abort();
+                if (mode === 'cancel delayed') cancelled ??= scripts.cancel(1);
+              }
               if (mode === 'stop') scripts.stop();
             }
           }
@@ -1644,6 +1810,11 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
           if (queuedMode) await within(queued.promise, 'leaf queued');
           setNext([{ type: 'text', text: 'COMPACT' }]);
           expire();
+          if (abortDelayed) {
+            await within(leafEnded.promise, 'abort ended the delayed call before the next response');
+            assert.equal(requests.length, 2);
+            nextResponse.resolve();
+          }
           await within(run, 'compaction prompt');
           await within(scripts.join(), 'compaction script join');
           assert.equal(compacted, true);
@@ -1658,6 +1829,7 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
           }
         } finally {
           release.resolve();
+          nextResponse.resolve();
           scripts.stop();
           await session.abort();
           await run;
