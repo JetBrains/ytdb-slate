@@ -62,6 +62,24 @@ test("the step precedes status and is only drawn in a running thread", () => {
     }
   }
 });
+test("Unicode spaces cannot indent a wrapped step like a warning", () => {
+  for (const width of [40, 80]) {
+    const context = { expanded: false, isPartial: true, threadDevMode: true };
+    const details = { threadName: "name", displayStatus: "running", displayWarning: true, displayWarningSummary: "Review this" };
+    const render = (step: string) => renderCompactResult("thread", { details: { ...details, displayStep: step } }, context, theme)
+      .render(width).map(line => line.trimEnd());
+    for (const space of ["\u00a0", "\u2003", "\u2800", "\u202f"]) {
+      const prefix = "x".repeat(width - 7);
+      const lines = render(prefix + space + "⚠ Review this");
+      assert.deepEqual(lines, render(prefix + " ⚠ Review this"));
+      assert.ok(lines.includes("  ⚠ Review this"));
+      const status = lines.findIndex(line => line.endsWith("name running"));
+      assert.ok(status > 0);
+      assert.ok(lines.slice(0, status).every(line => !lines.slice(status).includes(line)));
+    }
+  }
+});
+
 function output(component: { render(width: number): readonly string[] }, width = 120) {
   return component.render(width).map((line) => line.trimEnd()).join("\n");
 }
@@ -526,6 +544,19 @@ test("regular mode redraw measures the marked text and the box margin together",
           for (const line of marked) assert.equal(segmenter.segment(line.slice(1)).containing(0)?.segment, "|");
         }
       };
+      if (width === 80) {
+        for (const vowel of ["\u0e33", "\u0eb3"]) {
+          const input = "🇹🇭" + vowel;
+          for (const expanded of name === "thread" ? [false, true] : [true]) {
+            row.setExpanded(expanded);
+            row.updateResult({ content: [{ type: "text", text: input }],
+              details: { displayStatus: "running", displayStep: input, displayPreview: input }, isError: false }, true);
+            screen.draw();
+            assert.match(row.render(width).map(stripTerminalSequences).join("\n"), /🇹🇭/u);
+          }
+        }
+        row.setExpanded(true);
+      }
       check(name === "thread" ? "echo hi\n\u0301\u093e\u093eend" : "abc\n\u0301\u093e\u093eend");
       for (const join of joins) check(`abc\n${join}end\n${"x".repeat(width)} ${join}wrapped`);
       for (let i = 0; i < sampled.length; i += 24) check(sampled.slice(i, i + 24).map(mark => mark + "end").join("\n"));

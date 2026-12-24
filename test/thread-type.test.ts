@@ -162,8 +162,8 @@ test("thread rejects a blank Braille description but accepts dotted Braille", { 
   const args = { ...TEST_ROUTE, task: "read", type: "general" };
   assert.equal((await tool.execute("blank", { ...args, description: " \u2800\u2800 " }, undefined, undefined, ctx)).isError, true);
   assert.equal(calls.length, 0);
-  assert.notEqual((await tool.execute("dot", { ...args, description: "\u2800⠁" }, undefined, undefined, ctx)).isError, true);
-  assert.equal(calls[0]?.description, "\u2800⠁");
+  assert.notEqual((await tool.execute("dot", { ...args, description: "\u2800⠁\u2800⠃" }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls[0]?.description, "⠁ ⠃");
 });
 
 test("thread tool returns a failed episode with failed status", { timeout: 3_000 }, async () => {

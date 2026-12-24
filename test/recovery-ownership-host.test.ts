@@ -43,6 +43,7 @@ import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
 
+const isToolReminderText = (text: string | undefined) => text?.startsWith(WORKER_REMINDER_TEXT) === true;
 const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 
@@ -712,6 +713,8 @@ type MatrixScenario =
 	| "preflight-provider"
 	| "later-effort"
 	| "recovery-effort"
+	| "recovery-step-edit"
+	| "recovery-step-control"
 	| "compaction"
 	| "compaction-refusal"
 	| "startup-refusal"
@@ -898,6 +901,9 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 			}
 		}
 		let kind: "tool" | "error" | "overflow" | "text" | "summary" = summarizing ? "summary" : "text";
+		const recoveryStep = state.scenario === "recovery-step-edit" || state.scenario === "recovery-step-control";
+		const sendStep = state.scenario === "recovery-step-edit" && provider === "matrix-primary" && state.primaryCalls === 1;
+		if (!summarizing && recoveryStep && provider !== "matrix-other") kind = sendStep ? "tool" : "error";
 		if (!summarizing && state.scenario === "recovery-effort" && provider === "matrix-primary") kind = "error";
 		if (state.scenario === "included-rejected-call-then-stop" && state.primaryCalls === 1) kind = "tool";
 		const retryObservation = state.scenario.startsWith("observation-retry-");
@@ -940,6 +946,8 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		const partial = partialScenario && !summarizing && state.primaryCalls === 2;
 		const output = matrixMessage(requestModel, partial ? "tool" : kind,
 			retryObservation ? (state.primaryCalls === 1 ? "No findings." : "follow-up completed answer") : responseText);
+		if (sendStep) output.content = [{ type: "toolCall", name: "slate_step", id: "edited-step", arguments: { label: "PRIVATE STEP" } }];
+		if (recoveryStep && kind === "error") output.errorMessage = "503 service unavailable";
 		if (state.observationEvents && !retryObservation && !summarizing) {
 			const startup = state.primaryCalls === 1;
 			const length = partialScenario
@@ -963,7 +971,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 			const { messages } = _context as { messages: Array<{ content?: unknown }> };
 			const texts = messages.map(message => extractContextText({ messages: [message] }));
 			cadence.push({ provider, messages: texts,
-				reminderBytes: messages.flatMap((message, i) => texts[i]?.startsWith(TOOLS_WITH_STEP) ? [Buffer.byteLength(JSON.stringify(message))] : []),
+				reminderBytes: messages.flatMap((message, i) => isToolReminderText(texts[i]) ? [Buffer.byteLength(JSON.stringify(message))] : []),
 				stop: output.stopReason, error: output.errorMessage });
 		}
 		const events = createAssistantMessageEventStream();
@@ -1143,6 +1151,7 @@ async function runWorkerRequestMatrixScenario(
 ) {
 	const cadence = scenario.startsWith("cadence-");
 	const observeAnswer = scenario.startsWith("observation-");
+	const recoveryStep = scenario === "recovery-step-edit" || scenario === "recovery-step-control";
 	const cancelObservation = scenario === "observation-length-cancel" || scenario === "observation-partial-length-cancel";
 	const retryCadence = scenario === "cadence-retry" || scenario === "cadence-failover";
 	const retryObservation = scenario.startsWith("observation-retry-");
@@ -1157,7 +1166,7 @@ async function runWorkerRequestMatrixScenario(
 	const settings = {
 		retry: {
 			enabled: true,
-			maxRetries: cancelRetry || retryCadence || scenario === "recovery-effort" || scenario === "recovery-compaction-refusal" || scenario === "included-retry-success" ? 1 : 0,
+			maxRetries: cancelRetry || retryCadence || recoveryStep || scenario === "recovery-effort" || scenario === "recovery-compaction-refusal" || scenario === "included-retry-success" ? 1 : 0,
 			baseDelayMs: cancelRetry ? 1_000 : 0,
 		},
 		compaction: scenario === "compaction" || scenario === "compaction-refusal" || scenario === "recovery-compaction-refusal" || scenario === "compaction-then-cancel" || (observeAnswer && !retryObservation && !scenario.startsWith("observation-boundary"))
@@ -1255,6 +1264,13 @@ export default function (pi: ExtensionAPI) {
       return { compaction: { summary: "test checkpoint", firstKeptEntryId: firstKept.id, tokensBefore: event.preparation.tokensBefore } };
     }
   });
+  if (state.scenario === "recovery-step-edit") {
+    pi.on("turn_end", (event) => {
+      if (event.toolResults[0]?.toolName !== "slate_step") return;
+      return { entries: [{ type: "context_edit", targetId: event.toolResultEntryIds[0],
+        replacement: { content: "Step received." } }] };
+    });
+  }
   if (state.scenario.startsWith("observation-retry-")) {
     pi.on("turn_end", (event) => {
       if (state.primaryCalls === 1 && state.scenario === "observation-retry-cut-cancel") return { entries: [
@@ -1516,7 +1532,8 @@ export default function (pi: ExtensionAPI) {
 				costRating: 50,
 				effort: "max",
 				preferredProvider: "matrix-primary",
-				providers: { "matrix-primary": "primary", "matrix-fallback": "fallback" },
+				providers: { "matrix-primary": "primary", "matrix-fallback": "fallback",
+					...(recoveryStep ? { "matrix-other": "other" } : {}) },
 				guidelines: [],
 				cautions: [],
 			}] } } },
@@ -1534,7 +1551,7 @@ export default function (pi: ExtensionAPI) {
 			cadence ? { writing: { remindTurns } } : {},
 			() => ({ units: [], paths: [hostile], toolNames: ["host_probe"] }),
 			runtime,
-			{ enabled: true, maxRetries: retryCadence ? 1 : 0, baseDelayMs: 0 },
+			{ enabled: true, maxRetries: retryCadence || recoveryStep ? 1 : 0, baseDelayMs: 0 },
 		);
 		if (observeAnswer) {
 			const access = manager as unknown as { openWorkerFor: ThreadManager["openWorkerFor"] };
@@ -1771,6 +1788,23 @@ export default function (pi: ExtensionAPI) {
 	}
 }
 
+test("edited step results do not stop recovery across three real routes", { timeout: 30000 }, async () => {
+	const control = await runWorkerRequestMatrixScenario("recovery-step-control", false, "recover without work");
+	const step = await runWorkerRequestMatrixScenario("recovery-step-edit", false, "recover without work");
+	for (const run of [control, step]) {
+		assert.equal(run.result.episode.status, "ok", run.result.episodeText);
+		assert.equal(run.result.episode.model, "matrix-other/other");
+		assert.deepEqual([run.state.primaryCalls, run.state.fallbackCalls, run.state.otherCalls],
+			run === control ? [2, 2, 1] : [3, 2, 1]);
+	}
+	const entries = step.transcript.trimEnd().split("\n").map(line => JSON.parse(line));
+	const resultEntry = entries.find(entry => entry.message?.toolCallId === "edited-step");
+	assert.ok(resultEntry);
+	assert.deepEqual(entries.filter(entry => entry.type === "context_edit" && entry.targetId === resultEntry.id)
+		.map(entry => entry.replacement.content), [resultEntry.message.content]);
+	assert.doesNotMatch(step.episodeBytes, /PRIVATE STEP|Step received|slate_step/);
+});
+
 test("worker observations use the settled action projection", { timeout: 30_000 }, async (t) => {
 	const startup = ["message_end:stop", "entry_appended:custom_message", "turn_end:stop"];
 	for (const [scenario, events, calls, answer, failure] of [
@@ -1955,7 +1989,7 @@ test("worker cadence skips retry errors and survives same-session failover", { t
 			assert.equal(state.cadenceCalls?.[1]?.messages.filter(m => m === TOOLS_WITH_STEP).length, 1);
 			assert.deepEqual(state.cadenceCalls?.[2]?.messages, state.cadenceCalls?.[1]?.messages, "Pi retries the same accepted context");
 			const combined = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
-			const reminders = (messages: string[]) => messages.filter(message => message.startsWith(TOOLS_WITH_STEP));
+			const reminders = (messages: string[]) => messages.filter(isToolReminderText);
 			assert.deepEqual(state.cadenceCalls?.map(c => reminders(c.messages)), [
 				[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], ...(failover ? [[TOOLS_WITH_STEP]] : []),
 				[TOOLS_WITH_STEP, TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined],
@@ -1986,7 +2020,7 @@ test("a failed turn leaves cadence unchanged for real queued work", { timeout: 1
 		]);
 		assert.deepEqual(calls.map(c => c.messages.includes("Canary ordinary queued work.")), [false, false, true, true, true]);
 		const last = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
-		assert.deepEqual(calls.map(c => c.messages.filter(m => m.startsWith(TOOLS_WITH_STEP))), [
+		assert.deepEqual(calls.map(c => c.messages.filter(isToolReminderText)), [
 			[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP],
 			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, last],
 		]);
@@ -2032,7 +2066,7 @@ test("worker role selection renders the exact cadence form in the real provider 
 		const body = role === "reviewer" || role === "adversarial" ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE;
 		const combined = TOOLS_WITH_STEP + "\n\n" + body;
 		assert.equal(result.episode.status, "ok", role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(m => m.startsWith(TOOLS_WITH_STEP)),
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(isToolReminderText),
 			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined], role);
 		const lines = transcript.split("\n").filter(line => line && JSON.parse(line).customType === WORKER_REMINDER_CUSTOM_TYPE);
 		assert.deepEqual(lines.map(line => {
@@ -2214,7 +2248,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const index = received.length;
 		await worker.prompt("CADENCE_PROMPT " + label + (read ? " read" : ""));
 		assert.equal(received.length - index, read ? 2 : 1);
-		return received.at(-1)?.filter(m => m.startsWith(TOOLS_WITH_STEP));
+		return received.at(-1)?.filter(isToolReminderText);
 	};
 
 	await prompt(trusted, "first tool-free");

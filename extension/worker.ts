@@ -732,7 +732,8 @@ export async function openWorkerSession(opts: {
 	if (ownedCodemode) appendedTools.push("codemode");
 	appendedTools.push(WORKER_STEP_TOOL);
 	const workerTools = [...new Set([
-		...baseTools.filter(name => !isCodemode(name) && !/^(?:[+-])?slate_step$/.test(name)),
+		...baseTools.filter(name => !isCodemode(name) && name !== WORKER_STEP_TOOL &&
+			!(modifierTools && /^(?:[+-])slate_step$/.test(name))),
 		...appendedTools.map(name => modifierTools ? `+${name}` : name),
 	])];
 	const { session } = await createAgentSession({
@@ -777,8 +778,8 @@ export async function openWorkerSession(opts: {
 	const prepareRequest = session.agent.prepareRequest?.bind(session.agent);
 	session.agent.prepareRequest = async (request, signal) => {
 		const prepared = await prepareRequest?.(request, signal);
-		stepAvailable();
-		step.capture((prepared?.context ?? request.context).tools);
+		const executable = stepAvailable() ? session.agent.state.tools.find(tool => tool.name === WORKER_STEP_TOOL) : undefined;
+		step.capture(executable !== undefined && (prepared?.context ?? request.context).tools?.includes(executable) === true);
 		return prepared ?? undefined;
 	};
 	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";

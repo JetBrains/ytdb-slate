@@ -612,7 +612,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
           if (rewritten) session.messages.unshift(user);
           else session.messages.push(user);
           for (const message of [mixed, stepResult]) session.listener({ type: "message_end", message });
-          session.messages.push(completed, writing, mixed, stepResult, tool);
+          session.messages.push(completed, writing, structuredClone(mixed), structuredClone(stepResult), tool);
         },
       };
       internal.openWorkerFor = async (args: any) => {
@@ -635,7 +635,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
       ], `compressor messages with prior episodes=${contextEpisodeIds.length} and rewrite=${rewritten}`);
       assert.equal(session.messages.filter((message) => (message as any).customType === ACTION_TEMPORARY_MESSAGE_TYPE).length, 1);
       assert.equal(result.episode.task, "compress action");
-      assert.ok(session.messages.includes(stepResult));
+      assert.ok(session.messages.some(message => JSON.stringify(message) === JSON.stringify(stepResult)));
       assert.ok(mixed.content.includes(step));
     }
     assert.equal(calls.length, 4, "every production dispatch reaches the compressor stub");
@@ -3007,6 +3007,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
       emit({ type: "message_end", message: step });
       emit({ type: "tool_execution_end", toolName: stepResult.toolName, result: stepResult, isError: false });
       emit({ type: "message_end", message: stepResult });
+      f.session.messages[f.session.messages.indexOf(stepResult)] = structuredClone(stepResult);
       emit({ type: "agent_end", willRetry: true });
       emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: "temporary timeout" });
       emit({ type: "agent_end", willRetry: false });
@@ -3644,19 +3645,24 @@ test("live steps use the row timer, normalize labels, and disappear at the end",
     assert.equal(lines[1], `Step: ${first}`);
     assert.match(lines[2]!, /running$/u);
   }
-  f.step("another step");
+  f.step("Read\nfiles");
+  f.step("\u200b".repeat(100_000) + "not scanned");
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files" });
+  now += 1000;
+  t.mock.timers.tick(1000);
+  assert.equal(updates.length, 3);
   f.step("a pending step");
-  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "another step" });
   held.release();
   const finished = await run;
   assert.equal(Object.hasOwn(finished.details as object, "displayStep"), false);
   assert.equal(Object.hasOwn(updates.at(-1)?.details as object, "displayStep"), false);
-  assert.equal(updates.length, 4);
+  assert.equal(updates.length, 5);
 });
 
 for (const outcome of ["stop", "empty success", "provider error", "extension"] as const) {
   test(`step evidence at ${outcome} matches the action without an announcement`, { timeout: 5000 }, async t => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-20T00:00:00Z") });
+    t.mock.method(performance, "now", () => 0);
     const run = async (hasStep: boolean) => {
       const fixture = startFixture(t);
       const abort = new AbortController();

@@ -161,8 +161,10 @@ class RowText extends Text {
 	private readonly indent: boolean;
 	private readonly mark: boolean;
 	constructor(text: string, indent = false, mark = false) {
-		super(text, 0, 0);
-		this.sourceText = text;
+		// Match Pi's terminal output before measuring and wrapping the text.
+		const normalized = text.replaceAll("\u0e33", "\u0e4d\u0e32").replaceAll("\u0eb3", "\u0ecd\u0eb2");
+		super(normalized, 0, 0);
+		this.sourceText = normalized;
 		this.indent = indent;
 		this.mark = mark;
 	}

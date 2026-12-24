@@ -193,15 +193,21 @@ The project must be trusted before Slate reads this file. Start a new session af
 A running `thread` row updates at most once per second after its first update.
 The final update appears at once.
 
-A worker can use `slate_step` to name its next group of actions.
+A worker calls `slate_step` with a required string named `label`.
+The label names the next group of actions.
+Slate cuts the label to 120 characters instead of refusing it.
+An empty label leaves the current step in place.
 Both forms of a running `thread` row show that label on the line after the description.
 The compact form shows the latest activity until the worker sends a step.
 Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.
 
 Slate adds the step tool for every worker type, even with a restricted tool list.
-If a worker extension owns the same name, its tool keeps working as an ordinary tool.
-Slate warns and leaves the step instruction out of that worker's reminder.
+Slate reserves the name `slate_step`.
+Worker extensions should use another name for their tools.
+If Slate detects that an extension owns the name, it warns.
+The extension tool works as an ordinary tool.
+Slate omits the step instruction from reminders it prepares while the extension owns the name.
 
 Slate warns once per interactive session if a thread starts while pi uses the regular display mode.
 The notice recommends setting pi's `tuiMode` to `fullscreen`.

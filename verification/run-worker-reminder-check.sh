@@ -295,6 +295,7 @@ const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3000
 const answerMarker = "WORKER_REMINDER_CONTINUATION_OK_51c824";
 const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
 const REMINDER_TYPE = "slate-worker-reminder";
+const REMINDER_PREFIX = "Reminder: ALL INDEPENDENT TOOL CALLS";
 const REMINDER_TEXT = "Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables. Send a step before each new group of actions in the same message as its first calls.";
 const MISS_WARNING = "slate: a worker tool result reached the reminder handler, but the reminder is missing";
 function jsonLines(file) {
@@ -328,7 +329,7 @@ const warnings=threadResult?.details?.warnings;
 const episodeFile=threadResult?.details?.episodeFile;
 let episodeText="";try{episodeText=fs.readFileSync(episodeFile,"utf8")}catch{}
 const requestReminders=workerCalls.map(({context})=>context.messages.filter((message)=>
-  message.customType===REMINDER_TYPE||message.content.startsWith(REMINDER_TEXT)));
+  message.customType===REMINDER_TYPE||message.content.startsWith(REMINDER_PREFIX)));
 const bytes=(text)=>Buffer.byteLength(text);
 const firstToolCalls=assistantEntries[0]?.message?.content?.filter((part)=>part?.type==="toolCall")??[];
 const commands=rpc.values.find((o)=>o?.type==="response"&&o.command==="get_commands")?.data?.commands??[];
@@ -401,7 +402,7 @@ const exactCombined = (text) => typeof text === "string" && text.startsWith(REMI
   bytes(text) === 1578 && createHash("sha256").update(text.slice(REMINDER_TEXT.length + 2)).digest("hex") ===
     "843d2b18183011d985de68e1d38e8d5cea6be77530ecca33a976c101f629af2f";
 const combinedText = combined ? second : lengthCadence || defaultCadence ? customEntries.at(-1)?.content : undefined;
-const containsReminder=(value)=>value.includes(REMINDER_TEXT)||/slate-(?:worker|writing)-reminder(?![-A-Za-z0-9_])/.test(value)||
+const containsReminder=(value)=>value.includes(REMINDER_PREFIX)||/slate-(?:worker|writing)-reminder(?![-A-Za-z0-9_])/.test(value)||
   (exactCombined(combinedText) && value.includes(combinedText.slice(REMINDER_TEXT.length + 2)));
 const savedLines=workerFile?fs.readFileSync(workerFile,"utf8").split("\n").filter((line)=>{
   try { const entry=JSON.parse(line);return entry.type==="custom_message"&&entry.customType===REMINDER_TYPE; } catch { return false; }
@@ -577,7 +578,7 @@ EXPECTED="pi-exit json-lines extension-errors working-tree provider-route one-di
 if [ "$THRESHOLD" = 1 ]; then EXPECTED="$EXPECTED idle-startup usage-threshold compaction-offset"; fi
 OBSERVATION=0
 case "$PROFILE:$CADENCE" in
-	threshold:*|handler:*|compact-*:*|overflow:*|overflow-disabled:20|length:*|length-cadence:*)
+	normal:*|threshold:*|handler:*|compact-*:*|overflow:*|overflow-disabled:20|length:*|length-cadence:*)
 		OBSERVATION=1; EXPECTED="$EXPECTED observation-bytes" ;;
 esac
 case "$PROFILE" in

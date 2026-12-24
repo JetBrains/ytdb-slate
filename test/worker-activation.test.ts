@@ -311,6 +311,21 @@ if (mode) {
       });
     });
   }
+  for (const configured of [false, true]) {
+    test(`mixed step modifiers are refused, configured=${configured}`, { timeout: 15000 }, async () => {
+      await fixture(async (ctx, path, declarations) => {
+        const mixed = ['read', '-slate_step'];
+        const instance = manager(path, configured ? mixed : undefined);
+        try {
+          const result = await instance.dispatch({ model: 'fixture', reason: 'invalid tools', task: 'complete', type: 'general',
+            tools: configured ? undefined : mixed }, ctx, undefined);
+          assert.equal(result.episode.status, 'failed');
+          assert.match(result.episodeText, /tool names cannot be mixed with \+name or -name entries/);
+          assert.deepEqual(declarations, []);
+        } finally { await instance.disposeAll(); }
+      });
+    });
+  }
   for (const startup of [false, true]) {
     test(`external codemode is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
       await fixture(async (ctx, path) => {

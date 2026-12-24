@@ -291,7 +291,7 @@ export function splitModelSpec(value: unknown): { provider: string; id: string }
 	return { provider: value.slice(0, slash), id: value.slice(slash + 1) };
 }
 
-const LABEL_BREAK = /[\n\r\t\v\f\u0085\u2028\u2029]/u;
+const LABEL_SPACE = /[\p{White_Space}\u2800]/u;
 const LABEL_INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 const LABEL_VISIBLE = /[^\p{White_Space}\p{Mark}\u2800]/u;
 export const MAX_STEP_CHARACTERS = 120;
@@ -301,9 +301,10 @@ export function displayLabel(value: unknown, limit = Infinity): string {
 	if (typeof value !== "string") return "";
 	let label = "";
 	let count = 0;
-	// Keep only the accepted prefix. Skipped characters need no copy.
+	let remaining = limit * 4;
 	for (const point of value) {
-		const char = LABEL_BREAK.test(point) ? " " : point;
+		if (remaining-- === 0) break;
+		const char = LABEL_SPACE.test(point) ? " " : point;
 		if (LABEL_INVISIBLE.test(char) || (!label && !char.trim())) continue;
 		label += char;
 		if (++count === limit) break;

@@ -132,7 +132,7 @@ function classify(context: TranscriptContext) {
 	const tools = getCurrentTools(context.messages).map((tool) => tool.name);
 	if (texts.some((text) => text.includes("You are compressing one completed action of a worker thread"))) return "compressor";
 	if (tools.includes("thread")) return "orchestrator";
-	if (texts.some((text) => text.includes(WORKER_TASK) || text === HANDLER_GUIDANCE || text.startsWith(REMINDER_TEXT) ||
+	if (texts.some((text) => text.includes(WORKER_TASK) || text === HANDLER_GUIDANCE || text.startsWith("Reminder: ALL INDEPENDENT TOOL CALLS") ||
 		(OVERFLOW && text.startsWith("The conversation history before this point was compacted") && text.includes("WORKER_HISTORY_SUMMARY_51c824")))) return "worker";
 	return "unknown";
 }

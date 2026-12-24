@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { ActionDisplayProgress, type DisplayDetails, type RowStatus } from "./render.ts";
+import { WORKER_STEP_TOOL } from "./worker-step.ts";
 import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
 import { allocateActionTemporary, finishActionTemporary, retainedActionTemporary, type ActionTemporary } from "./action-temporary.ts";
@@ -192,7 +193,7 @@ interface WorkerAssistantMsg {
 		totalTokens?: number;
 		cost?: { total?: number };
 	};
-	content?: Array<{ type: string; text?: string; name?: string }>;
+	content?: Array<{ type: string; text?: string; name?: string; id?: string }>;
 }
 
 /**
@@ -1180,9 +1181,14 @@ export class ThreadManager {
 
 		const isStep = (name: unknown, parent?: unknown) =>
 			(session ?? startupSession)?.isWorkerStepCall?.(name, parent) === true;
-		// Remember delivery ownership so a later registration cannot change what counted as work.
-		const workMessages = new WeakMap<object, WorkerAssistantMsg | null>();
-		const isWorkResult = (message: { role: string }) => message.role === "toolResult" && !workMessages.has(message);
+		// Pi can copy a message when it projects the transcript.
+		const stepIds = new Set<string>();
+		const isRecordedStep = (part: { type: string; name?: string; id?: string }) =>
+			part.type === "toolCall" && part.name === WORKER_STEP_TOOL && part.id !== undefined && stepIds.has(part.id);
+		const isStepResult = (message: { role: string; toolName?: string; toolCallId?: string }) =>
+			message.role === "toolResult" && message.toolName === WORKER_STEP_TOOL &&
+			message.toolCallId !== undefined && stepIds.has(message.toolCallId);
+		const isWorkResult = (message: Parameters<typeof isStepResult>[0]) => message.role === "toolResult" && !isStepResult(message);
 		const observeWorkerEvent = (event: { type: string; [k: string]: unknown }) => {
 			retryEvidence.observe(event);
 			if ((event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
@@ -1234,14 +1240,14 @@ export class ThreadManager {
 				};
 				addCompactionUsage(compactionEvent.result?.usage);
 			} else if (event.type === "message_end") {
-				const msg = (event as unknown as { message: WorkerAssistantMsg & { toolName?: string } }).message;
-				if (msg.role === "toolResult" && isStep(msg.toolName)) workMessages.set(msg, null);
+				const msg = (event as unknown as { message: WorkerAssistantMsg }).message;
 				if (msg.role !== "assistant") return;
-				const content = msg.content?.filter(part => part.type !== "toolCall" || !isStep(part.name));
-				const removedStep = content?.length !== msg.content?.length;
-				const justSteps = removedStep && !content?.some(part => part.type === "toolCall" ||
+				for (const part of msg.content ?? []) {
+					if (part.type === "toolCall" && part.id !== undefined && isStep(part.name)) stepIds.add(part.id);
+				}
+				const content = msg.content?.filter(part => !isRecordedStep(part));
+				const justSteps = content?.length !== msg.content?.length && !content?.some(part => part.type === "toolCall" ||
 					(part.type === "text" && /\S/u.test(part.text ?? "")));
-				if (removedStep) workMessages.set(msg, justSteps ? null : { ...msg, content });
 				latestAssistant = msg;
 				if (retryingCandidate !== undefined && retryingCandidate !== msg) {
 					const replaced = terminalCandidates.indexOf(retryingCandidate);
@@ -1683,9 +1689,13 @@ export class ThreadManager {
 			emit(false);
 		}
 		const compressionMessages = messagesForCompression(
-			actionMessages.flatMap(message => {
-				const work = workMessages.get(message);
-				return work === null ? [] : [work ?? message];
+			actionMessages.flatMap<typeof actionMessages[number]>(message => {
+				if (isStepResult(message)) return [];
+				if (message.role !== "assistant" || !message.content) return [message];
+				const content = message.content.filter(part => !isRecordedStep(part));
+				if (content.length === message.content.length) return [message];
+				return content.some(part => part.type === "toolCall" || (part.type === "text" && /\S/u.test(part.text)))
+					? [{ ...message, content }] : [];
 			}),
 			prompt !== opts.task ? prompt : undefined,
 		);
