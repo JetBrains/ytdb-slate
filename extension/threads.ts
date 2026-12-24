@@ -54,7 +54,7 @@ import {
 	type WorkerSession,
 } from "./worker.ts";
 import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
-import { scriptReplyEvidence, type ScriptFact } from "./worker-scripts.ts";
+import { isSkippedNestedReply, scriptReplyEvidence, type ScriptFact } from "./worker-scripts.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
@@ -1137,6 +1137,7 @@ export class ThreadManager {
 				emit(false);
 			} else if (event.type === "tool_execution_end") {
 				const tool = event as unknown as { toolName: string; result: unknown; isError: boolean };
+				if (isSkippedNestedReply(tool.result)) return;
 				if (tool.isError) display.toolFailed(tool.toolName);
 				const scripts = (session ?? startupSession)?.workerScripts;
 				if (typeof event.parentToolCallId === "string") {

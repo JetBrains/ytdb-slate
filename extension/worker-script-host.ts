@@ -1,22 +1,22 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentSession, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { OWNED_SCRIPT_TOOLS, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
-import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, type WorkerScripts } from "./worker-scripts.ts";
+import { trackDirectNested, WORKER_NESTED_CLOSED_REASON } from "./worker-nested-lifecycle.ts";
+import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, skippedNestedReply, type WorkerScripts } from "./worker-scripts.ts";
 
 type ExecuteNested = (parent: string, ...args: Parameters<ExtensionToolContext["executeTool"]>) => ReturnType<ExtensionToolContext["executeTool"]>;
 type RunNested = (call: Awaited<ReturnType<ExecuteNested>>["toolCall"], parent: string,
 	signal?: AbortSignal, update?: NonNullable<Parameters<ExecuteNested>[3]>["onUpdate"]) => ReturnType<ExecuteNested>;
-type NestedScope = { nextId: number; holdsQueue: boolean };
-type RunningCall = { holdsQueue: boolean; open: boolean; caller: RunningCall | undefined };
+type NestedOutcome = Awaited<ReturnType<ExecuteNested>>;
+type NestedScope = { nextId: number };
+type CallRecord = { state: "queued" | "open" | "closed"; scope?: NestedScope; root?: true; owner?: string; skipped?: NestedOutcome };
+const CALLER = Symbol("nested caller");
+type NestedOptions = NonNullable<Parameters<ExecuteNested>[3]> & {
+	[CALLER]?: { record: CallRecord; signal: AbortSignal | undefined };
+};
 type NestedRunner = {
 	scopes: Map<string, NestedScope>;
-	clear(): void;
-	takeRecord(id: string): unknown;
-	host: {
-		runToolCall: RunNested;
-		isSequential(): boolean;
-		getTools(): { name: string; executionMode?: string }[];
-	};
+	host: { runToolCall: RunNested };
 };
 type PiScriptHost = {
 	_executeNestedToolCall: ExecuteNested;
@@ -50,35 +50,22 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	};
 	const canRunNested = () => host._findLastAssistantMessage() !== undefined;
 	let delayed = 0;
-	const running = new AsyncLocalStorage<RunningCall>();
-	const hasOpenHolder = () => {
-		for (let call = running.getStore(); call; call = call.caller) {
-			if (call.open && call.holdsQueue) return true;
-		}
-		return false;
-	};
-	let boundRunner: NestedRunner | undefined;
+	const calls = new WeakMap<AbortSignal, CallRecord>();
+	const owners = new Map<string, CallRecord>();
+	const roots = new WeakMap<NestedScope, CallRecord>();
+	const boundRunners = new WeakSet<NestedRunner>();
 	const bindRunner = () => {
 		const runner = host._nestedToolCalls;
-		if (!runner || runner === boundRunner) return;
-		boundRunner = runner;
-		runner.clear = () => {
-			for (const id of runner.scopes.keys()) if (!scripts.owns(id)) runner.scopes.delete(id);
-		};
-		const takeRecord = runner.takeRecord.bind(runner);
-		runner.takeRecord = id => scripts.owns(id) ? undefined : takeRecord(id);
-		const isSequential = runner.host.isSequential.bind(runner.host);
-		const getTools = runner.host.getTools.bind(runner.host);
-		// Pi uses both queries only to decide whether the new call queues.
-		runner.host.isSequential = () => !hasOpenHolder() && isSequential();
-		runner.host.getTools = () => hasOpenHolder() ? [] : getTools();
+		if (!runner || boundRunners.has(runner)) return;
+		boundRunners.add(runner);
 		const runNested = runner.host.runToolCall.bind(runner.host);
 		runner.host.runToolCall = async (call, parent, signal, update) => {
-			const scope = runner.scopes.get(call.id);
-			const slot = { holdsQueue: scope?.holdsQueue === true, open: true, caller: running.getStore() };
-			// Pi sets this mark just before this call. Keep it on the running call
-			// so other calls cannot inherit it through a reused scope identifier.
-			if (scope) scope.holdsQueue = false;
+			const record = signal && calls.get(signal);
+			if (record?.skipped) return { ...record.skipped, result: skippedNestedReply(record.skipped.result) };
+			if (record) {
+				record.state = "open";
+				record.scope = runner.scopes.get(call.id);
+			}
 			try {
 				if (scripts.owns(parent)) {
 					if (!signal?.aborted && !scripts.stopped() && !canRunNested()) {
@@ -92,8 +79,9 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 						return { toolCall: call, result: scriptReply("Slate stopped the nested call.", true), isError: true };
 					}
 				}
-				return await running.run(slot, () => runNested(call, parent, signal, update));
-			} finally { slot.open = false; }
+				const run = () => runNested(call, parent, signal, update);
+				return await (scripts.owns(parent) ? run() : trackDirectNested(run));
+			} finally { if (record) record.state = "closed"; }
 		};
 	};
 	const executionOwner = new AsyncLocalStorage<string>();
@@ -142,22 +130,74 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		}
 	};
 	const piExecute = host._executeNestedToolCall.bind(host);
-	const execute: ExecuteNested = (...args) => {
-		// Pi creates the runner before awaiting the nested tool start event.
-		const result = piExecute(...args);
-		bindRunner();
-		return result;
+	const createToolContext = session.extensionRunner.createToolContext.bind(session.extensionRunner);
+	session.extensionRunner.createToolContext = (id, signal) => {
+		const context = createToolContext(id, signal);
+		const record: CallRecord = (signal && calls.get(signal)) ?? { state: "open", root: true };
+		const descriptors = Object.getOwnPropertyDescriptors(context);
+		const executeTool: ExtensionToolContext["executeTool"] = (name, args, options) => {
+			const nested: NestedOptions = { ...options, [CALLER]: { record, signal } };
+			const run = () => context.executeTool(name, args, nested);
+			return record.owner === id ? executionOwner.run(id, run) : run();
+		};
+		descriptors.executeTool.value = executeTool;
+		return Object.create(Object.getPrototypeOf(context), descriptors) as ExtensionToolContext;
 	};
-	host._executeNestedToolCall = async (parent, name, args, options) => {
+	const execute: ExecuteNested = (parent, name, args, options?: NestedOptions) => {
+		const caller = options?.[CALLER];
+		const record: CallRecord = { state: "queued", owner: caller?.record.owner };
+		const signal = AbortSignal.any(options?.signal ? [options.signal] : []);
+		calls.set(signal, record);
+		const scopes = scopeMap();
+		const shared = scopes?.get(parent);
+		const useRoot = caller?.record.root && shared && roots.get(shared) === caller.record;
+		if (caller && scopes && !useRoot) {
+			if (caller.record.scope) scopes.set(parent, caller.record.scope);
+			else scopes.delete(parent);
+		}
+		const id = `${parent}/${scopeMap()?.get(parent)?.nextId ?? 1}`;
+		// Pi reads the scope before awaiting the start event.
+		const work = piExecute(parent, name, args, { ...options, signal });
+		bindRunner();
+		if (caller) {
+			const active = scopeMap();
+			const scope = active?.get(parent);
+			if (caller.record.root) {
+				if (scope) roots.set(scope, caller.record);
+			} else {
+				caller.record.scope = scope;
+				if (shared) active?.set(parent, shared);
+				else active?.delete(parent);
+			}
+		}
+		const leave = AbortSignal.any([signal, scripts.stopSignal, ...(caller?.signal ? [caller.signal] : [])]);
+		return new Promise((resolve, reject) => {
+			const cancel = () => {
+				if (record.state !== "queued") return;
+				record.state = "closed";
+				record.skipped = {
+					toolCall: { type: "toolCall", id, name, arguments: (args ?? {}) as NestedOutcome["toolCall"]["arguments"] },
+					result: scriptReply(scripts.stopped() ? WORKER_NESTED_CLOSED_REASON : "Slate stopped the nested call.", true),
+					isError: true,
+				};
+				resolve(record.skipped);
+			};
+			leave.addEventListener("abort", cancel, { once: true });
+			void work.then(value => { leave.removeEventListener("abort", cancel); resolve(value); },
+				error => { leave.removeEventListener("abort", cancel); reject(error); });
+			if (leave.aborted) cancel();
+		});
+	};
+	host._executeNestedToolCall = async (parent, name, args, options?: NestedOptions) => {
 		const owned = scripts.owns(parent);
 		if (!owned && executionOwner.getStore() === undefined) return execute(parent, name, args, options);
-		const parentScope = scopeMap()?.get(parent);
+		const caller = options?.[CALLER]?.record;
 		let refusal: string | undefined;
-		if (!owned) refusal = "Slate cannot prove that the nested call belongs to an open script.";
+		if (!owned || !caller || caller.owner !== parent.split("/", 1)[0]) refusal = "Slate cannot prove that the nested call belongs to an open script.";
 		else if (OWNED_SCRIPT_TOOLS.includes(name)) refusal = `Slate blocks nested ${name} calls. Call tools from the current script.`;
 		else if (SLATE_TOOL_NAMES.includes(name)) refusal = `Slate scripts cannot call the Slate tool "${name}".`;
-		else if (!scripts.direct(parent) && !parentScope) refusal = "Slate cannot prove that the nested call's parent is open.";
-		const admission = refusal ? undefined : scripts.admit(parent, { id: `${parent}/${parentScope?.nextId ?? 1}`, name });
+		else if (caller.state !== "open") refusal = "Slate cannot prove that the nested call's parent is open.";
+		const admission = refusal ? undefined : scripts.admit(parent, { id: `${parent}/${caller?.scope?.nextId ?? 1}`, name });
 		if (!admission) {
 			if (!scripts.stopped()) recordNested(name, true);
 			return { toolCall: { id: `${parent}/0`, type: "toolCall", name, arguments: {} },
@@ -223,15 +263,16 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	};
 	return {
 		hasQueue,
-		releaseOwner: (owner: string) => { scopeMap()?.delete(owner); },
+		releaseOwner: (owner: string) => { owners.delete(owner); },
 		context(owner: string, signal: AbortSignal): ExtensionToolContext {
-			const context = session.extensionRunner.createToolContext(owner, signal);
-			const executeTool: ExtensionToolContext["executeTool"] = (...args) => executionOwner.run(owner, () => context.executeTool(...args));
-			return Object.defineProperty(Object.create(context) as ExtensionToolContext, "executeTool", { value: executeTool });
+			const record: CallRecord = { state: "open", owner };
+			calls.set(signal, record);
+			owners.set(owner, record);
+			return session.extensionRunner.createToolContext(owner, signal);
 		},
 		attachEvidence(owner: string, id: string) {
 			const scopes = scopeMap();
-			const scope = scopes?.get(owner);
+			const scope = owners.get(owner)?.scope;
 			if (scope !== undefined && scopes && !scripts.owns(id) && !scopes.has(id)) scopes.set(id, scope);
 		},
 	};

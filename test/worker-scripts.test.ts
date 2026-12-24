@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 const unexpectedDeliveries: unknown[] = [];
+test("action stop signals queued calls before settlement", () => {
+	const scripts = createWorkerScripts(() => {});
+	const signal = scripts.stopSignal;
+	assert.equal(signal?.aborted, false);
+	let count = 0;
+	signal.addEventListener("abort", () => { count++; assert.equal(scripts.stopped(), true); });
+	scripts.stop();
+	scripts.stop();
+	assert.equal(signal.aborted, true);
+	assert.equal(count, 1);
+});
+
 function noDelivery(scripts: ReturnType<typeof createWorkerScripts>) {
 	assert.equal(scripts.deliver(content => { unexpectedDeliveries.push(content); }), false);
 	assert.deepEqual(unexpectedDeliveries, []);

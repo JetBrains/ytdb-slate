@@ -7,6 +7,16 @@ const BLOCKING_MS = 10_000;
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "stop";
 const SCRIPT_REPLY = Symbol("worker script reply");
+const SKIPPED_NESTED_REPLY = Symbol("skipped nested reply");
+type NestedReply = Result & { [SKIPPED_NESTED_REPLY]?: true };
+
+export function skippedNestedReply(result: Result): NestedReply {
+	return { ...result, [SKIPPED_NESTED_REPLY]: true };
+}
+
+export function isSkippedNestedReply(result: unknown): boolean {
+	return (result as NestedReply | undefined)?.[SKIPPED_NESTED_REPLY] === true;
+}
 type ScriptReplyEvidence = { owner: string; pending: boolean };
 type OwnedReply = Result & { [SCRIPT_REPLY]?: ScriptReplyEvidence };
 
@@ -65,6 +75,7 @@ export function createWorkerScripts(
 	const factsAwaitingReply = new Map<string, ScriptFact>();
 	let next = 0;
 	let stopped = false;
+	const stopping = new AbortController();
 	let failure: string | undefined;
 	let listeners = new Set<() => void>();
 	const wake = () => {
@@ -103,6 +114,7 @@ export function createWorkerScripts(
 		wake,
 		waiting,
 		stopped: () => stopped,
+		stopSignal: stopping.signal,
 		fail(reason: string) { failure ??= reason; wake(); },
 		owns: (parent: string) => parent.startsWith(prefix),
 		direct: (parent: string) => parent.startsWith(prefix) && !parent.includes("/"),
@@ -219,6 +231,7 @@ export function createWorkerScripts(
 		},
 		stop() {
 			stopped = true;
+			stopping.abort();
 			for (const [owner, s] of scripts) {
 				if (s.channel === "background") close(owner, s);
 				cancel(s, "stop");

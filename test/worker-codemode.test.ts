@@ -1053,9 +1053,8 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             }
             const scripts = session.workerScripts!;
             const submit = scripts.submit;
-            const nested = session as unknown as { _executeNestedToolCall(parent: string, name: string, args: object): Promise<unknown> };
-            scripts.submit = (_run, ...args) => submit((owner, signal) => {
-              void nested._executeNestedToolCall(owner, 'hold', {});
+            scripts.submit = (run, ...args) => submit((owner, signal, inCall) => {
+              void run(owner, signal, inCall).catch(() => {});
               return new Promise(resolve => signal.addEventListener('abort', () => {
                 if (mode === 'stop-cancel') controller.abort();
                 resolve({ content: [{ type: 'text', text: 'PARTIAL-OUTPUT' }], details: undefined });
@@ -1378,9 +1377,10 @@ test('a nested recorder error does not replace the tool outcome', { timeout: 100
 
 for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detached', 'drain'] as const) {
   test('nested queue follows the caller chain: ' + mode, { timeout: 10000 }, async () => {
-    const started = gate(), release = gate(), escape = gate(), leafEnded = gate();
+    const started = gate(), release = gate(), escape = gate(), leafSubmitted = gate(), leafEnded = gate();
     const key = Symbol.for('slate-test-chain');
-    (globalThis as Record<symbol, unknown>)[key] = { mode, started: started.resolve, release: release.promise, escape: escape.promise };
+    const order: string[] = [];
+    (globalThis as Record<symbol, unknown>)[key] = { mode, order, started: started.resolve, release: release.promise, escape: escape.promise };
     try {
       await worker(`const state = globalThis[Symbol.for('slate-test-chain')];
         const ok = { content: [], details: undefined };
@@ -1404,6 +1404,7 @@ for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detach
           } else if (state.mode === 'detached') {
             job = outer('leaf', {});
             await state.escape;
+            state.order.push('holder ends');
             return ok;
           } else {
             state.started(); await state.release;
@@ -1420,11 +1421,16 @@ for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detach
           await queued;
           job = outer('leaf', {});
           await state.escape;
+          state.order.push('holder ends');
           return ok;
         }});
-        register('leaf', { executionMode: 'sequential' });`, async session => {
+        register('leaf', { executionMode: 'sequential', execute: async () => {
+          state.order.push('leaf runs');
+          return { content: [{ type: 'text', text: 'leaf' }], details: undefined };
+        }});`, async session => {
         if (mode === 'direct') session.agent.toolExecution = 'sequential';
         session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') leafSubmitted.resolve();
           if (event.type === 'tool_execution_end' && event.toolName === 'leaf') leafEnded.resolve();
         });
         const run = mode === 'direct' || mode === 'stop' ? call(session, 'outer', {}) : script(session,
@@ -1436,11 +1442,23 @@ for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detach
             if (mode === 'stop') shutdown = session.shutdownWorker();
             release.resolve();
           }
-          await within(leafEnded.promise, 'leaf ended while its caller chain held the queue');
-          if (mode === 'detached' || mode === 'drain') escape.resolve();
+          await within(leafSubmitted.promise, 'leaf submitted');
+          if (mode === 'detached' || mode === 'drain') {
+            escape.resolve();
+            await within(leafEnded.promise, 'leaf ended after the unrelated holder');
+            assert.deepEqual(order, ['holder ends', 'leaf runs']);
+          } else if (mode === 'direct') {
+            await within(session.abort(), 'run abort releases the caller');
+          } else if (mode !== 'stop') {
+            (session as WorkerSession).workerScripts!.stop();
+          }
           const text = await within(run, 'nested call finished');
           if (shutdown) await within(shutdown, 'worker shut down');
-          assert.match(text, mode === 'stop' ? /Operation aborted|Slate worker tool admission is closed/ : /leaf/);
+          if (mode === 'detached' || mode === 'drain') assert.match(text, /leaf/);
+          else {
+            assert.match(text, /Operation aborted|Script aborted|Slate stopped the nested call|Slate worker tool admission is closed/);
+            assert.deepEqual(order, []);
+          }
           assert.doesNotMatch(text, /would wait for its own parent/);
         } finally {
           escape.resolve(); release.resolve();
@@ -1451,6 +1469,340 @@ for (const mode of ['direct', 'stop', 'script bridge', 'finished child', 'detach
     } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
   });
 }
+
+for (const mode of ['loop', 'worker thread', 'first call', 'unrelated context'] as const) {
+  test('Pi queue uses the tool context: ' + mode, { timeout: 10000 }, async () => {
+    const started = gate(), release = gate(), submitted = gate(), finished = gate();
+    const key = Symbol.for('slate-test-context-queue');
+    const order: string[] = [];
+    (globalThis as Record<symbol, unknown>)[key] = { mode, order, started: started.resolve, release: release.promise };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-context-queue')];
+        const ok = { content: [], details: undefined };
+        let outside, submit, mailbox;
+        const ready = new Promise(resolve => { submit = resolve; });
+        const loop = ready.then(call => call('leaf', {}));
+        if (state.mode === 'worker thread') {
+          state.fromThread = new Promise(resolve => { state.fromThreadCall = resolve; }).then(async call => {
+            const { Worker } = await import('node:worker_threads');
+            const thread = new Worker("require('node:worker_threads').parentPort.once('message', () => require('node:worker_threads').parentPort.postMessage(null))", { eval: true });
+            state.thread = thread;
+            return new Promise((resolve, reject) => {
+              thread.once('error', reject);
+              thread.once('message', () => resolve(call('leaf', {})));
+              thread.postMessage(null);
+            });
+          });
+        }
+        register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
+          outside = ctx.executeTool;
+          if (state.mode === 'first call') mailbox = new Promise(resolve => { state.send = resolve; }).then(call => call('leaf', {}));
+          return (await outside('holder', {})).result;
+        }});
+        register('holder', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+          state.started();
+          if (state.mode === 'unrelated context') {
+            state.job = outside('leaf', {});
+            await state.release;
+          } else {
+            let job;
+            if (state.mode === 'loop') { submit(ctx.executeTool); job = loop; }
+            else if (state.mode === 'first call') { state.send(ctx.executeTool); job = mailbox; }
+            else { state.fromThreadCall(ctx.executeTool); job = state.fromThread; }
+            state.job = job;
+            await Promise.race([job, state.release]);
+          }
+          state.order.push('holder ends');
+          return ok;
+        }});
+        register('leaf', { executionMode: 'sequential', execute: async () => {
+          state.order.push('leaf runs');
+          return ok;
+        }});`, async session => {
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') submitted.resolve();
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf') finished.resolve();
+        });
+        const run = call(session, 'outer', {});
+        try {
+          await within(started.promise, 'holder starts');
+          await within(submitted.promise, 'leaf is submitted');
+          if (mode === 'unrelated context') {
+            await new Promise<void>(resolve => setImmediate(resolve));
+            assert.deepEqual(order, []);
+            release.resolve();
+          }
+          await within(finished.promise, 'leaf ends before a context parent releases the queue');
+          await within(run, 'holder ends');
+          assert.deepEqual(order, mode === 'unrelated context' ? ['holder ends', 'leaf runs'] : ['leaf runs', 'holder ends']);
+        } finally { release.resolve(); await run; }
+      });
+    } finally {
+      const state = (globalThis as Record<symbol, { thread?: { terminate(): Promise<number> } }>)[key];
+      await state?.thread?.terminate();
+      delete (globalThis as Record<symbol, unknown>)[key];
+    }
+  });
+}
+
+for (const mode of ['action stop', 'parent abort', 'own abort', 'cancel at turn', 'start at turn', 'reciprocal'] as const) {
+  test('queued direct call ends and never starts after cancel: ' + mode, { timeout: 10000 }, async () => {
+    const entered = gate(), launch = gate(), release = gate(), submitted = gate(), ended = gate(), finished = gate();
+    const key = Symbol.for('slate-test-queue-cancel');
+    const own = new AbortController(), parent = new AbortController();
+    const state = { mode, own, parent, entered: entered.resolve, launch: launch.promise, release: release.promise,
+      settled: finished.resolve, child: finished.promise, reply: '', runs: 0, hooks: 0, observedAbort: false };
+    (globalThis as Record<symbol, unknown>)[key] = state;
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-queue-cancel')];
+        const ok = { content: [], details: undefined };
+        let other;
+        pi.on('tool_call', event => { if (event.toolName === 'leaf') state.hooks++; });
+        register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
+          await (state.mode === 'reciprocal' ? ctx.executeTool('branch', {}) : Promise.resolve());
+          void ctx.executeTool('holder', {});
+          return { ...ok, terminate: true };
+        }});
+        register('branch', { execute: async (_id, _args, _signal, _update, ctx) => {
+          other = ctx.executeTool;
+          return ok;
+        }});
+        register('holder', { executionMode: 'sequential', execute: async () => {
+          state.entered();
+          await (state.mode === 'reciprocal' ? Promise.race([state.child, state.release]) : state.release);
+          return ok;
+        }});
+        register('submitter', { execute: async (_id, _args, _signal, _update, ctx) => {
+          void state.launch.then(async () => {
+            const outcome = await (other ?? ctx.executeTool)('leaf', {}, { signal: state.own.signal });
+            state.reply = JSON.stringify(outcome);
+            state.settled();
+          });
+          return ok;
+        }});
+        register('attach', { execute: async (_id, _args, _signal, _update, ctx) =>
+          (await ctx.executeTool('submitter', {}, { signal: state.parent.signal })).result });
+        register('leaf', { executionMode: 'sequential', execute: async (_id, _args, signal) => {
+          state.runs++;
+          if (state.mode === 'start at turn') {
+            state.own.abort();
+            state.observedAbort = signal.aborted;
+          }
+          return ok;
+        }});
+        register('probe', { executionMode: 'sequential' });`, async (raw, _root, _requests, _reports, _ctx, _fixture) => {
+        const session = raw as WorkerSession;
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') submitted.resolve();
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf') ended.resolve();
+        });
+        try {
+          await within(call(raw, 'outer', {}), 'run ends with detached holder');
+          await within(entered.promise, 'holder entered');
+          await within(call(raw, 'attach', {}), 'second chain is ready');
+          launch.resolve();
+          await within(submitted.promise, 'leaf waits');
+          if (mode === 'start at turn') release.resolve();
+          else if (mode === 'action stop') session.workerScripts!.stop();
+          else if (mode === 'parent abort') parent.abort();
+          else {
+            if (mode === 'cancel at turn') release.resolve();
+            own.abort();
+          }
+          await within(finished.promise, 'queued caller receives the outcome without waiting for the holder');
+          if (mode === 'start at turn') {
+            assert.equal(state.runs, 1);
+            assert.equal(state.observedAbort, true);
+            assert.doesNotMatch(state.reply, /Slate stopped the nested call/);
+          } else {
+            assert.match(state.reply, mode === 'action stop' ? /Slate worker tool admission is closed/ : /Slate stopped the nested call/);
+            assert.equal(state.runs, 0);
+          }
+          release.resolve();
+          await within(ended.promise, 'Pi reports the late end');
+          assert.equal(state.runs, mode === 'start at turn' ? 1 : 0);
+          assert.equal(state.hooks, mode === 'start at turn' ? 1 : 0);
+          if (mode !== 'action stop') assert.match(await within(script(raw, 'text(await tools.probe({}));'), 'queue remains usable'), /\bprobe$/);
+        } finally {
+          launch.resolve(); release.resolve();
+          own.abort(); parent.abort();
+          if (mode !== 'start at turn') await within(ended.promise, 'cleanup drains Pi');
+        }
+      });
+    } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
+
+test('settlement does not wait for a skipped end with a reused identifier', { timeout: 10000 }, async () => {
+  const entered = gate(), release = gate(), queued = gate(), late = gate(), end = gate();
+  const key = Symbol.for('slate-test-skipped-collision');
+  const state = { entered: entered.resolve, release: release.promise, runs: 0 };
+  (globalThis as Record<symbol, unknown>)[key] = state;
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-skipped-collision')];
+      register('detach', { execute: async (_id, _args, _signal, _update, ctx) => {
+        if (typeof { ...ctx }.cwd !== 'string') throw Error('missing context property');
+        state.launch = ({ executeTool } = ctx) => executeTool('leaf', {});
+        if (state.runs === 0) void state.launch();
+        return { content: [], details: undefined, terminate: true };
+      }});
+      register('leaf', { executionMode: 'sequential', execute: async () => {
+        state.runs++;
+        state.entered();
+        await state.release;
+        return { content: [], details: undefined };
+      }});`, async (raw, _root, _requests, _reports, _ctx, _fixture, next) => {
+      const session = raw as WorkerSession;
+      const launch = () => (state as typeof state & { launch(): Promise<unknown> }).launch();
+      const issue = async () => {
+        next([{ type: 'toolCall', id: 'same', name: 'detach', arguments: {} }]);
+        await session.prompt('Make one direct call');
+      };
+      let ends = 0;
+      try {
+        await within(issue(), 'first prompt ends');
+        await within(entered.promise, 'first leaf is admitted');
+        await within(issue(), 'second prompt reuses the identifier');
+        type Event = { type: string; toolCallId: string };
+        type Host = { _nestedToolCalls: { host: { emit(event: Event): Promise<void> } } };
+        const { host } = (session as unknown as Host)._nestedToolCalls;
+        const emit = host.emit;
+        host.emit = async event => {
+          if (event.toolCallId === 'same/1') {
+            if (event.type === 'tool_execution_start') queued.resolve();
+            if (event.type === 'tool_execution_end' && ++ends === 2) {
+              late.resolve();
+              await end.promise;
+            }
+          }
+          await emit(event);
+        };
+        const skipped = launch();
+        await within(queued.promise, 'second leaf has the same identifier');
+        const settled = session.settleManagedOperations();
+        release.resolve();
+        await within(late.promise, 'Pi emits the skipped end');
+        await within(settled, 'settlement counts the admitted end, not the skipped end');
+        assert.equal(state.runs, 1);
+        end.resolve();
+        await within(skipped, 'caller settled');
+      } finally { release.resolve(); end.resolve(); }
+    });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+test('script settles once before Pi reports the skipped call end', { timeout: 10000 }, async () => {
+  const entered = gate(), release = gate(), queued = gate(), ended = gate(), background = gate();
+  const recorded: [string, boolean][] = [];
+  let expire!: () => void;
+  let lateEnds = 0;
+  const key = Symbol.for('slate-test-late-end');
+  (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, release: release.promise };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-late-end')];
+      const ok = { content: [], details: undefined };
+      register('detach', { execute: async (_id, _args, _signal, _update, ctx) => {
+        void ctx.executeTool('holder', {});
+        return { ...ok, terminate: true };
+      }});
+      register('holder', { executionMode: 'sequential', execute: async () => {
+        state.entered(); await state.release; return ok;
+      }});
+      register('leaf', { executionMode: 'sequential' });`, async (raw, root) => {
+      const session = raw as WorkerSession;
+      session.subscribe(event => {
+        if (event.type === 'tool_execution_start' && event.toolName === 'leaf') queued.resolve();
+        if (event.type === 'tool_execution_end' && event.toolName === 'leaf') {
+          lateEnds++;
+          ended.resolve();
+        }
+        if (event.type === 'message_end' && event.message.role === 'toolResult' && event.message.toolName === 'codemode') background.resolve();
+      });
+      let run: Promise<string> | undefined;
+      try {
+        await call(raw, 'detach', {});
+        await within(entered.promise, 'detached holder entered');
+        run = script(raw, 'text(await tools.leaf({}));');
+        await within(queued.promise, 'script queues its call');
+        type Event = { type: string; toolName: string };
+        type Host = { _nestedToolCalls: { host: { emit(event: Event): Promise<void> } } };
+        const { host } = (session as unknown as Host)._nestedToolCalls;
+        const emit = host.emit;
+        host.emit = async event => {
+          await emit(event);
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf') throw new Error('injected late Pi rejection');
+        };
+        expire();
+        await within(background.promise, 'background reply');
+        assert.equal((await within(session.workerScripts!.cancel(1), 'cancel reply')).isError, false);
+        assert.match(await within(run, 'background run ends'), /Script 1 is still running/);
+        await within(session.workerScripts!.join(), 'script settlement before Pi queue drains');
+        assert.equal(lateEnds, 0);
+        assert.deepEqual(recorded, [['leaf', true]]);
+        release.resolve();
+        await within(ended.promise, 'late Pi end');
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(lateEnds, 1);
+        assert.deepEqual(recorded, [['leaf', true]]);
+        assert.equal(existsSync(join(root, 'executed')), false);
+      } finally {
+        release.resolve();
+        await run;
+      }
+    }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read'], (name, failed) => recorded.push([name, failed]));
+  } finally { release.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
+test('dispatch does not count a skipped direct nested end as a failure', { timeout: 10000 }, async () => {
+  const done = gate(), escape = gate();
+  const controller = new AbortController();
+  const key = Symbol.for('slate-test-skipped-fact');
+  (globalThis as Record<symbol, unknown>)[key] = { signal: controller.signal, done: done.promise, escape: escape.promise };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-skipped-fact')];
+      const ok = { content: [], details: undefined };
+      let outer;
+      register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
+        outer = ctx.executeTool;
+        await outer('holder', {});
+        await state.done;
+        return ok;
+      }});
+      register('holder', { executionMode: 'sequential', execute: async () => {
+        const reply = await Promise.race([outer('leaf', {}, { signal: state.signal }), state.escape.then(() => ({ isError: true }))]);
+        if (!reply.isError) throw new Error('leaf was not cancelled');
+        return ok;
+      }});
+      register('leaf', { executionMode: 'sequential' });`, async (_session, _root, _requests, _reports, ctx, path, next) => {
+      const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
+        { model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline',
+          providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] },
+      ] } } } });
+      const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+      const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+        thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
+        observeSession?: (session: WorkerSession) => void;
+      }): Promise<{ session: WorkerSession }> };
+      internals.openWorkerFor = async args => {
+        const session = await openWorkerSession({ ctx, tools: ['read'], extensionPaths: [path],
+          requestContract: args.requestContract, onCreated: args.observeSession });
+        internals.live.set(args.thread.id, session);
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') controller.abort();
+          if (event.type === 'tool_execution_end' && event.toolName === 'leaf') done.resolve();
+        });
+        return { session };
+      };
+      next([{ type: 'toolCall', id: 'root', name: 'outer', arguments: {} }]);
+      try {
+        const result = await within(manager.dispatch({ model: 'fixture', reason: 'check evidence', task: 'run tools', type: 'general' }, ctx, undefined), 'dispatch ends');
+        assert.match(result.episodeText, /nested tool calls: holder 1 succeeded/);
+        assert.doesNotMatch(result.episodeText, /leaf 1 failed|nested tool: leaf/);
+        assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
+      } finally { controller.abort(); done.resolve(); escape.resolve(); await manager.disposeAll(); }
+    });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+});
 
 test('a repeated direct identifier does not strand an open holder (RG3)', { timeout: 10000 }, async () => {
   const entered = gate(), escape = gate();
@@ -1487,31 +1839,33 @@ test('a repeated direct identifier does not strand an open holder (RG3)', { time
       try {
         assert.equal(await within(run, 'open holder completed'), 'leaf');
         assert.equal(ids.length, 2);
-        assert.equal(ids[0], ids[1]);
+        assert.notEqual(ids[0], ids[1]);
       } finally { escape.resolve(); await run; }
     });
   } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
 });
 
-for (const mode of ['unrelated', 'closed caller'] as const) {
+for (const mode of ['unrelated', 'closed caller', 'ended context'] as const) {
   test('independent sequential calls keep their queue order: ' + mode, { timeout: 10000 }, async () => {
-    const entered = gate(), launch = gate(), release = gate(), leafStarts = gate(), linger = gate();
+    const entered = gate(), launch = gate(), release = gate(), leafStarts = gate(), leafRan = gate(), linger = gate();
     const order: string[] = [];
     const key = Symbol.for('slate-test-chain-order');
     (globalThis as Record<symbol, unknown>)[key] = { mode, entered: entered.resolve, launch: launch.promise,
-      release: release.promise, order, linger: linger.resolve, lingering: linger.promise };
+      release: release.promise, order, leafRan: leafRan.resolve, linger: linger.resolve, lingering: linger.promise };
     try {
       await worker(`const state = globalThis[Symbol.for('slate-test-chain-order')];
         const ok = { content: [], details: undefined };
-        let pending;
+        let pending, retained;
         register('outer', { execute: async (_id, _args, _signal, _update, ctx) => {
-          if (state.mode === 'closed caller') await ctx.executeTool('starter', {});
+          if (state.mode !== 'unrelated') await ctx.executeTool('starter', {});
           const holder = ctx.executeTool('hold', {});
           if (state.mode === 'unrelated') pending = state.launch.then(() => ctx.executeTool('leaf', {}));
+          if (state.mode === 'ended context') pending = state.launch.then(() => retained('leaf', {}));
           await Promise.all([holder, pending]);
           return ok;
         }});
         register('starter', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+          if (state.mode === 'ended context') { retained = ctx.executeTool; return ok; }
           pending = ctx.executeTool('linger', {});
           await state.lingering;
           return ok;
@@ -1525,7 +1879,7 @@ for (const mode of ['unrelated', 'closed caller'] as const) {
           state.order.push('holder ends'); return ok;
         }});
         register('leaf', { executionMode: 'sequential', execute: async () => {
-          state.order.push('leaf runs'); return ok;
+          state.order.push('leaf runs'); state.leafRan(); return ok;
         }});`, async session => {
         session.subscribe(event => {
           if (event.type === 'tool_execution_start' && event.toolName === 'leaf') leafStarts.resolve();
@@ -1537,10 +1891,14 @@ for (const mode of ['unrelated', 'closed caller'] as const) {
           await within(leafStarts.promise, 'leaf submitted');
           // Let Pi resume from the start event and make its queue decision.
           await new Promise<void>(resolve => setImmediate(resolve));
-          assert.deepEqual(order, ['holder starts']);
+          if (mode !== 'unrelated') {
+            await within(leafRan.promise, 'leaf runs with its context parent queue mark');
+            assert.deepEqual(order, ['holder starts', 'leaf runs']);
+          } else assert.deepEqual(order, ['holder starts']);
           release.resolve();
           await within(run, 'both sequential calls finished');
-          assert.deepEqual(order, ['holder starts', 'holder ends', 'leaf runs']);
+          assert.deepEqual(order, mode !== 'unrelated'
+            ? ['holder starts', 'leaf runs', 'holder ends'] : ['holder starts', 'holder ends', 'leaf runs']);
         } finally { launch.resolve(); release.resolve(); await run; }
       });
     } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
@@ -1728,7 +2086,7 @@ for (const end of ['abort', 'retry'] as const) test('a sequential forwarding par
 
 for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queued', 'own abort', 'stop'] as const) {
   test('compaction and nested work: ' + mode, { timeout: 10000 }, async () => {
-    const entered = gate(), queued = gate(), release = gate(), leafEnded = gate(), nextResponse = gate();
+    const entered = gate(), queued = gate(), release = gate(), leafEnded = gate(), nextResponse = gate(), heldEnd = gate();
     const abortDelayed = mode === 'cancel delayed' || mode === 'own abort';
     let expire!: () => void;
     let compacted = false;
@@ -1761,9 +2119,14 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
           // Keep the script running until the nested call settles. The real
           // script runner can end on its own abort and wake the call early.
           const submit = scripts.submit;
-          const nested = session as unknown as { _executeNestedToolCall(owner: string, name: string, args: object):
-            Promise<{ result: Awaited<ReturnType<typeof scripts.submit>> }> };
-          scripts.submit = (_run, ...args) => submit(async owner => (await nested._executeNestedToolCall(owner, 'hold', {})).result, ...args);
+          session.subscribe(event => {
+            if (event.type === 'tool_execution_end' && event.toolName === 'hold') heldEnd.resolve();
+          });
+          scripts.submit = (run, ...args) => submit(async (...inputs) => {
+            const result = await run(...inputs);
+            await heldEnd.promise;
+            return result;
+          }, ...args);
         }
         const steer = session.agent.steer.bind(session.agent);
         session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
@@ -1830,6 +2193,7 @@ for (const mode of ['new', 'queued', 'forwarded', 'cancel delayed', 'cancel queu
         } finally {
           release.resolve();
           nextResponse.resolve();
+          heldEnd.resolve();
           scripts.stop();
           await session.abort();
           await run;
