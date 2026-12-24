@@ -122,6 +122,7 @@ test("real worker assembly delivers the charter only to review thread types", { 
     extensionRunner: { async emit() {}, createToolContext() {} },
     dispose() {},
     subscribe() {},
+    _findLastAssistantMessage() { return undefined; },
     _commitBoundaryDrafts() {},
     _executeNestedToolCall() {},
     agent: { state: { tools: [] }, hasQueuedMessages: () => false, finishTurn() {}, steer() {}, followUp() {}, async processEvents() {} },

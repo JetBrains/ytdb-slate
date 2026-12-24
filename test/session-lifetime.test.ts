@@ -40,7 +40,7 @@ interface PromptGate {
 
 function session(counter: { disposed: number }, promptGate?: PromptGate) {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
-  const messages: unknown[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   let delegatedRequests = 0;
   return {
     messages,
@@ -77,6 +77,7 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     async abort() {},
     async bindExtensions() {},
     extensionRunner: { async emit() {}, createToolContext() {} },
+    _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
     _commitBoundaryDrafts() {},
     _executeNestedToolCall() {},
     dispose() { counter.disposed++; },

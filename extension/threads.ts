@@ -285,8 +285,8 @@ export function actionTemporaryMessage(path: string) {
 
 /** Retry nudge for the in-action failover prompt. */
 const FAILOVER_NUDGE =
-	"The previous attempt was interrupted by a model API failure. Scripts from this action may still be running. " +
-	"Do not start those scripts again. Check the current state, then complete the original action.";
+	"The previous attempt was interrupted by a model API failure. The conversation context is intact " +
+	"and partial changes may exist — verify the current state, then complete the original action.";
 
 const OWNER_STOP_REASON = "cancelled by the session owner";
 const TEARDOWN_STOP_REASON = "cancelled during session teardown";
@@ -1082,11 +1082,7 @@ export class ThreadManager {
 		// success may replace that result. The contract itself refuses every later
 		// request of a refused action, so a continuation that races this reader
 		// cannot reach a provider either.
-		const recoveryStopped = () => signal?.aborted === true || this.teardownStarted ||
-			(session !== undefined && this.live.get(thread.id) !== session);
-		let enteredRecovery = false;
 		const captureRefusal = (): string | undefined => {
-			if (enteredRecovery && recoveryStopped()) return;
 			const refusal = requestContract.refusal();
 			if (refusal !== undefined && reportedRefusal === undefined) {
 				reportedRefusal = refusal;
@@ -1377,18 +1373,15 @@ export class ThreadManager {
 						contextWindow: recoverySession.model?.contextWindow,
 					});
 			if (initialAttempt.kind === "retry-exhausted") {
-				enteredRecovery = true;
 				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter((message) => (message as { role?: unknown }).role === "toolResult");
 				const recoveryAttempts = new Set<WorkerAssistantMsg>();
 				if (outcome.final !== undefined) recoveryAttempts.add(outcome.final);
 				const recovery = await executeRecovery({
 					candidates: this.logicalRuntime.planOrdinary(logicalRoute.logicalModel, admission.snapshot, logicalRoute),
 					retainedToolResults,
-					validateSwitch: candidate => recoveryStopped()
-						? { ok: false, kind: "unsupported", reason: cancellationReason() }
-						: this.logicalRuntime!.validateRoute(ctx, candidate),
+					validateSwitch: (candidate) => this.logicalRuntime!.validateRoute(ctx, candidate),
 					attempt: async ({ candidate, retainedToolResults: retained }) => {
-						if (recoveryStopped()) return { kind: "cancelled" as const };
+						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
 						const beforeToolResults = recoverySession.messages.filter((message) => (message as { role?: unknown }).role === "toolResult");
 						if (retained.some((message) => !beforeToolResults.includes(message))) {
 							return { kind: "unknown" as const, reason: "A retained tool result disappeared before logical recovery." };
@@ -1396,15 +1389,14 @@ export class ThreadManager {
 						retryEvidence.reset();
 						try {
 							await recoverySession.setModel(resolveModel(ctx, `${candidate.provider}/${candidate.model}`));
-							if (recoveryStopped()) return { kind: "cancelled" as const };
 							recoverySession.setThinkingLevel(candidate.effort);
 						} catch (error) {
 							return { kind: "terminal-fault" as const, reason: `The recovery route could not be applied: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.` };
 						}
-						if (recoveryStopped()) return { kind: "cancelled" as const };
+						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
 						const recoveryValidation = await this.logicalRuntime!.validateRoute(ctx, candidate);
-						if (recoveryStopped()) return { kind: "cancelled" as const };
 						if (!recoveryValidation.ok) return { kind: "terminal-fault" as const, reason: recoveryValidation.reason };
+						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
 						// No Slate-owned await may separate this final capture from prompt().
 						const recoveryApplied = this.captureAppliedRoute(recoverySession, candidate);
 						if (!recoveryApplied.ok) return { kind: "terminal-fault" as const, reason: recoveryApplied.reason };
@@ -1412,7 +1404,6 @@ export class ThreadManager {
 						this.failoverLive.set(thread.id, `${recoveryApplied.model.provider}/${recoveryApplied.model.id}`);
 						let retryThrow: { error: unknown } | undefined;
 						try { await recoverySession.prompt(FAILOVER_NUDGE); } catch (error) { retryThrow = { error }; }
-						if (recoveryStopped()) return { kind: "cancelled" as const };
 						lastExecution = requestContract.latestAccepted();
 						const retryOutcome = deriveOutcome(retryThrow);
 						outcome = retryOutcome;
@@ -1422,22 +1413,19 @@ export class ThreadManager {
 						// this prompt, ends the operation. No further candidate may replace it.
 						const refusedRecovery = captureRefusal();
 						if (refusedRecovery !== undefined) return { kind: "terminal-fault" as const, reason: refusedRecovery };
-						if (retryThrow !== undefined) return { kind: "unknown" as const, reason: "The recovery prompt threw without cancellation evidence." };
+						if (retryThrow !== undefined && !isAborted()) return { kind: "unknown" as const, reason: "The recovery prompt threw without cancellation evidence." };
 						const classified = retryEvidence.classify({
 							final: retryOutcome.final,
 							value: retryOutcome.final,
 							actualEffort: recoveryApplied.effort,
-							aborted: false,
+							aborted: isAborted(),
 							contextWindow: recoverySession.model?.contextWindow,
 						});
 						if (classified.kind === "retry-exhausted" && retryOutcome.final !== undefined) recoveryAttempts.add(retryOutcome.final);
 						return classified;
 					},
 				});
-				if (recoveryStopped()) {
-					status = "failed";
-					diagnostics = cancellationReason();
-				} else if (recovery.kind === "success") {
+				if (recovery.kind === "success") {
 					// Every exhausted route is one attempt in this ordinary recovery chain.
 					// Leave failures from other included work in their observed order.
 					for (const recoveredAttempt of recoveryAttempts) {
@@ -1452,10 +1440,6 @@ export class ThreadManager {
 					diagnostics = recovery.kind === "unknown" || recovery.kind === "terminal-fault"
 						? recovery.reason
 						: recovery.kind === "cancelled" ? "logical recovery was cancelled" : "all permitted logical recovery routes were exhausted";
-				}
-				if (status === "failed" && (sawScript || recoverySession.workerScripts?.waiting())) {
-					const providerCause = terminalCandidates[0]?.errorMessage;
-					if (providerCause && !diagnostics?.includes(providerCause)) diagnostics = `${diagnostics}. ${providerCause}`;
 				}
 			} else if (initialAttempt.kind !== "success") {
 				status = "failed";
