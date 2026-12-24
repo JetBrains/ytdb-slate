@@ -293,6 +293,12 @@ Pi applies that modifier before Slate defines the lookup tools.
 Slate reserves both names in workers even when thread lookup is off.
 Slate rejects a selected worker extension that defines either name.
 
+## Running thread panel
+
+In orchestrator mode, Slate shows running worker threads at the top of Pi.
+The panel appears only in fullscreen display mode.
+It uses at most three lines and never more than 20% of the terminal lines.
+
 ## Action concurrency and script workers
 
 A positive safe integer is a whole number from 1 through `Number.MAX_SAFE_INTEGER`.

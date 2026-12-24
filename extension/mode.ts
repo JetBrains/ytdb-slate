@@ -458,6 +458,7 @@ export function registerSlateMode(
 	writeModel: typeof writeProjectModel = writeProjectModel,
 	lookupTools?: ThreadLookupTools,
 	handoffTool?: ThreadLookupTools,
+	panelMode?: (on: boolean, ctx: ExtensionContext) => void,
 ): void {
 	let savedTools: string[] | undefined;
 	let uiCtx: ExtensionContext | undefined;
@@ -638,6 +639,7 @@ export function registerSlateMode(
 			store.pauseReason = undefined;
 		}
 		store.orchestratorMode = on;
+		if (uiCtx) panelMode?.(on, uiCtx);
 		if (persist) store.save();
 		updateStatus();
 	};
@@ -1066,6 +1068,7 @@ export function registerSlateMode(
 			}
 			enforceToolLimit(allowedTools);
 		}
+		panelMode?.(store.orchestratorMode, ctx);
 		updateStatus();
 		// Restore, handoff adoption, and mode seeding run before the display choice.
 		const carriedVisibility = hooks.takeSummaryVisibility?.();

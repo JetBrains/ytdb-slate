@@ -6,7 +6,10 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { Component, TUI } from "@earendil-works/pi-tui";
+import { ThreadManager } from "../extension/threads.ts";
+import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
 import slateExtension from "../extension/index.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
@@ -166,11 +169,18 @@ test("a linked target failure never replaces the link", (t) => {
 	assert.deepEqual(readdirSync(f.agent), ["slate-preferences.json"]);
 });
 
-function harness(t: test.TestContext) {
+function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 	const f = fixture(t);
 	const events = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
 	const commands = new Map<string, { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> }>();
-	const widgets = new Map<string, string[]>();
+	const widgets = new Map<string, readonly string[]>();
+	const components = new Map<string, Component & { dispose?(): void }>();
+	const resetWidgets = () => {
+		for (const component of components.values()) component.dispose?.();
+		components.clear();
+		widgets.clear();
+	};
+	t.after(resetWidgets);
 	const notices: Array<{ text: string; type: string }> = [];
 	let chatStatus: string | undefined;
 	let active = ["read", "thread", "slate_change"];
@@ -225,10 +235,16 @@ function harness(t: test.TestContext) {
 				};
 			},
 			notify(text: string, type: string) { notices.push({ text, type }); chatStatus = text; },
-			setWidget(key: string, lines: string[] | undefined) {
-				if (brokenWidget && key === SUMMARY_WIDGET_KEY && lines) throw new Error("render failed");
-				if (brokenClear && key === SUMMARY_WIDGET_KEY && !lines) throw new Error("clear failed");
-				if (lines) widgets.set(key, lines);
+			setWidget(key: string, content: string[] | ((tui: TUI, theme: Theme) => Component & { dispose?(): void }) | undefined) {
+				if (brokenWidget && key === SUMMARY_WIDGET_KEY && content) throw new Error("render failed");
+				if (brokenClear && key === SUMMARY_WIDGET_KEY && !content) throw new Error("clear failed");
+				components.get(key)?.dispose?.();
+				components.delete(key);
+				if (typeof content === "function") {
+					const component = content(tui, { fg: (_color: string, text: string) => text } as Theme);
+					components.set(key, component);
+					widgets.set(key, component.render(80));
+				} else if (content) widgets.set(key, content);
 				else widgets.delete(key);
 			},
 			setStatus() {},
@@ -241,6 +257,7 @@ function harness(t: test.TestContext) {
 		frame: () => [...widgets.values()].flat().concat(chatStatus === undefined ? [] : [chatStatus]),
 		reloadStatus() { chatStatus = "Reloaded keybindings, extensions, skills, prompts, themes, and context files"; },
 		async start(reason = "startup") { for (const fn of events.get("session_start") ?? []) await fn({ reason }, ctx); },
+		async shutdown() { for (const fn of events.get("session_shutdown") ?? []) await fn({ reason: "quit" }, ctx); },
 		async command(args: string) { await commands.get("slate")!.handler(args, ctx); },
 		async submit(text: string, source = "interactive") {
 			// AgentSession.prompt handles registered commands before it emits input.
@@ -275,7 +292,7 @@ function harness(t: test.TestContext) {
 		breakTheme(value: boolean) { brokenTheme = value; },
 		missTheme(value: boolean) { missingTheme = value; },
 		breakFg(value: boolean) { brokenFg = value; },
-		resetUI() { widgets.clear(); chatStatus = undefined; },
+		resetUI() { resetWidgets(); chatStatus = undefined; },
 	};
 }
 
@@ -283,6 +300,61 @@ const snapshot = (currentChange?: string, owner?: string, orchestratorMode = tru
 	format: "single-action-v1", threads: [], episodes: [], orchestratorMode, paused: false,
 	workerCostUsd: 0, carriedCostUsd: 0, currentChange, changeOwnerSessionId: owner,
 });
+
+const RUNNING_PANEL = "No threads are running. This panel shows running threads and their tasks.";
+
+function fullscreenPanel(t: test.TestContext) {
+	const viewport = panelViewport();
+	const tui = {
+		mode: "fullscreen", stopped: false, implicitScrollView: viewport.transcript, layoutRoot: viewport.root,
+		terminal: { rows: 24, columns: 100 },
+		requestRender() {},
+		setLayoutRoot(root: Component) { this.layoutRoot = root; },
+	};
+	const f = harness(t, tui as unknown as TUI);
+	const count = () => (renderLayoutFrame(tui.layoutRoot, 100, 24, () => {}).lines as string[])
+		.filter(line => line.trimEnd() === RUNNING_PANEL).length;
+	return { ...f, count };
+}
+
+for (const source of ["command", "saved mode", "handoff"] as const) {
+	test(`entry point shows and hides the fullscreen panel for ${source}`, { timeout: 5000 }, async (t) => {
+		const f = fullscreenPanel(t);
+		if (source === "saved mode") f.snapshot(snapshot());
+		if (source === "handoff") f.handoff({ sessionId: "successor", snapshot: snapshot() });
+		await f.start();
+		if (source === "command") {
+			assert.equal(f.count(), 0);
+			await f.command("on");
+		}
+		assert.equal(f.count(), 1);
+		await f.command("off");
+		assert.equal(f.count(), 0);
+		await f.command("on");
+		assert.equal(f.count(), 1);
+	});
+}
+
+for (const action of ["shutdown", "replacement"] as const) {
+	test(`entry point ends the fullscreen panel before waiting on the manager at ${action}`, { timeout: 5000 }, async (t) => {
+		const f = fullscreenPanel(t);
+		f.snapshot(snapshot());
+		await f.start();
+		assert.equal(f.count(), 1);
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		const dispose = t.mock.method(ThreadManager.prototype, "disposeAll", () => gate);
+		const pending = action === "shutdown" ? f.shutdown() : f.start("reload");
+		try {
+			assert.equal(dispose.mock.callCount(), 1);
+			assert.equal(f.count(), 0);
+		} finally {
+			release();
+			await pending;
+		}
+		assert.equal(f.count(), action === "shutdown" ? 0 : 1);
+	});
+}
 
 const PANEL = [
 	"What Slate does, step by step:",
