@@ -39,7 +39,6 @@ type NestedCall = { id: string; name: string };
 
 type Script = {
 	number: number;
-	epoch: number;
 	controller: AbortController;
 	channel: "call" | "background" | "cancel" | "closed";
 	cause?: CancelCause;
@@ -65,7 +64,6 @@ export function createWorkerScripts(
 	const scripts = new Map<string, Script>();
 	const factsAwaitingReply = new Map<string, ScriptFact>();
 	let next = 0;
-	let epoch = 0;
 	let stopped = false;
 	let failure: string | undefined;
 	let listeners = new Set<() => void>();
@@ -108,8 +106,8 @@ export function createWorkerScripts(
 		fail(reason: string) { failure ??= reason; wake(); },
 		owns: (parent: string) => parent.startsWith(prefix),
 		direct: (parent: string) => parent.startsWith(prefix) && !parent.includes("/"),
-		canReport: () => !stopped && ![...scripts.values()].some(s => (!s.cause && !s.result) || s.channel !== "closed"),
-		failure: () => failure ?? ([...scripts.values()].some(unsettled) ? "worker script is unsettled" : waiting() ? "worker script result is undelivered" : undefined),
+		canReport: () => !stopped && !factsAwaitingReply.size && ![...scripts.values()].some(s => (!s.cause && !s.result) || s.channel !== "closed"),
+		failure: () => failure ?? ([...scripts.values()].some(unsettled) ? "worker script is unsettled" : waiting() || factsAwaitingReply.size ? "worker script result is undelivered" : undefined),
 		wait(signal?: AbortSignal): Promise<void> {
 			if (signal?.aborted || stopped) return Promise.resolve();
 			return new Promise(resolve => {
@@ -128,7 +126,7 @@ export function createWorkerScripts(
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
 			const number = ++next;
 			const owner = `${prefix}${number}`;
-			const script: Script = { number, epoch, controller: new AbortController(), channel: "call", nested: new Set(), exposed: false,
+			const script: Script = { number, controller: new AbortController(), channel: "call", nested: new Set(), exposed: false,
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
 					.then(result => {
@@ -193,7 +191,7 @@ export function createWorkerScripts(
 		admit(parent: string, call: NestedCall = { id: parent, name: "(unknown)" }) {
 			const owner = parent.split("/", 1)[0]!;
 			const script = scripts.get(owner);
-			if (stopped || !script || script.cause || script.result || script.epoch !== epoch) return;
+			if (stopped || !script || script.cause || script.result) return;
 			script.nested.add(call);
 			return {
 				signal: script.controller.signal,
@@ -218,17 +216,6 @@ export function createWorkerScripts(
 					return false;
 				}
 			})();
-		},
-		endRun() {
-			const ended = epoch++;
-			for (const [owner, s] of scripts) {
-				if (s.epoch !== ended) continue;
-				cancel(s, "stop");
-				if (s.channel === "background") {
-					deliveryFailed();
-					close(owner, s);
-				}
-			}
 		},
 		stop() {
 			stopped = true;

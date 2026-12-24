@@ -57,15 +57,17 @@ async function worker(
       api: "codemode-offline-api", apiKey: "fixture", baseUrl: "http://127.0.0.1:9",
       models: [{ id: "worker", name: "worker", reasoning: false, input: ["text"], contextWindow: 100_000,
         maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+        { id: "alternate", name: "alternate", reasoning: false, input: ["text"], contextWindow: 100_000,
+          maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
         { id: "compressor", name: "compressor", reasoning: false, input: ["text"], contextWindow: 100_000,
           maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
       streamSimple(model, request) {
         requests.push(structuredClone(request));
         const content = model.id === "compressor" ? (successfulCompression ? [{ type: "text" as const, text: "## Intent\nOUTER-PRINTED-SENTINEL" }] : []) : next;
         next = [{ type: "text", text: "complete" }];
-        const stopReason = model.id === 'worker' && nextReason ||
+        const stopReason = model.id !== 'compressor' && nextReason ||
           (model.id === "compressor" && !successfulCompression ? "error" : content.some(part => part.type === "toolCall") ? "toolUse" : "stop");
-        const errorMessage = model.id === 'worker' ? nextError : stopReason === 'error' ? 'fixture compression failure' : undefined;
+        const errorMessage = model.id !== 'compressor' ? nextError : stopReason === 'error' ? 'fixture compression failure' : undefined;
         nextReason = undefined;
         nextError = undefined;
         const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id,
@@ -924,9 +926,11 @@ test("settlement reports abort and idle errors once and continues", { timeout: 1
   });
 });
 
-for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'recovery-between', 'recovery-after', 'recovery-drop', 'recovery-stop', 'recovery-ready-exhausted', 'recovery-exhausted', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
   test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async () => {
     const held = gate(), entered = gate();
+    const logical = mode.startsWith('recovery-');
+    let switched = false, effortAfterStop = false;
     let expire!: () => void;
     let opened: WorkerSession | undefined;
     const controller = new AbortController();
@@ -978,9 +982,11 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           if (state.mode === 'in-place') message.content[0].text += ' FINAL-IN-PLACE';
           if (state.mode === 'metadata') return { message: { ...message, toolCallId: 'replacement-id' } };
           if (state.mode === 'hook-throws') throw new Error('MESSAGE-END-FAULT');
-        });`, async (_session, _root, _requests, _reports, ctx, path, setNext) => {
+        });`, async (_session, _root, requests, _reports, ctx, path, setNext) => {
         const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
-          models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] }] },
+          models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] },
+            ...(logical ? [{ model: 'alternate', capabilityRating: 50, costRating: 50, effort: 'off',
+              preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'alternate' }, guidelines: [], cautions: [] }] : [])] },
         } } });
         const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
         const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
@@ -1006,8 +1012,30 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           internal.live.set(args.thread.id, session);
           const steer = session.agent.steer.bind(session.agent);
           session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
-          if (mode === 'drop') {
-            session.includedOperationFailure = () => 'INCLUDED-EXTENSION-FAULT';
+          if (logical || mode === 'retry') {
+            session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10 });
+          }
+          if (logical) {
+            const setModel = session.setModel.bind(session);
+            const setEffort = session.setThinkingLevel.bind(session);
+            session.setThinkingLevel = effort => {
+              if (controller.signal.aborted) effortAfterStop = true;
+              setEffort(effort);
+            };
+            session.setModel = async (...args) => {
+              await setModel(...args);
+              switched = true;
+              assert.equal(stopped, false);
+              if (mode === 'recovery-stop') controller.abort();
+              else if (mode === 'recovery-between' || mode === 'recovery-drop' || mode === 'recovery-ready-exhausted') {
+                held.resolve();
+                await session.workerScripts!.join();
+              }
+              if (mode === 'recovery-exhausted' || mode === 'recovery-ready-exhausted') setNext([], 'error', '503 alternate exhausted');
+            };
+          }
+          if (mode === 'drop' || mode === 'recovery-drop') {
+            if (mode === 'drop') session.includedOperationFailure = () => 'INCLUDED-EXTENSION-FAULT';
             const host = session as unknown as { _commitBoundaryDrafts(drafts: { customType?: string }[]): void };
             const commit = host._commitBoundaryDrafts.bind(session);
             host._commitBoundaryDrafts = drafts => { if (drafts[0]?.customType !== 'slate-worker-script-result') commit(drafts); };
@@ -1040,10 +1068,14 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             if (mode === 'report' && event.type === 'turn_end' && event.message.role === 'assistant' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
               setNext([{ type: 'text', text: 'LATE-NONREPORT' }, { type: 'toolCall', id: 'finish', name: 'finish', arguments: {} }]);
             }
-            if (mode === 'retry' && event.type === 'auto_retry_start') {
+            if (event.type === 'auto_retry_start' && (logical || mode === 'retry')) {
               retried = true;
-              setNext([{ type: 'toolCall', id: 'reused', name: 'codemode', arguments: { code: 'text(await tools.relay({}));' } }]);
+              if (logical) setNext([], 'error', '503 retry exhausted');
+              else setNext([{ type: 'toolCall', id: 'reused', name: 'codemode', arguments: { code: 'text(await tools.relay({}));' } }]);
             }
+            if (mode === 'retry' && event.type === 'message_end' && event.message.role === 'assistant' &&
+                event.message.content.some(part => part.type === 'toolCall' && part.id === 'reused') && retried) held.resolve();
+            if (mode === 'recovery-after' && switched && event.type === 'message_end' && event.message.role === 'assistant') held.resolve();
           });
           return { session };
         };
@@ -1066,7 +1098,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               return waitForScript(signal);
             };
             if (mode === 'report') setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
-            if (mode === 'retry') setNext([], 'error', '503 overloaded');
+            if (mode === 'retry' || logical) setNext([], 'error', '503 overloaded');
             if (mode === 'provider-error') setNext([], 'error', 'TERMINAL-PROVIDER');
             if (mode === 'drop' || mode === 'late-failure' || mode === 'report') {
               const wait = opened!.workerScripts!.wait;
@@ -1084,11 +1116,10 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               } finally { held.resolve(); }
             }
           }
-          if (mode === 'retry' || mode === 'provider-error') {
-            await Promise.race([run, new Promise(resolve => setTimeout(resolve, 4000))]);
-            assert.ok(stopped, 'closing the failed run must signal the tool');
-          }
           const result = await run;
+          if (logical) assert.equal(switched, true);
+          if (mode === 'provider-error' || mode === 'recovery-stop' || mode === 'recovery-exhausted') assert.ok(stopped);
+          if (mode === 'recovery-stop') assert.equal(effortAfterStop, false);
           const episode = result.episodeText;
           if (mode === 'filtered') {
             assert.match(episode, /FILTERED-OUTPUT/);
@@ -1141,14 +1172,34 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           } else if (mode === 'late-failure') {
             assert.equal(result.display?.displayFailure, 'Tool failed: codemode');
             assert.match(episode, /LATE-RUNNER-FAULT/);
+          } else if (mode === 'retry' || mode === 'recovery-between' || mode === 'recovery-after') {
+            assert.equal(result.episode.status, 'ok', episode);
+            assert.ok(retried);
+            assert.equal(stopped, false);
+            if (mode === 'retry') assert.match(episode, /nested tool: leaf/);
+            const sent = requests.map(request => JSON.stringify(request)).filter(request => request.includes('Script 1 finished.'));
+            assert.equal(sent.length, 1);
+            const stored = opened!.sessionManager.getEntries().filter(entry =>
+              entry.type === 'custom_message' && entry.customType === 'slate-worker-script-result');
+            assert.equal(stored.length, 1);
           } else {
             assert.equal(result.episode.status, 'failed');
-            assert.match(episode, /worker script result delivery failed/);
+            if (mode === 'drop' || mode === 'recovery-drop') assert.match(episode, /worker script result delivery failed/);
             if (mode === 'drop') assert.match(episode, /INCLUDED-EXTENSION-FAULT/);
-            if (mode === 'provider-error') assert.match(episode, /TERMINAL-PROVIDER/);
-            if (mode === 'retry') {
-              assert.ok(retried);
-              assert.match(episode, /nested tool: leaf/);
+            if (mode === 'recovery-stop') assert.match(episode, /cancelled|aborted/i);
+            if (mode === 'recovery-ready-exhausted') {
+              assert.equal(stopped, false);
+              assert.match(episode, /worker script result is undelivered/);
+              assert.equal(episode.match(/RAW-OUTPUT/g)?.length, 1);
+              assert.ok(requests.every(request => !JSON.stringify(request).includes('Script 1 finished.')));
+            }
+            if (mode === 'recovery-exhausted' || mode === 'recovery-ready-exhausted') {
+              assert.match(episode, /all permitted logical recovery routes were exhausted/);
+              assert.match(episode, /503/);
+            }
+            if (mode === 'provider-error' || mode === 'recovery-exhausted') {
+              assert.match(episode, /worker script is unsettled/);
+              assert.match(episode, mode === 'provider-error' ? /TERMINAL-PROVIDER/ : /503/);
             }
           }
         } finally {
@@ -1278,26 +1329,33 @@ test('a nested recorder error does not replace the tool outcome', { timeout: 100
   });
 });
 
-test('run admission closes before a slow agent_end handler', { timeout: 10000 }, async () => {
-  const entered = gate(), held = gate(), parked = gate(), endEntered = gate(), releaseEnd = gate(), ran = gate();
+test('a sequential forwarding parent survives a slow agent_end handler', { timeout: 10000 }, async () => {
+  const entered = gate(), held = gate(), parked = gate(), endEntered = gate(), releaseEnd = gate(), delayed = gate();
+  let ending = false;
   let expire!: () => void;
   const key = Symbol.for('slate-test-slow-end');
   (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, held: held.promise,
-    endEntered: endEntered.resolve, releaseEnd: releaseEnd.promise, ran: ran.resolve };
+    endEntered: () => { ending = true; endEntered.resolve(); }, releaseEnd: releaseEnd.promise };
   try {
     await worker(`const state = globalThis[Symbol.for('slate-test-slow-end')];
       pi.on('agent_end', async () => { state.endEntered(); await state.releaseEnd; });
-      register('hold', { execute: async () => {
-        state.entered(); await state.held; return { content: [], details: undefined };
+      register('hold', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+        state.saved = ctx.executeTool;
+        state.entered(); await state.held; return (await ctx.executeTool('late', {})).result;
       }});
-      register('late', { execute: async () => { state.ran(); return { content: [], details: undefined }; } });`, async (raw, _root, _requests, _reports, _ctx, _fixture, setNext) => {
+      register('probe', { executionMode: 'sequential', execute: async () => (await state.saved('late', {})).result });
+      register('late', { executionMode: 'sequential' });`, async (raw, root, _requests, _reports, _ctx, _fixture, setNext) => {
       const session = raw as WorkerSession;
       const steer = session.agent.steer.bind(session.agent);
       session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
       const scripts = session.workerScripts!;
       const wait = scripts.wait;
-      scripts.wait = signal => { parked.resolve(); return wait(signal); };
-      setNext([{ type: 'toolCall', id: 'r', name: 'codemode', arguments: { code: 'await tools.hold({}); await tools.late({});' } }]);
+      scripts.wait = signal => { (ending ? delayed : parked).resolve(); return wait(signal); };
+      const nestedIds: string[] = [];
+      session.subscribe(event => {
+        if (event.type === 'tool_execution_start' && event.parentToolCallId !== undefined) nestedIds.push(event.toolCallId);
+      });
+      setNext([{ type: 'toolCall', id: 'r', name: 'codemode', arguments: { code: 'text(await tools.hold({})); text(await tools.probe({}));' } }]);
       const run = session.prompt('Abort this run while it waits');
       try {
         await entered.promise;
@@ -1306,8 +1364,16 @@ test('run admission closes before a slow agent_end handler', { timeout: 10000 },
         session.agent.abort();
         await endEntered.promise;
         held.resolve();
-        assert.equal(await Promise.race([ran.promise.then(() => 'admitted'), scripts.join().then(() => 'closed')]), 'closed');
-        assert.equal(scripts.failure(), 'worker script result delivery failed');
+        await delayed.promise;
+        assert.equal(existsSync(join(root, 'executed')), false);
+        releaseEnd.resolve();
+        await run;
+        await session.prompt('Resume the action');
+        assert.equal(readFileSync(join(root, 'executed'), 'utf8'), 'late\n');
+        assert.equal(nestedIds.length, 3);
+        assert.equal(new Set(nestedIds).size, 3);
+        assert.match(JSON.stringify(session.messages), /cannot prove that the nested call's parent is open/);
+        assert.equal(scripts.failure(), undefined);
       } finally {
         held.resolve();
         releaseEnd.resolve();
@@ -1316,6 +1382,83 @@ test('run admission closes before a slow agent_end handler', { timeout: 10000 },
     }, false, undefined, false, fire => { expire = fire; return () => {}; });
   } finally { held.resolve(); releaseEnd.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
 });
+
+for (const mode of ['new', 'queued', 'forwarded', 'cancel', 'own abort', 'stop'] as const) {
+  test('compaction and nested work: ' + mode, { timeout: 10000 }, async () => {
+    const entered = gate(), queued = gate(), release = gate();
+    let expire!: () => void;
+    let compacted = false;
+    let waits = 0;
+    const controller = new AbortController();
+    const key = Symbol.for('slate-test-script-compaction');
+    (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, release: release.promise, mode, signal: controller.signal };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-script-compaction')];
+        register('hold', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => {
+          state.entered();
+          await state.release;
+          if (state.mode === 'forwarded' || state.mode === 'own abort') {
+            return (await ctx.executeTool('leaf', {}, { signal: state.signal })).result;
+          }
+          return { content: [], details: undefined };
+        }});
+        register('leaf', { executionMode: 'sequential' });
+        pi.on('turn_end', event => {
+          if (event.message.content.some(part => part.text === 'COMPACT')) {
+            return { entries: [{ type: 'compaction', firstKeptEntryId: null, summary: 'COMPACTED' }] };
+          }
+        });`, async (raw, root, requests, _reports, _ctx, _fixture, setNext) => {
+        const session = raw as WorkerSession;
+        const scripts = session.workerScripts!;
+        const steer = session.agent.steer.bind(session.agent);
+        session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+        session.subscribe(event => {
+          if (event.type === 'tool_execution_start' && event.toolName === 'leaf') queued.resolve();
+        });
+        const wait = scripts.wait;
+        scripts.wait = signal => {
+          if (session.sessionManager.getBranch().at(-1)?.type === 'compaction') {
+            compacted = true;
+            if (++waits === 1) release.resolve();
+            else {
+              if (mode === 'own abort') controller.abort();
+              if (mode === 'cancel') void scripts.cancel(1);
+              if (mode === 'stop') scripts.stop();
+            }
+          }
+          return wait(signal);
+        };
+        const code = mode === 'queued' ? 'await Promise.all([tools.hold({}), tools.leaf({})]);'
+          : ['forwarded', 'own abort'].includes(mode) ? 'text(await tools.hold({}));'
+            : 'await tools.hold({}); text(await tools.leaf({}));';
+        setNext([{ type: 'toolCall', id: 'r', name: 'codemode', arguments: { code } }]);
+        const run = session.prompt('Start a script before compaction');
+        try {
+          await entered.promise;
+          if (mode === 'queued') await queued.promise;
+          setNext([{ type: 'text', text: 'COMPACT' }]);
+          expire();
+          await run;
+          await scripts.join();
+          assert.equal(compacted, true);
+          assert.ok(waits >= 2, 'the call must park after Pi commits compaction');
+          if (['cancel', 'own abort', 'stop'].includes(mode)) {
+            assert.equal(existsSync(join(root, 'executed')), false);
+          } else {
+            assert.equal(readFileSync(join(root, 'executed'), 'utf8'), 'leaf\n');
+            assert.equal(requests.filter(request => JSON.stringify(request).includes('COMPACTED')).length, 2);
+            assert.equal(scripts.failure(), undefined);
+          }
+        } finally {
+          release.resolve();
+          scripts.stop();
+          await session.abort();
+          await run;
+        }
+      }, false, undefined, false, fire => { expire = fire; return () => {}; });
+    } finally { release.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
 
 test("checkpoint blocks nested codemode through the real nested tool pipeline", { timeout: 20000 }, async () => {
   await worker(`register('bridge', { execute: async (_id, _args, _signal, _update, ctx) => {

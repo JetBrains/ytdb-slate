@@ -147,24 +147,20 @@ test("settling a cancelled nested call wakes without a delivery", { timeout: 200
 	assert.equal(scripts.failure(), undefined);
 });
 
-test("closing a run refuses old owners, and stopping prevents delivery", { timeout: 2000 }, async () => {
-	const { scripts, expire, start } = fixture();
+test("terminal stop closes admission and hides ready output without losing the fact", { timeout: 2000 }, async () => {
+	const { scripts, facts, expire, start } = fixture();
 	const job = start();
 	const owner = await job.scope;
 	expire();
 	await job.reply;
-	scripts.endRun();
-	assert.equal(scripts.admit(owner), undefined);
-	assert.equal(scripts.failure(), "worker script result delivery failed");
-	const next = start();
-	expire();
-	await next.reply;
-	scripts.stop();
-	assert.equal((await scripts.cancel(2)).isError, true);
-	assert.equal(scripts.canReport(), false);
-	for (const active of [job, next]) active.runner.resolve(scriptReply("late result"));
+	job.runner.resolve(scriptReply("late result"));
 	await scripts.join();
+	scripts.stop();
+	assert.equal(scripts.admit(owner), undefined);
+	assert.equal((await scripts.cancel(1)).isError, true);
+	assert.equal(scripts.canReport(), false);
 	noDelivery(scripts);
+	assert.deepEqual(facts.map(fact => fact.result), [scriptReply("late result")]);
 });
 
 test("terminal stop signals detached calls and preserves the recorded runner outcome", { timeout: 2000 }, async () => {
@@ -178,20 +174,6 @@ test("terminal stop signals detached calls and preserves the recorded runner out
 	nested.end();
 	await scripts.join();
 	assert.deepEqual(facts.map(fact => fact.outcome), ["success"]);
-});
-
-test("closing a run stops its background work and retains delivery failure", { timeout: 2000 }, async () => {
-	const { scripts, facts, start, expire } = fixture();
-	const job = start();
-	await job.scope;
-	expire();
-	await job.reply;
-	scripts.endRun();
-	assert.equal(job.aborted(), true);
-	job.runner.resolve(scriptReply("stopped"));
-	await scripts.join();
-	assert.deepEqual(facts.map(fact => fact.cause), ["stop"]);
-	assert.equal(scripts.failure(), "worker script result delivery failed");
 });
 
 test("the production timer returns a number at 10,000 ms, not at 9,999 ms", { timeout: 2000 }, async t => {
@@ -235,6 +217,8 @@ test("join records a completed runner whose owned reply never arrived", { timeou
 	const result = scriptReply("available runner result");
 	await scripts.submit(async () => result, undefined, () => {});
 	assert.deepEqual(facts, []);
+	assert.equal(scripts.canReport(), false);
+	assert.equal(scripts.failure(), "worker script result is undelivered");
 	scripts.stop();
 	await scripts.join();
 	await scripts.join();

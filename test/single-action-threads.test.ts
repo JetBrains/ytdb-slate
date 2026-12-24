@@ -931,7 +931,7 @@ test("logical worker recovery retains tool results and records logical and physi
     assert.doesNotMatch(prompts[1] ?? "", /Action temporary folder:/);
     assert.equal(result.episode.task, "perform once");
     assert.equal(prompts.length, 2);
-    assert.match(prompts[1] ?? "", /conversation context is intact/i);
+    assert.match(prompts[1] ?? "", /Scripts from this action may still be running\. Do not start those scripts again\./);
     assert.equal(session.messages.filter((message) => message === toolResult).length, 1);
     assert.equal(result.episode.logicalModel, "luna-6");
     assert.equal(result.episode.requestedModel, "test/worker");

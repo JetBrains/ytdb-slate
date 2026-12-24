@@ -304,6 +304,11 @@ Pi reevaluates capacity on its next admission or release.
 
 `codemode` runs JavaScript that can call tools. The call waits up to 10 seconds.
 A longer script returns a number. Its result enters a hidden message at the end of a turn.
+Scripts and ready results stay in the action during a provider retry or model switch.
+Slate delivers each ready result once in a run that can accept it.
+If the action cannot continue, Slate stops its scripts and keeps available output in the action record.
+History compaction replaces part of the message history with a summary.
+If compaction leaves no worker response for a nested tool call, the call waits for the next response.
 The hidden message enters the model context but not the normal terminal view.
 For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
 The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
