@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Component, HStack, Spacer, Text, VStack, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, HStack, MouseRegion, Text, VStack, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createThreadPanelSession, renderThreadPanel, THREAD_PANEL_WIDGET } from "../extension/thread-panel.ts";
 import type { ThreadOccupancy } from "../extension/threads.ts";
 import { registerSlateMode } from "../extension/mode.ts";
@@ -96,24 +96,60 @@ test("cell boundaries, complete times, hostile labels and model details", () => 
 
 test("vertical separator forms become slashes at each range border", () => {
 	const ranges = [
-		[0x2502, 0x2503], [0x2506, 0x2507], [0x250a, 0x254b], [0x254e, 0x254f], [0x2551, 0x2570],
+		[0x2502, 0x2503], [0x2506, 0x2507], [0x250a, 0x250b], [0x251c, 0x252b], [0x253c, 0x254b],
+		[0x254e, 0x254f], [0x2551], [0x255e, 0x2563], [0x256a, 0x256c],
 		[0x2575], [0x2577], [0x2579], [0x257b], [0x257d], [0x257f], [0x2588, 0x2590], [0x2595],
-		[0x1fb70, 0x1fb75], [0x1fb7c, 0x1fb7f], [0x1fb87, 0x1fb8b], [0x1fb94], [0x1fbaf], [0x1fbb7, 0x1fbb8], [0x1cc90], [0x1ce13, 0x1ce15],
-		[0x237f], [0x2385], [0x239b, 0x23ae], [0x23b8, 0x23b9], [0x23be, 0x23cc], [0x23d0], [0x23ed, 0x23ef], [0x23f8], [0x23fd],
-		[0x2223, 0x2226], [0x22a2, 0x22a3], [0x22a6, 0x22af], [0x22d5], [0x22f3, 0x22f4], [0x22fb, 0x22fc],
-		[0x2ade], [0x2ae2, 0x2ae6], [0x2aef, 0x2af0], [0x2af2, 0x2af6], [0x2afc], [0x2afe, 0x2aff],
-		[0x2980], [0x298b, 0x2990], [0x2999, 0x299a], [0x29b6, 0x29b7], [0x29cf, 0x29d0], [0x29de], [0x2758, 0x275a], [0x2772, 0x2773],
-		[0x007c], [0x00a6], [0x01c0, 0x01c3], [0x02c8], [0x02cc], [0x05c0], [0x07ca], [0x1175], [0x16c1], [0x2016], [0x20d2, 0x20d3],
-		[0x2e20, 0x2e21], [0x2e3e], [0x2e55, 0x2e58], [0x2f01], [0x2f05], [0x300c, 0x300f], [0x3163], [0x31d1], [0x31da], [0x4e28], [0x4e85], [0xfe31, 0xfe34],
-		[0xff3b], [0xff3d], [0xff5c], [0xff62, 0xff63], [0xffdc], [0xffe8],
+		[0x1fb70, 0x1fb75], [0x1fb87, 0x1fb8b], [0x1fbaf],
+		[0x2223], [0x2225], [0x23b8, 0x23b9], [0x23d0], [0x23fd], [0x2af4], [0x2afc], [0x2afe, 0x2aff],
+		[0x2758, 0x275a], [0x2980], [0x2999],
+		[0x007c], [0x00a6], [0x01c0, 0x01c1], [0x02c8], [0x02cc], [0x05c0], [0x07ca], [0x1175], [0x16c1], [0x2016], [0x20d2, 0x20d3],
+		[0x2f01], [0x3163], [0x31d1], [0x4e28], [0xfe31, 0xfe33], [0xff5c], [0xffdc], [0xffe8],
 	];
-	const draw = (label: string) => clean(renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 120, 15)[0]!);
+	const draw = (label: string) => clean(renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 240, 15)[0]!);
 	for (const [first, last = first] of ranges) {
 		for (const point of new Set([first!, last!])) {
 			assert.equal(draw(`a${String.fromCodePoint(point)}b`), "t1 0:00 a/b", point.toString(16));
 		}
 	}
-	assert.equal(draw("lI1ا ━ ┄ ┈ ╌ ═ ╱ ╶ ▔ ░ 🭶"), "t1 0:00 lI1ا ━ ┄ ┈ ╌ ═ ╱ ╶ ▔ ░ 🭶");
+	const ordinary = "lI1ا ━ ┄ ┈ ╌ ═ ╱ ╶ ▔ ░ 🭶 └ ┐ ┬ ┴ ╚ ╦ ╩ ╭ ⎿ ⫲ ㇚ → 🮷 🮸";
+	assert.equal(draw(ordinary), "t1 0:00 " + ordinary);
+});
+
+test("ordinary brackets, media controls, operators and Hindi punctuation stay intact", () => {
+	const label = "「設定」を『確認』［選択］ Play ⏭ pause ⏸ ⊢ [x] ⌈x⌉ हिन्दी। ⎡x⎤";
+	const line = renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 240, 15)[0]!;
+	assert.equal(clean(line), "t1 0:00 " + label);
+});
+
+test("Korean vowels and final letters stay joined to the leading letter", () => {
+	const oldKorean = "ᄒᆞᆫ".repeat(3);
+	const extended = "\u1100\ud7b0\ud7cb";
+	const label = oldKorean + " " + extended;
+	const line = renderThreadPanel({ running: [{ id: "t1", label, started: now }], waiting: 0 }, now, 80, 15)[0]!;
+	assert.equal(line, "\u2066t1 0:00 " + label + "\u2069");
+	assert.equal(visibleWidth(label), 9);
+});
+
+test("only complete standard emoji stay joined when spacing characters disagree", () => {
+	const draw = (label: string, width: number) => renderThreadPanel({ running: [
+		{ id: "t1", label, started: now },
+		{ id: "t2", label: "Normal entry", started: now },
+		{ id: "t3", label: "Check output", started: now },
+	], waiting: 0 }, now, width, 15)[0]!;
+	const sum = (group: string) => [...group].reduce((total, point) => total + visibleWidth(point), 0);
+	for (const [label, joined] of [["a🏽".repeat(30), "a🏽"], ["ൎ😀".repeat(12), "ൎ😀"]] as const) {
+		const line = draw(label, 100);
+		const prefix = line.slice(0, line.indexOf("|"));
+		assert.equal(visibleWidth(prefix), 32, joined);
+		assert.equal(sum(prefix), 32, joined);
+		assert.match(clean(line), / \| t2 0:00 Normal entry +\| t3 0:00 Check output$/u);
+	}
+	const samples = "x 🏽 x\ufe0f 1️⃣ 🇹🇭 🇦🇦";
+	const line = draw(samples, 240);
+	const groups = /t1 0:00 (.*?)\u2069/u.exec(line)?.[1];
+	assert.equal(groups, "x \u200e🏽 x 1️⃣ 🇹🇭 🇦\u200e🇦");
+	const widths = [1, sum("🏽"), 1, 2, 2, sum("🇦🇦")];
+	assert.deepEqual(groups.split(" ").map(visibleWidth), widths);
 });
 
 test("normalization preserves decomposed syllables and accents", () => {
@@ -167,7 +203,6 @@ function fixture(t: TestContext, mode = "tui", initialMode = "fullscreen", chat:
 		mode: initialMode,
 		stopped: false,
 		layoutRoot: initial as Component | undefined,
-		implicitScrollView: new Spacer(0) as Component,
 		terminal: { columns: 100, height: 40, get rows() {
 			if (failRows) throw new Error("rows");
 			return this.height;
@@ -295,7 +330,6 @@ test("regular starts silently and a new fullscreen renderer remounts the part", 
 	f.tui.mode = "regular";
 	f.tui.mode = "fullscreen";
 	f.tui.layoutRoot = f.initial;
-	f.tui.implicitScrollView = new Spacer(0);
 	f.advance();
 	f.advance();
 	assert.equal(f.draw()[0], empty);
@@ -358,22 +392,20 @@ test("actual layout width governs the panel inside a foreign column", (t) => {
 	assert.equal(f.tui.layoutRoot, layout);
 });
 
-test("opaque replacement ends the panel without modifying the replacement", (t) => {
+test("a new opaque wrapper around the panel keeps one panel at the top", (t) => {
 	const f = fixture(t);
 	f.panel.setMode(true, f.ctx);
 	const old = f.tui.layoutRoot!;
-	const root = { render: (width: number) => old.render(width), invalidate() {} };
+	const root = new MouseRegion(old, () => undefined);
 	f.tui.layoutRoot = root;
-	f.advance();
-	f.advance();
-	assert.equal(f.tui.layoutRoot, root);
-	assert.equal(f.draw()[0], "transcript");
-	assert.equal(f.clockStops, 1);
-	assert.equal(f.notices.length, 1);
-	f.panel.setMode(false, f.ctx);
-	f.panel.setMode(true, f.ctx);
-	assert.equal(f.tick, undefined);
-	assert.equal(f.notices.length, 1);
+	for (let i = 0; i < 3; i++) {
+		f.advance();
+		assert.deepEqual(f.draw().slice(0, 2), [empty, "transcript"]);
+		assert.equal(f.draw().filter(line => line === empty).length, 1);
+	}
+	assert.equal(f.notices.length, 0);
+	cyclePanel(f);
+	f.panel.shutdown();
 });
 
 test("renderer change accepts a fresh Pi layout with opaque leaves", (t) => {
@@ -386,7 +418,6 @@ test("renderer change accepts a fresh Pi layout with opaque leaves", (t) => {
 	f.tui.mode = "regular";
 	f.tui.mode = "fullscreen";
 	f.tui.layoutRoot = replacement.root;
-	f.tui.implicitScrollView = replacement.transcript;
 	f.advance();
 	f.advance();
 	assert.equal(f.draw().filter(line => line === empty).length, 1);
@@ -395,7 +426,7 @@ test("renderer change accepts a fresh Pi layout with opaque leaves", (t) => {
 	f.panel.shutdown();
 });
 
-test("known Pi layouts remount once and only a new opaque wrapper ends the panel", (t) => {
+test("known Pi layouts remount once, even with a new opaque wrapper", (t) => {
 	for (const shape of ["direct", "older removed", "older restored", "new searchable", "new opaque", "changed regions", "new renderer"]) {
 		const chat = panelViewport();
 		const f = fixture(t, "tui", "fullscreen", chat.root);
@@ -410,16 +441,157 @@ test("known Pi layouts remount once and only a new opaque wrapper ends the panel
 			: shape === "new opaque" ? { render: width => chat.root.render(width), invalidate() {} }
 			: shape === "new renderer" ? next.root : chat.root;
 		if (shape === "changed regions") chat.replace();
-		if (shape === "new renderer") f.tui.implicitScrollView = next.transcript;
 		f.advance();
 		const once = f.tui.layoutRoot;
 		f.advance();
 		assert.equal(f.tui.layoutRoot, once, shape);
-		assert.equal(f.draw().filter(line => line === empty).length, shape === "new opaque" ? 0 : 1, shape);
-		assert.equal(f.notices.length, shape === "new opaque" ? 1 : 0, shape);
+		assert.equal(f.draw().filter(line => line === empty).length, 1, shape);
+		assert.equal(f.notices.length, 0, shape);
 		f.panel.shutdown();
 		t.mock.restoreAll();
 	}
+});
+
+function assertOnePanel(f: ReturnType<typeof fixture>) {
+	const lines = f.draw();
+	assert.equal(lines[0], empty);
+	assert.equal(lines.filter(line => line === empty).length, 1);
+	assert.deepEqual(f.notices, []);
+}
+
+function cyclePanel(f: ReturnType<typeof fixture>) {
+	f.panel.setMode(false, f.ctx);
+	assert.ok(!f.draw().includes(empty));
+	f.panel.setMode(true, f.ctx);
+	assertOnePanel(f);
+}
+
+test("real Pi viewport remounts after a temporary foreign view and both restorations", (t) => {
+	const chat = panelViewport();
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	f.panel.setMode(true, f.ctx);
+	const originalStack = f.tui.layoutRoot!;
+	cyclePanel(f);
+	for (const restored of [chat.root, originalStack]) {
+		f.tui.layoutRoot = new MouseRegion(new Text("temporary view", 0, 0), () => undefined);
+		f.advance();
+		assertOnePanel(f);
+		assert.equal(f.draw()[1], "temporary view");
+		cyclePanel(f);
+		f.tui.layoutRoot = restored;
+		f.advance();
+		assertOnePanel(f);
+		cyclePanel(f);
+	}
+	f.panel.shutdown();
+});
+
+test("real Pi viewport remounts after removal and nesting of mouse regions", (t) => {
+	const chat = panelViewport();
+	const wrap = (child: Component) => new MouseRegion(child, () => undefined);
+	const f = fixture(t, "tui", "fullscreen", wrap(chat.root));
+	f.panel.setMode(true, f.ctx);
+	assertOnePanel(f);
+	cyclePanel(f);
+	f.tui.layoutRoot = chat.root;
+	f.advance();
+	assertOnePanel(f);
+	cyclePanel(f);
+	for (const depth of [1, 2]) {
+		const stack: Component = f.tui.layoutRoot!;
+		f.tui.layoutRoot = depth === 1 ? wrap(stack) : wrap(wrap(stack));
+		for (let i = 0; i < 3; i++) {
+			f.advance();
+			assertOnePanel(f);
+		}
+		cyclePanel(f);
+	}
+	f.panel.shutdown();
+});
+
+test("ten consecutive missing parts end the panel without taking rows", (t) => {
+	const chat = panelViewport();
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	const original = f.draw();
+	f.panel.setMode(true, f.ctx);
+	assertOnePanel(f);
+	const retired: VStack[] = [];
+	for (let i = 0; i < 9; i++) {
+		f.tui.layoutRoot = chat.root;
+		f.advance();
+		assertOnePanel(f);
+		const stack = f.tui.layoutRoot as VStack;
+		assert.equal(stack.children.length, 2);
+		assert.equal(stack.children[1], chat.root);
+		retired.push(stack);
+	}
+	f.tui.layoutRoot = chat.root;
+	f.advance();
+	assert.equal(f.tui.layoutRoot, chat.root);
+	assert.deepEqual(f.draw(), original);
+	assert.equal(f.tick, undefined);
+	assert.equal(f.clockStops, 1);
+	assert.equal(f.notices.length, 1);
+	for (const stack of retired) {
+		f.tui.layoutRoot = stack;
+		assert.deepEqual(f.draw(), original);
+	}
+	f.tui.layoutRoot = chat.root;
+	f.panel.setMode(false, f.ctx);
+	f.panel.setMode(true, f.ctx);
+	f.advance();
+	assert.equal(f.tick, undefined);
+	assert.deepEqual(f.draw(), original);
+	assert.equal(f.notices.length, 1);
+});
+
+test("a found part or a mode cycle resets consecutive misses", (t) => {
+	const chat = panelViewport();
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	f.panel.setMode(true, f.ctx);
+	const missNine = () => {
+		for (let i = 0; i < 9; i++) {
+			f.tui.layoutRoot = chat.root;
+			f.advance();
+			assertOnePanel(f);
+		}
+	};
+	missNine();
+	const found = f.tui.layoutRoot;
+	f.advance();
+	assertOnePanel(f);
+	assert.equal(f.tui.layoutRoot, found);
+	missNine();
+	cyclePanel(f);
+	missNine();
+	f.panel.shutdown();
+});
+
+test("a parent measuring and drawing the stack preserves every foreign child", (t) => {
+	const f = fixture(t);
+	f.panel.setMode(true, f.ctx);
+	const stack = f.tui.layoutRoot as VStack;
+	stack.addChild(new Text("foreign added", 0, 0));
+	let measured = 0;
+	const parent: Component = {
+		render(width) {
+			measured = stack.render(width).length;
+			return stack.render(width);
+		},
+		invalidate() {},
+	};
+	f.tui.layoutRoot = parent;
+	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
+	assert.equal(measured, 3);
+	f.advance();
+	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
+	assert.equal(measured, 2);
+	f.panel.setMode(false, f.ctx);
+	assert.deepEqual(f.draw().slice(0, 2), ["transcript", "foreign added"]);
+	assert.equal(measured, 2);
+	f.panel.setMode(true, f.ctx);
+	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
+	f.panel.shutdown();
 });
 
 test("off and timer remount preserve foreign children added to Slate's stack", (t) => {
