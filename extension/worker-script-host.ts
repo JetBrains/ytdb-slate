@@ -16,7 +16,11 @@ type NestedOptions = NonNullable<Parameters<ExecuteNested>[3]> & {
 };
 type NestedRunner = {
 	scopes: Map<string, NestedScope>;
-	host: { runToolCall: RunNested };
+	host: {
+		runToolCall: RunNested;
+		isSequential(): boolean;
+		getTools(): { name: string; executionMode?: string }[];
+	};
 };
 type PiScriptHost = {
 	_executeNestedToolCall: ExecuteNested;
@@ -52,12 +56,25 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	let delayed = 0;
 	const calls = new WeakMap<AbortSignal, CallRecord>();
 	const owners = new Map<string, CallRecord>();
-	const roots = new WeakMap<NestedScope, CallRecord>();
+	const parentQueueWatch = new AsyncLocalStorage<{ name: string; watch(): void } | undefined>();
 	const boundRunners = new WeakSet<NestedRunner>();
 	const bindRunner = () => {
 		const runner = host._nestedToolCalls;
 		if (!runner || boundRunners.has(runner)) return;
 		boundRunners.add(runner);
+		// Pi consults these functions after the start event and only without its queue mark.
+		const { isSequential, getTools } = runner.host;
+		runner.host.isSequential = () => {
+			const sequential = isSequential.call(runner.host);
+			if (sequential) parentQueueWatch.getStore()?.watch();
+			return sequential;
+		};
+		runner.host.getTools = () => {
+			const tools = getTools.call(runner.host);
+			const watch = parentQueueWatch.getStore();
+			if (watch && tools.find(tool => tool.name === watch.name)?.executionMode === "sequential") watch.watch();
+			return tools;
+		};
 		const runNested = runner.host.runToolCall.bind(runner.host);
 		runner.host.runToolCall = async (call, parent, signal, update) => {
 			const record = signal && calls.get(signal);
@@ -79,8 +96,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 						return { toolCall: call, result: scriptReply("Slate stopped the nested call.", true), isError: true };
 					}
 				}
-				const run = () => runNested(call, parent, signal, update);
-				return await (scripts.owns(parent) ? run() : trackDirectNested(run));
+				return await runNested(call, parent, signal, update);
 			} finally { if (record) record.state = "closed"; }
 		};
 	};
@@ -150,27 +166,14 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		calls.set(signal, record);
 		const scopes = scopeMap();
 		const shared = scopes?.get(parent);
-		const useRoot = caller?.record.root && shared && roots.get(shared) === caller.record;
-		if (caller && scopes && !useRoot) {
-			if (caller.record.scope) scopes.set(parent, caller.record.scope);
+		const scoped = caller && !caller.record.root ? caller.record : undefined;
+		if (scoped && scopes) {
+			if (scoped.scope) scopes.set(parent, scoped.scope);
 			else scopes.delete(parent);
 		}
-		const id = `${parent}/${scopeMap()?.get(parent)?.nextId ?? 1}`;
-		// Pi reads the scope before awaiting the start event.
-		const work = piExecute(parent, name, args, { ...options, signal });
-		bindRunner();
-		if (caller) {
-			const active = scopeMap();
-			const scope = active?.get(parent);
-			if (caller.record.root) {
-				if (scope) roots.set(scope, caller.record);
-			} else {
-				caller.record.scope = scope;
-				if (shared) active?.set(parent, shared);
-				else active?.delete(parent);
-			}
-		}
-		const leave = AbortSignal.any([signal, scripts.stopSignal, ...(caller?.signal ? [caller.signal] : [])]);
+		const id = `${parent}/${scopes?.get(parent)?.nextId ?? 1}`;
+		const parentSignal = caller?.signal?.aborted ? undefined : caller?.signal;
+		const leave = AbortSignal.any([signal, scripts.stopSignal]);
 		return new Promise((resolve, reject) => {
 			const cancel = () => {
 				if (record.state !== "queued") return;
@@ -182,9 +185,26 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 				};
 				resolve(record.skipped);
 			};
+			const watch = parentSignal && { name, watch() {
+				if (parentSignal.aborted) cancel();
+				else if (record.state === "queued") parentSignal.addEventListener("abort", cancel, { once: true });
+			} };
+			// Pi reads the scope before awaiting the start event.
+			const run = () => parentQueueWatch.run(watch, () => piExecute(parent, name, args, { ...options, signal }));
+			const work = trackDirectNested(scripts.owns(parent) ? undefined : id, run);
+			bindRunner();
+			if (scoped) {
+				const active = scopeMap();
+				scoped.scope = active?.get(parent);
+				if (shared) active?.set(parent, shared);
+				else active?.delete(parent);
+			}
+			const forget = () => {
+				leave.removeEventListener("abort", cancel);
+				parentSignal?.removeEventListener("abort", cancel);
+			};
 			leave.addEventListener("abort", cancel, { once: true });
-			void work.then(value => { leave.removeEventListener("abort", cancel); resolve(value); },
-				error => { leave.removeEventListener("abort", cancel); reject(error); });
+			void work.then(value => { forget(); resolve(value); }, error => { forget(); reject(error); });
 			if (leave.aborted) cancel();
 		});
 	};

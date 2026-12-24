@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { isSkippedNestedReply } from "./worker-scripts.ts";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { sanitizeForNotify } from "./notify.ts";
 
@@ -7,15 +6,11 @@ export const NESTED_SETTLEMENT_WARNING_MS = 5000;
 export const NESTED_SETTLEMENT_WARNING_PREFIX = "slate: nested tool call has not reported its end — ";
 export const WORKER_NESTED_CLOSED_REASON = "Slate worker tool admission is closed.";
 
-const admission = new AsyncLocalStorage<{ entered: boolean }>();
-const directEnds = new WeakMap<object, boolean>();
+const admission = new AsyncLocalStorage<{ id: string; entered: boolean } | undefined>();
 
-/** Match a direct nested end to its admission even when Pi repeats an identifier. */
-export async function trackDirectNested<T extends { result: object }>(run: () => Promise<T>): Promise<T> {
-	const record = { entered: false };
-	const outcome = await admission.run(record, run);
-	directEnds.set(outcome.result, record.entered);
-	return outcome;
+/** Carry direct admission from Pi's start event to its end event. */
+export function trackDirectNested<T>(id: string | undefined, run: () => T): T {
+	return admission.run(id === undefined ? undefined : { id, entered: false }, run);
 }
 
 /** Own nested admission and terminal evidence for one worker session. */
@@ -45,7 +40,7 @@ export function createWorkerNestedLifecycle(
 				entry.admitted++;
 				pending++;
 				const record = admission.getStore();
-				if (record) record.entered = true;
+				if (record?.id === event.toolCallId) record.entered = true;
 			}
 			return undefined;
 		});
@@ -53,7 +48,8 @@ export function createWorkerNestedLifecycle(
 			if (typeof event.parentToolCallId !== "string" || scriptOwns(event.parentToolCallId)) return;
 			const entry = calls.get(event.toolCallId);
 			if (!entry) return;
-			const entered = isSkippedNestedReply(event.result) ? false : directEnds.get(event.result);
+			const record = admission.getStore();
+			const entered = record?.id === event.toolCallId ? record.entered : undefined;
 			if (entered === true || (entered === undefined && entry.unadmitted === 0)) {
 				if (entry.admitted > 0) { entry.admitted--; pending--; }
 			} else if (entry.unadmitted > 0) entry.unadmitted--;
