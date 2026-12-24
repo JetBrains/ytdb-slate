@@ -136,8 +136,10 @@ function inspection(value: unknown): string {
 }
 const rowSegments = new Intl.Segmenter();
 
-function fitRowLine(line: string, width: number, prefix = ""): string {
-	// Keep theme color sequences. Test the first visible text against the adjacent character.
+const amVowels = /[\u0e33\u0eb3]/u;
+
+function prepareRowLine(line: string, prefix: string): string {
+	// Keep theme color sequences. Remove a joining start while each vowel is still one code point.
 	const color = /^(?:\x1b\[[0-9;:]*m)+/u.exec(line)?.[0] ?? "";
 	const text = line.slice(color.length);
 	if (text.charCodeAt(0) > 127) {
@@ -145,14 +147,35 @@ function fitRowLine(line: string, width: number, prefix = ""): string {
 		const joined = rowSegments.segment(adjacent + text).containing(0)?.segment.length ?? 1;
 		if (joined > 1) line = color + text.slice(joined - 1);
 	}
+	return line.replaceAll("\u0e33", "\u0e4d\u0e32").replaceAll("\u0eb3", "\u0ecd\u0eb2");
+}
+
+function fitRowLine(line: string, width: number, prefix = "", nextPrefix: string | null = prefix): string[] {
 	const fits = (body: string) => {
 		const boxed = " " + prefix + body;
 		const right = Math.max(0, width + 2 - visibleWidth(boxed));
 		return visibleWidth(prefix + body) <= width && visibleWidth(boxed + " ".repeat(right)) <= width + 2;
 	};
-	if (fits(line)) return prefix + line;
-	const clipped = truncateToWidth(line, width - prefix.length, "…");
-	return fits(clipped) ? prefix + clipped : prefix || ".";
+	const prepared = prepareRowLine(line, prefix);
+	if (fits(prepared)) return [prefix + prepared];
+	const room = width - prefix.length;
+	const hasAm = amVowels.test(line);
+	if (hasAm) {
+		// Pi pads wrapped lines. Try removing the padding before wrapping again.
+		line = line.trimEnd();
+		const unpadded = prepareRowLine(line, prefix);
+		if (fits(unpadded)) return [prefix + unpadded];
+		if (nextPrefix !== null && room > 1) {
+			const excess = Math.max(1, visibleWidth(prefix + unpadded) - width);
+			const wrapWidth = Math.max(1, Math.min(room - excess, width - nextPrefix.length));
+			const lines = new Text(line, 0, 0).render(wrapWidth).filter(part => part.trimEnd() !== "");
+			if (lines.length > 1) return lines.flatMap((part, index) => fitRowLine(part, width, index === 0 ? prefix : nextPrefix, null));
+		}
+	}
+	// Clip before expanding either vowel. Check the clipped line in its output form too.
+	const clipped = prepareRowLine(truncateToWidth(hasAm ? line : prepared, room, "…"), prefix);
+	if (fits(clipped)) return [prefix + clipped];
+	return [hasAm ? prefix + "…" : prefix || "."];
 }
 
 class RowText extends Text {
@@ -161,10 +184,8 @@ class RowText extends Text {
 	private readonly indent: boolean;
 	private readonly mark: boolean;
 	constructor(text: string, indent = false, mark = false) {
-		// Match Pi's terminal output before measuring and wrapping the text.
-		const normalized = text.replaceAll("\u0e33", "\u0e4d\u0e32").replaceAll("\u0eb3", "\u0ecd\u0eb2");
-		super(normalized, 0, 0);
-		this.sourceText = normalized;
+		super(text, 0, 0);
+		this.sourceText = text;
 		this.indent = indent;
 		this.mark = mark;
 	}
@@ -177,15 +198,16 @@ class RowText extends Text {
 		if (this.fitted?.width === width) return this.fitted.lines;
 		const lines = this.mark
 			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
-				.map(line => width === 1 ? "|" : fitRowLine(line, width, "|"))
+				.flatMap(line => width === 1 ? ["|"] : fitRowLine(line, width, "|"))
+				.slice(-DISPLAY_LINES)
 			: this.indent
 				? this.sourceText.split("\n").flatMap(text => {
 					const wraps = visibleWidth(text.replaceAll("\t", "   ")) > width;
 					const wrapWidth = wraps ? Math.max(1, width - 1) : width;
-					return new Text(text, 0, 0).render(wrapWidth).map((line, index) =>
-						index === 0 ? fitRowLine(line, width) : width === 1 ? " " : fitRowLine(line, width, " "));
+					return new Text(text, 0, 0).render(wrapWidth).flatMap((line, index) =>
+						index === 0 ? fitRowLine(line, width, "", " ") : width === 1 ? [" "] : fitRowLine(line, width, " "));
 				})
-				: super.render(width).map(line => fitRowLine(line, width));
+				: super.render(width).flatMap(line => fitRowLine(line, width));
 		this.fitted = { width, lines };
 		return lines;
 	}

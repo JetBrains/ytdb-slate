@@ -62,6 +62,47 @@ test("the step precedes status and is only drawn in a running thread", () => {
     }
   }
 });
+test("wrapped Slate rows keep Thai and Lao vowels on one line", () => {
+  for (const [sentence, vowel, parts] of [
+    ["ฉันกำลังทำงานและจำคำนี้ได้", "ำ", "ํา"],
+    ["ຂ້ອຍກຳລັງເຮັດວຽກແລະຈື່ຄຳນີ້", "ຳ", "ໍາ"],
+  ] as const) {
+    const running = { displayStatus: "running", done: false };
+    const options = { expanded: true, isPartial: true };
+    const step = renderCompactResult("thread", { details: { ...running, displayStep: sentence } }, options, theme);
+    const preview = renderCompactResult("thread", { details: { ...running, displayPreview: sentence } }, options, theme);
+    const episode = renderCompactResult("episode", { content: [{ type: "text", text: sentence }], details: {} }, options, theme);
+    for (const width of [8, 9, 10, 11, 12, 16, 20, 40]) {
+      for (const [name, component] of [["step", step], ["preview", preview], ["episode", episode]] as const) {
+        const rendered = component.render(width);
+        const lines = rendered.map(line => stripTerminalSequences(line).replace(/^\|/u, "").trim());
+        const label = `${name} at ${width} columns: ${lines.join(" / ")}`;
+        assert.ok(rendered.every(line => visibleWidth(line) <= width), label);
+        const visibleVowels = lines.reduce((count, line) => count + line.split(parts).length - 1, 0);
+        assert.equal(visibleVowels, sentence.split(vowel).length - 1, label);
+        assert.ok(lines.join("").includes(sentence.replaceAll(vowel, parts)), label);
+      }
+    }
+  }
+});
+
+test("the marked preview wraps a flag and vowel before clipping", () => {
+  for (const [flag, vowel, parts] of [["🇹🇭", "ำ", "ํา"], ["🇱🇦", "ຳ", "ໍາ"]]) {
+    const preview = renderCompactResult("thread", {
+      details: { displayStatus: "running", displayPreview: `x${flag}${vowel}` },
+    }, { expanded: true, isPartial: true }, theme);
+    const marked = (width: number) => preview.render(width).filter(line => line.startsWith("|")).map(line => line.trimEnd());
+    assert.deepEqual(marked(4), ["|x", `|${flag}${parts}`]);
+    for (const width of [1, 2, 3]) {
+      const lines = marked(width);
+      assert.ok(lines.length > 0);
+      assert.ok(lines.every(line => visibleWidth(line) <= width));
+      assert.doesNotMatch(lines.join(""), new RegExp(`[${parts}]`, "u"));
+    }
+    assert.ok(marked(3).includes("|…"));
+  }
+});
+
 test("Unicode spaces cannot indent a wrapped step like a warning", () => {
   for (const width of [40, 80]) {
     const context = { expanded: false, isPartial: true, threadDevMode: true };
