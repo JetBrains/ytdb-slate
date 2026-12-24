@@ -542,6 +542,41 @@ test("registered main recovery fails closed before ownership on cancellation, te
 	}
 });
 
+test("registered main recovery reports cancellation through the available notice and console", { timeout: 2_000 }, async () => {
+	const expected = "slate: main recovery did not start because the run was cancelled.";
+	for (const [name, mode, hasUI, throws, deliveries] of [
+		["interactive", "tui", true, false, ["notice"]],
+		["interactive notice fails", "tui", true, true, ["console"]],
+		["remote", "rpc", true, false, ["console", "notice"]],
+		["no interface", "tui", false, false, ["console"]],
+		["stale interface flag", "tui", undefined, false, ["console"]],
+		["stale mode", undefined, true, false, ["console"]],
+	] as const) {
+		const handlers = new Map<string, any>();
+		const seen: string[][] = [];
+		let attempts = 0;
+		const ctx = {
+			get mode() { if (mode === undefined) throw new Error("stale mode"); return mode; },
+			get hasUI() { if (hasUI === undefined) throw new Error("stale interface"); return hasUI; },
+			ui: { notify(message: string, level: string) {
+				attempts++;
+				if (throws) throw new Error("stale notice");
+				seen.push(["notice", message, level]);
+			} },
+		} as unknown as ExtensionContext;
+		const pi = { on(event: string, handler: any) { handlers.set(event, handler); }, getThinkingLevel: () => "max" } as unknown as ExtensionAPI;
+		registerOrchestratorFailover(pi, () => ({}), () => createBaseModelTracker({ warn() {} }), () => createLogicalRuntime({ trusted: true }), () => undefined);
+		const old = console.warn;
+		console.warn = (value?: unknown) => { seen.push(["console", String(value)]); };
+		try {
+			await handlers.get("turn_end")({ message: { role: "assistant", stopReason: "aborted" } }, ctx);
+			await handlers.get("agent_settled")({}, ctx);
+		} finally { console.warn = old; }
+		assert.deepEqual(seen, deliveries.map((via) => via === "notice" ? [via, expected, "warning"] : [via, expected]), name);
+		assert.equal(attempts, Number(throws || deliveries.some((via) => via === "notice")), name);
+	}
+});
+
 test("ordinary recovery uses provider-first exact-rating cost order and sparse alternation", () => {
 	const value = policy();
 	assert.deepEqual(ordinaryModelRecoveryOrder(value, "active").map((row) => row.model), [

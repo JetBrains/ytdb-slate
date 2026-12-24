@@ -26,8 +26,18 @@ type MainOperation = {
 };
 
 function report(ctx: ExtensionContext, message: string): void {
+	try {
+		if (ctx.mode !== "tui") {
+			console.warn(message);
+			notice(ctx, message);
+			return;
+		}
+		if (ctx.hasUI) {
+			ctx.ui.notify(message, "warning");
+			return;
+		}
+	} catch { /* Use the console if the context or notice fails. */ }
 	console.warn(message);
-	try { if (ctx.hasUI) ctx.ui.notify(message, "warning"); } catch { /* stale context */ }
 }
 
 function notice(ctx: ExtensionContext, message: string): void {
