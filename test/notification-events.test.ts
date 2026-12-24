@@ -31,7 +31,7 @@ function host(t: TestContext, mode = "tui", state = { orchestratorMode: false, p
 	let active = ["read"], signal: AbortSignal | undefined;
 	const pi = {
 		on(name: string, handler: Handler) { events.set(name, [...events.get(name) ?? [], handler]); },
-		registerTool() {}, registerCommand(name: string, command: any) { commands.set(name, command); },
+		registerTool() {}, registerToolRenderer() {}, registerCommand(name: string, command: any) { commands.set(name, command); },
 		getActiveTools: () => active, setActiveTools: (tools: string[]) => { active = tools; },
 		getAllTools: () => ["read"].map((name) => ({ name })), getThinkingLevel: () => "max",
 		appendEntry: (...args: unknown[]) => entries.push(args), sendMessage: (...args: unknown[]) => entries.push(args),

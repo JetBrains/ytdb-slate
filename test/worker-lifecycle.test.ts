@@ -8,6 +8,8 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Transcri
 import { createChangeFolder } from "../extension/artifact-names.ts";
 import { createChangeDirectory } from "../extension/slate-files.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
+
+const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { loadConfig, permitsSlateConfig } from "../extension/config.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { SlateStore } from "../extension/state.ts";
@@ -114,12 +116,12 @@ test("internal reminder reaches the next offline worker turn with no external ex
       await session.prompt("Read both independent files.");
       assert.equal(requests.length, 2);
       const reminders = requests[1]!.messages.filter((message) => message.role === "user" &&
-        (typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n")) === WORKER_REMINDER_TEXT);
+        (typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n")) === TOOLS_WITH_STEP);
       assert.equal(reminders.length, 1);
       const saved = session.messages.filter((message) => message.role === "custom" && message.customType === WORKER_REMINDER_CUSTOM_TYPE);
       assert.equal(saved.length, 1);
       assert.ok(saved[0]?.role === "custom");
-      assert.equal(saved[0].content, WORKER_REMINDER_TEXT);
+      assert.equal(saved[0].content, TOOLS_WITH_STEP);
       assert.equal(saved[0].display, false);
       assert.equal(requests[1]!.messages.filter((message) => message.role === "toolResult").length, 2);
       assert.match(readFileSync(session.sessionFile!, "utf8"), /"display":false/);
@@ -132,7 +134,7 @@ test("offline worker loading registers no Slate notification dispatcher", { time
   const activity = t.mock.method(NotificationDispatcher.prototype, "activity");
   await offlineWorkerTest(t, () => [{ type: "text", text: "worker complete" }], async (session) => {
     const loaded = session.resourceLoader.getExtensions().extensions;
-    assert.deepEqual(loaded.filter((item) => !item.path.startsWith("builtin:")).map((item) => item.path), ["<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
+    assert.deepEqual(loaded.filter((item) => !item.path.startsWith("builtin:")).map((item) => item.path), ["<inline:slate-worker-step>", "<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
     await session.prompt("Complete this bounded worker action.");
     assert.equal(start.mock.callCount(), 0);
     assert.equal(settle.mock.callCount(), 0);

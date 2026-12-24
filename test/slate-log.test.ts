@@ -679,7 +679,7 @@ test("real close, fork and successor adoption refuse during an admitted write", 
 	const notices: string[] = [];
 	const pi = { on: (name: string, fn: typeof handlers[number]) => { if (name === "session_start") handlers.push(fn); },
 		registerTool: (tool: typeof tools extends Map<string, infer V> ? V : never) => tools.set(tool.name, tool),
-		registerCommand() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, appendEntry() {} };
+		registerCommand() {}, registerToolRenderer() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, appendEntry() {} };
 	const ctx = { ...f.ctx, hasUI: true, mode: "rpc", ui: { notify: (message: string) => notices.push(message), setStatus() {} },
 		sessionManager: { ...f.ctx.sessionManager, getBranch: () => [], getEntries: () => [], getSessionFile: () => undefined } } as unknown as ExtensionContext;
 	let live!: SlateStore;

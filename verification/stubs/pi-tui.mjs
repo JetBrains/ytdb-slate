@@ -5,6 +5,10 @@ export class Markdown {}
 export class Spacer {}
 export class Text {}
 
+// Tests preloading this stub do not draw rows.
+export function visibleWidth() { throw new Error("Use the real pi-tui to measure text."); }
+export function truncateToWidth() { throw new Error("Use the real pi-tui to fit text."); }
+
 export function getCapabilities() {
   return { images: null, trueColor: false, hyperlinks: false };
 }

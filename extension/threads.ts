@@ -7,7 +7,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { ActionDisplayProgress } from "./render.ts";
+import { ActionDisplayProgress, type DisplayDetails, type RowStatus } from "./render.ts";
+import { WORKER_STEP_TOOL } from "./worker-step.ts";
+import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
 import { allocateActionTemporary, finishActionTemporary, retainedActionTemporary, type ActionTemporary } from "./action-temporary.ts";
 import { readFileSync } from "node:fs";
@@ -31,7 +33,9 @@ import { sanitizeForNotify } from "./notify.ts";
 import type { RequestThrottle } from "./request-throttle.ts";
 import { planSessionOpen, type SessionOpenDecision } from "./logical-model-runtime.ts";
 import {
+	displayLabel,
 	effectiveThreadType,
+	MAX_STEP_CHARACTERS,
 	parseThreadType,
 	sanitizeDispatchReason,
 	resolveEpisodeFile,
@@ -109,6 +113,8 @@ export interface DispatchOptions {
 	/** Removed public field. Kept only so direct callers receive the migration error. */
 	threadId?: unknown;
 	name?: string;
+	description?: string;
+	onErrorDisplay?: (details: DisplayDetails) => void;
 	type?: ThreadType;
 	task: string;
 	contextEpisodeIds?: unknown;
@@ -131,6 +137,9 @@ export interface DispatchOptions {
  */
 class DispatchAbort extends Error {}
 
+/** A stop without a separate error for the row. */
+class DispatchStop extends DispatchAbort {}
+
 export interface UsageStats {
 	turns: number;
 	input: number;
@@ -140,11 +149,19 @@ export interface UsageStats {
 }
 
 export interface DispatchProgress {
+	displayStatus?: RowStatus;
+	displayStatusReason?: string;
 	displayActivity?: string;
+	displayStep?: string;
 	displayFailure?: string;
 	displayWarning?: boolean;
 	displayFailureReason?: string;
 	displayWarningSummary?: string;
+	displayWaitingWarning?: string;
+	displayPreview?: string;
+	displayAnswer?: string;
+	displayReason?: string;
+	warnings?: readonly string[];
 	threadId: string;
 	threadName: string;
 	lines: string[];
@@ -176,7 +193,7 @@ interface WorkerAssistantMsg {
 		totalTokens?: number;
 		cost?: { total?: number };
 	};
-	content?: Array<{ type: string; text?: string }>;
+	content?: Array<{ type: string; text?: string; name?: string; id?: string }>;
 }
 
 /**
@@ -297,7 +314,7 @@ class Semaphore {
 	constructor(limit: number) {
 		this.limit = limit;
 	}
-	async acquire(signal?: AbortSignal, onStop?: () => void): Promise<void> {
+	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<void> {
 		if (this.active < this.limit) {
 			this.active++;
 			return;
@@ -311,11 +328,12 @@ class Semaphore {
 			};
 			const stop = () => {
 				this.waiters.splice(this.waiters.indexOf(transfer), 1);
-				reject(new Error(String(signal?.reason ?? OWNER_STOP_REASON)));
+				reject(new DispatchStop(String(signal?.reason ?? OWNER_STOP_REASON)));
 				onStop?.();
 			};
 			this.waiters.push(transfer);
 			signal?.addEventListener("abort", stop, { once: true });
+			onWait?.();
 		});
 	}
 	release(): void {
@@ -516,7 +534,10 @@ export class ThreadManager {
 		if (typeof opts.model !== "string" || opts.model.trim() === "") throw new Error("model must name one logical model from the active policy.");
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
-		if (this.teardownStarted) throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		if (this.teardownStarted) {
+			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
+			throw new Error("Slate worker manager teardown has started. No new action was admitted.");
+		}
 		const runtime = this.logicalRuntime;
 		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
 		const admission = runtime.admit();
@@ -527,7 +548,10 @@ export class ThreadManager {
 		const capturedOwner = this.store.changeOwnerSessionId;
 		const validation = await runtime.validateRoute(ctx, initialRoute);
 		if (!validation.ok) throw new Error(`Logical model "${sanitizeForNotify(opts.model, 80)}" cannot start: ${validation.reason}`);
-		if (this.teardownStarted) throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
+		if (this.teardownStarted) {
+			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
+			throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
+		}
 		const type = parseThreadType(opts.type, true)!
 		const contextEpisodeIds = normalizeContextEpisodeIds(opts.contextEpisodeIds);
 		const accepted: DispatchOptions = { ...opts, reason, type, contextEpisodeIds };
@@ -589,6 +613,7 @@ export class ThreadManager {
 			id,
 			sessionId,
 			name: (prepared ? prepared.name : opts.name?.trim()) || id,
+			...(opts.description === undefined ? {} : { description: opts.description }),
 			status: "queued",
 			type,
 			tools,
@@ -652,11 +677,12 @@ export class ThreadManager {
 		 * failed result can still read the startup work of its own session.
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
+		onStep?: (label: string) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
 		if (this.teardownStarted) {
-			throw new DispatchAbort(`slate: worker startup for thread ${args.thread.id} was cancelled during session teardown`);
+			throw new DispatchStop(`slate: worker startup for thread ${args.thread.id} was cancelled during session teardown`);
 		}
 		// Publish the action owner before openWorkerSession reaches any awaited
 		// extension load or startup work. Teardown can now invalidate that owner even
@@ -689,6 +715,7 @@ export class ThreadManager {
 					reviewerCharter: isJudgementThreadType(type),
 					reviewGuidance: args.reviewGuidance,
 					changeGuidance: args.changeGuidance,
+					onStep: args.onStep,
 					report: args.report,
 					reportCleanup: args.reportCleanup,
 					onCreated: (created) => {
@@ -719,7 +746,7 @@ export class ThreadManager {
 				session.closeManagedOperations();
 				await session.settleManagedOperations();
 				const cause = this.teardownStarted ? "session teardown" : "action cancellation";
-				throw new DispatchAbort(`slate: worker startup for thread ${args.thread.id} was cancelled during ${cause}`);
+				throw new DispatchStop(`slate: worker startup for thread ${args.thread.id} was cancelled during ${cause}`);
 			}
 			// A freshly opened session starts on its configured model — drop any stale
 			// failover marker (possible if a previous live session was disposed mid-dispatch
@@ -803,7 +830,7 @@ export class ThreadManager {
 		} catch {
 			/* the in-memory removal remains authoritative */
 		}
-		throw new Error(`Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`);
+		throw new DispatchStop(`Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`);
 	}
 
 	private async runDispatch(
@@ -831,11 +858,29 @@ export class ThreadManager {
 		this.actionFinalizers.set(thread.id, finalizer);
 		let acquired = false;
 		let shutdown = async (): Promise<void> => {};
+		let captureErrorAnswer = () => {};
 		const display = new ActionDisplayProgress();
 		let result: DispatchResult | undefined;
-		let failure: { error: unknown } | undefined;
+		let failure: { error: unknown; stopOnly?: boolean } | undefined;
 		const warnings: string[] = [];
 		const cleanupWarnings: string[] = [];
+		const lines: string[] = [];
+		const progressWarnings: string[] = [];
+		const progress = onProgress && new ThreadProgress(onProgress, (error, update) => {
+			let detail = "unknown error";
+			try { detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200); } catch { /* Keep the fallback. */ }
+			const message = `slate: progress callback failed — ${detail}`;
+			if (update?.displayStatus === "waiting") {
+				display.waitingWarning = message;
+				display.warn(message);
+				return;
+			}
+			if (progressWarnings.includes(message)) return;
+			display.warn(message);
+			progressWarnings.push(message);
+			warnings.push(message);
+			lines.push(`⚠ ${message}`);
+		});
 		const retainEarlyOutcome = (reason: string) => {
 			if (thread.status !== "queued" && thread.status !== "running") return;
 			thread.status = signal?.aborted ? "cancelled" : "failed";
@@ -845,24 +890,32 @@ export class ThreadManager {
 		};
 		const checkStop = () => {
 			if (!this.teardownStarted && !signal?.aborted) return;
+			display.status = "cancelled";
 			if (!independent) this.cancelBeforeStart(thread);
-			throw new Error(String(signal?.reason ?? TEARDOWN_STOP_REASON));
+			throw new DispatchStop(String(signal?.reason ?? TEARDOWN_STOP_REASON));
 		};
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			await this.semaphore.acquire(independent ? signal : undefined, () => retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON)));
+			await this.semaphore.acquire(independent ? signal : undefined, () => {
+				display.status = "cancelled";
+				retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON));
+			}, () => {
+					progress?.update(() => ({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
+						lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 },
+						warnings: [...warnings] }));
+				});
 			acquired = true;
 			checkStop();
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
-				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, onProgress, admission, initialRoute, reviewGuidance, (close) => { shutdown = close; }, changeGuidance, actionMessage, display, publishStart, independent);
+				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, lines, progressWarnings, progress, admission, initialRoute, reviewGuidance, (close, answer) => { shutdown = close; captureErrorAnswer = answer; }, changeGuidance, actionMessage, display, publishStart, independent);
 			} finally {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
 		} catch (error) {
-			failure = { error };
+			failure = { error, stopOnly: error instanceof DispatchStop };
 			if (independent) retainEarlyOutcome(signal?.aborted ? String(signal.reason ?? OWNER_STOP_REASON) : sanitizeForNotify(error instanceof Error ? error.message : String(error), 200));
 		} finally {
 			try {
@@ -892,6 +945,7 @@ export class ThreadManager {
 					}
 				}
 			} finally {
+				progress?.close();
 				if (temporary) this.store.actionTemporaryOwners.delete(temporary);
 				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
 					this.finalWarnings.set(thread, [...warnings, ...cleanupWarnings]);
@@ -902,7 +956,17 @@ export class ThreadManager {
 				finishFinalizer();
 			}
 		}
-		if (failure) throw failure.error;
+		if (failure) {
+			captureErrorAnswer();
+			display.status = display.status === "cancelled" ? "cancelled" : "failed";
+			for (const warning of cleanupWarnings) display.warn(warning);
+			const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
+			opts.onErrorDisplay?.({ threadId: thread.id, threadName: thread.name, type: thread.type,
+				episodeId: thread.episodeId, displaySelectedModel: opts.model, ...display.details(), displayReason: reason, displayFailureReason: reason,
+				...(display.status === "cancelled" && !failure.stopOnly ? { displayAdditionalError: reason } : {}),
+				warnings: [...warnings, ...cleanupWarnings] });
+			throw failure.error;
+		}
 		return result!;
 	}
 
@@ -914,11 +978,13 @@ export class ThreadManager {
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
 		warnings: string[],
-		onProgress?: (p: DispatchProgress) => void,
+		lines: string[],
+		progressWarnings: string[],
+		progress?: ThreadProgress<DispatchProgress>,
 		admission?: RecoveryAdmission,
 		initialRoute?: RecoveryCandidate,
 		reviewGuidance?: string,
-		registerShutdown?: (close: () => Promise<void>) => void,
+		registerShutdown?: (close: () => Promise<void>, answer: () => void) => void,
 		changeGuidance?: string,
 		actionMessage?: ReturnType<typeof actionTemporaryMessage>,
 		display = new ActionDisplayProgress(),
@@ -945,29 +1011,11 @@ export class ThreadManager {
 			const cost = reported.cost?.total;
 			if (cost !== undefined) compactionCostUsd = (compactionCostUsd ?? 0) + cost;
 		};
-		const lines: string[] = [];
-		const progressWarnings: string[] = [];
-		const reportProgressFailure = (error: unknown) => {
-			const message = `slate: progress callback failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}`;
-			if (progressWarnings.includes(message)) return;
-			display.warn(message);
-			progressWarnings.push(message);
-			warnings.push(message);
-			lines.push(`⚠ ${message}`);
-		};
-		let terminalProgressSent = false;
 		const emit = (done: boolean, status?: "ok" | "failed") => {
-			if (terminalProgressSent && !done) return;
-			if (done) {
-				terminalProgressSent = true;
-				if (status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
-			}
-			try {
-				onProgress?.({ threadId: thread.id, threadName: thread.name, lines, usage, done, status,
-					...display.details() });
-			} catch (error) {
-				reportProgressFailure(error);
-			}
+			if (done && status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
+			progress?.update(() => ({ threadId: thread.id, threadName: thread.name, lines: [...lines], usage: { ...usage }, done, status,
+				...display.details(!done), warnings: [...warnings], ...(!done ? { displayPreview: display.previewText(), displayAnswer: undefined } : {}),
+				displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status }), done);
 		};
 
 		let session: OpenedWorkerSession | undefined;
@@ -975,11 +1023,26 @@ export class ThreadManager {
 		let startupSession: OpenedWorkerSession | undefined;
 		let shutdownPromise: Promise<void> | undefined;
 		const closeOwnedWorker = () => shutdownPromise ??= this.closeWorker(thread.id, session ?? startupSession);
-		registerShutdown?.(closeOwnedWorker);
+		const closeBeforeFinal = async () => {
+			try { await closeOwnedWorker(); }
+			catch (error) {
+				emit(true, "failed");
+				throw error;
+			}
+		};
 		let unsubscribe: (() => void) | undefined;
 		let onAbort: (() => void) | undefined;
 		let messagesBefore = 0;
 		let startupLeaf: string | null | undefined;
+		const selectFinalAnswer = (messages: unknown[]) => session && startupLeaf !== undefined
+			? projectedActionAnswer(session.sessionManager, startupLeaf)
+			: lastAssistantMessage(messages);
+		const captureErrorAnswer = () => {
+			if (display.details().displayAnswer !== undefined) return;
+			try { display.finalAnswer(selectFinalAnswer((session ?? startupSession)?.messages.slice(messagesBefore) ?? [])); }
+			catch { display.finalAnswer(); }
+		};
+		registerShutdown?.(closeOwnedWorker, captureErrorAnswer);
 		let actionMessageFailure: unknown;
 		let actionCompacted = false;
 		/** The refusal of this action, reported to the caller exactly once. */
@@ -987,8 +1050,13 @@ export class ThreadManager {
 		let workerCallStarted = false;
 		let observationOrder = 0;
 		let cancellationObservation: { kind: "caller" | "session owner" | "session teardown"; order: number } | undefined;
+		// Startup cancellation ordering affects the stored outcome, not the row.
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
+		let terminalFailureBeforeStop: string | undefined;
+		const recordTerminalFailure = (reason: string) => {
+			if (!signal?.aborted && !this.teardownStarted) terminalFailureBeforeStop ??= reason;
+		};
 		const reportedStartupDetails: string[] = [];
 		const startupWarningPrefix = "slate: worker extension startup failed — ";
 		const lifecycleWarnings: string[] = [];
@@ -1040,7 +1108,7 @@ export class ThreadManager {
 		/** The selected logical route. It changes only after proved physical exhaustion. */
 		let logicalRoute = initialRoute;
 		let lastExecution: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
-		const requestContract = createWorkerRequestContract(independent ? signal : undefined);
+		const requestContract = createWorkerRequestContract(independent ? signal : undefined, recordTerminalFailure);
 		let stoppedAtSettlement = false;
 		/** An apply-time rejection ends a blocking dispatch without an episode unless work completed. */
 		let aborted: DispatchAbort | undefined;
@@ -1061,7 +1129,7 @@ export class ThreadManager {
 			warnings.push(message);
 			lines.push(`⚠ ${message}`);
 			if (captureExecutionReports && executionReport === undefined) executionReport = message;
-			if (nestedSettlement) emit(false);
+			emit(false);
 		};
 		// ONE action-scoped refusal report at the managed request boundary. Worker
 		// startup, initial work, a later turn, recovery continuation and worker
@@ -1111,17 +1179,33 @@ export class ThreadManager {
 			return { status: "ok" as const, diagnostics: undefined, final };
 		};
 
+		const isStep = (name: unknown, parent?: unknown) =>
+			(session ?? startupSession)?.isWorkerStepCall?.(name, parent) === true;
+		// Pi can copy a message when it projects the transcript.
+		const stepIds = new Set<string>();
+		const isRecordedStep = (part: { type: string; name?: string; id?: string }) =>
+			part.type === "toolCall" && part.name === WORKER_STEP_TOOL && part.id !== undefined && stepIds.has(part.id);
+		const isStepResult = (message: { role: string; toolName?: string; toolCallId?: string }) =>
+			message.role === "toolResult" && message.toolName === WORKER_STEP_TOOL &&
+			message.toolCallId !== undefined && stepIds.has(message.toolCallId);
+		const isWorkResult = (message: Parameters<typeof isStepResult>[0]) => message.role === "toolResult" && !isStepResult(message);
 		const observeWorkerEvent = (event: { type: string; [k: string]: unknown }) => {
 			retryEvidence.observe(event);
+			if ((event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
+				isStep(event.toolName, event.parentToolCallId)) return;
 			if (event.type === "message_update") {
 				// Streaming deltas are deliberately not completed facts.
 			} else if (event.type === "tool_execution_start") {
 				display.toolStarted(event.toolName);
+				display.previewTool(event.toolName, event.args);
 				lines.push(`→ ${(event as unknown as { toolName: string }).toolName}`);
 				emit(false);
 			} else if (event.type === "tool_execution_end") {
 				const tool = event as unknown as { toolName: string; result: unknown; isError: boolean };
-				if (tool.isError) display.toolFailed(tool.toolName);
+				if (tool.isError) {
+					display.toolFailed(tool.toolName);
+					emit(false);
+				}
 				if (typeof event.parentToolCallId === "string") {
 					const counts = nestedToolCounts.get(tool.toolName) ?? { failed: 0, succeeded: 0 };
 					counts[tool.isError ? "failed" : "succeeded"]++;
@@ -1158,6 +1242,12 @@ export class ThreadManager {
 			} else if (event.type === "message_end") {
 				const msg = (event as unknown as { message: WorkerAssistantMsg }).message;
 				if (msg.role !== "assistant") return;
+				for (const part of msg.content ?? []) {
+					if (part.type === "toolCall" && part.id !== undefined && isStep(part.name)) stepIds.add(part.id);
+				}
+				const content = msg.content?.filter(part => !isRecordedStep(part));
+				const justSteps = content?.length !== msg.content?.length && !content?.some(part => part.type === "toolCall" ||
+					(part.type === "text" && /\S/u.test(part.text ?? "")));
 				latestAssistant = msg;
 				if (retryingCandidate !== undefined && retryingCandidate !== msg) {
 					const replaced = terminalCandidates.indexOf(retryingCandidate);
@@ -1169,8 +1259,10 @@ export class ThreadManager {
 					if (replaced !== -1) terminalCandidates.splice(replaced, 1);
 					overflowContinuation = undefined;
 				}
-				if (msg.stopReason === "error" || msg.stopReason === "aborted") terminalCandidates.push(msg);
-				const emittedText = completedFacts.addAssistant(msg.content, msg.stopReason);
+				if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+					terminalCandidates.push(msg);
+				}
+				const emittedText = completedFacts.addAssistant(content, msg.stopReason);
 				if (/\S/u.test(emittedText)) completedWorkerText = emittedText;
 				usage.turns++;
 				usage.input += msg.usage?.input ?? 0;
@@ -1189,14 +1281,18 @@ export class ThreadManager {
 					reportedContextTokens = contextTokens;
 					usage.contextTokens = contextTokens;
 				}
-				display.response();
-				const text = emittedText.replace(/\s+/g, " ").trim();
-				if (text) lines.push(text.length > 120 ? `${text.slice(0, 120)}...` : text);
-				emit(false);
+				if (!justSteps) {
+					display.response();
+					display.previewMessage(content);
+					const text = emittedText.replace(/\s+/g, " ").trim();
+					if (text) lines.push(text.length > 120 ? `${text.slice(0, 120)}...` : text);
+					emit(false);
+				}
 			}
 		};
 
 		thread.status = "running";
+		display.status = "running";
 		thread.updatedAt = Date.now();
 		try {
 			this.saveAction(thread, ctx, independent, "save running state");
@@ -1214,7 +1310,7 @@ export class ThreadManager {
 			emit(false);
 			if (!logicalRoute || !admission || !this.logicalRuntime) throw new DispatchAbort("Logical route admission was lost before worker startup.");
 			const queuedValidation = await this.logicalRuntime.validateRoute(ctx, logicalRoute);
-			if (independent && signal?.aborted) throw new DispatchAbort(cancellationReason());
+			if (independent && signal?.aborted) throw new DispatchStop(cancellationReason());
 			if (!queuedValidation.ok) throw new DispatchAbort(`Logical worker startup stopped before billed work: ${queuedValidation.reason}`);
 			const open = planSessionOpen(logicalRoute);
 			requestContract.expect(logicalRoute);
@@ -1241,11 +1337,18 @@ export class ThreadManager {
 					observeStartupFailure: (detail) => {
 						if (this.teardownStarted) observeCancellation("session teardown");
 						observeStartupFailure();
+						recordTerminalFailure(detail);
 						// worker.ts rethrows this exact aggregate after reporting each handler
 						// error. Only that replay is redundant. Loader warnings do not cover
 						// a later direct failure, such as a built-in-tool collision.
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
+					},
+					onStep: (value) => {
+						const label = displayLabel(value, MAX_STEP_CHARACTERS);
+						if (!label || label === display.step) return;
+						display.step = label;
+						emit(false);
 					},
 					observeSession: (created) => {
 						startupSession = created;
@@ -1261,8 +1364,8 @@ export class ThreadManager {
 				throw error;
 			}
 			if (actionMessageFailure !== undefined) throw new Error("Worker action-folder message could not be delivered.", { cause: actionMessageFailure });
-			if (signal?.aborted === true) throw new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.");
-			if (this.live.get(thread.id) !== session) throw new DispatchAbort("Logical worker startup was cancelled during session teardown.");
+			if (signal?.aborted === true) throw new DispatchStop(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.");
+			if (this.live.get(thread.id) !== session) throw new DispatchStop("Logical worker startup was cancelled during session teardown.");
 			// Worker startup crosses this same request owner. A refusal recorded there
 			// ends the action HERE, so no ordinary request follows the refused one.
 			// The action owns the startup work of its own worker session, so that work
@@ -1344,7 +1447,7 @@ export class ThreadManager {
 						contextWindow: recoverySession.model?.contextWindow,
 					});
 			if (initialAttempt.kind === "retry-exhausted") {
-				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter((message) => (message as { role?: unknown }).role === "toolResult");
+				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter(isWorkResult);
 				const recoveryAttempts = new Set<WorkerAssistantMsg>();
 				if (outcome.final !== undefined) recoveryAttempts.add(outcome.final);
 				const recovery = await executeRecovery({
@@ -1353,7 +1456,7 @@ export class ThreadManager {
 					validateSwitch: (candidate) => this.logicalRuntime!.validateRoute(ctx, candidate),
 					attempt: async ({ candidate, retainedToolResults: retained }) => {
 						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
-						const beforeToolResults = recoverySession.messages.filter((message) => (message as { role?: unknown }).role === "toolResult");
+						const beforeToolResults = recoverySession.messages.filter(isWorkResult);
 						if (retained.some((message) => !beforeToolResults.includes(message))) {
 							return { kind: "unknown" as const, reason: "A retained tool result disappeared before logical recovery." };
 						}
@@ -1433,10 +1536,11 @@ export class ThreadManager {
 			// behaviour of becoming a FAILED episode, because by then the action was
 			// attempted; a DispatchAbort is raised only from the pre-prompt routing
 			// phase, where nothing has been spent, so it must not manufacture work.
+			recordTerminalFailure(error instanceof Error ? error.message : String(error));
 			if (this.teardownStarted) observeCancellation("session teardown");
 			if (error instanceof DispatchAbort) {
 				aborted = signal?.aborted === true
-					? new DispatchAbort(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.")
+					? new DispatchStop(independent ? cancellationReason() : "Logical worker startup was cancelled by the caller.")
 					: error;
 			} else {
 				status = "failed";
@@ -1457,10 +1561,17 @@ export class ThreadManager {
 		} finally {
 			ordinarySucceededBeforeSettlement = workerCallStarted && status === "ok";
 			const ownedSession = session ?? startupSession;
+			// No route attempt follows this decision. A rejected included operation
+			// may leave the ordinary request running until this point.
+			const retainedError = terminalCandidates[0];
+			const decidedFailure = status === "failed" ? diagnostics :
+				ownedSession?.includedOperationFailure?.() ??
+				(retainedError?.errorMessage ?? (retainedError ? `worker stopReason: ${retainedError.stopReason}` : undefined));
+			if (decidedFailure !== undefined) recordTerminalFailure(decidedFailure);
 			requestContract.invalidate();
 			ownedSession?.closeManagedOperations?.();
-			await ownedSession?.settleManagedOperations?.();
-			if (session === undefined) session = startupSession;
+			try { await ownedSession?.settleManagedOperations?.(); }
+			finally { if (session === undefined) session = startupSession; }
 			if (lastExecution === undefined) lastExecution = requestContract.latestAccepted();
 			settlementRefusal = captureRefusal();
 			if (settlementRefusal !== undefined) {
@@ -1488,6 +1599,11 @@ export class ThreadManager {
 				}
 			}
 			stoppedAtSettlement = independent && signal?.aborted === true;
+			const stopped = signal?.aborted === true || this.teardownStarted;
+			if (stopped && terminalFailureBeforeStop !== undefined) display.statusReason = terminalFailureBeforeStop;
+			display.status = stopped
+				? terminalFailureBeforeStop === undefined ? "cancelled" : "failed"
+				: status === "failed" || aborted ? "failed" : "successful";
 			captureExecutionReports = false;
 			unsubscribe?.();
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
@@ -1515,7 +1631,8 @@ export class ThreadManager {
 			} finally {
 				await closeOwnedWorker();
 			}
-			throw new Error(appendLifecycleWarnings(aborted.message));
+			const message = appendLifecycleWarnings(aborted.message);
+			throw aborted instanceof DispatchStop ? new DispatchStop(message) : new Error(message);
 		}
 
 		const cancelledAfterStart = workerCallStarted &&
@@ -1546,9 +1663,10 @@ export class ThreadManager {
 			if (cancellationSaveError !== undefined) {
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}, and Slate could not save that terminal state: ${sanitizeForNotify(cancellationSaveError instanceof Error ? cancellationSaveError.message : String(cancellationSaveError), 200)}.`));
 			}
-			throw new Error(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
+			throw new DispatchStop(appendLifecycleWarnings(`Thread ${thread.id} was ${reason}. No episode was recorded.`));
 		}
 
+		if (status === "failed" && display.status !== "cancelled") display.status = "failed";
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
 		const listedTools = failedTools.slice(0, 5).map((name) => `${headerField(name, 80) ?? "(unknown)"} (${toolErrors.get(name)})`);
@@ -1571,7 +1689,14 @@ export class ThreadManager {
 			emit(false);
 		}
 		const compressionMessages = messagesForCompression(
-			actionMessages,
+			actionMessages.flatMap<typeof actionMessages[number]>(message => {
+				if (isStepResult(message)) return [];
+				if (message.role !== "assistant" || !message.content) return [message];
+				const content = message.content.filter(part => !isRecordedStep(part));
+				if (content.length === message.content.length) return [message];
+				return content.some(part => part.type === "toolCall" || (part.type === "text" && /\S/u.test(part.text)))
+					? [{ ...message, content }] : [];
+			}),
 			prompt !== opts.task ? prompt : undefined,
 		);
 
@@ -1590,6 +1715,7 @@ export class ThreadManager {
 			compactionCostUsd !== undefined ||
 			Object.values(compactionUsage).some((quantity) => quantity > 0);
 		if (status === "failed" && !frozenCompletedFacts?.hasFacts && !actionHasBillingEvidence) {
+			captureErrorAnswer();
 			const reason = diagnostics ?? "the worker action failed";
 			const totalActionCost = usage.cost + (compactionCostUsd ?? 0);
 			let failed: ReturnType<typeof writeFailedEpisode>;
@@ -1612,8 +1738,8 @@ export class ThreadManager {
 				if (!independent && saveError !== undefined) {
 					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 				}
+				await closeBeforeFinal();
 				emit(true, "failed");
-				await closeOwnedWorker();
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
 			}
@@ -1636,7 +1762,7 @@ export class ThreadManager {
 			this.store.workerCostUsd += totalActionCost;
 			let saveError: unknown;
 			try { this.saveAction(thread, ctx, independent, "save terminal state"); } catch (error) { saveError = error; }
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 			if (saveError !== undefined) {
 				emit(true, "failed");
 				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
@@ -1662,11 +1788,9 @@ export class ThreadManager {
 			grammar: "absent",
 			zeroFindings: false,
 		};
+		let finalMessage: WorkerAssistantMsg | undefined;
 		try {
-			// Failed opens never save an action boundary. Use their existing history slice.
-			const finalMessage = session && startupLeaf !== undefined
-				? projectedActionAnswer(session.sessionManager, startupLeaf)
-				: lastAssistantMessage(actionMessages);
+			finalMessage = selectFinalAnswer(actionMessages);
 			observation = captureObservation(ctx.cwd, episodeId, finalMessage ? (finalMessage.content ?? []) : undefined, this.runtimeFolder);
 			const warningsBeforeObservation = warnings.length;
 			if (!observation.stored && observation.reason === "write-failed" && "warning" in observation) routeWarn(observation.warning);
@@ -1713,6 +1837,8 @@ export class ThreadManager {
 			} catch {
 				/* nothing about an observation may end a dispatch */
 			}
+		} finally {
+			try { display.finalAnswer(finalMessage); } catch { display.finalAnswer(); }
 		}
 		const durableObservations = durableObservation(observation);
 
@@ -1783,7 +1909,7 @@ export class ThreadManager {
 			if (!independent && saveError !== undefined) {
 				thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
 			}
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 			const safeEpisodeId = sanitizeForNotify(episodeId, 80);
 			lines.push(`✗ slate could not store episode ${safeEpisodeId}.`);
 			emit(true, "failed");
@@ -1833,7 +1959,7 @@ export class ThreadManager {
 		} catch (error) {
 			saveError = error;
 		} finally {
-			await closeOwnedWorker();
+			await closeBeforeFinal();
 		}
 		if (saveError !== undefined) {
 			emit(true, "failed");

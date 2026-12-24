@@ -7408,7 +7408,7 @@ The accounting covers:`),
 			if (opener) findGuard(opener);
 			checkAll("worker-reminder-wiring", "worker reminder loader, handler, tool exclusion, and dispatch warning wiring stays intact", [
 				["worker creates the internal session-local runtime directly", /import\s*\{\s*createWorkerReminderRuntime\s*\}\s*from\s*["']\.\/worker-reminder\.ts["']/.test(workerSource) && /const\s+workerReminder\s*=\s*createWorkerReminderRuntime\(configPermitted\s*\?/.test(workerSource), workerSource.match(/import[^\n]*worker-reminder[^\n]*/)?.[0] ?? "not found"],
-				["every loader receives the reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn\)/.test(workerSource) && /extensionFactories[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
+				["every loader receives the step, reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn\)/.test(workerSource) && /extensionFactories[\s\S]*step\.extension[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
 				["only the opener loads the component at runtime", edges.length === 1 && edges[0].file === join("extension", "worker.ts") && edges[0].dynamic && edges[0].text === 'import("./worker-codemode.ts")', edges],
 				["component delegates directly to pi without queue or reader", (() => {
 					const source = readFileSync(join(REPO, "extension/worker-codemode.ts"), "utf8");
@@ -7419,7 +7419,7 @@ The accounting covers:`),
 				["factory wiring is independent of the allowlist and prompt cache key", loaderStart >= 0 && reloadStart > loaderStart && allowlistStart > reloadStart && !/promptCacheKey/.test(loaderBlock) && (loaderBlock.match(/workerReminder\.extension/g) ?? []).length === 1, { loaderStart, reloadStart, allowlistStart, promptCacheKey: loaderBlock.match(/promptCacheKey/)?.[0] ?? "absent", factoryCount: (loaderBlock.match(/workerReminder\.extension/g) ?? []).length }],
 				["the internal factory registers message and tool handlers without startup or turn-boundary hooks", /pi\.on\(\s*["']message_end["']/.test(workerReminderSource) && /pi\.on\(\s*["']tool_result["']/.test(workerReminderSource) && !/["'](?:session_start|turn_end)["']/.test(workerReminderSource), workerReminderSource.match(/pi\.on\([^\n]*/g) ?? []],
 				["loaded extensions are read exactly once after reload and before the allowlist gate", (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length === 1 && /const\s+loaded\s*=\s*loader\.getExtensions\(\)/.test(loadedBlock), { count: (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length, loadedBlock }],
-				["non-codemode loader errors use the sanitized warning channel before the allowlist gate", /const\s+warn\s*=/.test(warningBlock) && /for\s*\(\s*const\s+err\s+of\s+loaded\.errors\s*\?\?\s*\[\]\s*\)/.test(loadedBlock) && /if\s*\(opts\.report\)\s*\{\s*opts\.report\(msg\);\s*retained = true;/.test(warningBlock) && /if\s*\(\(!opts\.report \|\| notifyHost\) && ctx\.hasUI\)/.test(warningBlock) && /ctx\.ui\.notify\(msg, "warning"\)/.test(warningBlock) && /if\s*\(!retained\)\s*\{\s*try\s*\{\s*console\.warn\(msg\)/.test(warningBlock) && /createWorkerNestedLifecycle\(message => warn\(message, true\),/.test(warningBlock) && /sanitizeForNotify\(String\(err\.path\)\)[\s\S]*sanitizeForNotify\(String\(err\.error\)\)/.test(loadedBlock), loadedBlock],
+				["loader errors without dedicated handling use the sanitized warning channel before the allowlist gate", /const\s+warn\s*=/.test(warningBlock) && /for\s*\(\s*const\s+err\s+of\s+loaded\.errors\s*\?\?\s*\[\]\s*\)/.test(loadedBlock) && /if\s*\(opts\.report\)\s*\{\s*opts\.report\(msg\);\s*retained = true;/.test(warningBlock) && /if\s*\(\(!opts\.report \|\| notifyHost\) && ctx\.hasUI\)/.test(warningBlock) && /ctx\.ui\.notify\(msg, "warning"\)/.test(warningBlock) && /if\s*\(!retained\)\s*\{\s*try\s*\{\s*console\.warn\(msg\)/.test(warningBlock) && /createWorkerNestedLifecycle\(message => warn\(message, true\),/.test(warningBlock) && /sanitizeForNotify\(String\(err\.path\)\)[\s\S]*sanitizeForNotify\(String\(err\.error\)\)/.test(loadedBlock), loadedBlock],
 				["extension tool collection and collision rejection stay inside the allowlist gate", /loaded\.extensions/.test(allowlistBlock) && /const\s+collisions\s*:\s*string\[\]\s*=\s*\[\]/.test(allowlistBlock) && /if\s*\(collisions\.length\s*>\s*0\)/.test(allowlistBlock), allowlistBlock.match(/loaded\.extensions|collisions\.length/g) ?? []],
 				["slate dispatch tools remain structurally excluded from every session", /excludeTools\s*:\s*ownedCodemode\s*\?\s*SLATE_TOOL_NAMES\s*:\s*\[\.\.\.SLATE_TOOL_NAMES,\s*"codemode"\]/.test(workerSource), workerSource.match(/excludeTools\s*:[^\n]*/)?.[0] ?? "not found"],
 				["dispatch combines the retained action slice with session-local handler and guarded successful-compaction evidence before compression", /workerReminderDeliveryMissing\(\s*actionMessages\s*,\s*session\?\.workerReminderHandledToolResult\?\.\(\)\s*===\s*true\s*,\s*actionCompacted\s*,?\s*\)/.test(reminderDispatchBlock) && /else\s+if\s*\(\s*event\.type\s*===\s*["']compaction_end["']\s*\)\s*\{\s*if\s*\(\s*event\.result\s*!==\s*undefined\s*&&\s*event\.aborted\s*!==\s*true\s*\)\s*actionCompacted\s*=\s*true\s*;/.test(threadsSource), reminderDispatchBlock],
@@ -7580,7 +7580,7 @@ The accounting covers:`),
 		await section("state-thread-record", async () => {
 			const sane = (raw) => { const repairs = []; return { out: state.sanitizeThreadRecord(raw, repairs), repairs }; };
 			const complete = {
-				id: "t2", sessionId: "source", name: "impl", status: "successful", type: "reviewer", model: "p/pin",
+				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "successful", type: "reviewer", model: "p/pin",
 				tools: ["read"],
 				episodeId: "t2.e1", outcomeReason: "done", createdAt: 111, updatedAt: 222,
 			};
@@ -7591,7 +7591,7 @@ The accounting covers:`),
 			const cancelled = sane({ id: "t1", name: "x", status: "cancelled", type: "general", outcomeReason: "before start", createdAt: 1, updatedAt: 1 });
 			const unfinished = ["queued", "running"].map((status) => sane({ id: "t3", name: "x", status, type: "general", createdAt: 1, updatedAt: 1 }));
 			const hostile = sane({
-				id: "t4", name: "bad fields", status: "failed", type: "general", sessionId: 7,
+				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
 				episodeId: 8, outcomeReason: [], createdAt: "1", updatedAt: null,
 			});
@@ -7603,7 +7603,7 @@ The accounting covers:`),
 				["wrong-typed and wrong-valued episode ids both keep the failed record", wrongEpisodeIds.every((entry) => entry.out?.status === "failed" && entry.out?.episodeId === undefined && entry.repairs.some((note) => /ignoring episodeId/.test(note))), wrongEpisodeIds],
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
-				["every malformed optional field is refused by name", ["sessionId", "model", "tools", "episodeId", "outcomeReason", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});
