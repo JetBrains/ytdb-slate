@@ -138,7 +138,7 @@ const rowSegments = new Intl.Segmenter();
 
 const amVowels = /[\u0e33\u0eb3]/u;
 
-function prepareRowLine(line: string, prefix: string): string {
+export function prepareRowLine(line: string, prefix: string): string {
 	// Keep theme color sequences. Remove a joining start while each vowel is still one code point.
 	const color = /^(?:\x1b\[[0-9;:]*m)+/u.exec(line)?.[0] ?? "";
 	const text = line.slice(color.length);

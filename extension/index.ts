@@ -47,6 +47,7 @@ import { registerOrchestratorFailover } from "./failover.ts";
 import { registerSlateHandoff, sanitizeContextBudget } from "./handoff.ts";
 import { createLogicalRuntime, type LogicalRuntime } from "./logical-model-runtime.ts";
 import { registerSlateMode } from "./mode.ts";
+import { createThreadPanelSession } from "./thread-panel.ts";
 import { applyPrivateProjectModel, reportPrivateProjectModel } from "./project-model-startup.ts";
 import { registerNotificationEvents } from "./notification-events.ts";
 import { createTerminalNotificationChannels } from "./notification-terminal.ts";
@@ -112,6 +113,7 @@ export default function (pi: ExtensionAPI) {
 		requestThrottle: createRequestThrottle(),
 	};
 
+	let panel: ReturnType<typeof createThreadPanelSession> | undefined;
 	let manager = new ThreadManager(store, {}, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 
 	pi.registerToolRenderer((name, next) => {
@@ -131,6 +133,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		panel?.shutdown();
+		panel = undefined;
 		handoff.endReset();
 		notifications.retire();
 		// Invalidate asynchronous recovery before replacing session-owned state.
@@ -220,12 +224,15 @@ export default function (pi: ExtensionAPI) {
 		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 		commitCodemodeLimit(config.maxConcurrent);
 		manager = nextManager;
+		panel = createThreadPanelSession(() => nextManager.occupancy());
 		store.restore(ctx);
 		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);
 		notifications.start(config, ctx);
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
+		panel?.shutdown();
+		panel = undefined;
 		handoff.endReset(event.reason === "reload" ? ctx : undefined);
 		if (event.reason === "quit") stopNativeNotificationHelpers();
 		notifications.retire();
@@ -300,5 +307,6 @@ export default function (pi: ExtensionAPI) {
 		undefined,
 		lookupTools,
 		handoffTool,
+		(on, ctx) => panel?.setMode(on, ctx),
 	);
 }

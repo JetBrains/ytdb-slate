@@ -10,6 +10,7 @@ import { renderCompactCall, renderThreadResult } from "../extension/render.ts";
 import { effectiveThreadType, SlateStore, type ThreadRecord, type ThreadType } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import { registerSlateTools } from "../extension/tools.ts";
+import { createThreadPanelSession } from "../extension/thread-panel.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 
 function record(overrides: Partial<ThreadRecord>): ThreadRecord {
@@ -101,7 +102,7 @@ function firstLine(component: { render(width: number): readonly string[] }): str
   return component.render(200)[0]?.trimEnd() ?? "";
 }
 
-test("mode refresh keeps pause on the status line without a thread widget", async () => {
+test("mode refresh keeps pause on the status line and does not add a widget in RPC", async () => {
   const appended: unknown[] = [];
   const widgets: string[] = [];
   const statuses: Array<{ key: string; text: string | undefined }> = [];
@@ -121,12 +122,14 @@ test("mode refresh keeps pause on the status line without a thread widget", asyn
   store.orchestratorMode = true;
   store.threads.set("t1", record({ id: "t1", status: "running", episodeId: "t1.e1" }));
   const writing: { showStatus?: boolean } = {};
+  const panel = createThreadPanelSession(() => ({ running: [], waiting: 0 }));
   registerSlateMode(
     pi,
     store,
     { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
     () => ({ writing }),
     () => EMPTY_WORKER_EXTENSION_SET,
+    undefined, undefined, undefined, undefined, undefined, undefined, panel.setMode,
   );
   const sessionStart = handlers.get("session_start");
   assert.ok(sessionStart);
@@ -156,7 +159,7 @@ test("mode refresh keeps pause on the status line without a thread widget", asyn
   store.orchestratorMode = false;
   store.save();
   assert.deepEqual(statuses.at(-1), { key: "slate", text: undefined });
-  assert.equal(widgets.includes("slate"), false);
+  assert.deepEqual(widgets, []);
 });
 
 test("TUI status themes each segment and hides writing without showStatus", async () => {

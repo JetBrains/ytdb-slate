@@ -6,7 +6,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import slateExtension from "../extension/index.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
@@ -170,7 +171,14 @@ function harness(t: test.TestContext) {
 	const f = fixture(t);
 	const events = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
 	const commands = new Map<string, { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void> }>();
-	const widgets = new Map<string, string[]>();
+	const widgets = new Map<string, readonly string[]>();
+	const components = new Map<string, Component & { dispose?(): void }>();
+	const resetWidgets = () => {
+		for (const component of components.values()) component.dispose?.();
+		components.clear();
+		widgets.clear();
+	};
+	t.after(resetWidgets);
 	const notices: Array<{ text: string; type: string }> = [];
 	let chatStatus: string | undefined;
 	let active = ["read", "thread", "slate_change"];
@@ -225,10 +233,16 @@ function harness(t: test.TestContext) {
 				};
 			},
 			notify(text: string, type: string) { notices.push({ text, type }); chatStatus = text; },
-			setWidget(key: string, lines: string[] | undefined) {
-				if (brokenWidget && key === SUMMARY_WIDGET_KEY && lines) throw new Error("render failed");
-				if (brokenClear && key === SUMMARY_WIDGET_KEY && !lines) throw new Error("clear failed");
-				if (lines) widgets.set(key, lines);
+			setWidget(key: string, content: string[] | ((tui: TUI, theme: Theme) => Component & { dispose?(): void }) | undefined) {
+				if (brokenWidget && key === SUMMARY_WIDGET_KEY && content) throw new Error("render failed");
+				if (brokenClear && key === SUMMARY_WIDGET_KEY && !content) throw new Error("clear failed");
+				components.get(key)?.dispose?.();
+				components.delete(key);
+				if (typeof content === "function") {
+					const component = content({ mode: "regular" } as TUI, {} as Theme);
+					components.set(key, component);
+					widgets.set(key, component.render(80));
+				} else if (content) widgets.set(key, content);
 				else widgets.delete(key);
 			},
 			setStatus() {},
@@ -275,7 +289,7 @@ function harness(t: test.TestContext) {
 		breakTheme(value: boolean) { brokenTheme = value; },
 		missTheme(value: boolean) { missingTheme = value; },
 		breakFg(value: boolean) { brokenFg = value; },
-		resetUI() { widgets.clear(); chatStatus = undefined; },
+		resetUI() { resetWidgets(); chatStatus = undefined; },
 	};
 }
 

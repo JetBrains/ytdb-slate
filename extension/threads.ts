@@ -307,6 +307,19 @@ const FAILOVER_NUDGE =
 const OWNER_STOP_REASON = "cancelled by the session owner";
 const TEARDOWN_STOP_REASON = "cancelled during session teardown";
 
+export interface RunningThread {
+	readonly id: string;
+	readonly label: string;
+	readonly started: number;
+	readonly model?: string;
+	readonly effort?: string;
+}
+
+export interface ThreadOccupancy {
+	readonly running: readonly RunningThread[];
+	readonly waiting: number;
+}
+
 class Semaphore {
 	private waiters: Array<() => void> = [];
 	private active = 0;
@@ -314,17 +327,17 @@ class Semaphore {
 	constructor(limit: number) {
 		this.limit = limit;
 	}
-	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<void> {
+	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<number> {
 		if (this.active < this.limit) {
 			this.active++;
-			return;
+			return performance.now();
 		}
 		// Wait for a slot transferred directly by release(); do NOT increment
 		// here — the releasing side keeps `active` unchanged when handing over.
-		await new Promise<void>((resolve, reject) => {
+		return await new Promise<number>((resolve, reject) => {
 			const transfer = () => {
 				signal?.removeEventListener("abort", stop);
-				resolve();
+				resolve(performance.now());
 			};
 			const stop = () => {
 				this.waiters.splice(this.waiters.indexOf(transfer), 1);
@@ -349,6 +362,8 @@ class Semaphore {
 }
 
 export class ThreadManager {
+	private readonly slotHolders = new Map<string, RunningThread>();
+	private readonly slotWaiters = new Map<string, AbortSignal | undefined>();
 	private live = new Map<string, WorkerSession>();
 	/** Action-local request owners. Removed and invalidated before shutdown awaits. */
 	private requestContracts = new Map<string, WorkerRequestContract>();
@@ -406,6 +421,17 @@ export class ThreadManager {
 		this.readReviewFile = readReviewFile ?? ((file) => readFileSync(file, "utf8"));
 		// Action concurrency and request pacing limit different quantities.
 		this.semaphore = new Semaphore(sanitizeMaxConcurrent(config.maxConcurrent));
+	}
+
+	occupancy(): ThreadOccupancy {
+		if (this.teardownStarted) return { running: [], waiting: 0 };
+		let waiting = 0;
+		for (const signal of this.slotWaiters.values()) {
+			if (!signal?.aborted) waiting++;
+		}
+		const running = [...this.slotHolders.values()].sort((a, b) =>
+			a.id.length - b.id.length || (a.id < b.id ? -1 : 1));
+		return { running, waiting };
 	}
 
 	resultComplete(thread: ThreadRecord): boolean {
@@ -897,16 +923,22 @@ export class ThreadManager {
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			await this.semaphore.acquire(independent ? signal : undefined, () => {
+			const started = await this.semaphore.acquire(independent ? signal : undefined, () => {
 				display.status = "cancelled";
 				retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON));
 			}, () => {
+					this.slotWaiters.set(thread.id, signal);
 					progress?.update(() => ({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
 						lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 },
 						warnings: [...warnings] }));
 				});
 			acquired = true;
+			this.slotWaiters.delete(thread.id);
 			checkStop();
+			this.slotHolders.set(thread.id, Object.freeze({
+				id: thread.id, label: thread.description || thread.name, started,
+				model: initialRoute?.logicalModel, effort: initialRoute?.effort,
+			}));
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
@@ -950,7 +982,11 @@ export class ThreadManager {
 				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
 					this.finalWarnings.set(thread, [...warnings, ...cleanupWarnings]);
 				}
-				if (acquired) this.semaphore.release();
+				this.slotWaiters.delete(thread.id);
+				if (acquired) {
+					this.slotHolders.delete(thread.id);
+					this.semaphore.release();
+				}
 				if (independent) this.independentStops.delete(thread.id);
 				this.actionFinalizers.delete(thread.id);
 				finishFinalizer();
