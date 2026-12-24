@@ -14,8 +14,8 @@ const VERTICAL = new RegExp(`[${[
 	// Vertical blocks, including blocks that fill only part of the column.
 	"2588-2590 2595 1fb70-1fb75 1fb87-1fb8b",
 	// Standalone bars and strokes across the character blocks.
-	"007c 00a6 01c0 01c1 02c8 02cc 05c0 07ca 1175 16c1 2016 20d2-20d3 2223 2225 23b8-23b9 23d0 23fd",
-	"2758-275a 2980 2999 2af4 2afc 2afe-2aff 2f01 3163 31d1 4e28 fe31-fe33 ff5c ffdc ffe8",
+	"007c 00a6 01c0 01c1 02c8 02cc 05c0 07ca 1175 16c1 2016 20d2-20d3 2223 2225 239c 239f 23a2 23a5 23aa 23ae 23b8-23b9 23d0 23fd",
+	"2758-275a 2980 2999 2af4 2afc 2afe-2aff 2e3e 2f01 3163 31d1 4e28 fe31-fe33 ff5c ffdc ffe8",
 ].join(" ").replace(/[0-9a-f]+/gu, hex => `\\u{${hex}}`).replaceAll(" ", "")}]`, "gu");
 const segments = new Intl.Segmenter();
 const hangulTail = /^[\u1160-\u11ff\ud7b0-\ud7ff]$/u;

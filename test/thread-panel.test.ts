@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Component, HStack, MouseRegion, Text, VStack, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, HStack, MouseRegion, ScrollView, Text, VStack, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { createThreadPanelSession, renderThreadPanel, THREAD_PANEL_WIDGET } from "../extension/thread-panel.ts";
 import type { ThreadOccupancy } from "../extension/threads.ts";
 import { registerSlateMode } from "../extension/mode.ts";
@@ -101,6 +101,7 @@ test("vertical separator forms become slashes at each range border", () => {
 		[0x2575], [0x2577], [0x2579], [0x257b], [0x257d], [0x257f], [0x2588, 0x2590], [0x2595],
 		[0x1fb70, 0x1fb75], [0x1fb87, 0x1fb8b], [0x1fbaf],
 		[0x2223], [0x2225], [0x23b8, 0x23b9], [0x23d0], [0x23fd], [0x2af4], [0x2afc], [0x2afe, 0x2aff],
+		[0x239c], [0x239f], [0x23a2], [0x23a5], [0x23aa], [0x23ae], [0x2e3e],
 		[0x2758, 0x275a], [0x2980], [0x2999],
 		[0x007c], [0x00a6], [0x01c0, 0x01c1], [0x02c8], [0x02cc], [0x05c0], [0x07ca], [0x1175], [0x16c1], [0x2016], [0x20d2, 0x20d3],
 		[0x2f01], [0x3163], [0x31d1], [0x4e28], [0xfe31, 0xfe33], [0xff5c], [0xffdc], [0xffe8],
@@ -371,6 +372,26 @@ test("foreign rows stay ahead of Slate and searchable removal repairs exactly on
 	assert.equal(f.tui.layoutRoot, nested);
 	assert.equal(f.draw().includes(empty), false);
 	assert.equal(f.draw()[0], "foreign");
+});
+
+test("foreign scroll view and plain container keep one panel without replacing the root", (t) => {
+	const f = fixture(t);
+	f.panel.setMode(true, f.ctx);
+	const scroll = new ScrollView(f.tui.layoutRoot!);
+	f.tui.layoutRoot = scroll;
+	f.advance();
+	assert.equal(f.tui.layoutRoot, scroll, "ScrollView root");
+	assert.equal(f.draw().filter(line => line === empty).length, 1);
+	assert.deepEqual(f.notices, []);
+
+	const container = new Container();
+	container.addChild(f.tui.layoutRoot!);
+	f.tui.layoutRoot = container;
+	f.advance();
+	assert.equal(f.tui.layoutRoot, container, "Container root");
+	assert.equal(f.draw().filter(line => line === empty).length, 1);
+	assert.deepEqual(f.notices, []);
+	f.panel.shutdown();
 });
 
 test("actual layout width governs the panel inside a foreign column", (t) => {
