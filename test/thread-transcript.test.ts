@@ -99,6 +99,34 @@ test("every control class is removed from rendered messages and tool data", (t) 
 	assert.equal(strip(view).match(/^ {3}indented$/gm)?.length, completeControls.length);
 });
 
+test("owned Pi tool rows remove every recorded control class from arguments", async (t) => {
+	for (const [name, args, reply, details, markers] of [
+		["read", (text: string) => ({ path: `file-${text}.txt` }), "read output", undefined, ["file-"]],
+		["write", (text: string) => ({ path: `file-${text}.txt`, content: `body${text}` }), "Successfully wrote the file", undefined, ["file-", "body"]],
+		["edit", (text: string) => ({ path: `file-${text}.txt`, edits: [{ oldText: "before", newText: "after" }] }),
+			"Successfully replaced text", { diff: "-1 before\n+1 after" }, ["file-"]],
+		["bash", (text: string) => ({ command: `echo ${text}` }), "shell output", undefined, [""]],
+		["codemode", (text: string) => ({ code: `return "${text}";` }), "script output", { calls: [] }, [""]],
+	] as const) {
+		await t.test(name, (toolTest) => {
+			const f = renderer(toolTest);
+			const output = name === "codemode" ? ["Script completed\nWall time 1.0 seconds\nOutput:\n", reply] : [reply];
+			const result = { content: output.map(text => ({ type: "text", text })), details, isError: false };
+			for (const [i, control] of completeControls.entries()) {
+				const id = String(i);
+				f.call(name, id, args(`left${i}${control}right${i}`));
+				f.record(id, result);
+				const raw = f.rows.last!.lines({ width: 180, expanded: true, thinking: true, version: 1 }).join("\n");
+				const label = `${name} control ${i}`;
+				assert(!raw.includes(`${name} {"`), label);
+				for (const prefix of markers) assert(raw.includes(`${prefix}left${i}right${i}`), label);
+				assert(!raw.includes(control), label);
+				assert(!raw.includes("drop"), label);
+			}
+		});
+	}
+});
+
 test("each message and tool source removes its own recorded controls", (t) => {
 	const f = renderer(t);
 	const payload = (name: string) => `${name}A\x1b]52;${name}DROP\x07\x85\u2066${name}Z`;
