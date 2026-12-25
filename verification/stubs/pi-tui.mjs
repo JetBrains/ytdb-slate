@@ -13,6 +13,7 @@ export function wrapTextWithAnsi() { throw new Error("Use the real pi-tui to wra
 export function visibleWidth() { throw new Error("Use the real pi-tui to measure text."); }
 export function truncateToWidth() { throw new Error("Use the real pi-tui to fit text."); }
 export function stripTerminalSequences() { throw new Error("Use the real pi-tui to read terminal text."); }
+export function sliceByColumn() { throw new Error("Use the real pi-tui to slice terminal text."); }
 
 export function getCapabilities() {
   return { images: null, trueColor: false, hyperlinks: false };

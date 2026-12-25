@@ -1,13 +1,29 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate as immediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { initTheme, SessionManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Component, type Terminal, Text, TuiAltScreen, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import slateExtension from "../extension/index.ts";
 import { createTranscriptClick, renderThreadCall, renderThreadResult } from "../extension/render.ts";
 import { SLATE_STATE_FORMAT, SlateStore, type ThreadRecord } from "../extension/state.ts";
 import { createThreadPanelSession } from "../extension/thread-panel.ts";
 import { registerThreadTranscript } from "../extension/thread-transcript.ts";
-import type { ThreadManager, ThreadOccupancy } from "../extension/threads.ts";
+import { ThreadManager, type ThreadOccupancy } from "../extension/threads.ts";
+
+function isolatedAgent(t: TestContext) {
+	const dir = mkdtempSync(join(tmpdir(), "slate-thread-click-"));
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = dir;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(dir, { recursive: true, force: true });
+	});
+	return dir;
+}
 
 function terminal(t: TestContext, width: number) {
 	let input!: (data: string) => void;
@@ -35,7 +51,18 @@ function terminal(t: TestContext, width: number) {
 	};
 	const mouse = ({ x, y }: Cell, code: number, release = false) =>
 		input("\x1b[<" + code + ";" + (x + 1) + ";" + (y + 1) + (release ? "m" : "M"));
-	return { screen, term, draw, cell, mouse, input: (data: string) => input(data), click(at: Cell, code = 0) { mouse(at, code); mouse(at, code, true); } };
+	return { screen, term, draw, cell, mouse, input: (data: string) => input(data),
+		click(at: Cell, code = 0) { mouse(at, code); mouse(at, code, true); },
+		drag(at: Cell, columns: number) {
+			const end = { x: at.x + columns, y: at.y };
+			mouse(at, 0);
+			mouse(end, 32);
+			mouse(end, 0, true);
+			const selected: unknown = Reflect.get(screen, "getActiveSelectionText").call(screen);
+			screen.resetTextSelection();
+			return typeof selected === "string" ? selected.replace(/[\u200e\u2066\u2069]/gu, "") : selected;
+		},
+	};
 }
 
 for (const [width, count] of [[40, 2], [60, 4], [90, 6]] as const) {
@@ -75,9 +102,14 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6]] as const) {
 			const bar = ui.cell(lines, "|");
 			ui.click(bar);
 			ui.click({ x: bar.x - 2, y: bar.y });
+			ui.click({ x: bar.x + 1, y: bar.y });
+			const wide = ui.cell(lines, "界");
+			ui.click({ x: wide.x + 2, y: wide.y });
 		}
 		assert.deepEqual(hits, []);
 		const first = ui.cell(lines, "t1 ");
+		assert.equal(ui.drag(first, 1), "t1");
+		assert.deepEqual(hits, []);
 		ui.mouse(first, 0);
 		ui.mouse(ui.cell(lines, "t2 "), 0, true);
 		assert.deepEqual(hits, []);
@@ -117,17 +149,17 @@ function rowFixture(t: TestContext, width: number, transcript?: ReturnType<typeo
 	initTheme("dark", false);
 	const ui = terminal(t, width);
 	const hits: string[] = [];
-	let fullscreen = true;
 	const click = createTranscriptClick(id => hits.push(id));
 	const definition = { renderCall: renderThreadCall, renderResult(...args: Parameters<typeof renderThreadResult>) {
 		const [result, options, theme, context] = args;
-		return renderThreadResult(result, options, theme, context, transcript?.visible ?? (() => fullscreen && ui.screen.active), transcript?.click ?? click);
+		return renderThreadResult(result, options, theme, context, transcript?.visible ?? (() => ui.screen.active),
+			transcript?.click ?? click, transcript?.paintedLine ?? (row => ui.screen.getScreenLines()[row]));
 	} } as unknown as ToolDefinition;
 	const tool = new ToolExecutionComponent("thread", "thread-call", { description: "a description that wraps at narrow widths" },
 		{ outputPad: 1 }, definition, ui.screen, process.cwd());
 	ui.screen.setLayoutRoot(tool);
 	const set = (details: object, partial = false) => tool.updateResult({ content: [], details, isError: false }, partial);
-	return { ...ui, hits, tool, set, regular() { fullscreen = false; }, fullscreen() { fullscreen = true; } };
+	return { ...ui, hits, tool, set };
 }
 
 test("Pi draws the link after a wrapped step and keeps it active after a result update", (t) => {
@@ -144,6 +176,8 @@ test("Pi draws the link after a wrapped step and keeps it active after a result 
 	f.draw();
 	f.mouse(link, 0, true);
 	assert.deepEqual(f.hits.splice(0), ["t17"]);
+	assert.equal(f.drag(link, "[transcript]".length - 1), "[transcript]");
+	assert.deepEqual(f.hits, []);
 	for (const code of [2, 4, 8, 16]) f.click(link, code);
 	assert.deepEqual(f.hits, []);
 	const beside = { x: link.x + "[transcript]".length, y: link.y };
@@ -168,21 +202,93 @@ test("Pi shows complete labels in both forms and every admitted status", (t) => 
 			assert.deepEqual(f.hits.splice(0), ["t17"], status);
 		}
 	}
-	f.regular();
-	assert.doesNotMatch(f.draw().join("\n"), /\[transcript\]/);
-	f.fullscreen();
-	assert.match(f.draw().join("\n"), /\[transcript\]/);
 	f.screen.stop({ preserveScreen: true });
 	assert.doesNotMatch(f.tool.render(14).join("\n"), /\[transcript\]/);
 	f.screen.start();
 	Object.assign(f.term, { columns: 13 });
 	assert.doesNotMatch(f.draw().join("\n"), /\[transcript\]/);
 	Object.assign(f.term, { columns: 14 });
-	f.set({ displayStatus: "failed" });
-	assert.doesNotMatch(f.draw().join("\n"), /\[transcript\]/);
+	for (const threadId of [undefined, "bad/id"]) {
+		f.set({ threadId, displayStatus: "failed" });
+		assert.doesNotMatch(f.draw().join("\n"), /\[transcript\]/);
+	}
 });
 
+test("Slate entry point routes painted panel and tool row clicks to the thread command", { timeout: 5000 }, async (t) => {
+	const cwd = isolatedAgent(t);
+	initTheme("dark", false);
+	const ui = terminal(t, 70);
+	const events = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const tools = new Map<string, ToolDefinition>();
+	const notices: string[] = [];
+	const widgets = new Map<string, Component & { dispose?(): void }>();
+	const sessionManager = SessionManager.inMemory(cwd);
+	sessionManager.appendCustomEntry("slate-state", { format: SLATE_STATE_FORMAT, orchestratorMode: true, threads: [], episodes: [] });
+	t.mock.method(ThreadManager.prototype, "occupancy", () => ({
+		running: [{ id: "t17", started: performance.now(), label: "Panel probe" }], waiting: 0,
+	}));
+	slateExtension({
+		on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
+			events.set(name, [...(events.get(name) ?? []), fn]);
+		},
+		registerTool(definition: ToolDefinition) { tools.set(definition.name, definition); },
+		registerToolRenderer() {}, registerCommand() {}, getActiveTools: () => ["thread"],
+		setActiveTools() {}, getAllTools: () => [...tools.values()], appendEntry() {},
+	} as unknown as ExtensionAPI);
+	const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+	const ctx = {
+		cwd, mode: "tui", hasUI: true, isProjectTrusted: () => false, sessionManager, isIdle: () => true,
+		ui: { theme, notify(message: string) { notices.push(message); }, setStatus() {},
+			setWidget(key: string, factory?: (screen: TuiAltScreen, colors: typeof theme) => Component) {
+				widgets.get(key)?.dispose?.();
+				widgets.delete(key);
+				if (typeof factory === "function") widgets.set(key, factory(ui.screen, theme));
+			},
+		},
+	} as unknown as ExtensionContext;
+	const emit = async (name: string, reason: string) => {
+		for (const fn of events.get(name) ?? []) await fn({ reason }, ctx);
+	};
+	t.after(() => emit("session_shutdown", "quit"));
+	const row = new ToolExecutionComponent("thread", "thread-call", { description: "Row probe" },
+		{ outputPad: 1 }, tools.get("thread")!, ui.screen, cwd);
+	row.updateResult({ content: [], details: { threadId: "t18", displayStatus: "running" }, isError: false }, true);
+	ui.screen.setLayoutRoot(row);
+	await emit("session_start", "startup");
+	const frame = ui.draw();
+	notices.length = 0;
+	ui.click(ui.cell(frame, "t17 "));
+	assert.deepEqual(notices.splice(0), ["Unknown thread t17."]);
+	ui.click(ui.cell(ui.draw(), "[transcript]"));
+	assert.deepEqual(notices, ["Unknown thread t18."]);
+});
+
+const steps = { short: "Work", long: "Work " + "on the next part ".repeat(5) } as const;
+for (const [from, to] of [["short", "long"], ["long", "short"]] as const) {
+	for (const target of [from === "short" ? "status" : "step", "label"]) {
+		test(`Pi uses the painted ${target} before a ${from}-to-${to} step redraw`, (t) => {
+			const f = rowFixture(t, 70);
+			const details = { threadId: "t17", displayStatus: "running", displayPreview: "Expanded evidence marker" };
+			f.set({ ...details, displayStep: steps[from] }, true);
+			const frame = f.draw();
+			const label = f.cell(frame, "[transcript]");
+			const previous = frame[label.y + (from === "short" ? 1 : -1)]!;
+			if (from === "short") assert.match(previous, /running/);
+			else assert.match(previous, /next part/);
+			f.set({ ...details, displayStep: steps[to] }, true);
+			f.screen.requestRender();
+			assert(f.screen.getScreenLines()[label.y]!.includes("[transcript]"));
+			f.click(target === "label" ? label : { x: label.x + 10, y: label.y + (from === "short" ? 1 : -1) });
+			assert.deepEqual(f.hits, target === "label" ? ["t17"] : []);
+			const updated = f.draw();
+			assert.equal(updated.some(line => line.includes("Expanded evidence marker")), target !== "label");
+			assert.equal(f.cell(updated, "[transcript]").y - label.y, from === "short" ? 1 : -1);
+		});
+	}
+}
+
 test("Pi forwards clicks through repeated transcript opens without replacing renderer methods", { timeout: 5000 }, async (t) => {
+	isolatedAgent(t);
 	const url = new URL("../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js", import.meta.url);
 	const { createInteractiveTuiReference } = await import(url.href) as {
 		createInteractiveTuiReference(get: () => Component): ReturnType<typeof terminal>["screen"];
@@ -228,6 +334,11 @@ test("Pi forwards clicks through repeated transcript opens without replacing ren
 	transcript.start(ctx);
 	t.after(() => transcript.shutdown());
 	f.set({ threadId: "t17", displayStatus: "running" }, true);
+	assert(Reflect.set(f.screen, "mode", "regular"));
+	assert.doesNotMatch(f.draw().join("\n"), /\[transcript\]/);
+	assert(Reflect.set(f.screen, "mode", "fullscreen"));
+	assert.match(f.draw().join("\n"), /\[transcript\]/);
+	// Repeat enough times to detect a new mouse wrapper on each open.
 	for (let i = 0; i < 22; i++) {
 		const link = f.cell(f.draw(), "[transcript]");
 		f.click({ ...link, x: link.x + i % 2 });

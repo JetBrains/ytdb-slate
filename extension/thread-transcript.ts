@@ -17,6 +17,7 @@ const WIDGET = "slate-thread-transcript-host";
 type FocusTUI = TUI & {
 	getFocusedComponent(): Component | null;
 	readonly stopped?: boolean;
+	getScreenLines?(): readonly string[];
 };
 
 function focusedEditor(tui: FocusTUI, ctx: ExtensionContext): EditorComponent | undefined {
@@ -376,6 +377,7 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 	}
 	return {
 		visible: () => context !== undefined && host?.tui.mode === "fullscreen" && host.tui.stopped === false,
+		paintedLine: (row: number) => host?.tui.getScreenLines?.()[row],
 		click,
 		start(ctx: ExtensionContext) {
 			stop();

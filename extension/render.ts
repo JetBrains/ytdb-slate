@@ -1,6 +1,6 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
-import { Text, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
+import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
 import { displayLabel, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
@@ -307,7 +307,7 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 
 export function renderCompactResult(
 	tool: string, result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext,
-	transcript?: { visible(): boolean; click: ReturnType<typeof createTranscriptClick> },
+	transcript?: TranscriptRowInput,
 ): Text | Component {
 	try {
 		const data = object(result);
@@ -484,13 +484,20 @@ export function createTranscriptClick(open?: (id: string) => void) {
 
 const TRANSCRIPT_LABEL = "[transcript]";
 
+export interface TranscriptRowInput {
+	visible(): boolean;
+	click: ReturnType<typeof createTranscriptClick>;
+	paintedLine(row: number): string | undefined;
+}
+
 export function renderThreadResult(result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext,
-	visible?: () => boolean, click?: ReturnType<typeof createTranscriptClick>) {
-	return renderCompactResult("thread", result, options, theme, context, visible && click ? { visible, click } : undefined);
+	visible?: TranscriptRowInput["visible"], click?: TranscriptRowInput["click"], paintedLine?: TranscriptRowInput["paintedLine"]) {
+	return renderCompactResult("thread", result, options, theme, context,
+		visible && click && paintedLine ? { visible, click, paintedLine } : undefined);
 }
 
 function transcriptRow(row: Text, step: string, id: string, owner: object,
-	{ visible, click }: { visible(): boolean; click: ReturnType<typeof createTranscriptClick> }): Component {
+	{ visible, click, paintedLine }: TranscriptRowInput): Component {
 	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 	let cached: { source: readonly string[]; lines: string[] } | undefined;
 	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
@@ -506,7 +513,15 @@ function transcriptRow(row: Text, step: string, id: string, owner: object,
 			return cached.lines;
 		},
 		handleMouse(event: TuiMouseEvent) {
-			const hit = fits(event.width) && event.y === (stepRow?.render(event.width).length ?? 0) && event.x >= 0 && event.x < TRANSCRIPT_LABEL.length;
+			let hit = false;
+			if ((event.type === "press" || event.type === "click") && fits(event.width) &&
+				event.x >= 0 && event.x < TRANSCRIPT_LABEL.length) {
+				const line = paintedLine(event.screenY);
+				if (line !== undefined) {
+					const start = event.screenX - event.x;
+					hit = stripTerminalSequences(sliceByColumn(line, start, TRANSCRIPT_LABEL.length, true)) === TRANSCRIPT_LABEL;
+				}
+			}
 			return click(event, owner, hit ? id : undefined);
 		},
 	};
