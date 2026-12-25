@@ -189,6 +189,7 @@ class Api {
   on(name: string, handler: any) { this.handlers.set(name, [...(this.handlers.get(name) ?? []), handler]); }
   registerCommand(name: string, command: any) { this.commands.set(name, command); }
   registerTool(_tool: ToolDefinition) {}
+  registerToolRenderer() {}
   getActiveTools(): string[] { return []; }
   setActiveTools(_names: string[]) {}
   getAllTools(): { name: string; parameters?: unknown }[] { return []; }

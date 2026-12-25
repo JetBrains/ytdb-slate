@@ -1,4 +1,5 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { WORKER_STEP_GUIDANCE } from "./worker-step.ts";
 import { WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { DEFAULT_REMIND_TURNS, isWritingRemindTurns } from "./writing.ts";
 
@@ -10,10 +11,10 @@ export const WORKER_REMINDER_TEXT =
 const MAX_WRITING_BYTES = 1180;
 const WRITING_HEADER = `${WRITING_REMINDER_HEADER}\n\n`;
 
-function combinedReminder(standalone: string): string | undefined {
+function combinedReminder(standalone: string, tools: string): string | undefined {
 	if (!standalone.startsWith(WRITING_HEADER) || Buffer.byteLength(standalone) > MAX_WRITING_BYTES) return;
 	const increment = `\n\n${standalone.slice(WRITING_HEADER.length)}`;
-	return Buffer.byteLength(increment) <= MAX_WRITING_BYTES ? WORKER_REMINDER_TEXT + increment : undefined;
+	return Buffer.byteLength(increment) <= MAX_WRITING_BYTES ? tools + increment : undefined;
 }
 
 export interface WorkerReminderRuntime {
@@ -22,7 +23,10 @@ export interface WorkerReminderRuntime {
 }
 
 /** Create one hidden reminder component with session-local cadence and delivery evidence. */
-export function createWorkerReminderRuntime(writing?: { interval?: number; standalone: string }):
+export function createWorkerReminderRuntime(
+	writing?: { interval?: number; standalone: string },
+	step?: { isCall(name: unknown, parent?: unknown): boolean; available(): boolean },
+):
 	WorkerReminderRuntime & { completedTurn(reason: unknown): void } {
 	const interval = isWritingRemindTurns(writing?.interval) ? writing.interval : DEFAULT_REMIND_TURNS;
 	const standalone = writing?.standalone;
@@ -35,20 +39,21 @@ export function createWorkerReminderRuntime(writing?: { interval?: number; stand
 		});
 
 		pi.on("tool_result", (event) => {
-			if (event.parentToolCallId !== undefined || event.toolCallId.startsWith("/")) return;
+			if (event.parentToolCallId !== undefined || event.toolCallId.startsWith("/") || step?.isCall(event.toolName)) return;
 			handledToolResult = true;
 			if (sentThisTurn) return;
 			sentThisTurn = true;
+			const tools = step?.available() ? `${WORKER_REMINDER_TEXT} ${WORKER_STEP_GUIDANCE}` : WORKER_REMINDER_TEXT;
 			let combined: string | undefined;
 			if (standalone !== undefined && turns === interval) {
-				try { combined = combinedReminder(standalone); }
+				try { combined = combinedReminder(standalone, tools); }
 				catch { /* The tool reminder still uses its send slot. */ }
 			}
 			try {
 				pi.sendMessage(
 					{
 						customType: WORKER_REMINDER_CUSTOM_TYPE,
-						content: combined ?? WORKER_REMINDER_TEXT,
+						content: combined ?? tools,
 						display: false,
 					},
 					{ deliverAs: "steer" },

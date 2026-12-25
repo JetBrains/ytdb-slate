@@ -381,7 +381,7 @@ Repo-local note (not from the report): the P7 recursion guard denies Slate's own
 The optional `workerExtensions` key selects host extensions to load into workers.
 Home or trusted project settings supply the key in `slate.json`.
 See the [configuration reference](configuration.md).
-Slate loads three internal worker components, even with an empty extension allowlist: reminder, nested-call lifecycle, and codemode.
+Slate loads four internal worker components, even if the allowlist is empty: step tool, reminder, nested-call lifecycle and codemode.
 Slate joins every admitted nested tool call during settlement.
 Codemode is a Pi tool that runs JavaScript that calls other tools.
 If it cannot load, the worker runs without it and reports a warning.
@@ -394,7 +394,7 @@ Three load-time barriers limit which host extensions can load:
 
 1. Only allowlisted host units load through pi's resource loader.
    Automatic extension discovery is disabled.
-   The three internal components load separately as Slate-owned factories.
+   The four internal components load separately as Slate-owned factories.
    Loader errors produce warnings.
    Candidates come from extensions represented in the host tool registry.
    An extension with no registered tools is not a candidate on its own.

@@ -220,10 +220,10 @@ if (mode) {
       const session = await openWorkerSession({ ctx, tools: ['read'], report: warning => warnings.push(warning) });
       try {
         assert.deepEqual(warnings, [prefix + validationCause]);
-        assert.deepEqual(session.getActiveToolNames(), ['read']);
+        assert.deepEqual(session.getActiveToolNames(), ['read', 'slate_step']);
         assert.equal(session.getAllTools().some(tool => tool.name === 'codemode'), false);
         await session.prompt('read the fixture');
-        assert.deepEqual(declarations[0], ['read']);
+        assert.deepEqual(declarations[0], ['read', 'slate_step']);
         const result = session.messages.find(message => message.role === 'toolResult');
         assert.ok(result && result.role === 'toolResult' && result.toolName === 'read' && !result.isError);
         assert.match(JSON.stringify(result.content), /register\('extra'\)/);
@@ -267,21 +267,21 @@ if (mode) {
       assert.equal(result.status, 0, result.stdout + result.stderr);
     });
   }
-  for (const selection of ['default', 'configured', 'explicit']) {
-    test(`production ${selection} tools include owned codemode and extension tools`, { timeout: 15000 }, async () => {
+  for (const [selection, type] of [['default', 'general'], ['configured', 'reviewer'], ['explicit', 'adversarial'], ['explicit', 'researcher'], ['explicit', 'implementer']] as const) {
+    test(`production ${selection} tools include owned codemode and extension tools for ${type}`, { timeout: 15000 }, async () => {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path, selection === 'configured' ? ['read'] : undefined);
         try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'production tools', task: 'complete', type: 'general',
+          const result = await instance.dispatch({ model: 'fixture', reason: 'production tools', task: 'complete', type,
             tools: selection === 'explicit' ? ['read'] : undefined }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS : ['read']), 'extra', 'codemode', 'codemode_cancel'].sort());
+          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS : ['read']), 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
           assert.equal(result.warnings.some(w => w.startsWith(prefix)), false);
         } finally { await instance.disposeAll(); }
       });
     });
   }
-  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-codemode_cancel'], ['-bash', '-extra', '-late']]) {
+  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-codemode_cancel'], ['-slate_step'], ['-bash', '-extra', '-late']]) {
     for (const withExtension of [false, true]) {
       test(`modifier tools ${tools} with extension=${withExtension}`, { timeout: 15000 }, async () => {
         await fixture(async (ctx, path, declarations) => {
@@ -292,7 +292,7 @@ if (mode) {
             await session.prompt('complete');
             const expected = ['read', 'bash', 'edit', 'write']
               .filter(name => tools[0] !== `-${name}`);
-            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'codemode_cancel', ...(withExtension ? ['extra', 'late'] : [])].sort());
+            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'codemode_cancel', 'slate_step', ...(withExtension ? ['extra', 'late'] : [])].sort());
           } finally { await session.shutdownWorker(); }
         }, "pi.on('before_agent_start', () => register('late'));");
       });
@@ -306,7 +306,22 @@ if (mode) {
           const result = await instance.dispatch({ model: 'fixture', reason: 'modifier tools', task: 'complete', type: 'general',
             tools: configured ? undefined : ['-bash'] }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'codemode_cancel'].sort());
+          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
+        } finally { await instance.disposeAll(); }
+      });
+    });
+  }
+  for (const configured of [false, true]) {
+    test(`mixed step modifiers are refused, configured=${configured}`, { timeout: 15000 }, async () => {
+      await fixture(async (ctx, path, declarations) => {
+        const mixed = ['read', '-slate_step'];
+        const instance = manager(path, configured ? mixed : undefined);
+        try {
+          const result = await instance.dispatch({ model: 'fixture', reason: 'invalid tools', task: 'complete', type: 'general',
+            tools: configured ? undefined : mixed }, ctx, undefined);
+          assert.equal(result.episode.status, 'failed');
+          assert.match(result.episodeText, /tool names cannot be mixed with \+name or -name entries/);
+          assert.deepEqual(declarations, []);
         } finally { await instance.disposeAll(); }
       });
     });

@@ -257,7 +257,7 @@ test("registered track log creation matches both byte forms in its description",
   assert.deepEqual(await create(2), Buffer.from(forms[1] + "\n"));
 });
 
-type Tool = { execute: (...args: any[]) => Promise<{ content: Array<{ text: string }> }> };
+type Tool = { execute: (...args: any[]) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> };
 function harness(t: import("node:test").TestContext, trusted = true) {
   const root = mkdtempSync(join(tmpdir(), "slate-changes-"));
   const project = join(root, "project");
@@ -278,6 +278,7 @@ function harness(t: import("node:test").TestContext, trusted = true) {
     on(name: string, handler: (event: any, ctx: ExtensionContext) => unknown) { events.set(name, [...(events.get(name) ?? []), handler]); },
     registerCommand(name: string, command: { handler: (args: string, ctx: ExtensionContext) => unknown }) { commands.set(name, command); },
     registerTool(tool: Tool & { name: string }) { tools.set(tool.name, tool); },
+    registerToolRenderer() {},
     getActiveTools: () => active,
     setActiveTools(names: string[]) { active = names; },
     getAllTools: () => [...tools.values()],
@@ -624,12 +625,14 @@ test("implementer receives its report path and approved method with and without 
       };
     } }) as unknown as ThreadManager);
   assert.ok(thread);
-  const call = { name: "implementation", type: "implementer", task: "Make the fix", model: "sol-6.1", reason: "routine" };
-  await assert.rejects(thread.execute("id", call, undefined, undefined, {}), /requires trackNumber/);
+  const call = { name: "implementation", type: "implementer", task: "Make the fix", description: "Make the fix.", model: "sol-6.1", reason: "routine" };
+  const missing = await thread.execute("id", call, undefined, undefined, {});
+  assert.equal(missing.isError, true);
+  assert.match(missing.content[0]?.text ?? "", /requires trackNumber/);
   const guidanceBytes: number[] = [];
   for (const source of [undefined, "change-20261004T000000Z-" + "d".repeat(32)]) {
     store.sourceChange = source;
-    await thread.execute("id", { ...call, trackNumber: 3 }, undefined, undefined, {});
+    assert.notEqual((await thread.execute("id", { ...call, trackNumber: 3 }, undefined, undefined, {})).isError, true);
     assert.match(task!, new RegExp(`slate-changes/${store.currentChange}/track-3-implementer-report.md`));
     assert.equal(task!.includes("<number>"), false);
     assertReportMethod(task!);
@@ -644,7 +647,7 @@ test("implementer receives its report path and approved method with and without 
     const originalTask = task!;
     assert.ok(readFileSync(CHANGE_RECORDS_DOC, "utf8").includes("Implementers write only their own reports and assigned implementation maps."));
     for (const fix of ["Agentic-review fix", "User-review fix"]) {
-      await thread.execute("id", { ...call, task: fix, trackNumber: 3 }, undefined, undefined, {});
+      assert.notEqual((await thread.execute("id", { ...call, task: fix, trackNumber: 3 }, undefined, undefined, {})).isError, true);
       assertMapMethod(task!);
       assertReportMethod(task!);
     }
@@ -740,7 +743,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
   for (const source of [false, true]) for (const role of ["Implementer", "Fixer"]) {
     store.sourceChange = source ? "change-20261004T000000Z-" + "d".repeat(32) : undefined;
     const task = role === "Fixer" ? "Agentic-review fix" : "Make the fix";
-    await thread!.execute("id", { type: "implementer", task, trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {});
+    assert.notEqual((await thread!.execute("id", { type: "implementer", task, description: "Make the fix.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {})).isError, true);
     assertMapMethod(rendered);
     assertReportMethod(rendered);
     assert.doesNotMatch(rendered, /record-write-pending\.md|RECORD_WRITE_PENDING_DOC/);
@@ -817,11 +820,21 @@ test("dispatch validates original and changed identifiers through real Pi prepar
   assert.match(identifierParameter.description, /Each component is 1 through 9007199254740991, without leading zeros/);
   const tool = { ...definition, execute: (id: string, args: unknown, signal: AbortSignal | undefined, update: unknown) =>
     (definition as unknown as Tool).execute(id, args, signal, update, {}) } as AgentTool;
-  const call = { type: "implementer", task: "work", model: "sol-6.1", reason: "test" };
+  const call = { type: "implementer", task: "work", description: "Make the fix.", model: "sol-6.1", reason: "test" };
   const invoke = (args: Record<string, unknown>, hook?: (context: any) => Promise<void>) => runToolCall(
     { type: "toolCall", id: "test", name: "thread", arguments: args as never },
     { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall: hook ? async (context) => { await hook(context); return undefined; } : undefined },
   );
+  for (const description of [null, 42, false, "\u2800"]) {
+    const result = await invoke({ ...call, description, trackNumber: "1" });
+    assert.equal(result.isError, true, String(description));
+    assert.deepEqual(tasks, []);
+  }
+  const { description: _description, ...missingDescription } = call;
+  const missing = await invoke({ ...missingDescription, trackNumber: "1" });
+  assert.equal(missing.isError, true);
+  assert.match(missing.result.content[0]?.type === "text" ? missing.result.content[0].text : "", /^Validation failed for tool "thread":[\s\S]*- description: missing/);
+  assert.equal(Number(tasks.length), 0);
   const at128 = `${"1.".repeat(56)}1234567890123456`;
   assert.equal(at128.length, 128);
   const at129 = `${"1.".repeat(57)}123456789012345`;
@@ -858,7 +871,9 @@ test("dispatch validates original and changed identifiers through real Pi prepar
   for (const changed of ["01.2", "1\n", "1.9007199254740992", at129]) {
     const args = { ...call, trackNumber: "1.2" };
     Object.defineProperty(args, "type", { get() { args.trackNumber = changed; return "implementer"; } });
-    await assert.rejects((definition as unknown as Tool).execute("late", args, undefined, undefined, {}), /trackNumber/);
+    const late = await (definition as unknown as Tool).execute("late", args, undefined, undefined, {});
+    assert.equal(late.isError, true);
+    assert.match(late.content[0]?.text ?? "", /trackNumber/);
     assert.equal(tasks.length, count, "report-name check must not trust an earlier validation");
   }
   store.currentChange = undefined;
@@ -926,7 +941,7 @@ for (const event of ["session_start", "session_shutdown"]) {
       await operation;
       throw new Error("held operation finished");
     };
-    const worker = f.tools.get("thread")!.execute("held", { type: "general", task: "held ordinary work", model: "sol-6.1", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
+    const worker = f.tools.get("thread")!.execute("held", { type: "general", task: "held ordinary work", description: "Hold the worker.", model: "sol-6.1", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
     await started;
     f.session("fork-owner");
     let finished = false;

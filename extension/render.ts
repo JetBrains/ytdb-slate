@@ -1,14 +1,12 @@
-/**
- * Compact displays for orchestration tools. Expanded views show protected plain
- * text and full arguments. Display protection does not alter tool evidence.
- */
+/** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
-import { Text } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { displayLabel, MAX_STEP_CHARACTERS, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
-	fg: (color: "error" | "toolTitle" | "warning" | "success", text: string) => string;
+	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted", text: string) => string;
 	bold: (text: string) => string;
 };
 type DisplayContext = {
@@ -17,21 +15,36 @@ type DisplayContext = {
 	isError?: boolean;
 	argsComplete?: boolean;
 	executionStarted?: boolean;
+	args?: unknown;
+	keyHint?: (key: "app.tools.expand", description: string) => string;
 };
 type DisplayOptions = { expanded: boolean; isPartial?: boolean; threadDevMode?: boolean };
+
+export const CANCELLED_REASON = "Stopped by the user or by the end of the session.";
+export type RowStatus = "waiting" | "running" | "successful" | "failed" | "cancelled";
 
 // These helpers and presentation fields are internal display metadata, not a supported consumer contract.
 export interface DisplayDetails {
 	[key: string]: unknown;
+	displayStatus?: RowStatus;
+	displayStatusReason?: string;
 	done?: boolean;
 	status?: "ok" | "failed";
 	lines?: string[];
 	warnings?: readonly string[];
 	displayActivity?: string;
+	displayStep?: string;
 	displayFailure?: string;
 	displayFailureReason?: string;
 	displayWarning?: boolean;
 	displayWarningSummary?: string;
+	displayWaitingWarning?: string;
+	displayPreview?: string;
+	displayAnswer?: string;
+	displayReason?: string;
+	displayAdditionalError?: string;
+	displaySelectedModel?: string;
+	displayTotalCost?: string;
 	count?: number;
 	failedCount?: number;
 }
@@ -50,9 +63,14 @@ function validDetails(value: unknown): boolean {
 
 /** Remove control characters individually so removal cannot assemble an escape. */
 export function protectDisplay(value: string, oneLine = false): string {
-	const input = oneLine ? value.replace(/[\r\n\t\u2028\u2029]/g, " ") : value;
+	const wellFormed = replaceUnpairedSurrogates(value);
+	const input = oneLine ? wellFormed.replace(/[\r\n\t\u2028\u2029]/g, " ") : wellFormed;
 	const clean = input.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufff9-\ufffb]/g, "");
 	return oneLine ? clean.replace(/[\n\t\u2028\u2029]/g, " ") : clean;
+}
+
+function replaceUnpairedSurrogates(value: string): string {
+	return value.replace(/[\ud800-\udfff]/gu, "\ufffd");
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -60,7 +78,7 @@ function object(value: unknown): Record<string, unknown> {
 		? value as Record<string, unknown> : {};
 }
 function short(value: unknown, limit = 160): string {
-	return typeof value === "string" ? protectDisplay(value, true).slice(0, limit) : "";
+	return typeof value === "string" ? replaceUnpairedSurrogates(protectDisplay(value, true).slice(0, limit)) : "";
 }
 function strings(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
@@ -72,27 +90,214 @@ function contentText(value: unknown): string {
 		return item.type === "text" && typeof item.text === "string" ? item.text : "";
 	}).join("\n") : "";
 }
+const DISPLAY_TAIL_LIMIT = 65_536;
+const DISPLAY_LINES = 50;
+const MAIN_ARGUMENTS = ["command", "pattern", "query", "path", "file_path", "filePath", "filename", "url", "code", "script"] as const;
+
+function displayTail(value: string, limit = DISPLAY_TAIL_LIMIT): string {
+	const start = value.length - limit;
+	if (start <= 0) return value;
+	return value.slice(/[\udc00-\udfff]/u.test(value[start]!) ? start + 1 : start);
+}
+
+type WorkerTextBlock = { type: string; text?: string };
+
+function workerTextTail(content: readonly WorkerTextBlock[] = [], trimEnd = false, limit = DISPLAY_TAIL_LIMIT): string {
+	let tail = "";
+	let laterBlock = false;
+	for (let index = content.length - 1; index >= 0 && tail.length < limit; index--) {
+		const part = content[index]!;
+		if (part.type !== "text" || typeof part.text !== "string") continue;
+		if (laterBlock && (!trimEnd || tail)) tail = "\n" + tail;
+		laterBlock = true;
+		const value = part.text;
+		let end = value.length;
+		// Skip trailing space without creating a copy. Keep scanning bounded
+		// chunks when cleaning removes characters from the retained end.
+		while (trimEnd && !tail && end > 0 && /\s/u.test(value[end - 1]!)) end--;
+		while (end > 0 && tail.length < limit) {
+			let start = Math.max(0, end - limit);
+			if (start > 0 && (/[\udc00-\udfff]/u.test(value[start]!) || (value[start] === "\n" && value[start - 1] === "\r"))) start--;
+			const chunk = protectDisplay(value.slice(start, end)
+				.replace(/\r\n?|[\v\f\u0085\u2028\u2029]/gu, "\n").replaceAll("\t", "   "));
+			tail = displayTail((trimEnd && !tail ? chunk.trimEnd() : chunk) + tail, limit);
+			end = start;
+		}
+	}
+	return tail;
+}
+
+function fullLine(value: unknown): string {
+	return typeof value === "string" ? protectDisplay(value.replace(/[\v\f\u0085]/gu, " "), true).trim() : "";
+}
+
 function inspection(value: unknown): string {
 	return protectDisplay(JSON.stringify(value, null, 2) ?? "(none)");
 }
+const rowSegments = new Intl.Segmenter();
+
+const amVowels = /[\u0e33\u0eb3]/u;
+
+export function prepareRowLine(line: string, prefix: string): string {
+	// Keep theme color sequences. Remove a joining start while each vowel is still one code point.
+	const color = /^(?:\x1b\[[0-9;:]*m)+/u.exec(line)?.[0] ?? "";
+	const text = line.slice(color.length);
+	if (text.charCodeAt(0) > 127) {
+		const adjacent = prefix || " ";
+		const joined = rowSegments.segment(adjacent + text).containing(0)?.segment.length ?? 1;
+		if (joined > 1) line = color + text.slice(joined - 1);
+	}
+	return line.replaceAll("\u0e33", "\u0e4d\u0e32").replaceAll("\u0eb3", "\u0ecd\u0eb2");
+}
+
+function fitRowLine(line: string, width: number, prefix = "", nextPrefix: string | null = prefix): string[] {
+	const fits = (body: string) => {
+		const boxed = " " + prefix + body;
+		const right = Math.max(0, width + 2 - visibleWidth(boxed));
+		return visibleWidth(prefix + body) <= width && visibleWidth(boxed + " ".repeat(right)) <= width + 2;
+	};
+	const prepared = prepareRowLine(line, prefix);
+	if (fits(prepared)) return [prefix + prepared];
+	const room = width - prefix.length;
+	const hasAm = amVowels.test(line);
+	if (hasAm) {
+		// Pi pads wrapped lines. Try removing the padding before wrapping again.
+		line = line.trimEnd();
+		const unpadded = prepareRowLine(line, prefix);
+		if (fits(unpadded)) return [prefix + unpadded];
+		if (nextPrefix !== null && room > 1) {
+			const excess = Math.max(1, visibleWidth(prefix + unpadded) - width);
+			const wrapWidth = Math.max(1, Math.min(room - excess, width - nextPrefix.length));
+			const lines = new Text(line, 0, 0).render(wrapWidth).filter(part => part.trimEnd() !== "");
+			if (lines.length > 1) return lines.flatMap((part, index) => fitRowLine(part, width, index === 0 ? prefix : nextPrefix, null));
+		}
+	}
+	// Clip before expanding either vowel. Check the clipped line in its output form too.
+	const clipped = prepareRowLine(truncateToWidth(hasAm ? line : prepared, room, "…"), prefix);
+	if (fits(clipped)) return [prefix + clipped];
+	return [hasAm ? prefix + "…" : prefix || "."];
+}
+
+class RowText extends Text {
+	private fitted?: { width: number; lines: string[] };
+	private readonly sourceText: string;
+	private readonly indent: boolean;
+	private readonly mark: boolean;
+	constructor(text: string, indent = false, mark = false) {
+		super(text, 0, 0);
+		this.sourceText = text;
+		this.indent = indent;
+		this.mark = mark;
+	}
+	override invalidate(): void {
+		super.invalidate();
+		this.fitted = undefined;
+	}
+	override render(width: number): string[] {
+		if (width < 1) return [];
+		if (this.fitted?.width === width) return this.fitted.lines;
+		const lines = this.mark
+			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
+				.flatMap(line => width === 1 ? ["|"] : fitRowLine(line, width, "|"))
+				.slice(-DISPLAY_LINES)
+			: this.indent
+				? this.sourceText.split("\n").flatMap(text => {
+					const wraps = visibleWidth(text.replaceAll("\t", "   ")) > width;
+					const wrapWidth = wraps ? Math.max(1, width - 1) : width;
+					return new Text(text, 0, 0).render(wrapWidth).flatMap((line, index) =>
+						index === 0 ? fitRowLine(line, width, "", " ") : width === 1 ? [" "] : fitRowLine(line, width, " "));
+				})
+				: super.render(width).flatMap(line => fitRowLine(line, width));
+		this.fitted = { width, lines };
+		return lines;
+	}
+}
+
 function failedDisplay(tool: string, theme: ThemeLike): Text {
-	return new Text(theme.fg("error", `✗ ${tool}: invalid display data`), 0, 0);
+	return new RowText(theme.fg("error", `✗ ${tool}: invalid display data`));
 }
 
 function callText(tool: string, label: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	const title = theme.fg("toolTitle", theme.bold(tool)) + (label ? ` ${label}` : "");
-	return new Text(context?.expanded ? `${title}\n${inspection(args)}` : title, 0, 0);
+	return new RowText(context?.expanded && tool !== "thread" ? `${title}\n${inspection(args)}` : title, tool === "thread");
+}
+
+class ThreadRow extends RowText {
+	private readonly marked: RowText;
+	private readonly reason: RowText;
+	private readonly warningsAndFacts: RowText[];
+	private cache?: { width: number; lines: string[] };
+
+	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[]) {
+		super(status, true);
+		this.reason = new RowText(reason, true);
+		this.marked = new RowText(marked, false, true);
+		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line, true));
+	}
+
+	override render(width: number): string[] {
+		if (width < 1) return [];
+		if (this.cache?.width === width) return this.cache.lines;
+		const lines = [...super.render(width), ...this.reason.render(width), ...this.marked.render(width),
+			...this.warningsAndFacts.flatMap(row => row.render(width))];
+		this.cache = { width, lines };
+		return lines;
+	}
+}
+
+function longThreadRow(details: DisplayDetails, status: string, title: string, errorText: string | undefined) {
+	const live = status === "waiting" || status === "running";
+	const finished = status === "successful" || status === "failed" || status === "cancelled" || details.done === true;
+	const statusReason = fullLine(details.displayStatusReason);
+	const fullReason = fullLine(details.displayReason);
+	const reason = status === "cancelled" ? CANCELLED_REASON :
+		statusReason || fullReason || fullLine(details.displayFailureReason) || fullLine(errorText) ||
+		(status === "failed" ? fullLine(details.displayFailure) || "Action failed." : "");
+	const body = live ? details.displayPreview : finished ? details.displayAnswer : undefined;
+	const marked = typeof body === "string" ? workerTextTail([{ type: "text", text: body }], !live) : "";
+	const messages = strings(details.warnings);
+	const waitingWarning = fullLine(details.displayWaitingWarning);
+	if (waitingWarning && !messages.some(message => fullLine(message) === waitingWarning)) messages.unshift(waitingWarning);
+	const warnings = messages.map(warning => `⚠ ${fullLine(warning)}`);
+	if (warnings.length === 0 && details.displayWarning === true) {
+		warnings.push(`⚠ ${fullLine(details.displayWarningSummary) || "Action warning."}`);
+	}
+	if (finished) {
+		const facts = [["thread ID", details.threadId], ["type", details.type], ["selected model", details.displaySelectedModel],
+			["episode ID", details.episodeId], ["total cost", details.displayTotalCost]];
+		const available = facts.flatMap(([label, value]) => {
+			const field = short(fullLine(value));
+			return field ? [`${label}: ${field}`] : [];
+		});
+		if (available.length) warnings.push(available.join(" · "));
+	}
+	const reported = status === "cancelled"
+		? [reason, statusReason, statusReason ? fullReason : "", fullLine(details.displayAdditionalError)]
+		: [reason, statusReason, fullReason];
+	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
+	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
+	return new ThreadRow(title, reasons.join("\n"), marked, warnings);
+}
+
+function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
+	try { return data[key]; } catch { return undefined; }
 }
 
 export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	try {
 		const data = object(args);
-		if (args === null || typeof args !== "object" || Array.isArray(args) ||
+		if (args === null || typeof args !== "object" || Array.isArray(args)) return failedDisplay(tool, theme);
+		const threadLabel = tool === "thread" ? threadDescription(readLabelField(data, "description")) || short(readLabelField(data, "name"), 60) : "";
+		if (threadLabel) {
+			try { return callText(tool, threadLabel, args, theme, context); }
+			catch { return callText(tool, threadLabel, args, theme); }
+		}
+		if (
 			["name", "task", "action"].some((key) => data[key] !== undefined && typeof data[key] !== "string") ||
 			(data.context !== undefined && (!Array.isArray(data.context) || data.context.some((item) => typeof item !== "string")))) {
 			return failedDisplay(tool, theme);
 		}
-		const label = tool === "thread" ? short(data.name, 60) : tool === "slate_change" ? short(data.action, 20) : "";
+		const label = tool === "slate_change" ? short(data.action, 20) : "";
 		return callText(tool, label, args, theme, context);
 	} catch {
 		return failedDisplay(tool, theme);
@@ -106,13 +311,30 @@ export function renderCompactResult(
 		const data = object(result);
 		if (!validDetails(data.details)) return failedDisplay(tool, theme);
 		const details = object(data.details);
-		const failed = context?.isError === true || data.isError === true || (tool !== "episode" && details.status === "failed");
+		const error = context?.isError === true || data.isError === true;
+		const errorText = error ? contentText(result) : undefined;
+		const abortedBeforeSlate = details.displayStatus === undefined && details.status === undefined && details.done !== true &&
+			(errorText === "Operation aborted" || errorText === "Aborted after 1 retry attempt" ||
+				(errorText !== undefined && /^Aborted after (?:[2-9]|[1-9][0-9]+) retry attempts$(?![\s\S])/u.test(errorText)));
+		const cancelled = tool === "thread" && (details.displayStatus === "cancelled" || abortedBeforeSlate);
+		const failed = cancelled || error || (tool !== "episode" && details.status === "failed") ||
+			(tool === "thread" && details.displayStatus === "failed");
 		const partial = !failed && details.done !== true && (context?.isPartial ?? options.isPartial) === true;
 		const expanded = context?.expanded ?? options.expanded;
-		const name = tool === "thread" ? short(details.threadName, 60) || tool : tool;
-		const status = failed ? "failed" : partial ? "running" : "done";
-		let text = theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`);
+		const name = tool === "thread" ? short(details.threadName, 60) || short(readLabelField(object(context?.args), "name"), 60) || tool : tool;
+		const status = cancelled ? "cancelled" : failed ? "failed" : tool !== "thread" ? (partial ? "running" : "done") :
+			details.displayStatus === "waiting" ? "waiting" : details.displayStatus === "running" || (partial && details.done === false) ? "running" :
+				details.displayStatus === "successful" || (details.done === true && details.status === "ok") ? "successful" : "";
+		const reason = cancelled ? CANCELLED_REASON : short(details.displayStatusReason) || short(details.displayFailureReason);
+		const errorReason = tool === "thread" && details.displayStatus === undefined
+			? errorText?.split("\n\nReceived arguments:\n", 1)[0] : undefined;
+		let text = status ? theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`) : name;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
+		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
+		if (step) text = `Step: ${step}\n${text}`;
+		if (expanded && tool === "thread") {
+			return longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]);
+		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
 			const lines = details.lines;
@@ -121,16 +343,15 @@ export function renderCompactResult(
 			if (tail?.some((line) => typeof line !== "string")) return failedDisplay(tool, theme);
 			const inspected = tail
 				? { ...details, lines: tail, earlierLines: Math.max(0, (lines as unknown[]).length - 50) } : data.details;
-			text += `\n${protectDisplay(contentText(result))}\nDetails:\n${inspection(inspected)}`;
+			text += `\n${protectDisplay(errorText ?? contentText(result))}\nDetails:\n${inspection(inspected)}`;
 		} else {
-			if (partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
+			if (!step && partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
 			const showDiagnostics = tool !== "thread" || options.threadDevMode === true || failed;
 			const failure = showDiagnostics ? short(details.displayFailure) : "";
 			if (failure) text += `\n  ${failure}`;
-			const reason = short(details.displayFailureReason);
 			if (failed && reason) text += `\n  ${reason}`;
 			if (failed && !failure && !reason) {
-				const summary = details.status === "failed" ? "" : short(contentText(result));
+				const summary = details.status === "failed" ? "" : short(errorReason ?? errorText ?? contentText(result));
 				text += `\n  ${summary || "Action failed. Expand for details."}`;
 			}
 			if (tool === "episode" && !failed && details.status === "failed") text += "\n  Stored action failed. Expand for details.";
@@ -143,7 +364,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return new Text(text, 0, 0);
+		return new RowText(text, tool === "thread");
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -185,18 +406,46 @@ export function recordDisplay(tool: "slate_log" | "slate_status", valid: (args: 
 					const part = Array.isArray(content) && content.length === 1 ? object(content[0]) : {};
 					const text = part.type === "text" ? part.text : undefined;
 					const line = typeof text === "string" ? recordFailureLines.find(line => text.startsWith(line)) : undefined;
-					return new Text(theme.fg("error", line ?? unavailableRecordResult), 0, 0);
+					return new RowText(theme.fg("error", line ?? unavailableRecordResult));
 				}
 				const name = object(data.details).name;
 				if (tool === "slate_status" ? name === STATUS_NAME : name === RESEARCH_LOG_NAME ||
 					(typeof name === "string" && name.startsWith("track-") && name.endsWith(`-${RESEARCH_LOG_NAME}`) &&
 						name === trackLogName(name.slice(6, -1 - RESEARCH_LOG_NAME.length)))) {
-					return new Text(theme.fg("success", `✓ ${name}`), 0, 0);
+					return new RowText(theme.fg("success", `✓ ${name}`));
 				}
 			} catch {
 				// Invalid result data has no safe display fields.
 			}
-			return new Text(theme.fg("error", unavailableRecordResult), 0, 0);
+			return new RowText(theme.fg("error", unavailableRecordResult));
+		},
+	};
+}
+
+export function defaultRow(tool: string) {
+	return {
+		renderCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				const entries = Object.entries(object(args));
+				const expanded = context?.expanded === true;
+				const formatted = entries.map(([key, value]) => expanded
+					? `  ${short(key)}: ${protectDisplay(typeof value === "string" ? value : inspection(value)).replaceAll("\n", "\n    ")}`
+					: `${short(key)}=${JSON.stringify(value)}`).join(expanded ? "\n" : " ");
+				const title = theme.fg("toolTitle", theme.bold(tool));
+				const preview = formatted.length > 100 ? formatted.slice(0, 97) + "..." : formatted;
+				return new RowText(formatted ? title + (expanded ? "\n" : " ") + theme.fg("muted", protectDisplay(expanded ? formatted : preview)) : title);
+			} catch { return failedDisplay(tool, theme); }
+		},
+		renderResult(result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
+			try {
+				const lines = protectDisplay(contentText(result)).split("\n");
+				const expanded = context?.expanded ?? options.expanded;
+				const output = (expanded ? lines : lines.slice(0, 10)).join("\n");
+				const remaining = lines.length - 10;
+				const hint = !expanded && remaining > 0 ? context?.keyHint?.("app.tools.expand", "to expand") ?? "expand for details" : "";
+				return new RowText(theme.fg("toolOutput", output) + (!expanded && remaining > 0
+					? theme.fg("muted", `\n... (${remaining} more lines, ${hint})`) : ""));
+			} catch { return failedDisplay(tool, theme); }
 		},
 	};
 }
@@ -208,18 +457,46 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 	return renderCompactResult("thread", result, options, theme, context);
 }
 
-/** Constant-size display state, independent of the retained evidence list. */
+/** Display state that does not depend on the retained evidence list. */
 export class ActionDisplayProgress {
+	status?: RowStatus;
+	statusReason?: string;
+	step?: string;
 	activity = "";
 	failure = "";
 	warning = false;
 	failureReason = "";
 	warningSummary = "";
+	waitingWarning?: string;
 	private warningPriority = 0;
+	private preview = "";
+	private answer?: string;
+	private reason?: string;
+	previewText(): string { return this.preview; }
+	private appendPreview(text: string): void {
+		if (text) this.preview = displayTail(this.preview ? `${this.preview}\n${text}` : text);
+	}
+	previewMessage(content: readonly { type: string; text?: string }[] | undefined): void {
+		this.appendPreview(workerTextTail(content));
+	}
+	previewTool(name: unknown, args: unknown): void {
+		const data = object(args);
+		const arg = MAIN_ARGUMENTS.map(key => Object.hasOwn(data, key) ? data[key] : undefined)
+			.find((value): value is string => typeof value === "string" && value.length > 0);
+		const label = short(typeof name === "string" ? name.slice(0, 160) : name, 80) || "(unknown tool)";
+		this.appendPreview(arg === undefined ? label :
+			`${label}: ${workerTextTail([{ type: "text", text: arg }], false, DISPLAY_TAIL_LIMIT - label.length - 2)}`);
+	}
+	finalAnswer(message?: { stopReason?: string; content?: readonly { type: string; text?: string }[] }): void {
+		const eligible = message && message.stopReason !== "error" && message.stopReason !== "aborted" &&
+			!message.content?.some(part => part.type === "toolCall");
+		this.answer = eligible ? workerTextTail(message.content, true) : "";
+	}
 	toolStarted(name: unknown): void { this.activity = `Tool: ${short(name, 80)}`; }
 	toolFailed(name: unknown): void { this.failure = `Tool failed: ${short(name, 80)}`; }
 	response(): void { this.activity = "Worker response received"; }
 	failed(reason?: string, episodeText?: string): void {
+		this.reason = reason;
 		this.failureReason = short(reason).trim();
 		if (this.failureReason || this.failure) return;
 		const issues = episodeText?.match(/^## Open Issues[^\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1];
@@ -234,9 +511,14 @@ export class ActionDisplayProgress {
 			this.warningPriority = priority;
 		}
 	}
-	details(): DisplayDetails {
-		return { displayActivity: this.activity, displayFailure: this.failure,
+	details(live = false): DisplayDetails {
+		return { ...(live && this.step ? { displayStep: this.step } : {}), ...(this.status === undefined ? {} : { displayStatus: this.status }),
+			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
+			...(this.reason === undefined ? {} : { displayReason: this.reason }),
+			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),
+			displayActivity: this.activity, displayFailure: this.failure,
 			displayFailureReason: this.failureReason, displayWarning: this.warning,
-			displayWarningSummary: this.warningSummary };
+			displayWarningSummary: this.warningSummary,
+			...(this.waitingWarning === undefined ? {} : { displayWaitingWarning: this.waitingWarning }) };
 	}
 }

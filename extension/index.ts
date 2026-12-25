@@ -47,6 +47,7 @@ import { registerOrchestratorFailover } from "./failover.ts";
 import { registerSlateHandoff, sanitizeContextBudget } from "./handoff.ts";
 import { createLogicalRuntime, type LogicalRuntime } from "./logical-model-runtime.ts";
 import { registerSlateMode } from "./mode.ts";
+import { createThreadPanelSession } from "./thread-panel.ts";
 import { applyPrivateProjectModel, reportPrivateProjectModel } from "./project-model-startup.ts";
 import { registerNotificationEvents } from "./notification-events.ts";
 import { createTerminalNotificationChannels } from "./notification-terminal.ts";
@@ -61,6 +62,7 @@ import {
 import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
+import { defaultRow } from "./render.ts";
 import {
 	createWorkerExtensionResolver,
 	EMPTY_WORKER_EXTENSION_SET,
@@ -111,8 +113,15 @@ export default function (pi: ExtensionAPI) {
 		requestThrottle: createRequestThrottle(),
 	};
 
+	let panel: ReturnType<typeof createThreadPanelSession> | undefined;
 	let manager = new ThreadManager(store, {}, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 
+	pi.registerToolRenderer((name, next) => {
+		const definition = next();
+		if (definition !== undefined) return definition;
+		if (name === "thread_status" || name === "thread_result" || name === "handoff") return defaultRow(name);
+		return undefined;
+	});
 	registerSlateTools(pi, store, () => manager);
 	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 
@@ -124,6 +133,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		panel?.shutdown();
+		panel = undefined;
 		handoff.endReset();
 		notifications.retire();
 		// Invalidate asynchronous recovery before replacing session-owned state.
@@ -213,12 +224,15 @@ export default function (pi: ExtensionAPI) {
 		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 		commitCodemodeLimit(BigInt(config.maxConcurrent) * BigInt(WORKER_SCRIPT_SLOTS));
 		manager = nextManager;
+		panel = createThreadPanelSession(() => nextManager.occupancy());
 		store.restore(ctx);
 		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);
 		notifications.start(config, ctx);
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
+		panel?.shutdown();
+		panel = undefined;
 		handoff.endReset(event.reason === "reload" ? ctx : undefined);
 		if (event.reason === "quit") stopNativeNotificationHelpers();
 		notifications.retire();
@@ -293,5 +307,6 @@ export default function (pi: ExtensionAPI) {
 		undefined,
 		lookupTools,
 		handoffTool,
+		(on, ctx) => panel?.setMode(on, ctx),
 	);
 }

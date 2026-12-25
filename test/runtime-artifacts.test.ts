@@ -87,7 +87,7 @@ test("registered session starts isolate writes after a branch rollback, resume a
     on(name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
       handlers.set(name, [...(handlers.get(name) ?? []), handler]);
     },
-    registerTool() {}, registerCommand() {}, getActiveTools: () => [], setActiveTools() {},
+    registerTool() {}, registerToolRenderer() {}, registerCommand() {}, getActiveTools: () => [], setActiveTools() {},
     getAllTools: () => [], sendMessage() {}, getThinkingLevel: () => undefined,
     appendEntry(name: string, data: Record<string, unknown>) {
       assert.equal(name, "slate-state");

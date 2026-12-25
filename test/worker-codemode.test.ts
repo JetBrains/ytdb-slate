@@ -8,9 +8,12 @@ import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, ModelRegistry, ModelRuntime, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import { openWorkerSession, type WorkerSession } from "../extension/worker.ts";
-import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "../extension/worker-reminder.ts";
+import { isWorkerReminderMessage, WORKER_REMINDER_TEXT, workerReminderDeliveryMissing } from "../extension/worker-reminder.ts";
 import { WORKER_NESTED_CLOSED_REASON } from "../extension/worker-nested-lifecycle.ts";
-import { ThreadManager } from "../extension/threads.ts";
+import { renderCompactResult } from "../extension/render.ts";
+import { renderThreadPanel } from "../extension/thread-panel.ts";
+import { ThreadManager, type DispatchProgress } from "../extension/threads.ts";
+import { WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 import { SlateStore } from "../extension/state.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -171,21 +174,173 @@ test("worker codemode keeps normal declarations and has no models or discovered 
     const output = await script(session, `text(typeof models); return await tools.read({ path: 'data.txt' });`);
     assert.match(output, /undefined/);
     assert.match(output, /normal tool bytes/);
-    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "codemode_cancel", "read"]);
+    assert.deepEqual(requests[0]!.messages.filter(message => message.role === "system").flatMap(message => message.toolsAdded?.map(tool => tool.name) ?? []).sort(), ["codemode", "codemode_cancel", "read", "slate_step"]);
     assert.match(await call(session, "read", { path: "data.txt" }), /normal tool bytes/);
     const extensions = session.resourceLoader.getExtensions().extensions;
     const component = extensions.find(ext => ext.path === '<inline:slate-worker-codemode>');
     assert.equal(component?.tools.get('codemode_cancel')?.definition.exposure, 'model-only');
     const paths = extensions.map(ext => ext.path);
-    assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
+    assert.deepEqual(paths.filter(path => path.startsWith("<inline:")), ["<inline:slate-worker-step>", "<inline:slate-worker-reminder>", "<inline:slate-worker-codemode>", "<inline:slate-worker-nested-lifecycle>"]);
     assert.equal(paths.some(path => /extension\/index\.ts$/.test(path)), false);
     assert.deepEqual(reports, []);
   });
 });
 
+const stepSentence = "Send a step before each new group of actions in the same message as its first calls.";
+const stepCall = (label: Arguments[string]): AssistantMessage["content"][number] =>
+  ({ type: "toolCall", id: "step-call", name: "slate_step", arguments: { label } });
+
+test("only the worker model can call the Slate step tool", { timeout: 20000 }, async () => {
+  await worker("", async (session, _root, requests) => {
+    assert.equal(session.getCallableToolNames().includes("slate_step"), false);
+    assert.match(await script(session, 'return await tools.slate_step({ label: "must not run" });'), /tools\.slate_step does not exist/);
+    assert.equal(await call(session, "slate_step", { label: "Direct step" }), "Step received.");
+    assert.ok(JSON.stringify(requests.at(-1)).includes("Direct step"), "later model input keeps the original call");
+  });
+});
+
+test("nested tools cannot run the Slate step tool", { timeout: 20000 }, async () => {
+  await worker(`register('forward', { execute: async (_id, _args, _signal, _update, ctx) => {
+    const outcome = await ctx.executeTool('slate_step', { label: 'Nested step' });
+    if (!outcome.isError) throw new Error('Unexpected nested success');
+    return outcome.result;
+  }});`, async session => {
+    for (const output of [await call(session, 'forward', {}), await script(session, 'text(await tools.forward({}));')]) {
+      assert.match(output, /slate_step/);
+      assert.doesNotMatch(output, /Step received|Unexpected nested success/);
+    }
+  });
+});
+
+for (const when of ["load", "session_start", "message_end"] as const) {
+  test(`worker extension keeps its step tool at ${when}`, { timeout: 20000 }, async () => {
+    const registration = "register('slate_step');";
+    const body = when === "load" ? registration : `pi.on('${when}', (event) => { ${when === "message_end" ? "if (event.message.role !== 'assistant') return;" : ""} ${registration} });`;
+    await worker(body, async (session, root, requests, reports, _ctx, fixture) => {
+      if (when === "message_end") {
+        assert.equal(await call(session, "slate_step", { label: "First owner" }), "Step received.");
+        assert.equal(existsSync(join(root, "executed")), false);
+        assert.equal(session.messages.some(isWorkerReminderMessage), false);
+      }
+      assert.equal(await call(session, "slate_step", {}), "slate_step");
+      assert.equal(readFileSync(join(root, "executed"), "utf8"), "slate_step\n");
+      assert.deepEqual(reports, [`slate: slate_step belongs to worker extension ${fixture}. Slate's step tool is unavailable.`]);
+      assert.equal(requests.at(-1)!.messages.map(m => JSON.stringify(m)).filter(m => m.includes("ALL INDEPENDENT TOOL CALLS")).length, 1);
+      assert.equal(requests.at(-1)!.messages.filter(m => m.role === "user").some(m => JSON.stringify(m).includes(stepSentence)), false);
+    });
+  });
+}
+
+test("an extension using the public step schema still does ordinary work", { timeout: 20000 }, async () => {
+  await worker(`pi.on('session_start', () => register('slate_step', {
+    parameters: pi.getAllTools().find(t => t.name === 'slate_step').parameters,
+    execute: async () => { throw Error('extension step failed'); },
+  }));`, async (session) => {
+    assert.match(await call(session, "slate_step", { label: "extension" }), /extension step failed/);
+    assert.equal(session.messages.filter(isWorkerReminderMessage).length, 1);
+  });
+});
+
+for (const placement of ["alone", "before", "after", "invalid"] as const) {
+  test(`worker step ${placement} does not claim the reminder`, { timeout: 20000 }, async () => {
+    await worker("", async (session, root, requests, reports, _ctx, _fixture, setNext) => {
+      writeFileSync(join(root, "data.txt"), "ordinary work");
+      const step = stepCall(placement === "invalid" ? {} : "Read the fixture");
+      const read = { type: "toolCall", id: "real-call", name: "read", arguments: { path: "data.txt" } } as const;
+      setNext(placement === "before" ? [step, read] : placement === "after" ? [read, step] : [step]);
+      await session.prompt("Work.");
+      const sends = session.messages.filter(isWorkerReminderMessage);
+      assert.equal(sends.length, placement === "before" || placement === "after" ? 1 : 0);
+      const results = session.messages.filter(m => m.role === "toolResult");
+      assert.equal(results.find(m => m.toolName === "slate_step")?.isError, placement === "invalid");
+      assert.deepEqual(reports, []);
+      assert.equal(requests.at(-1)!.messages.filter(m => m.role === "user").some(m => JSON.stringify(m).includes(stepSentence)), sends.length > 0);
+    });
+  });
+}
+
+for (const owner of ["Slate", "load", "session_start"] as const) {
+  test(`dispatch separates step display from work: ${owner}`, { timeout: 15000 }, async t => {
+    let now = 0;
+    t.mock.method(performance, "now", () => (now += 1001));
+    const entered = gate(), released = gate();
+    const symbol = Symbol.for("slate-test-live-step");
+    const state = { entered: entered.resolve, release: released.promise, next: () => {} };
+    (globalThis as Record<symbol, unknown>)[symbol] = state;
+    const register = `register('slate_step', {
+      ${owner === "session_start" ? "parameters: pi.getAllTools().find(t => t.name === 'slate_step').parameters," : ""}
+      execute: async () => { throw Error('extension did ordinary work'); },
+    });`;
+    const declaration = owner === "Slate" ? "" : owner === "load" ? register : `pi.on('session_start', () => { ${register} });`;
+    try {
+      await worker(`${declaration}
+        const state = globalThis[Symbol.for('slate-test-live-step')];
+        pi.on('turn_end', async (event) => {
+          if (!event.toolResults.some(result => result.toolName === 'slate_step')) return;
+          state.next();
+          state.entered();
+          await state.release;
+        });`, async (_session, root, requests, _reports, ctx, path, setNext) => {
+        const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+        const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{
+          model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+          providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [],
+        }] } } } });
+        const manager = new ThreadManager(store, { writing: { remindTurns: 1 } },
+          () => ({ units: [], paths: [path], toolNames: [] }), runtime);
+        writeFileSync(join(root, "data.txt"), "ordinary read");
+        state.next = () => setNext([{ type: "toolCall", id: "read-after-step", name: "read", arguments: { path: "data.txt" } }]);
+        setNext([stepCall("Inspect\nfixture")]);
+        const updates: DispatchProgress[] = [];
+        const pending = manager.dispatch({ model: "fixture", type: "general", task: "announce", reason: "step evidence" },
+          ctx, undefined, update => updates.push(update));
+        try {
+          await Promise.race([entered.promise, pending.then(() => assert.fail("worker ended before the step barrier"))]);
+          if (owner === "Slate") {
+            const live = updates.at(-1)!;
+            assert.equal(live.displayStatus, "running");
+            assert.equal(live.displayStep, "Inspect fixture");
+            assert.ok(updates.every(u => u.displayActivity === "" && u.displayPreview === "" && u.lines.length === 0));
+            for (const expanded of [false, true]) {
+              const row = renderCompactResult("thread", { details: live }, { expanded, isPartial: true },
+                { fg: (_, text) => text, bold: text => text });
+              assert.match(row.render(80).join("\n"), /^Step: Inspect fixture/m);
+            }
+          } else {
+            assert.ok(updates.some(update => update.displayActivity?.includes("slate_step")));
+            assert.ok(updates.every(update => update.displayStep === undefined));
+          }
+          released.resolve();
+          const result = await pending;
+          assert.equal(result.episode.status, "ok");
+          if (owner === "Slate") {
+            const reminders = requests.at(-1)?.messages.flatMap(m =>
+              (typeof m.content === "string" ? [m.content] : m.content.flatMap(part => part.type === "text" ? [part.text] : []))
+                .filter(text => text.startsWith(WORKER_REMINDER_TEXT)));
+            assert.deepEqual(reminders, [`${WORKER_REMINDER_TEXT} ${stepSentence}\n\n${WORKER_WRITING_GUIDANCE}`],
+              "the step alone sends no tool reminder but advances writing cadence");
+            const observation = result.episode.observations;
+            assert.ok(observation?.stored);
+            assert.deepEqual(readFileSync(join(root, observation.path)), Buffer.from("complete"));
+          } else {
+            assert.match(result.episodeText, /extension did ordinary work/);
+            assert.ok(result.warnings.some(warning => warning.includes("completed tool calls failed: slate_step (1)")));
+          }
+        } finally {
+          released.resolve();
+          await manager.disposeAll();
+          await pending.catch(() => {});
+        }
+      });
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[symbol];
+    }
+  });
+}
+
 test("worker extension deactivation of owned codemode stays silent", { timeout: 10000 }, async () => {
   await worker("pi.on('session_start', () => pi.setActiveTools(pi.getActiveTools().filter(name => name !== 'codemode')));", async (session, _root, _requests, reports) => {
-    assert.deepEqual(session.getActiveToolNames(), ["read", "codemode_cancel"]);
+    assert.deepEqual(session.getActiveToolNames(), ["read", "slate_step", "codemode_cancel"]);
     assert.equal(session.getAllTools().find(tool => tool.name === 'codemode')?.sourceInfo.path, '<inline:slate-worker-codemode>');
     assert.deepEqual(reports, []);
   });
@@ -941,13 +1096,20 @@ test("settlement reports abort and idle errors once and continues", { timeout: 1
   });
 });
 
-for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-ready', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'report', 'unsettled', 'recording', 'stop-cancel'] as const) {
-  test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async () => {
+for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-ready', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'report', 'step-report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+  test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async t => {
+    const reportsAfterScript = mode === 'report' || mode === 'step-report';
+    if (reportsAfterScript) {
+      let now = 0;
+      t.mock.method(performance, 'now', () => (now += 1001));
+    }
     const held = gate(), entered = gate();
     const exhausted = mode === 'retry-exhausted' || mode === 'retry-ready-exhausted';
     const retry = mode === 'retry' || mode === 'retry-ready' || mode === 'retry-cancel' || exhausted;
     let expire!: () => void;
     let opened: WorkerSession | undefined;
+    const parked = gate();
+    const updates: DispatchProgress[] = [];
     const controller = new AbortController();
     const key = Symbol.for('slate-test-dispatch-script');
     let stopped = false;
@@ -969,7 +1131,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
         register('leaf', { executionMode: 'sequential' });
         register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });
         pi.on('turn_end', event => {
-          if (state.mode === 'report' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
+          if (['report', 'step-report'].includes(state.mode) && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
             pi.sendMessage({ customType: 'fixture-report', content: 'another turn', display: false }, { deliverAs: 'followUp', triggerTurn: true });
           }
         });
@@ -1006,6 +1168,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
           observeSession?: (session: WorkerSession) => void;
           report: (message: string) => void;
+          onStep?: (label: string) => void;
           recordScript: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScript']>;
           recordScriptNested: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScriptNested']>;
         }): Promise<{ session: WorkerSession }> };
@@ -1017,7 +1180,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               args.report(message);
               if (message.includes('has not reported its end')) settlementWarning.resolve();
             },
-            requestContract: args.requestContract, onCreated: args.observeSession,
+            requestContract: args.requestContract, onCreated: args.observeSession, onStep: args.onStep,
             recordScript: mode === 'recording' ? () => { controller.abort(); throw new Error('record failure'); } : args.recordScript,
             recordScriptNested: args.recordScriptNested, testOnlyNestedWarningMs: 15,
             testOnlyScriptSchedule: fire => { expire = fire; return () => {}; } });
@@ -1068,9 +1231,16 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               if (event.type === 'message_end' && event.message.role === 'toolResult') controller.abort();
             });
           }
+          if (mode === 'step-report') {
+            const finish = session.agent.finishTurn!;
+            session.agent.finishTurn = (turn, signal) => turn.toolResults.some(result => result.toolName === 'slate_step')
+              ? { action: 'end' } : finish(turn, signal);
+          }
           session.subscribe(event => {
-            if (mode === 'report' && event.type === 'turn_end' && event.message.role === 'assistant' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
-              setNext([{ type: 'text', text: 'LATE-NONREPORT' }, { type: 'toolCall', id: 'finish', name: 'finish', arguments: {} }]);
+            if (reportsAfterScript && event.type === 'turn_end' && event.message.role === 'assistant' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
+              const lateCall = mode === 'step-report' ? stepCall("Check the result")
+                : { type: 'toolCall' as const, id: 'finish', name: 'finish', arguments: {} };
+              setNext([{ type: 'text', text: 'LATE-NONREPORT' }, lateCall]);
             }
             if (event.type === 'auto_retry_start' && retry) {
               retried = true;
@@ -1090,7 +1260,8 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
         else callTool('codemode', { code: background ? 'await tools.hold({}); text("RAW-OUTPUT");' +
           (mode === 'late-failure' ? 'throw new Error("LATE-RUNNER-FAULT");' : '') : 'text("RAW-OUTPUT");' });
         let finished = false;
-        const run = manager.dispatch({ model: 'fixture', reason: 'verify script facts', task: 'run script', type: 'general' }, ctx, controller.signal)
+        const run = manager.dispatch({ model: 'fixture', reason: 'verify script facts', task: 'run script', type: 'general',
+          description: 'Run a script' }, ctx, controller.signal, reportsAfterScript ? update => updates.push(update) : undefined)
           .finally(() => { finished = true; });
         try {
           if (background) {
@@ -1101,18 +1272,39 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               held.resolve();
               return waitForScript(signal);
             };
-            if (mode === 'report') setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
+            if (reportsAfterScript) setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
             if (retry) setNext([], 'error', '503 overloaded');
             if (mode === 'provider-error') setNext([], 'error', 'TERMINAL-PROVIDER');
-            if (mode === 'drop' || mode === 'late-failure' || mode === 'report') {
+            if (mode === 'drop' || mode === 'late-failure' || reportsAfterScript) {
               const wait = opened!.workerScripts!.wait;
               opened!.workerScripts!.wait = signal => {
-                if (mode === 'report') setNext([{ type: 'text', text: 'QUALIFYING-REPORT' }]);
-                held.resolve();
+                if (reportsAfterScript) {
+                  setNext([{ type: 'text', text: 'QUALIFYING-REPORT' }]);
+                  parked.resolve();
+                } else held.resolve();
                 return wait(signal);
               };
             }
             expire();
+            if (reportsAfterScript) {
+              await within(Promise.race([parked.promise, run.then(() => assert.fail('dispatch ended while the script was active'))]), 'script wait');
+              assert.equal(finished, false);
+              const live = updates.at(-1)!;
+              assert.equal(live.displayStatus, 'running');
+              assert.match(live.displayPreview ?? '', /^hold$/m);
+              assert.match(live.displayPreview ?? '', /EARLY-NONREPORT/);
+              const row = renderCompactResult('thread', { details: live }, { expanded: true, isPartial: true },
+                { fg: (_, text) => text, bold: text => text }).render(80).join('\n');
+              assert.match(row, /running/i);
+              assert.match(row, /EARLY-NONREPORT/);
+              const occupancy = manager.occupancy();
+              assert.equal(occupancy.waiting, 0);
+              assert.equal(occupancy.running.length, 1);
+              const panel = renderThreadPanel(occupancy, occupancy.running[0]!.started, 80, 24).join('\n');
+              assert.match(panel, /t1 0:00 Run a script/);
+              assert.doesNotMatch(panel, /waiting/);
+              held.resolve();
+            }
             if (mode === 'unsettled' || mode === 'stop-cancel') {
               try {
                 await within(Promise.race([settlementWarning.promise, run.then(() => assert.fail('dispatch froze its facts before the nested call ended'))]), 'settlement warning');
@@ -1151,13 +1343,21 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             assert.match(episode, /CANCEL-OUTPUT/);
             assert.equal(episode.match(/CANCEL-OUTPUT/g)?.length, 1);
             assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
-          } else if (mode === 'report') {
+          } else if (reportsAfterScript) {
             const path = /^> observations: stored \| path: (.+?) \|/m.exec(episode)?.[1];
             assert.ok(path);
             const observation = readFileSync(join(ctx.cwd, path), 'utf8');
             assert.match(observation, /QUALIFYING-REPORT/);
             assert.doesNotMatch(observation, /EARLY-NONREPORT|LATE-NONREPORT/);
             assert.match(episode, /LATE-NONREPORT/);
+            assert.equal(result.display?.displayAnswer, 'QUALIFYING-REPORT');
+            assert.ok(updates.filter(update => !update.done).every(update => update.displayStatus === 'running'));
+            assert.doesNotMatch(updates.map(update => update.displayPreview ?? '').join('\n'), /Script 1 finished|Begin Script data/);
+            assert.equal(result.warnings.some(warning => warning.includes('slate_step')), false);
+            if (mode === 'step-report') {
+              assert.ok(updates.some(update => update.displayStep === 'Check the result'));
+              assert.doesNotMatch(episode, /Check the result|Step received/);
+            }
           } else if (mode === 'unsettled') {
             assert.equal(result.episode.status, 'failed');
             assert.match(episode, /worker script is unsettled/);
@@ -1808,6 +2008,8 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
         assert.match(result.episodeText, /nested tool calls: holder 1 succeeded/);
         assert.doesNotMatch(result.episodeText, /leaf 1 failed|nested tool: leaf/);
         assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
+        assert.equal(result.display?.displayStatus, 'successful');
+        assert.equal(result.display?.displayFailure, '');
       } finally { controller.abort(); done.resolve(); escape.resolve(); await manager.disposeAll(); }
     });
   } finally { delete (globalThis as Record<symbol, unknown>)[key]; }

@@ -111,7 +111,7 @@ function workerSessionStub(initialModel?: unknown) {
 type Handler = (event: unknown, context: ExtensionContext) => unknown;
 type RegisteredTool = {
   name: string;
-  execute(id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: undefined, ctx: ExtensionContext): Promise<unknown>;
+  execute(id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: undefined, ctx: ExtensionContext): Promise<{ isError?: boolean; content: Array<{ type: string; text: string }> }>;
 };
 
 /** A pi API stand-in that KEEPS the registered tools, so a test can call them. */
@@ -126,6 +126,7 @@ class CapturingExtensionApi {
   }
 
   registerCommand(): void {}
+  registerToolRenderer(): void {}
   registerTool(tool: RegisteredTool): void { this.tools.set(tool.name, tool); }
   getActiveTools(): string[] { return []; }
   setActiveTools(): void {}
@@ -199,10 +200,10 @@ function harness(): { api: CapturingExtensionApi; opened: WorkerStub[]; workerAt
   };
 }
 
-async function dispatch(api: CapturingExtensionApi, ctx: ExtensionContext, task: string, signal: AbortSignal): Promise<void> {
+async function dispatch(api: CapturingExtensionApi, ctx: ExtensionContext, task: string, signal: AbortSignal) {
   const tool = api.tools.get("thread");
   assert.ok(tool, "the extension must register the thread tool");
-  await tool.execute(`call-${task}`, { model: "fixture", reason: "throttle fixture", type: "general", task }, signal, undefined, ctx);
+  return tool.execute(`call-${task}`, { model: "fixture", reason: "throttle fixture", type: "general", task, description: "Measure requests." }, signal, undefined, ctx);
 }
 
 async function cacheKeyOf(worker: WorkerStub): Promise<unknown> {
@@ -241,11 +242,13 @@ test("one main session gives every worker the same cache key and one shared requ
   secondController.abort();
   const blockedError = await second.requestFailed;
   assert.ok(blockedError instanceof RequestThrottleAbort, "cancelling a paced request must preserve the throttle abort outcome");
-  await assert.rejects(secondDispatch, /cancelled by the caller/);
+  const secondResult = await secondDispatch;
+  assert.equal(secondResult.isError, true);
+  assert.match(secondResult.content[0]?.text ?? "", /cancelled by the caller/);
   assert.equal(second.delegatedRequests, 0, "a cancelled waiter must never delegate its request");
 
   first.finishPrompt();
-  await firstDispatch;
+  assert.notEqual((await firstDispatch).isError, true);
   assert.deepEqual(warnings, []);
 });
 
@@ -263,7 +266,7 @@ test("a second main session issues a new cache key and an empty request budget",
   assert.equal(oldWorker.delegatedRequests, 1);
   const firstKey = await cacheKeyOf(oldWorker);
   oldWorker.finishPrompt();
-  await oldDispatch;
+  assert.notEqual((await oldDispatch).isError, true);
 
   // The first live request in a new main session must delegate immediately. A
   // second live request must then wait on that new session's own threshold.
@@ -289,11 +292,13 @@ test("a second main session issues a new cache key and an empty request budget",
   blockedController.abort();
   const blockedError = await blockedWorker.requestFailed;
   assert.ok(blockedError instanceof RequestThrottleAbort);
-  await assert.rejects(blockedDispatch, /cancelled by the caller/);
+  const blockedResult = await blockedDispatch;
+  assert.equal(blockedResult.isError, true);
+  assert.match(blockedResult.content[0]?.text ?? "", /cancelled by the caller/);
   assert.equal(blockedWorker.delegatedRequests, 0);
 
   freshWorker.finishPrompt();
-  await freshDispatch;
+  assert.notEqual((await freshDispatch).isError, true);
   assert.equal(opened.length, 3);
   assert.deepEqual(warnings, []);
 });

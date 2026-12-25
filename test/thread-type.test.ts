@@ -59,7 +59,7 @@ interface RegisteredThreadTool {
     signal: AbortSignal | undefined,
     onUpdate: undefined,
     ctx: ExtensionContext,
-  ): Promise<unknown>;
+  ): Promise<{ isError?: boolean }>;
 }
 
 function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: RegisteredThreadTool; calls: DispatchOptions[] } {
@@ -91,7 +91,7 @@ function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: Registere
 
 const ctx = { sessionManager: { getSessionId: () => "thread-type" }, modelRegistry: { find: (provider: string, id: string) => provider === "test" && id === "worker" ? { provider, id } : undefined, hasConfiguredAuth: () => true, getAvailable: async () => [] } } as unknown as ExtensionContext;
 
-test("thread tool enforces the creation type and publishes the closed vocabulary", async () => {
+test("thread tool enforces the creation type and publishes the closed vocabulary", { timeout: 3_000 }, async () => {
   const { tool, calls } = registeredThreadTool();
   const allowed = "researcher, reviewer, adversarial, implementer, general";
   assert.match(tool.description, /See the `type` parameter for the thread-type choices and their meanings\./);
@@ -102,7 +102,7 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   );
   const descriptionBytes = Buffer.byteLength(tool.description, "utf8");
   const parameterSchemaBytes = Buffer.byteLength(JSON.stringify(tool.parameters), "utf8");
-  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "model", "reason"]);
+  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "description", "model", "reason"]);
   const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number }>;
   assert.equal(routeProperties.model?.type, "string");
   assert.equal(routeProperties.effort, undefined);
@@ -116,10 +116,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
   assert.equal(descriptionBytes, 973, "thread description byte budget changed; update docs/context-budget.md in the same commit");
-  assert.equal(parameterSchemaBytes, 2_137, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
+  assert.equal(parameterSchemaBytes, 2_252, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    3_110,
+    3_225,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 
@@ -128,26 +128,47 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   assert.ok(published.includes(`parameter schema is ${parameterSchemaBytes.toLocaleString("en-US")} bytes from \`JSON.stringify(parameters)\`.`));
   assert.ok(published.includes(`The two values total ${(descriptionBytes + parameterSchemaBytes).toLocaleString("en-US")} bytes before provider`));
 
-  await assert.rejects(
-    tool.execute("missing", { ...TEST_ROUTE, task: "x" }, undefined, undefined, ctx),
-    new RegExp(`type is required.*Allowed values: ${allowed}`, "i"),
-  );
-  await assert.rejects(
-    tool.execute("invalid", { ...TEST_ROUTE, task: "x", type: "observer" }, undefined, undefined, ctx),
-    new RegExp(`Invalid thread type.*Allowed values: ${allowed}`, "i"),
-  );
+  for (const [type, prefix] of [[undefined, "type is required"], ["observer", "Invalid thread type"]]) {
+    const result = await tool.execute("bad", { ...TEST_ROUTE, task: "x", description: "Run work.", type }, undefined, undefined, ctx) as {
+      isError: boolean; content: Array<{ text: string }>;
+    };
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]!.text, new RegExp(`${prefix}.*Allowed values: ${allowed}`, "i"));
+  }
 
   for (const type of THREAD_TYPES) {
-    await tool.execute(type, { ...TEST_ROUTE, task: `create ${type}`, type }, undefined, undefined, ctx);
+    assert.notEqual((await tool.execute(type, { ...TEST_ROUTE, task: `create ${type}`, description: "Run work.", type }, undefined, undefined, ctx)).isError, true);
   }
   assert.deepEqual(calls.map((call) => call.type), [...THREAD_TYPES]);
-  await tool.execute("selected", { ...TEST_ROUTE, task: "review", type: "reviewer", reviewPerspectives: ["Security reviewer"] }, undefined, undefined, ctx);
+  assert.notEqual((await tool.execute("selected", { ...TEST_ROUTE, task: "review", description: "Review work.", type: "reviewer", reviewPerspectives: ["Security reviewer"] }, undefined, undefined, ctx)).isError, true);
   assert.deepEqual(calls.at(-1)?.reviewPerspectives, ["Security reviewer"]);
 });
 
-test("thread tool returns a failed episode with failed status", async () => {
+test("thread descriptions require visible text and accept at most 200 characters", { timeout: 3_000 }, async () => {
+  const { tool, calls } = registeredThreadTool();
+  const base = { ...TEST_ROUTE, task: "x", type: "general" };
+  for (const description of [undefined, "", " \u200b\u3164\u200d\x1b\t", "x".repeat(201)]) {
+    const result = await tool.execute("bad", { ...base, description }, undefined, undefined, ctx);
+    assert.partialDeepStrictEqual(result, { isError: true, content: [{ type: "text", text: "description must be visible text of at most 200 characters." }] });
+  }
+  assert.equal(calls.length, 0);
+  assert.notEqual((await tool.execute("limit", { ...base, description: "🍎".repeat(200) }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls[0]?.description, "🍎".repeat(200));
+  assert.equal(calls[0]?.task, "x");
+});
+
+test("thread rejects a blank Braille description but accepts dotted Braille", { timeout: 3_000 }, async () => {
+  const { tool, calls } = registeredThreadTool();
+  const args = { ...TEST_ROUTE, task: "read", type: "general" };
+  assert.equal((await tool.execute("blank", { ...args, description: " \u2800\u2800 " }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls.length, 0);
+  assert.notEqual((await tool.execute("dot", { ...args, description: "\u2800⠁\u2800⠃" }, undefined, undefined, ctx)).isError, true);
+  assert.equal(calls[0]?.description, "⠁ ⠃");
+});
+
+test("thread tool returns a failed episode with failed status", { timeout: 3_000 }, async () => {
   const { tool } = registeredThreadTool("failed");
-  const result = await tool.execute("failed", { ...TEST_ROUTE, task: "x", type: "general" }, undefined, undefined, ctx) as {
+  const result = await tool.execute("failed", { ...TEST_ROUTE, task: "x", description: "Run work.", type: "general" }, undefined, undefined, ctx) as {
     content: Array<{ text: string }>;
     details: { status: string; episodeId: string };
   };

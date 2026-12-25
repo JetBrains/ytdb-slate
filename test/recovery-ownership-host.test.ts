@@ -17,6 +17,8 @@ import {
 	createCodemodeExtension,
 	type CreateAgentSessionRuntimeFactory,
 	type ExtensionToolContext,
+	type ExtensionAPI,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import {
 	createAssistantMessageEventStream,
@@ -35,10 +37,14 @@ import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
+import { CANCELLED_REASON, renderThreadResult } from "../extension/render.ts";
 import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
+
+const isToolReminderText = (text: string | undefined) => text?.startsWith(WORKER_REMINDER_TEXT) === true;
+const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 
 function deferred(): { promise: Promise<void>; resolve(): void } {
@@ -70,7 +76,7 @@ async function waitUntil(predicate: () => boolean, label: string, ms = 2_000): P
 }
 
 for (const scenario of ["print", "orchestrator", "codemode"] as const) test(
-`real Pi sends the baseline thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
+`real Pi sends the pinned thread declaration on the first request: ${scenario}`, { timeout: 12000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-thread-declaration-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
@@ -227,9 +233,9 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			}
 		} finally { await session.dispose(); }
 	}
-	// Pi 1.10.0 sends the same thread declaration in all three modes.
-	const digest = "c3e642790cdc0effdd1b78ef364f0878856820dde887cc1f148791010ee3b341";
-	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the baseline`);
+	// Pi sends the same thread declaration in all three modes.
+	const digest = "abd982fedf585d456c3d87a588246fdf9fc4894df479963b08c5db598a88ffe4";
+	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
 		for (const [value, tools, excludeTools, expected] of [
@@ -248,6 +254,33 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		}
 	}
 	if (scenario === "print") {
+		await t.test("disabled tools resolve safe renderers without claiming foreign handoff", async () => {
+			setKey(false);
+			for (const custom of [false, true]) {
+				const owner = join(root, `foreign-handoff-${custom}.mjs`);
+				writeFileSync(owner, `export default pi => pi.registerTool({
+					name: "handoff", label: "Foreign handoff", description: "Foreign handoff", parameters: { type: "object" },
+					${custom ? 'renderCall() { return { render() { return ["foreign row"]; } }; },' : ""}
+					async execute() { return { content: [] }; }
+				});`);
+				const session = await open({}, [fixture, owner]);
+				try {
+					const base = (name: string) => session.getToolDefinition(name);
+					const resolve = (name: string) => session.extensionRunner.resolveToolRenderers(name, () => base(name));
+					for (const name of lookupNames) {
+						assert.equal(base(name), undefined);
+						const row = resolve(name);
+						assert.equal(typeof row?.renderCall, "function");
+						assert.equal(typeof row?.renderResult, "function");
+						assert.equal(row?.renderShell, undefined);
+					}
+					const handoff = base("handoff");
+					assert.equal(handoff?.label, "Foreign handoff");
+					assert.equal(typeof handoff?.renderCall === "function", custom);
+					assert.strictEqual(session.extensionRunner.resolveToolRenderers("handoff", () => handoff), handoff);
+				} finally { await session.dispose(); }
+			}
+		});
 		for (const hook of ["turn_start", "tool_result", "mode_exit"] as const) {
 			await t.test(`${hook} does not offer disabled lookups`, async () => {
 				const extension = join(root, `${hook}.ts`);
@@ -680,6 +713,8 @@ type MatrixScenario =
 	| "preflight-provider"
 	| "later-effort"
 	| "recovery-effort"
+	| "recovery-step-edit"
+	| "recovery-step-control"
 	| "compaction"
 	| "compaction-refusal"
 	| "startup-refusal"
@@ -701,6 +736,7 @@ type MatrixScenario =
 	| "cadence-queued-error"
 	| "cadence-extension-stop"
 	| "included-rejected-call"
+	| "included-rejected-call-then-stop"
 	| "startup-assistant-then-ordinary-success"
 	| "compaction-then-cancel"
 	| "recovery-compaction-refusal"
@@ -865,7 +901,11 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 			}
 		}
 		let kind: "tool" | "error" | "overflow" | "text" | "summary" = summarizing ? "summary" : "text";
+		const recoveryStep = state.scenario === "recovery-step-edit" || state.scenario === "recovery-step-control";
+		const sendStep = state.scenario === "recovery-step-edit" && provider === "matrix-primary" && state.primaryCalls === 1;
+		if (!summarizing && recoveryStep && provider !== "matrix-other") kind = sendStep ? "tool" : "error";
 		if (!summarizing && state.scenario === "recovery-effort" && provider === "matrix-primary") kind = "error";
+		if (state.scenario === "included-rejected-call-then-stop" && state.primaryCalls === 1) kind = "tool";
 		const retryObservation = state.scenario.startsWith("observation-retry-");
 		if (!summarizing && provider === "matrix-primary" && state.primaryCalls === 2 &&
 			(state.scenario === "included-retry-success" || (retryObservation && state.scenario !== "observation-retry-stop-omit"))) kind = "error";
@@ -906,6 +946,8 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		const partial = partialScenario && !summarizing && state.primaryCalls === 2;
 		const output = matrixMessage(requestModel, partial ? "tool" : kind,
 			retryObservation ? (state.primaryCalls === 1 ? "No findings." : "follow-up completed answer") : responseText);
+		if (sendStep) output.content = [{ type: "toolCall", name: "slate_step", id: "edited-step", arguments: { label: "PRIVATE STEP" } }];
+		if (recoveryStep && kind === "error") output.errorMessage = "503 service unavailable";
 		if (state.observationEvents && !retryObservation && !summarizing) {
 			const startup = state.primaryCalls === 1;
 			const length = partialScenario
@@ -929,7 +971,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 			const { messages } = _context as { messages: Array<{ content?: unknown }> };
 			const texts = messages.map(message => extractContextText({ messages: [message] }));
 			cadence.push({ provider, messages: texts,
-				reminderBytes: messages.flatMap((message, i) => texts[i]?.startsWith(WORKER_REMINDER_TEXT) ? [Buffer.byteLength(JSON.stringify(message))] : []),
+				reminderBytes: messages.flatMap((message, i) => isToolReminderText(texts[i]) ? [Buffer.byteLength(JSON.stringify(message))] : []),
 				stop: output.stopReason, error: output.errorMessage });
 		}
 		const events = createAssistantMessageEventStream();
@@ -945,7 +987,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		} else if (!summarizing && state.scenario === "startup-teardown-completed-tool" && provider === "matrix-primary" && state.primaryCalls === 2) {
 			state.secondRequestEntered?.();
 			void state.secondRequestGate?.then(() => queueMicrotask(publish));
-		} else if (!summarizing && (state.scenario === "startup-assistant-then-ordinary-success" || state.scenario === "startup-unawaited-then-ordinary-success") && provider === "matrix-primary" && state.primaryCalls === 2) {
+		} else if (!summarizing && (state.scenario === "startup-assistant-then-ordinary-success" || state.scenario === "startup-unawaited-then-ordinary-success" || state.scenario === "included-rejected-call-then-stop") && provider === "matrix-primary" && state.primaryCalls === 2) {
 			state.ordinaryRequestEntered?.();
 			void state.ordinaryRequestGate?.then(() => queueMicrotask(publish));
 		} else if (!summarizing && state.scenario === "compaction-then-cancel" && provider === "matrix-primary" && state.primaryCalls >= 4) {
@@ -1109,6 +1151,7 @@ async function runWorkerRequestMatrixScenario(
 ) {
 	const cadence = scenario.startsWith("cadence-");
 	const observeAnswer = scenario.startsWith("observation-");
+	const recoveryStep = scenario === "recovery-step-edit" || scenario === "recovery-step-control";
 	const cancelObservation = scenario === "observation-length-cancel" || scenario === "observation-partial-length-cancel";
 	const retryCadence = scenario === "cadence-retry" || scenario === "cadence-failover";
 	const retryObservation = scenario.startsWith("observation-retry-");
@@ -1123,7 +1166,7 @@ async function runWorkerRequestMatrixScenario(
 	const settings = {
 		retry: {
 			enabled: true,
-			maxRetries: cancelRetry || retryCadence || scenario === "recovery-effort" || scenario === "recovery-compaction-refusal" || scenario === "included-retry-success" ? 1 : 0,
+			maxRetries: cancelRetry || retryCadence || recoveryStep || scenario === "recovery-effort" || scenario === "recovery-compaction-refusal" || scenario === "included-retry-success" ? 1 : 0,
 			baseDelayMs: cancelRetry ? 1_000 : 0,
 		},
 		compaction: scenario === "compaction" || scenario === "compaction-refusal" || scenario === "recovery-compaction-refusal" || scenario === "compaction-then-cancel" || (observeAnswer && !retryObservation && !scenario.startsWith("observation-boundary"))
@@ -1183,7 +1226,7 @@ async function runWorkerRequestMatrixScenario(
 			commandRan: false,
 			ordinaryInputStarted: false,
 		} : {}),
-		...(scenario === "startup-assistant-then-ordinary-success" || scenario === "startup-unawaited-then-ordinary-success" ? {
+		...(scenario === "startup-assistant-then-ordinary-success" || scenario === "startup-unawaited-then-ordinary-success" || scenario === "included-rejected-call-then-stop" ? {
 			ordinaryRequestEntered: ordinaryRequestEntered.resolve,
 			ordinaryRequestGate: ordinaryRequestGate.promise,
 		} : {}),
@@ -1221,6 +1264,13 @@ export default function (pi: ExtensionAPI) {
       return { compaction: { summary: "test checkpoint", firstKeptEntryId: firstKept.id, tokensBefore: event.preparation.tokensBefore } };
     }
   });
+  if (state.scenario === "recovery-step-edit") {
+    pi.on("turn_end", (event) => {
+      if (event.toolResults[0]?.toolName !== "slate_step") return;
+      return { entries: [{ type: "context_edit", targetId: event.toolResultEntryIds[0],
+        replacement: { content: "Step received." } }] };
+    });
+  }
   if (state.scenario.startsWith("observation-retry-")) {
     pi.on("turn_end", (event) => {
       if (state.primaryCalls === 1 && state.scenario === "observation-retry-cut-cancel") return { entries: [
@@ -1318,7 +1368,7 @@ export default function (pi: ExtensionAPI) {
     }
   });
   pi.on("before_agent_start", async (event, ctx) => {
-    if (state.scenario === "included-rejected-call" && !state.rejectedSubmitted) {
+    if (state.scenario.startsWith("included-rejected-call") && !state.rejectedSubmitted) {
       state.rejectedSubmitted = true;
       pi.sendUserMessage("rejected while streaming without deliverAs");
     }
@@ -1482,7 +1532,8 @@ export default function (pi: ExtensionAPI) {
 				costRating: 50,
 				effort: "max",
 				preferredProvider: "matrix-primary",
-				providers: { "matrix-primary": "primary", "matrix-fallback": "fallback" },
+				providers: { "matrix-primary": "primary", "matrix-fallback": "fallback",
+					...(recoveryStep ? { "matrix-other": "other" } : {}) },
 				guidelines: [],
 				cautions: [],
 			}] } } },
@@ -1500,7 +1551,7 @@ export default function (pi: ExtensionAPI) {
 			cadence ? { writing: { remindTurns } } : {},
 			() => ({ units: [], paths: [hostile], toolNames: ["host_probe"] }),
 			runtime,
-			{ enabled: true, maxRetries: retryCadence ? 1 : 0, baseDelayMs: 0 },
+			{ enabled: true, maxRetries: retryCadence || recoveryStep ? 1 : 0, baseDelayMs: 0 },
 		);
 		if (observeAnswer) {
 			const access = manager as unknown as { openWorkerFor: ThreadManager["openWorkerFor"] };
@@ -1542,7 +1593,7 @@ export default function (pi: ExtensionAPI) {
 						: `run ${scenario}`),
 			},
 			ctx,
-			cancelRetry || cancelObservation || scenario === "compaction-then-cancel" || scenario === "startup-caller-cancel-completed-tool" || scenario === "startup-caller-cancel-no-fact" || scenario === "startup-caller-cancel-fact-and-failure"
+			cancelRetry || cancelObservation || scenario === "included-rejected-call-then-stop" || scenario === "compaction-then-cancel" || scenario === "startup-caller-cancel-completed-tool" || scenario === "startup-caller-cancel-no-fact" || scenario === "startup-caller-cancel-fact-and-failure"
 				? cancelController.signal
 				: undefined,
 		);
@@ -1646,6 +1697,13 @@ export default function (pi: ExtensionAPI) {
 			startupOpenGate.resolve();
 			result = await within(dispatch, `${scenario} production ThreadManager dispatch`, 8_000);
 			await manager.disposeAll();
+		} else if (scenario === "included-rejected-call-then-stop") {
+			await within(ordinaryRequestEntered.promise, "the worker continuation after the tool result", 5_000);
+			assert.equal(state.rejectedSubmitted, true);
+			cancelController.abort();
+			ordinaryRequestGate.resolve();
+			result = await within(dispatch, `${scenario} production ThreadManager dispatch`, 8_000);
+			await manager.disposeAll();
 		} else if (scenario === "compaction-then-cancel") {
 			await within(postCompactionEntered.promise, "the continuation that follows a successful history rewrite", 6_000);
 			assert.equal(state.compactionCalls, 2, "history and turn-prefix rewrites must both succeed before the cancellation");
@@ -1729,6 +1787,23 @@ export default function (pi: ExtensionAPI) {
 		rmSync(root, { recursive: true, force: true });
 	}
 }
+
+test("edited step results do not stop recovery across three real routes", { timeout: 30000 }, async () => {
+	const control = await runWorkerRequestMatrixScenario("recovery-step-control", false, "recover without work");
+	const step = await runWorkerRequestMatrixScenario("recovery-step-edit", false, "recover without work");
+	for (const run of [control, step]) {
+		assert.equal(run.result.episode.status, "ok", run.result.episodeText);
+		assert.equal(run.result.episode.model, "matrix-other/other");
+		assert.deepEqual([run.state.primaryCalls, run.state.fallbackCalls, run.state.otherCalls],
+			run === control ? [2, 2, 1] : [3, 2, 1]);
+	}
+	const entries = step.transcript.trimEnd().split("\n").map(line => JSON.parse(line));
+	const resultEntry = entries.find(entry => entry.message?.toolCallId === "edited-step");
+	assert.ok(resultEntry);
+	assert.deepEqual(entries.filter(entry => entry.type === "context_edit" && entry.targetId === resultEntry.id)
+		.map(entry => entry.replacement.content), [resultEntry.message.content]);
+	assert.doesNotMatch(step.episodeBytes, /PRIVATE STEP|Step received|slate_step/);
+});
 
 test("worker observations use the settled action projection", { timeout: 30_000 }, async (t) => {
 	const startup = ["message_end:stop", "entry_appended:custom_message", "turn_end:stop"];
@@ -1911,20 +1986,20 @@ test("worker cadence skips retry errors and survives same-session failover", { t
 			]);
 			assert.deepEqual(state.cadenceCalls?.filter(c => c.error).map(c => c.error),
 				failover ? ["Connection error.", "Connection error."] : ["Connection error."]);
-			assert.equal(state.cadenceCalls?.[1]?.messages.filter(m => m === WORKER_REMINDER_TEXT).length, 1);
+			assert.equal(state.cadenceCalls?.[1]?.messages.filter(m => m === TOOLS_WITH_STEP).length, 1);
 			assert.deepEqual(state.cadenceCalls?.[2]?.messages, state.cadenceCalls?.[1]?.messages, "Pi retries the same accepted context");
-			const combined = cadence === 2 ? WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE : WORKER_REMINDER_TEXT;
-			const reminders = (messages: string[]) => messages.filter(message => message.startsWith(WORKER_REMINDER_TEXT));
+			const combined = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
+			const reminders = (messages: string[]) => messages.filter(isToolReminderText);
 			assert.deepEqual(state.cadenceCalls?.map(c => reminders(c.messages)), [
-				[], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT], ...(failover ? [[WORKER_REMINDER_TEXT]] : []),
-				[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, combined],
+				[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], ...(failover ? [[TOOLS_WITH_STEP]] : []),
+				[TOOLS_WITH_STEP, TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined],
 			]);
 			assert.deepEqual(state.cadenceCalls?.map(c => c.messages.some(message => message.startsWith("The previous attempt was interrupted by a model API failure."))),
 				expectedRoutes.map(route => route === "fallback"));
 			const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 			assert.equal(entries.filter(entry => entry.type === "session").length, 1);
 			assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]), [
-				[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [combined, false],
+				[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false],
 			]);
 			assert.equal(state.compactionCalls, 0);
 			assert.equal(state.toolCalls, 3);
@@ -1944,14 +2019,14 @@ test("a failed turn leaves cadence unchanged for real queued work", { timeout: 1
 			["matrix-primary", "toolUse", undefined], ["matrix-primary", "toolUse", undefined], ["matrix-primary", "stop", undefined],
 		]);
 		assert.deepEqual(calls.map(c => c.messages.includes("Canary ordinary queued work.")), [false, false, true, true, true]);
-		const last = cadence === 2 ? WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE : WORKER_REMINDER_TEXT;
-		assert.deepEqual(calls.map(c => c.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT))), [
-			[], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT], [WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT],
-			[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, last],
+		const last = cadence === 2 ? TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE : TOOLS_WITH_STEP;
+		assert.deepEqual(calls.map(c => c.messages.filter(isToolReminderText)), [
+			[], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP], [TOOLS_WITH_STEP, TOOLS_WITH_STEP],
+			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, last],
 		]);
 		const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 		assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-			[[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [last, false]]);
+			[[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [last, false]]);
 		assert.equal(state.toolCalls, 3);
 		assert.equal(state.compactionCalls, 0);
 		assert.equal(result.episode.status, "failed");
@@ -1969,7 +2044,7 @@ test("an extension can stop a worker before a due reminder reaches a provider", 
 		assert.deepEqual(state.cadenceCalls?.map(c => [c.provider, c.stop]), [
 			["matrix-primary", "toolUse"], ["matrix-primary", "toolUse"],
 		]);
-		assert.deepEqual(state.cadenceCalls?.map(c => c.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT))), [[], [WORKER_REMINDER_TEXT]]);
+		assert.deepEqual(state.cadenceCalls?.map(c => c.messages.filter(m => m.startsWith(TOOLS_WITH_STEP))), [[], [TOOLS_WITH_STEP]]);
 		const entries = transcript.trim().split("\n").map(line => JSON.parse(line));
 		assert.deepEqual(entries.filter(e => e.type === "message" && e.message.role === "toolResult")
 			.map(e => [e.message.toolCallId, e.message.content, e.message.isError]), [
@@ -1977,7 +2052,7 @@ test("an extension can stop a worker before a due reminder reaches a provider", 
 			["cadence-tool-1", [{ type: "text", text: "Operation aborted" }], true],
 		]);
 		assert.deepEqual(entries.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-			[[WORKER_REMINDER_TEXT, false]]);
+			[[TOOLS_WITH_STEP, false]]);
 		assert.match(result.episodeText, /retained matrix tool result/);
 		assert.match(result.episodeText, /Operation aborted/);
 		assert.ok(result.warnings.includes("slate: completed tool calls failed: host_probe (1)."));
@@ -1989,20 +2064,110 @@ test("worker role selection renders the exact cadence form in the real provider 
 	for (const role of THREAD_TYPES) {
 		const { state, transcript, result } = await runWorkerRequestMatrixScenario("cadence-retry", false, undefined, 2, role);
 		const body = role === "reviewer" || role === "adversarial" ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE;
-		const combined = WORKER_REMINDER_TEXT + "\n\n" + body;
+		const combined = TOOLS_WITH_STEP + "\n\n" + body;
 		assert.equal(result.episode.status, "ok", role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(m => m.startsWith(WORKER_REMINDER_TEXT)),
-			[WORKER_REMINDER_TEXT, WORKER_REMINDER_TEXT, combined], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(isToolReminderText),
+			[TOOLS_WITH_STEP, TOOLS_WITH_STEP, combined], role);
 		const lines = transcript.split("\n").filter(line => line && JSON.parse(line).customType === WORKER_REMINDER_CUSTOM_TYPE);
 		assert.deepEqual(lines.map(line => {
 			const entry = JSON.parse(line);
 			return [entry.content, entry.display];
-		}), [[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT, false], [combined, false]], role);
+		}), [[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false]], role);
 		const short = role === "reviewer" || role === "adversarial";
-		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [499, 499, short ? 1046 : 1679], role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [409, 409, short ? 956 : 1589], role);
+		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, short ? 1131 : 1764], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, short ? 1041 : 1674], role);
 	}
 });
+
+for (const phase of ["retry wait", "prompt preparation"] as const) {
+	test(`real worker stop during ${phase} renders cancelled`, { timeout: 10_000 }, async t => {
+		const root = mkdtempSync(join(tmpdir(), "slate-stop-row-host-"));
+		const agent = join(root, "agent");
+		const project = join(root, "project");
+		mkdirSync(agent);
+		mkdirSync(project);
+		writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 3000 } }));
+		for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" })) {
+			const previous = process.env[key];
+			process.env[key] = value;
+			t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+		}
+		const entered = deferred(), release = deferred();
+		const key = Symbol.for(`stop-row-fixture:${root}`);
+		const globals = globalThis as Record<symbol, unknown>;
+		globals[key] = { entered, release };
+		const input = join(root, "slow-input.mjs");
+		writeFileSync(input, `export default pi => pi.on("input", async () => {
+			const { entered, release } = globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(key))})];
+			entered.resolve();
+			await release.promise;
+		});`);
+		const model = { ...matrixModel("stop-row", "fixture"), reasoning: false };
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
+		let requests = 0;
+		const stream: ProviderStreams["streamSimple"] = selected => {
+			requests++;
+			const error = matrixMessage(selected, "error");
+			error.errorMessage = "503 service unavailable";
+			const output = createAssistantMessageEventStream();
+			output.push({ type: "error", reason: "error", error });
+			output.end();
+			return output;
+		};
+		modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
+		} } }));
+		const ctx = {
+			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
+			sessionManager: { getSessionId: () => "stop-row" },
+		} as ExtensionToolContext;
+		const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{
+			model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: model.provider,
+			providers: { [model.provider]: model.id }, guidelines: [], cautions: [],
+		}] } } } });
+		const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+		const manager = new ThreadManager(store, loadConfig(project, true, () => {}),
+			() => ({ units: [], paths: phase === "prompt preparation" ? [input] : [], toolNames: [] }), runtime);
+		const stop = new AbortController();
+		t.after(async () => {
+			stop.abort();
+			release.resolve();
+			try { await manager.disposeAll(); }
+			finally {
+				delete globals[key];
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+		if (phase === "retry wait") {
+			const access = manager as unknown as { openWorkerFor: ThreadManager["openWorkerFor"] };
+			const open = access.openWorkerFor.bind(manager);
+			access.openWorkerFor = args => open({ ...args, observeSession(worker) {
+				args.observeSession?.(worker);
+				worker.subscribe(event => { if (event.type === "auto_retry_start") entered.resolve(); });
+			} });
+		}
+		let tool!: ToolDefinition;
+		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
+		const result = Promise.resolve(tool.execute("thread", {
+			task: "Perform the fixture task.", description: "Run a fixture.", type: "general", model: "fixture", reason: "fixture",
+		}, stop.signal, undefined, ctx));
+		await within(entered.promise, phase);
+		stop.abort();
+		release.resolve();
+		const output = await within(result, "cancelled tool result");
+		assert.equal(requests, phase === "retry wait" ? 1 : 0);
+		assert.equal(output.isError, true);
+		assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+		assert.equal(store.threads.get("t1")?.status, "cancelled");
+		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
+		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
+			const view = renderThreadResult(saved, { expanded }, theme).render(120);
+			assert.equal(view[0]!.trim(), "✗ t1 cancelled");
+			assert.equal(view[1]!.trim(), CANCELLED_REASON);
+		}
+	});
+}
 
 test("real worker reopening keeps ordinary records but starts fresh cadence", { timeout: 15_000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-cadence-reopen-host-"));
@@ -2083,7 +2248,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const index = received.length;
 		await worker.prompt("CADENCE_PROMPT " + label + (read ? " read" : ""));
 		assert.equal(received.length - index, read ? 2 : 1);
-		return received.at(-1)?.filter(m => m.startsWith(WORKER_REMINDER_TEXT));
+		return received.at(-1)?.filter(isToolReminderText);
 	};
 
 	await prompt(trusted, "first tool-free");
@@ -2091,11 +2256,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	await prompt(denied, "denied tool-free");
 	await prompt(projectOnly, "untrusted tool-free one");
 	await prompt(projectOnly, "untrusted tool-free two");
-	assert.deepEqual(await prompt(projectOnly, "untrusted project settings", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(trusted, "first trusted", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(home, "authenticated home", true), [WORKER_REMINDER_TEXT + "\n\n" + REVIEWER_WRITING_GUIDANCE]);
-	assert.deepEqual(await prompt(denied, "copied home", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(trusted, "second trusted", true), [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(projectOnly, "untrusted project settings", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(trusted, "first trusted", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(home, "authenticated home", true), [TOOLS_WITH_STEP + "\n\n" + REVIEWER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(denied, "copied home", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(trusted, "second trusted", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const sessionFile = trusted.sessionFile;
 	assert.ok(sessionFile);
 	const original = readFileSync(sessionFile, "utf8");
@@ -2104,8 +2269,8 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	const reopened = await open(true, loadConfig(project, true, warn), sessionFile);
 	assert.equal(reopened.sessionFile, sessionFile);
 	assert.deepEqual(JSON.parse(JSON.stringify(reopened.sessionManager.buildSessionProjection().messages)), projected);
-	assert.deepEqual(await prompt(reopened, "fresh counter", true), [WORKER_REMINDER_TEXT]);
-	assert.deepEqual(await prompt(reopened, "continuing counter", true), [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(reopened, "fresh counter", true), [TOOLS_WITH_STEP]);
+	assert.deepEqual(await prompt(reopened, "continuing counter", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const appended = readFileSync(sessionFile, "utf8");
 	assert.ok(appended.startsWith(original));
 	const suffix = appended.slice(original.length).trim().split("\n").map(line => JSON.parse(line));
@@ -2114,7 +2279,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	assert.deepEqual(suffix.filter(e => e.type === "message" && e.message.role === "assistant" && e.message.stopReason === "stop")
 		.map(e => e.message.content), Array.from({ length: 2 }, () => [{ type: "text", text: "CADENCE_SAVED_ANSWER" }]));
 	assert.deepEqual(suffix.filter(e => e.customType === WORKER_REMINDER_CUSTOM_TYPE).map(e => [e.content, e.display]),
-		[[WORKER_REMINDER_TEXT, false], [WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE, false]]);
+		[[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE, false]]);
 });
 
 test("production ThreadManager and real Pi workers guard preflight, later-turn, recovery, and compaction requests", { timeout: 60_000 }, async (t) => {
@@ -2356,6 +2521,14 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(state.primaryCalls, 1, "the rejected call starts no extra provider request");
 		assert.equal(result.episode.status, "failed");
 		assert.match(result.thread.outcomeReason ?? "", /included message call failed: Agent is already processing\. Specify streamingBehavior \('steer' or 'followUp'\) to queue the message\./);
+	});
+
+	await t.test("a stop during the continuation after an included message rejection displays cancelled", { timeout: 15_000 }, async () => {
+		const { result, state } = await runWorkerRequestMatrixScenario("included-rejected-call-then-stop");
+		assert.equal(state.primaryCalls, 2);
+		assert.equal(state.toolCalls, 1);
+		assert.equal(result.episode.status, "failed");
+		assert.equal(result.display?.displayStatus, "cancelled");
 	});
 
 	await t.test("a deferred agent_settled command error fails without relying on a warning pattern", { timeout: 15_000 }, async () => {

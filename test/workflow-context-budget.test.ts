@@ -973,15 +973,15 @@ function table(rows: string[], costs: string[], entries: string[], measures: [nu
 test("both worker reminder publications match the measured representations", () => {
   const timestamp = 1730000000000;
   const rows = [
-    ["Tools only", "", 0, 0, 330, 383, 409, 499],
-    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1180, 1163, 1493, 1563, 1589, 1679],
-    ["Tools with short writing guidance", REVIEWER_WRITING_GUIDANCE, 562, 545, 875, 930, 956, 1046],
+    ["Tools only", "", 0, 0, 415, 468, 494, 584],
+    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1180, 1163, 1578, 1648, 1674, 1764],
+    ["Tools with short writing guidance", REVIEWER_WRITING_GUIDANCE, 562, 545, 960, 1015, 1041, 1131],
   ] as const;
   const docs = [paths.CONTEXT_BUDGET_DOC, join(directory, "../verification/README.md")].map((file) => readFileSync(file, "utf8"));
   for (const [form, body, standaloneBytes, addedBytes, ...expected] of rows) {
     const standalone = body && `${WRITING_REMINDER_HEADER}\n\n${body}`;
     const increment = body && `\n\n${body}`;
-    const content = WORKER_REMINDER_TEXT + increment;
+    const content = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls." + increment;
     const [converted] = convertToLlm([{ role: "custom", content, customType: WORKER_REMINDER_CUSTOM_TYPE, display: false, timestamp }]);
     assert.ok(converted);
     const { timestamp: convertedTimestamp, ...withoutTimestamp } = converted;

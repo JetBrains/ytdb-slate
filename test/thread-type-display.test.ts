@@ -10,6 +10,7 @@ import { renderCompactCall, renderThreadResult } from "../extension/render.ts";
 import { effectiveThreadType, SlateStore, type ThreadRecord, type ThreadType } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import { registerSlateTools } from "../extension/tools.ts";
+import { createThreadPanelSession } from "../extension/thread-panel.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 
 function record(overrides: Partial<ThreadRecord>): ThreadRecord {
@@ -101,7 +102,7 @@ function firstLine(component: { render(width: number): readonly string[] }): str
   return component.render(200)[0]?.trimEnd() ?? "";
 }
 
-test("mode refresh keeps pause on the status line without a thread widget", async () => {
+test("mode refresh keeps pause on the status line and does not add a widget in RPC", async () => {
   const appended: unknown[] = [];
   const widgets: string[] = [];
   const statuses: Array<{ key: string; text: string | undefined }> = [];
@@ -121,12 +122,14 @@ test("mode refresh keeps pause on the status line without a thread widget", asyn
   store.orchestratorMode = true;
   store.threads.set("t1", record({ id: "t1", status: "running", episodeId: "t1.e1" }));
   const writing: { showStatus?: boolean } = {};
+  const panel = createThreadPanelSession(() => ({ running: [], waiting: 0 }));
   registerSlateMode(
     pi,
     store,
     { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
     () => ({ writing }),
     () => EMPTY_WORKER_EXTENSION_SET,
+    undefined, undefined, undefined, undefined, undefined, undefined, panel.setMode,
   );
   const sessionStart = handlers.get("session_start");
   assert.ok(sessionStart);
@@ -156,7 +159,7 @@ test("mode refresh keeps pause on the status line without a thread widget", asyn
   store.orchestratorMode = false;
   store.save();
   assert.deepEqual(statuses.at(-1), { key: "slate", text: undefined });
-  assert.equal(widgets.includes("slate"), false);
+  assert.deepEqual(widgets, []);
 });
 
 test("TUI status themes each segment and hides writing without showStatus", async () => {
@@ -462,7 +465,7 @@ test("threads listing exposes a sanitized request and model divergence", async (
   assert.doesNotMatch(same.content[0]?.text ?? "", /different from requested|reason=/);
 });
 
-test("a new dispatch call keeps type in expanded arguments only", () => {
+test("a new dispatch call falls back to the thread name", () => {
   const { registered } = toolsFixture([]);
   const threadTool = registered.get("thread");
   assert.ok(threadTool?.renderCall);
@@ -479,14 +482,13 @@ test("dispatch call lines omit routine type and model details", () => {
     const rendered: { render(width: number): string[] } = threadTool.renderCall({ name: entry.name, type: entry.type, task: "Inspect", model: "fixture", reason: "test fixture" }, theme);
     assert.equal(firstLine(rendered), `thread ${entry.name}`);
     const expanded = renderCompactCall("thread", { type: entry.type, model: "fixture" }, theme, { expanded: true }).render(1000).join("\n");
-    assert.ok(expanded.includes(`"type": "${entry.type}"`));
-    assert.ok(expanded.includes('"model": "fixture"'));
-    const result = renderThreadResult({ details: { type: entry.type } }, { expanded: true }, theme).render(1000).join("\n");
-    assert.ok(result.includes(`"type": "${entry.type}"`));
+    assert.equal(expanded.trim(), "thread");
+    const result = renderThreadResult({ details: { type: entry.type, done: true } }, { expanded: true }, theme).render(1000).join("\n");
+    assert.match(result, new RegExp(`\\ntype: ${entry.type}\\s*$`));
   }
 });
 
-test("thread tool populates type details for progress and completion", async () => {
+test("thread tool populates type details for progress and completion", { timeout: 3_000 }, async () => {
   const reviewer = record({ id: "t1", name: "reviewer", type: "reviewer" });
   const { registered } = toolsFixture([reviewer]);
   const threadTool = registered.get("thread");
@@ -498,14 +500,15 @@ test("thread tool populates type details for progress and completion", async () 
 
   const result = await threadTool.execute(
     "call",
-    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect" },
+    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect", description: "Inspect the result." },
     undefined,
     (update: {
       content?: Array<{ type: string; text?: string }>;
       details?: { type?: string; done?: boolean };
     }) => updates.push(update),
     ctx,
-  ) as { content: Array<{ type: string; text: string }>; details: { type?: string } };
+  ) as { isError?: boolean; content: Array<{ type: string; text: string }>; details: { type?: string } };
+  assert.notEqual(result.isError, true);
 
   assert.equal(updates.length, 2);
   assert.deepEqual(updates.map((update) => update.details?.done), [false, true]);
@@ -541,14 +544,14 @@ test("dispatch result lines show status without episode or type details", () => 
       { expanded: false },
       theme,
     );
-    assert.equal(firstLine(completed), `✓ ${type} done`);
+    assert.equal(firstLine(completed), `✓ ${type} successful`);
 
     const expanded = renderThreadResult(
       { content: [{ type: "text", text: "episode" }], details: { ...details, done: true } },
       { expanded: true },
       theme,
     );
-    assert.equal(firstLine(expanded), `✓ ${type} done`);
+    assert.equal(firstLine(expanded), `✓ ${type} successful`);
   }
 });
 
@@ -573,8 +576,8 @@ test("result rendering normalizes unknown, absent, and malformed stored types", 
       theme,
     );
     assert.equal(firstLine(progress), "⏳ safe running");
-    assert.equal(firstLine(collapsed), "✓ safe done");
-    assert.equal(firstLine(expanded), "✓ safe done");
+    assert.equal(firstLine(collapsed), "✓ safe successful");
+    assert.equal(firstLine(expanded), "✓ safe successful");
   }
 });
 

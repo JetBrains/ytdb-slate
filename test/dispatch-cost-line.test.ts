@@ -85,14 +85,17 @@ async function renderedCostLine(
   assert.ok(registered, "the thread tool must be registered");
   const result = await registered.execute(
     "call-1",
-    { ...TEST_ROUTE, task: "measure cost", type: "general", model: requestedModel },
+    { ...TEST_ROUTE, task: "measure cost", description: "Measure cost.", type: "general", model: requestedModel },
     undefined,
     undefined,
     {} as ExtensionContext,
   );
   const text = result.content[0]?.text;
   assert.ok(text, "the thread result must contain text");
-  return text.split("\n")[1] ?? "";
+  const cost = text.split("\n")[1] ?? "";
+  assert.deepEqual(result.content, [{ type: "text",
+    text: `[episode ${record.id} | thread ${thread.id} "${thread.name}" | STATUS: OK]\n${cost}\n\n> episode` }]);
+  return cost;
 }
 
 test("dispatch cost totals recorded dollars from all three sources", { timeout: 1000 }, async () => {

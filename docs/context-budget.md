@@ -149,11 +149,12 @@ reminder fires. Later requests resend it with the rest of the conversation.
 ## What always-loaded tool definitions cost the budget
 
 The registered `thread` tool description is 973 UTF-8 bytes. Its serialized
-parameter schema is 2,137 bytes from `JSON.stringify(parameters)`. The schema
-requires logical `model` and `reason`. It includes the bounded `context` list,
+parameter schema is 2,252 bytes from `JSON.stringify(parameters)`. The schema
+requires a logical `model`, a `reason` and a task `description` for the user.
+The description has a 200-character limit. The schema includes the bounded `context` list,
 the optional implementer `trackNumber` with canonical dotted identifiers,
 the built-in `reviewPerspectives` list, and the 200-character reason limit.
-The two values total 3,110 bytes before provider
+The two values total 3,225 bytes before provider
 framing. The figure excludes the tool name, prompt text, and outer serialization.
 
 ## Compaction policy
@@ -399,13 +400,16 @@ validation, and recovery.
 
 Slate queues one hidden tool reminder per eligible tool round. When writing
 is due and permitted, the same reminder adds the role's writing guidance.
-Use Pi 1.6.0 to reproduce these UTF-8 byte counts.
+Use pi 1.11.0 to reproduce these UTF-8 byte counts.
+The table includes the step sentence.
+When a worker extension owns the step tool name, each size is 85 bytes smaller.
+An announcement from Slate's step tool alone sends no reminder.
 
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
-| Tools only | 330 | 383 | 409 | 499 |
-| Tools with full writing guidance | 1,493 | 1,563 | 1,589 | 1,679 |
-| Tools with short writing guidance | 875 | 930 | 956 | 1,046 |
+| Tools only | 415 | 468 | 494 | 584 |
+| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
+| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
 
 The standalone writing form includes its header. It uses 1,180 bytes for
 the full form and 562 for the short form. Slate caps it at 1,180 content bytes

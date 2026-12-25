@@ -1853,11 +1853,14 @@ answer after the follow-up.
 
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
-| Tools only | 330 | 383 | 409 | 499 |
-| Tools with full writing guidance | 1,493 | 1,563 | 1,589 | 1,679 |
-| Tools with short writing guidance | 875 | 930 | 956 | 1,046 |
+| Tools only | 415 | 468 | 494 | 584 |
+| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
+| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
 
-Use Pi 1.6.0 to reproduce these UTF-8 byte counts.
+Use pi 1.11.0 to reproduce these UTF-8 byte counts with the Slate step tool active.
+The step sentence adds 85 bytes in every representation.
+The normal cases put a step before the reads in one response and after a read in another.
+They require the step results in the worker history and exclude them from the compressor request and episode.
 The normal runs measure full and tools-only provider objects with timestamps
 and the saved lines with line feeds. The real worker role tests also measure
 the short form at both points.

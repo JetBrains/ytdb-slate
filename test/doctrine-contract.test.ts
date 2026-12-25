@@ -35,6 +35,7 @@ class FakeExtensionApi {
 
   registerCommand(name: string, command: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }): void { this.commands.set(name, command); }
   registerTool(): void {}
+  registerToolRenderer(): void {}
   getActiveTools(): string[] { return []; }
   setActiveTools(): void {}
   getAllTools(): Array<{ name: string }> { return []; }
