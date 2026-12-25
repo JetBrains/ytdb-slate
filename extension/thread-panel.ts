@@ -66,9 +66,17 @@ function duration(ms: number): string {
 type PanelTarget = { row: number; start: number; end: number; id: string };
 
 export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain,
-	targets?: PanelTarget[]): string[] {
+	targets?: PanelTarget[], border = dim): string[] {
 	const lineLimit = Math.min(3, Math.floor(rows / 5));
 	if (width < 1 || lineLimit < 1) return [];
+	const lines = renderPanelContent(state, now, width, lineLimit, dim, targets);
+	while (lines.length < lineLimit) lines.push("");
+	if (rows >= 6) lines.push(border("─".repeat(width)));
+	return lines;
+}
+
+function renderPanelContent(state: ThreadOccupancy, now: number, width: number, lineLimit: number, dim: Dim,
+	targets?: PanelTarget[]): string[] {
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
 	const count = `${state.running.length} running${state.waiting ? `, ${state.waiting} waiting` : ""}`;
 	const summary = () => [dim(cut(count, width))];
@@ -254,7 +262,8 @@ export function createThreadPanelSession(read: () => ThreadOccupancy,
 						if (!visible() || restore?.part !== part) return [];
 						const { rows, columns } = host!.terminal;
 						const targets: PanelTarget[] = [];
-						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text), targets);
+						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text), targets,
+							(text) => (ctx.ui.theme ?? theme!).fg("borderMuted", text));
 						targetsByLines.set(lines, targets);
 						lastDraw = { width, columns };
 						lastText = lines.map(stripTerminalSequences).join("\n");

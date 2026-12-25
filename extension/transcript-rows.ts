@@ -345,6 +345,7 @@ export class TranscriptRows {
 	effort = "";
 	taskRow?: TranscriptRow;
 	damaged = false;
+	private hasMessage = false;
 	private calls = new Map<string, ToolPart>();
 	private sources = new Map<string, string>();
 	private ui: TUI;
@@ -520,8 +521,14 @@ export class TranscriptRows {
 
 	private appendEntry(entry: TranscriptEntry): void {
 		switch (entry.type) {
-			case "message": this.message(object(entry.message)); break;
-			case "custom_message": this.message({ ...entry, role: "custom" }); break;
+			case "message":
+				this.hasMessage = true;
+				this.message(object(entry.message));
+				break;
+			case "custom_message":
+				this.hasMessage = true;
+				this.message({ ...entry, role: "custom" });
+				break;
 			case "custom": {
 				if (entry.customType !== "slate-transcript-tool") break;
 				const { toolCallId, toolName } = object(entry.data);
@@ -537,11 +544,11 @@ export class TranscriptRows {
 			}
 			case "model_change":
 				this.model = [entry.provider, entry.modelId].map(value => transcriptText(string(value), true)).join("/");
-				this.plain(`Model: ${this.model}`);
+				if (this.hasMessage) this.plain(`Model: ${this.model}`);
 				break;
 			case "thinking_level_change":
 				this.effort = transcriptText(string(entry.thinkingLevel), true);
-				this.plain(`Effort: ${this.effort || "unknown"}`);
+				if (this.hasMessage) this.plain(`Effort: ${this.effort || "unknown"}`);
 				break;
 			case "compaction":
 			case "branch_summary": {

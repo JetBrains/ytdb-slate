@@ -6,7 +6,7 @@ import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
-	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted", text: string) => string;
+	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted" | "mdLink", text: string) => string;
 	bold: (text: string) => string;
 };
 type DisplayContext = {
@@ -183,8 +183,8 @@ class RowText extends Text {
 	private fitted?: { width: number; lines: string[] };
 	private readonly sourceText: string;
 	private readonly indent: boolean;
-	private readonly mark: boolean;
-	constructor(text: string, indent = false, mark = false) {
+	private readonly mark: string;
+	constructor(text: string, indent = false, mark = "") {
 		super(text, 0, 0);
 		this.sourceText = text;
 		this.indent = indent;
@@ -199,7 +199,7 @@ class RowText extends Text {
 		if (this.fitted?.width === width) return this.fitted.lines;
 		const lines = this.mark
 			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
-				.flatMap(line => width === 1 ? ["|"] : fitRowLine(line, width, "|"))
+				.flatMap(line => width === 1 ? [this.mark] : fitRowLine(line, width, this.mark))
 				.slice(-DISPLAY_LINES)
 			: this.indent
 				? this.sourceText.split("\n").flatMap(text => {
@@ -229,10 +229,10 @@ class ThreadRow extends RowText {
 	private readonly warningsAndFacts: RowText[];
 	private cache?: { width: number; lines: string[] };
 
-	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[]) {
+	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[], mark: string) {
 		super(status, true);
 		this.reason = new RowText(reason, true);
-		this.marked = new RowText(marked, false, true);
+		this.marked = new RowText(marked, false, mark);
 		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line, true));
 	}
 
@@ -246,7 +246,7 @@ class ThreadRow extends RowText {
 	}
 }
 
-function longThreadRow(details: DisplayDetails, status: string, title: string, errorText: string | undefined) {
+function longThreadRow(details: DisplayDetails, status: string, title: string, errorText: string | undefined, mark: string) {
 	const live = status === "waiting" || status === "running";
 	const finished = status === "successful" || status === "failed" || status === "cancelled" || details.done === true;
 	const statusReason = fullLine(details.displayStatusReason);
@@ -277,7 +277,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
 	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
-	return new ThreadRow(title, reasons.join("\n"), marked, warnings);
+	return new ThreadRow(title, reasons.join("\n"), marked, warnings, mark);
 }
 
 function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
@@ -337,10 +337,11 @@ export function renderCompactResult(
 		const withLabel = (row: Text) => {
 			const id = details.threadId;
 			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
-				? transcriptRow(row, step, id, context.state, transcript) : row;
+				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
 		};
 		if (expanded && tool === "thread") {
-			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
+			const mark = transcript?.visible() ? "│" : "|";
+			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0], mark));
 		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
@@ -497,7 +498,7 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 }
 
 function transcriptRow(row: Text, step: string, id: string, owner: object,
-	{ visible, click, paintedLine }: TranscriptRowInput): Component {
+	{ visible, click, paintedLine }: TranscriptRowInput, theme: ThemeLike): Component {
 	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 	let cached: { source: readonly string[]; lines: string[] } | undefined;
 	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
@@ -508,7 +509,8 @@ function transcriptRow(row: Text, step: string, id: string, owner: object,
 			if (!fits(width)) return source;
 			if (cached?.source !== source) {
 				const labelRow = stepRow?.render(width).length ?? 0;
-				cached = { source, lines: [...source.slice(0, labelRow), TRANSCRIPT_LABEL, ...source.slice(labelRow)] };
+				const label = theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`);
+				cached = { source, lines: [...source.slice(0, labelRow), label, ...source.slice(labelRow)] };
 			}
 			return cached.lines;
 		},
