@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { defaultRow, renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
+import { type TranscriptRowInput, defaultRow, renderCompactCall, renderCompactResult, renderThreadCall, renderThreadResult, type DisplayDetails } from "./render.ts";
 import {
 	displayThreadType,
 	isModelSpec,
@@ -386,7 +386,8 @@ function listThreads(
 	return { text: lines.join("\n"), details: { count, failedCount: totals.failed } };
 }
 
-export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager): void {
+export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager,
+	transcript?: TranscriptRowInput): void {
 	const parameters = Type.Object({
 		name: Type.Optional(Type.String({ description: "Short name for a NEW thread (e.g. \"recon\")" })),
 		trackNumber: Type.Optional(Type.Union([
@@ -619,7 +620,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			return renderThreadCall(args, theme, context);
 		},
 		renderResult(result, options, theme, context) {
-			return renderThreadResult(result, { ...options, threadDevMode: getManager().getConfig().threadDevMode === true }, theme, context);
+			return renderThreadResult(result, { ...options, threadDevMode: getManager().getConfig().threadDevMode === true }, theme, context,
+				transcript?.visible, transcript?.click, transcript?.paintedLine);
 		},
 	});
 

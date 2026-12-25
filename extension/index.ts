@@ -123,9 +123,9 @@ export default function (pi: ExtensionAPI) {
 		if (name === "thread_status" || name === "thread_result" || name === "handoff") return defaultRow(name);
 		return undefined;
 	});
-	registerSlateTools(pi, store, () => manager);
-	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 	const transcript = registerThreadTranscript(pi, store, () => manager);
+	registerSlateTools(pi, store, () => manager, transcript);
+	const lookupTools = createThreadLookupTools(pi, store, () => manager);
 
 	// The base-model tracker's only event ingest. Registered once, reads the LIVE
 	// tracker, and pairs each event with the thinking level pi has already clamped
@@ -227,7 +227,7 @@ export default function (pi: ExtensionAPI) {
 		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 		commitCodemodeLimit(config.maxConcurrent);
 		manager = nextManager;
-		panel = createThreadPanelSession(() => nextManager.occupancy());
+		panel = createThreadPanelSession(() => nextManager.occupancy(), transcript.click);
 		store.restore(ctx);
 		transcript.start(ctx);
 		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);

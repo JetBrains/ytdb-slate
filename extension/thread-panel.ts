@@ -1,10 +1,10 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, type TUI, Container, VStack, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { prepareRowLine, protectDisplay } from "./render.ts";
+import { type Component, type TUI, type TuiMouseEvent, Container, VStack, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type createTranscriptClick, prepareRowLine, protectDisplay } from "./render.ts";
 import type { ThreadOccupancy } from "./threads.ts";
 
 export const THREAD_PANEL_WIDGET = "slate-thread-panel";
-const EMPTY = "No threads are running. This panel shows running threads and their tasks.";
+const EMPTY = "No running threads. Click a thread here or [transcript] in its row to read it.";
 const LTR = "\u200e";
 const ISOLATE = "\u2066";
 const END_ISOLATE = "\u2069";
@@ -63,7 +63,10 @@ function duration(ms: number): string {
 	return minutes < 60 ? `${minutes}:${ss}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${ss}`;
 }
 
-export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain): string[] {
+type PanelTarget = { row: number; start: number; end: number; id: string };
+
+export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain,
+	targets?: PanelTarget[]): string[] {
 	const lineLimit = Math.min(3, Math.floor(rows / 5));
 	if (width < 1 || lineLimit < 1) return [];
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
@@ -94,6 +97,7 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 	if (!shown) return summary();
 	const lines = Math.ceil((shown + Number(withCount)) / columns);
 	const output = Array.from({ length: lines }, () => "");
+	const entriesDrawn: PanelTarget[] = [];
 	for (let i = 0; i < shown + Number(withCount); i++) {
 		const row = i % lines;
 		const entry = i < shown ? entries[i] : undefined;
@@ -114,10 +118,17 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 			text = cut(text, cellWidth);
 		}
 		const padding = i + lines < shown + Number(withCount) ? " ".repeat(Math.max(0, cellWidth - visibleWidth(text + details))) : "";
+		if (targets && entry) {
+			const start = Math.floor(i / lines) * (cellWidth + 3);
+			entriesDrawn.push({ row, start: start + text.length - text.trimStart().length,
+				end: start + visibleWidth(text + details), id: entry.id });
+		}
 		const cell = entry ? text + (details ? dim(details) : "") : dim((i >= lines ? LTR : "") + text);
 		output[row] = output[row]! + (i >= lines ? ` ${LTR}${dim("|")} ` : "") + ISOLATE + cell + END_ISOLATE + padding;
 	}
-	return output.every((line) => visibleWidth(prepareRowLine(line, " ")) <= width) ? output : summary();
+	if (!output.every((line) => visibleWidth(prepareRowLine(line, " ")) <= width)) return summary();
+	targets?.push(...entriesDrawn);
+	return output;
 }
 
 // Pi uses this symbol to expose the children of its layout components.
@@ -130,6 +141,7 @@ interface LayoutNode {
 interface PanelTui extends TUI {
 	readonly layoutRoot?: Component;
 	readonly stopped?: boolean;
+	readonly currentLayout?: { width: number; height: number; renderCache?: Map<Component, Map<number, string[]>> };
 	setLayoutRoot?(root: Component): void;
 }
 
@@ -158,7 +170,8 @@ function containsPart(root: Component, part: Component): boolean {
 
 const NOTICE = "slate: The running thread panel is unavailable in this session.";
 
-export function createThreadPanelSession(read: () => ThreadOccupancy) {
+export function createThreadPanelSession(read: () => ThreadOccupancy,
+	click?: ReturnType<typeof createTranscriptClick>) {
 	let ended = false;
 	let current: { stop(removeWidget: boolean): void } | undefined;
 
@@ -179,6 +192,7 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 		let now: number;
 		let lastDraw: { width: number; columns: number } | undefined;
 		let lastText = "";
+		const targetsByLines = new WeakMap<string[], PanelTarget[]>();
 		const notice = () => {
 			if (notified) return;
 			notified = true;
@@ -225,11 +239,23 @@ export function createThreadPanelSession(read: () => ThreadOccupancy) {
 		const createPart = (): Component => {
 			const part: Component = {
 				invalidate() {},
+				handleMouse(event: TuiMouseEvent) {
+					const frame = host?.currentLayout;
+					if (!visible() || restore?.part !== part || !frame ||
+						frame.width !== host!.terminal.columns || frame.height !== host!.terminal.rows) return;
+					// Measurement can render new lines before Pi paints them.
+					const lines = frame.renderCache?.get(part)?.get(event.width);
+					const target = lines && targetsByLines.get(lines)?.find(({ row, start, end }) =>
+						event.y === row && event.x >= start && event.x < end);
+					return click?.(event, part, target?.id);
+				},
 				render(width) {
 					try {
 						if (!visible() || restore?.part !== part) return [];
 						const { rows, columns } = host!.terminal;
-						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text));
+						const targets: PanelTarget[] = [];
+						const lines = renderThreadPanel(snapshot, now, width, rows, (text) => theme!.fg("dim", text), targets);
+						targetsByLines.set(lines, targets);
 						lastDraw = { width, columns };
 						lastText = lines.map(stripTerminalSequences).join("\n");
 						return lines;

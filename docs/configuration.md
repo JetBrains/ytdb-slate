@@ -298,6 +298,9 @@ Slate rejects a selected worker extension that defines either name.
 In orchestrator mode, Slate shows running worker threads at the top of Pi.
 The panel appears only in fullscreen display mode.
 It uses at most three lines and never more than 20% of the terminal lines.
+Click a thread in the panel to read its transcript, the record of its messages and tool activity.
+You can also click `[transcript]` in the thread tool row when the label fits.
+Use `/thread <ID>` to open a transcript by thread identifier in either display mode.
 
 ## Action concurrency and script workers
 

@@ -1,6 +1,7 @@
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, matchesKey, truncateToWidth, type Component, type EditorComponent,
 	type OverlayHandle, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { createTranscriptClick } from "./render.ts";
 import type { SlateStore, ThreadRecord } from "./state.ts";
 import type { ThreadManager } from "./threads.ts";
 import { isMissingTranscript, TranscriptReader } from "./transcript-file.ts";
@@ -13,7 +14,11 @@ const statusLabel = {
 type Cursor = { row: TranscriptRow; line: number };
 const WIDGET = "slate-thread-transcript-host";
 
-type FocusTUI = TUI & { getFocusedComponent(): Component | null };
+type FocusTUI = TUI & {
+	getFocusedComponent(): Component | null;
+	readonly stopped?: boolean;
+	getScreenLines?(): readonly string[];
+};
 
 function focusedEditor(tui: FocusTUI, ctx: ExtensionContext): EditorComponent | undefined {
 	const component = tui.getFocusedComponent() as Partial<EditorComponent> | null;
@@ -266,14 +271,21 @@ export class TranscriptDialog implements Component {
 
 export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, currentManager: () => ThreadManager) {
 	let host: { tui: FocusTUI; theme: Theme } | undefined;
-	let session: ExtensionContext["sessionManager"] | undefined;
+	let context: ExtensionContext | undefined;
 	let close: ((reason?: string) => void) | undefined;
 	let epoch = 0;
-	const stop = () => { epoch++; close?.(); host = undefined; };
+	const click = createTranscriptClick(id => { if (context) open(id, context); });
+	const stop = () => {
+		epoch++;
+		click.clear();
+		close?.();
+		host = undefined;
+	};
 	const bindHost = (ctx: ExtensionContext) => {
 		// A widget supplies the current renderer without adding a wait for input.
 		ctx.ui.setWidget(WIDGET, (tui, theme) => {
-			if (typeof (tui as Partial<FocusTUI>).getFocusedComponent === "function") host = { tui: tui as FocusTUI, theme };
+			const surface = tui as FocusTUI;
+			if (typeof surface.getFocusedComponent === "function") host = { tui: surface, theme };
 			return { render: () => [], invalidate() {}, dispose: stop };
 		});
 		return host;
@@ -305,71 +317,75 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 	pi.registerCommand("thread", {
 		description: "Read a Slate thread transcript",
 		getArgumentCompletions: prefix => {
-			const sessionId = session?.getSessionId();
+			const sessionId = context?.sessionManager.getSessionId();
 			if (!sessionId) return [];
 			const threads = currentManager().inspectionThreads()
 				.filter(thread => thread.sessionId === sessionId && thread.id.startsWith(prefix));
 			return threads.some(thread => thread.id === prefix) ? [] :
 				threads.map(thread => ({ value: thread.id, label: thread.id, description: description(thread) }));
 		},
-		handler: async (args, ctx) => {
-			if (!interactive(ctx)) return;
-			const notify = (text: string) => ctx.ui.notify(transcriptText(text, true), "info");
-			const id = args.trim();
-			if (!id) return notify("Use /thread followed by a thread ID, such as /thread t42.");
-			const manager = currentManager();
-			const thread = manager.inspectionThread(id);
-			if (!thread) return notify(`Unknown thread ${id}.`);
-			const sessionId = ctx.sessionManager.getSessionId();
-			if (!sessionId || thread.sessionId !== sessionId) return notify(`Thread ${id} belongs to an earlier session.`);
-			const status = manager.inspectionStatus(thread);
-			if (status === "queued") return notify(`Thread ${id} waits for a free slot and has no messages yet.`);
-			if (status === "cancelled" && thread.status === "queued") return notify(`Thread ${id} stopped while waiting.`);
-			if (status !== "running" && !manager.inspectionTranscript(thread)) return notify(`No saved transcript is available for thread ${id}.`);
-			if (close) return notify("A thread transcript is already open.");
-			const surface = bindHost(ctx);
-			const editor = surface && focusedEditor(surface.tui, ctx);
-			const busy = "The transcript did not open because the editor does not have input.";
-			if (!editor || !surface) return notify(busy);
-			const ticket = ++epoch;
-			setImmediate(() => {
-				if (epoch !== ticket || close || host !== surface) return;
-				if (manager.inspectionThread(id) !== thread) return notify(`Unknown thread ${id}.`);
-				const { tui, theme } = surface;
-				if (tui.getFocusedComponent() !== editor) return notify(busy);
-				let handle: OverlayHandle | undefined;
-				let dialog: TranscriptDialog | undefined;
-				const finish = (reason?: string) => {
-					if (close === finish) close = undefined;
-					dialog?.dispose();
-					handle?.hide();
-					if (reason) notify(reason);
-				};
-				try {
-					if (manager.inspectionStatus(thread) !== "running" && !manager.inspectionTranscript(thread)) {
-						return notify(`No saved transcript is available for thread ${id}.`);
-					}
-					dialog = new TranscriptDialog({ tui, ctx, theme, thread, manager, store, close: finish });
-					dialog.read();
-					if (tui.getFocusedComponent() !== editor) return finish(busy);
-					handle = tui.showOverlay(dialog, { anchor: "top-left", width: "100%", maxHeight: "100%" });
-					close = finish;
-					dialog.start();
-				} catch (error) {
-					finish(isMissingTranscript(error) ? `The linked transcript file for thread ${id} is missing.`
-						: `Slate could not open the linked transcript for thread ${id}.`);
-				}
-			});
-		},
+		handler: async (args, ctx) => open(args.trim(), ctx),
 	});
+
+	function open(id: string, ctx: ExtensionContext) {
+		if (!interactive(ctx)) return;
+		const notify = (text: string) => ctx.ui.notify(transcriptText(text, true), "info");
+		if (!id) return notify("Use /thread followed by a thread ID, such as /thread t42.");
+		const manager = currentManager();
+		const thread = manager.inspectionThread(id);
+		if (!thread) return notify(`Unknown thread ${id}.`);
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (!sessionId || thread.sessionId !== sessionId) return notify(`Thread ${id} belongs to an earlier session.`);
+		const status = manager.inspectionStatus(thread);
+		if (status === "queued") return notify(`Thread ${id} waits for a free slot and has no messages yet.`);
+		if (status === "cancelled" && thread.status === "queued") return notify(`Thread ${id} stopped while waiting.`);
+		if (status !== "running" && !manager.inspectionTranscript(thread)) return notify(`No saved transcript is available for thread ${id}.`);
+		if (close) return notify("A thread transcript is already open.");
+		const surface = bindHost(ctx);
+		const editor = surface && focusedEditor(surface.tui, ctx);
+		const busy = "The transcript did not open because the editor does not have input.";
+		if (!editor || !surface) return notify(busy);
+		const ticket = ++epoch;
+		setImmediate(() => {
+			if (epoch !== ticket || close || host !== surface) return;
+			if (manager.inspectionThread(id) !== thread) return notify(`Unknown thread ${id}.`);
+			const { tui, theme } = surface;
+			if (tui.getFocusedComponent() !== editor) return notify(busy);
+			let handle: OverlayHandle | undefined;
+			let dialog: TranscriptDialog | undefined;
+			const finish = (reason?: string) => {
+				if (close === finish) close = undefined;
+				dialog?.dispose();
+				handle?.hide();
+				if (reason) notify(reason);
+			};
+			try {
+				if (manager.inspectionStatus(thread) !== "running" && !manager.inspectionTranscript(thread)) {
+					return notify(`No saved transcript is available for thread ${id}.`);
+				}
+				dialog = new TranscriptDialog({ tui, ctx, theme, thread, manager, store, close: finish });
+				dialog.read();
+				if (tui.getFocusedComponent() !== editor) return finish(busy);
+				handle = tui.showOverlay(dialog, { anchor: "top-left", width: "100%", maxHeight: "100%" });
+				close = finish;
+				dialog.start();
+			} catch (error) {
+				finish(isMissingTranscript(error) ? `The linked transcript file for thread ${id} is missing.`
+					: `Slate could not open the linked transcript for thread ${id}.`);
+			}
+		});
+	}
 	return {
+		visible: () => context !== undefined && host?.tui.mode === "fullscreen" && host.tui.stopped === false,
+		paintedLine: (row: number) => host?.tui.getScreenLines?.()[row],
+		click,
 		start(ctx: ExtensionContext) {
 			stop();
-			session = ctx.sessionManager;
+			context = ctx;
 			if (ctx.hasUI && ctx.mode === "tui" && typeof ctx.ui.setWidget === "function") {
 				bindHost(ctx);
 			}
 		},
-		shutdown() { stop(); session = undefined; },
+		shutdown() { context = undefined; stop(); },
 	};
 }
