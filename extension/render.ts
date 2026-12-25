@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
-import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { displayLabel, MAX_STEP_CHARACTERS, threadDescription } from "./state.ts";
+import { Text, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
+import { displayLabel, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -16,6 +16,7 @@ type DisplayContext = {
 	argsComplete?: boolean;
 	executionStarted?: boolean;
 	args?: unknown;
+	state?: object;
 	keyHint?: (key: "app.tools.expand", description: string) => string;
 };
 type DisplayOptions = { expanded: boolean; isPartial?: boolean; threadDevMode?: boolean };
@@ -306,7 +307,8 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 
 export function renderCompactResult(
 	tool: string, result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext,
-) {
+	transcript?: { visible(): boolean; click: ReturnType<typeof createTranscriptClick> },
+): Text | Component {
 	try {
 		const data = object(result);
 		if (!validDetails(data.details)) return failedDisplay(tool, theme);
@@ -332,8 +334,13 @@ export function renderCompactResult(
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
 		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
 		if (step) text = `Step: ${step}\n${text}`;
+		const withLabel = (row: Text) => {
+			const id = details.threadId;
+			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
+				? transcriptRow(row, step, id, context.state, transcript) : row;
+		};
 		if (expanded && tool === "thread") {
-			return longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]);
+			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
 		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
@@ -364,7 +371,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return new RowText(text, tool === "thread");
+		return withLabel(new RowText(text, tool === "thread"));
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -453,8 +460,56 @@ export function defaultRow(tool: string) {
 export function renderThreadCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
 	return renderCompactCall("thread", args, theme, context);
 }
-export function renderThreadResult(result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext) {
-	return renderCompactResult("thread", result, options, theme, context);
+export function createTranscriptClick(open?: (id: string) => void) {
+	let press: { owner: object; id: string; x: number; y: number } | undefined;
+	const handle = (event: TuiMouseEvent, owner: object, id: string | undefined) => {
+		const plain = event.button === "left" && !event.ctrl && !event.alt && !event.shift;
+		if (event.type === "press") {
+			press = plain && id ? { owner, id, x: event.screenX, y: event.screenY } : undefined;
+		} else if (event.type === "drag") {
+			press = undefined;
+		} else if (event.type === "click") {
+			const start = press;
+			press = undefined;
+			if (plain && start && start.owner === owner && start.id === id &&
+				start.x === event.screenX && start.y === event.screenY && open) {
+				open(start.id);
+				return { handled: true };
+			}
+		}
+		return undefined;
+	};
+	return Object.assign(handle, { clear() { press = undefined; } });
+}
+
+const TRANSCRIPT_LABEL = "[transcript]";
+
+export function renderThreadResult(result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext,
+	visible?: () => boolean, click?: ReturnType<typeof createTranscriptClick>) {
+	return renderCompactResult("thread", result, options, theme, context, visible && click ? { visible, click } : undefined);
+}
+
+function transcriptRow(row: Text, step: string, id: string, owner: object,
+	{ visible, click }: { visible(): boolean; click: ReturnType<typeof createTranscriptClick> }): Component {
+	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
+	let cached: { source: readonly string[]; lines: string[] } | undefined;
+	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
+	return {
+		invalidate() { row.invalidate(); cached = undefined; },
+		render(width: number) {
+			const source = row.render(width);
+			if (!fits(width)) return source;
+			if (cached?.source !== source) {
+				const labelRow = stepRow?.render(width).length ?? 0;
+				cached = { source, lines: [...source.slice(0, labelRow), TRANSCRIPT_LABEL, ...source.slice(labelRow)] };
+			}
+			return cached.lines;
+		},
+		handleMouse(event: TuiMouseEvent) {
+			const hit = fits(event.width) && event.y === (stepRow?.render(event.width).length ?? 0) && event.x >= 0 && event.x < TRANSCRIPT_LABEL.length;
+			return click(event, owner, hit ? id : undefined);
+		},
+	};
 }
 
 /** Display state that does not depend on the retained evidence list. */

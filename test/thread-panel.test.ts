@@ -9,7 +9,7 @@ import { SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
 import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
-const empty = "No threads are running. This panel shows running threads and their tasks.";
+const empty = "No running threads. Click a thread here or [transcript] in its row to read it.";
 const clean = (line: string) => stripTerminalSequences(line).replace(/[\u200e\u2066\u2069]/gu, "");
 const examples = [
 	["Read docs", 3865], ["Review diff", 491], ["Check output", 363], ["Check setup", 290],
@@ -648,7 +648,7 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 		{ component: f.tui.layoutRoot!, basis: 50, shrink: 0, visible: () => shown },
 		{ component: new Text("other", 0, 0), basis: 50, shrink: 0 },
 	]);
-	assert.match(f.draw()[0]!, /No threads .*…/u);
+	assert.match(f.draw()[0]!, /No running threads\..*…/u);
 	const before = f.renders;
 	if (hidden) {
 		shown = false;

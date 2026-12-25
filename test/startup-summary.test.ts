@@ -301,7 +301,7 @@ const snapshot = (currentChange?: string, owner?: string, orchestratorMode = tru
 	workerCostUsd: 0, carriedCostUsd: 0, currentChange, changeOwnerSessionId: owner,
 });
 
-const RUNNING_PANEL = "No threads are running. This panel shows running threads and their tasks.";
+const RUNNING_PANEL = "No running threads. Click a thread here or [transcript] in its row to read it.";
 
 function fullscreenPanel(t: test.TestContext) {
 	const viewport = panelViewport();

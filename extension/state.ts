@@ -899,6 +899,7 @@ export class SlateStore {
 	threads = new Map<string, ThreadRecord>();
 	episodes = new Map<string, EpisodeRecord>();
 	private threadSeq = 0;
+	private reservedThreadSeq = 0;
 	currentChange?: string;
 	changeOwnerSessionId?: string;
 	sourceChange?: string;
@@ -937,11 +938,12 @@ export class SlateStore {
 	}
 
 	nextThreadId(): string {
-		let max = this.threadSeq;
+		let max = Math.max(this.threadSeq, this.reservedThreadSeq);
 		for (const id of this.threads.keys()) {
 			const ordinal = canonicalThreadOrdinal(id);
 			if (ordinal !== undefined) max = Math.max(max, ordinal);
 		}
+		if (max === Number.MAX_SAFE_INTEGER) throw new Error("Slate has no unused thread IDs in this session.");
 		return `t${max + 1}`;
 	}
 
@@ -1005,6 +1007,18 @@ export class SlateStore {
 			try { closeSync(openTranscript(ctx.cwd, link.ref)); }
 			catch { continue; }
 			thread.transcript = link.ref;
+		}
+		// Keep the session-wide floor even if startup adopts a handoff snapshot.
+		this.reservedThreadSeq = 0;
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type !== "custom" || entry.customType !== "slate-state") continue;
+			const data = entry.data as { threadSeq?: unknown; threads?: unknown } | undefined;
+			this.reservedThreadSeq = Math.max(this.reservedThreadSeq, counter(data?.threadSeq) ?? 0);
+			if (!Array.isArray(data?.threads)) continue;
+			for (const record of data.threads) {
+				if (!record || typeof record !== "object") continue;
+				this.reservedThreadSeq = Math.max(this.reservedThreadSeq, canonicalThreadOrdinal(record.id) ?? 0);
+			}
 		}
 		// Cost counters are NOT branch-scoped like the records above: money never
 		// un-spends, and dispatches on now-abandoned branches were still billed.
