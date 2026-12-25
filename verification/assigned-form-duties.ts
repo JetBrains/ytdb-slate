@@ -84,10 +84,9 @@ export const assignedDutyGroups = {
     ["exclude-detail", "Designs name no paths, method signatures or lines."],
   ],
   "workflow-form": [
-    ["interaction-forms", "In every interaction with the user, use text, tables, diagrams and pseudocode actively."],
-    ["interaction-single", "Use one form when it is clearest."],
-    ["interaction-combine", "Combine forms when a combination is clearer."],
-    ["interaction-aim", "Aim for the clearest explanation for the user."],
+    ["interaction-forms", "In every interaction with the user, actively use diagrams beside text, tables and pseudocode."],
+    ["interaction-diagram-cases", "Draw a diagram for event order, state changes, connected parts or data flow unless a short text is clearer."],
+    ["interaction-combine", "Otherwise use the clearest form or combination for the user."],
     ["interaction-explanation-pointer", "Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior."],
     ["pseudocode-definition", "Pseudocode describes a procedure without executable syntax."],
     ["presentation-explanation", "Explain diagrams and pseudocode in text."],

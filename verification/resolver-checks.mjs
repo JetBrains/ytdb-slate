@@ -927,11 +927,11 @@ try {
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
-			"- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+			"- Actively use diagrams beside text, tables and pseudocode. Draw event order, states, connected parts and data flow unless a short text is clearer. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-			"- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+			"- Unless asked to be brief, explain each new or changed problem, finding, result, solution, design update or decision request. Give each problem one connected text: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Tables and diagrams never replace text. Keep every causal step.",
 			"- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
 		];
 		const exactReminder = [
@@ -4990,7 +4990,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "22a32bf1dcb81a55c0b0176a6207b5b180b082dae7186f52a98fdfa4256613f8";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "787d70a8019ceea06931be338031d41249445732bbc78cfd5243f392d89f6b63";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6045,7 +6045,7 @@ omitted and why.`);
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 5], [6, 8], [8, 9]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 4], [5, 7], [7, 8]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -6179,7 +6179,7 @@ ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${assignedDutyGroups["workflow-form"].slice(0, 8).map(([, sentence]) => sentence).join(" ")}
+${assignedDutyGroups["workflow-form"].slice(0, 7).map(([, sentence]) => sentence).join(" ")}
 
 ::tw-diagram-rules ${dutySentence("tw-diagram-rules")}
 
@@ -6693,8 +6693,8 @@ This document covers diagrams in user interactions, designs and maps.
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 165 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 165 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],

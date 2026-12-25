@@ -131,7 +131,7 @@ export const limits = {
 // Exact line-context SHA-256 and occurrence counts. Each entry classifies one reviewed context.
 export const occurrences = [
   {"source":"record-write-recovery.md","target":"status.md","context":"c8a3d50a671110c75fde93e56382dc3e6f4277a58ab4dc5b2f8cb8de1ff85600","count":1,"reason":"The status file is a repair target, not a fixed read."},
-  {"source":"track-workflow.md","target":"track-workflow.md","context":"644d9c7df8c6efc6e3b0407b807edcb30ee52406b78efb1b759d8dc9c9fa6357","count":1,"reason":"Rule reference to the workflow already required in phase 1."},
+  {"source":"track-workflow.md","target":"track-workflow.md","context":"2a8c68277b55f8b747cf80b174b9c28a053005c208b73fde9f3e61cca8f00c3e","count":1,"reason":"Rule reference to the workflow already required in phase 1."},
   {"source":"track-workflow.md","target":"track-workflow.md","context":"700093c555f11a31ae453d6def78dcf47f947b20085d08cfc309109dea67a062","count":1,"reason":"Rule reference to the workflow already required in phase 1."},
   {"source":"track-workflow.md","target":"track-workflow.md","context":"ffbcaedd876b40e967d3422c94cedae7d787aab79a389bb43d8d3dcc5b5879e6","count":1,"reason":"Rule reference to the workflow already required in phase 1."},
   {"source":"track-workflow.md","target":"change-records.md","context":"a018cf8266b32ca882b1f39f6a7ebdd48216fc16ee4178aea9ac6723c0073b5c","count":1,"reason":"Reference to safe writes already required in phase 1."},
