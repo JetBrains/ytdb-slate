@@ -275,13 +275,13 @@ if (mode) {
           const result = await instance.dispatch({ model: 'fixture', reason: 'production tools', task: 'complete', type,
             tools: selection === 'explicit' ? ['read'] : undefined }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS : ['read']), 'extra', 'codemode', 'slate_step'].sort());
+          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS : ['read']), 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
           assert.equal(result.warnings.some(w => w.startsWith(prefix)), false);
         } finally { await instance.disposeAll(); }
       });
     });
   }
-  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-slate_step'], ['-bash', '-extra', '-late']]) {
+  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-codemode_cancel'], ['-slate_step'], ['-bash', '-extra', '-late']]) {
     for (const withExtension of [false, true]) {
       test(`modifier tools ${tools} with extension=${withExtension}`, { timeout: 15000 }, async () => {
         await fixture(async (ctx, path, declarations) => {
@@ -292,7 +292,7 @@ if (mode) {
             await session.prompt('complete');
             const expected = ['read', 'bash', 'edit', 'write']
               .filter(name => tools[0] !== `-${name}`);
-            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'slate_step', ...(withExtension ? ['extra', 'late'] : [])].sort());
+            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'codemode_cancel', 'slate_step', ...(withExtension ? ['extra', 'late'] : [])].sort());
           } finally { await session.shutdownWorker(); }
         }, "pi.on('before_agent_start', () => register('late'));");
       });
@@ -306,7 +306,7 @@ if (mode) {
           const result = await instance.dispatch({ model: 'fixture', reason: 'modifier tools', task: 'complete', type: 'general',
             tools: configured ? undefined : ['-bash'] }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'slate_step'].sort());
+          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
         } finally { await instance.disposeAll(); }
       });
     });
@@ -326,14 +326,14 @@ if (mode) {
       });
     });
   }
-  for (const startup of [false, true]) {
-    test(`external codemode is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
+  for (const name of ['codemode', 'codemode_cancel']) for (const startup of [false, true]) {
+    test(`external ${name} is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
       await fixture(async (ctx, path) => {
         let created = false;
         await assert.rejects(openWorkerSession({ ctx, extensionPaths: [path], onCreated() { created = true; } }),
-          startup ? /refusing to start worker.*codemode/ : /refusing to open worker.*codemode/);
+          new RegExp(`refusing to ${startup ? 'start' : 'open'} worker.*"${name}"`));
         assert.equal(created, startup, 'post-load collision must reject before session creation');
-      }, startup ? "pi.on('session_start', () => register('codemode'));" : "register('codemode');");
+      }, startup ? `pi.on('session_start', () => register('${name}'));` : `register('${name}');`);
     });
   }
   test('managed settlement aborts a host waiter while external holders stay active', { timeout: 20000 }, async () => {

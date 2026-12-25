@@ -20,15 +20,15 @@ d7e9eaef31490765bbf701bc6e113482f62dd05da7007aa39b0165904b0eff73  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-d76f1d66754e3fd0e84e382e1370043fde81b7b22b62d43b45c494a940b9b9fb  docs/configuration.md
+0b96a9e731d3b56931657128aa568aa965526d7bdc4a6693253d9966455f90a6  docs/configuration.md
 
-1c451dffb8f918b1c234275d4310ebdf7b209c388cdc193db7e4419afbb79056  docs/context-budget.md
+52f010d6411ef8b8f71dcbf4d78f3e232127dd6995bf3cab377cf37052c2d067  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
 94ed5a67b3b102ed4dfae95774b7138f085ff00369a403a78d3876991f783610  docs/design-format.md
 
-9c9e3e2e670fdeef4d25c2e8258168a6d197c6041736b6bd35812459a83cc8a9  docs/design-principles.md
+beb9d91afecb37ca198484627e7c2d15aff4f710a35cbd4a9250460b7657eab6  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-59e5b66051742a11684dbb1f05635fdfdeadef5c59fe19b1f030f0dea29d2f80  docs/safety-and-trust.md
+8de50271b190bdf37981e0ed72d92ad95293d38d9c033376ed27637ec84c6e65  docs/safety-and-trust.md
 
 e4c9f5babb89bd6a93b91504c76b391a283049d6c4d21dde2edbe1db0e3cee4d  docs/track-workflow.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-ecf70fec86ee1cba0cf9bf0745b2aae884e0cde32e99dba7ad53241ae27c79ac  verification/README.md
+19fbd64156cf07d83f302acd99805f01f1359a0e1044f6cc0e65d6f9512172d8  verification/README.md

@@ -85,7 +85,10 @@ Slate does not claim all-mode detection of a continuation that never starts.
 
 ## Worker extensions (`workerExtensions`)
 
-By default worker threads load no project or discovered extensions. Slate supplies three internal worker components: reminder, nested-call lifecycle, and codemode. The lifecycle component joins admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. If codemode cannot load, the worker runs without it and reports a warning. A worker extension can deactivate codemode without a warning. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
+By default worker threads load no project or discovered extensions. Slate supplies four internal worker components: step tool, reminder, nested-call lifecycle, and codemode. The lifecycle and codemode components join admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. If codemode cannot load, the worker runs without it and reports a warning. A worker extension can deactivate codemode without a warning. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
+
+Slate sends background script results as hidden messages. Slate marks script text as data and separates it from instructions.
+On Linux and macOS, Pi cancels a shell command by signalling its process group. A process group is a set of processes that receive one signal together. A process outside the group can survive. Do not leave processes running with `&`. Use the `timeout` parameter of `bash` instead of the `timeout` command.
 
 A script run by Slate's `codemode` tool can itself call only active tools. Another tool it calls, such as a Model Context Protocol (MCP) gateway, may forward to a deferred tool.
 
@@ -99,7 +102,7 @@ This key is a list of regex patterns that select extensions the **host session h
 
 Every worker then gets the fetch and web-search tools **on top of** `workerTools` (and on top of the per-dispatch `tools` argument of the `thread` tool — those two govern the built-in tools only). The orchestrator itself does **not** gain these tools — orchestrator mode keeps its restricted set — but its doctrine gains a rule naming each whitelisted extension and its tools, so it knows what it can delegate.
 
-For project and discovered extensions, pi's discovery, project-trust gating, and dedup remain the only ingress. A worker cannot load a whitelisted extension that the host is not running. An extension that registers no tools cannot be whitelisted. A host started with extensions disabled offers nothing to whitelist. Slate loads its three internal components separately. Slate withholds any host extension unit that registers `codemode`. The `workerTools` and dispatch `tools` lists select built-in tools only. Neither list limits the owned codemode tool.
+For project and discovered extensions, pi's discovery, project-trust gating, and dedup remain the only ingress. A worker cannot load a whitelisted extension that the host is not running. An extension that registers no tools cannot be whitelisted. A host started with extensions disabled offers nothing to whitelist. Slate loads its four internal components separately. Slate withholds any host extension unit that registers `codemode` or `codemode_cancel`. The `workerTools` and dispatch `tools` lists select built-in tools only. Neither list limits the two owned script tools.
 
 **What to know before whitelisting** — it reaches past Slate's isolation, so it is an operator decision:
 

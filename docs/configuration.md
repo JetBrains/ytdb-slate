@@ -203,8 +203,7 @@ Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.
 
 Slate adds the step tool for every worker type, even with a restricted tool list.
-Slate reserves the name `slate_step`.
-Worker extensions should use another name for their tools.
+Worker extensions should use a name other than `slate_step` for their tools.
 If Slate detects that an extension owns the name, it warns.
 The extension tool works as an ordinary tool.
 Slate omits the step instruction from reminders it prepares while the extension owns the name.
@@ -234,8 +233,8 @@ Slate saves the end of the final answer but does not save the preview.
 | `notifications.push.topic` | string | — | Home-only topic name of 1 to 64 characters. Accept ASCII (American Standard Code for Information Interchange) letters `A-Z` and `a-z`, digits `0-9`, `_`, or `-`. Enabled push requires both server and topic. An invalid or missing destination disables push. |
 | `notifications.push.token` | string | — | Home-only authentication token. Accept only characters allowed in HTTP headers, without control characters. Do not combine it with username and password. Invalid credentials disable push. |
 | `notifications.push.username`, `notifications.push.password` | string | — | Home-only authentication pair. Supply both values or neither. Credentials must be nonempty and contain no control characters. A username cannot contain `:`. Invalid credentials disable push. |
-| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate always adds worker-extension tools and its owned `codemode` tool. Codemode is a pi tool that runs JavaScript that calls other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds extension tools and owned codemode in the same form. Entries `codemode`, `+codemode`, and `-codemode` cannot control owned codemode. If codemode cannot load, the worker excludes it even from patterns and reports a warning. |
-| `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. A worker extension that registers `codemode` is withheld as a whole, with a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, the code tool, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
+| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate adds worker-extension tools, the step tool, and its own `codemode` and `codemode_cancel` tools. Codemode runs JavaScript that can call other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds tools in the same form. The list cannot exclude either owned tool. If the codemode component cannot load, Slate excludes both tools and reports a warning. |
+| `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. Slate withholds a worker extension that registers `codemode` or `codemode_cancel` and reports a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, codemode, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
 | `cacheKeyEnabled` | boolean | `true` | Add one OpenAI Responses prompt cache key to all workers in the current main Slate session. Another main session receives another key. `false` disables key injection. It does not disable request throttling. Provider requests with `cacheRetention: "none"`, including worker summaries, keep that opt-out and receive no forced key. |
 | `cacheKeyShards` | number | ignored | This removed partitioning key has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `requestThrottle.enabled` | boolean | `true` | Pace OpenAI Responses worker requests. `false` disables pacing. It does not disable cache-key injection. The scope includes worker turns, failover requests, history compaction, and branch summaries. It excludes orchestrator requests, episode compression, other provider interfaces, other sessions and processes, and direct tool requests. |
@@ -309,8 +308,9 @@ Other invalid values produce one fixed warning:
 
 Slate does not convert strings or round fractions.
 Both action admission and the derived script-worker limit use the validated value.
-A script worker executes one codemode script.
-Slate sets `PI_CODEMODE_MAX_WORKERS` from action concurrency at session startup
+A script worker executes one script. A script slot holds a script until it and its tool calls end.
+Each worker has four script slots. A script waiting for a script worker uses a slot.
+Slate sets `PI_CODEMODE_MAX_WORKERS` to four times the action limit at session startup
 when the variable is absent or still holds Slate's last written string.
 A present external value remains exact, including empty and invalid strings.
 Pi interprets those overrides and applies its own fallback.
@@ -333,6 +333,27 @@ They do not share one capacity limit.
 A decrease does not stop running scripts.
 An increase does not itself wake pi waiters.
 Pi reevaluates capacity on its next admission or release.
+
+`codemode` runs JavaScript that can call tools. The call waits up to 10 seconds.
+A longer script returns a number. Its result enters a hidden message at the end of a turn.
+Scripts and ready results stay in the action when Pi retries after a model failure.
+Slate delivers a ready result only in a run that can accept it.
+Slate does not repeat a failed delivery.
+If the action cannot continue, Slate stops its scripts and keeps available output in the action record.
+History compaction replaces part of the message history with a summary.
+If compaction leaves no worker response for a nested tool call, the call waits for the next response.
+The hidden message enters the model context but not the normal terminal view.
+For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
+The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
+Nested tool events use a parent identifier that differs from the `codemode` call identifier.
+Extensions must not rely on the form of the parent identifier.
+
+A selected extension that first registers `codemode` or `codemode_cancel` at worker startup makes startup fail.
+The action fails if Slate cannot deliver a script result or a script has not settled when the action ends.
+
+Call `codemode_cancel` directly with a running script's number to stop the script and receive its partial result.
+Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
+A process group is a set of processes that receive one signal together. Processes outside that group can survive.
 Eight concurrent actions do not guarantee eight available script slots.
 
 ## Notifications

@@ -70,6 +70,7 @@ export interface CompletedFactRecorder {
 	addAssistant(content: unknown, stopReason: string | undefined): string;
 	addTool(toolName: string, result: unknown, isError: boolean): void;
 	addNestedTool(toolName: string, isError: boolean): void;
+	addScript(number: number, outcome: string, result: unknown): void;
 	freeze(): FrozenCompletedFacts;
 }
 
@@ -220,6 +221,9 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 				false,
 				true,
 			));
+		},
+		addScript(number, outcome, result) {
+			add(boundedFact("tool", `codemode script ${number}: ${outcome}`, toolResultContent(result), false, true));
 		},
 		addNestedTool(toolName, isError) {
 			add(boundedFact("tool", `nested tool: ${toolName}`, isError ? "failed" : "succeeded", false, false));

@@ -47,7 +47,7 @@ type WorkerStub = ReturnType<typeof workerSessionStub>;
 
 function workerSessionStub(initialModel?: unknown) {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
-  const messages: unknown[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   const requestStarted = deferred<void>();
   const requestFailed = deferred<unknown>();
   const promptRelease = deferred<void>();
@@ -60,6 +60,8 @@ function workerSessionStub(initialModel?: unknown) {
     requestFailed: requestFailed.promise,
     finishPrompt() { promptRelease.resolve(); },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -94,7 +96,10 @@ function workerSessionStub(initialModel?: unknown) {
     },
     async abort() { requestAbort.abort(); },
     async bindExtensions() {},
-    extensionRunner: { async emit() {}, onError() { return () => {}; } },
+    extensionRunner: { async emit() {}, onError() { return () => {}; }, createToolContext() {} },
+    _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
+    _commitBoundaryDrafts() {},
+    _executeNestedToolCall() {},
     dispose() {},
     async setModel() {},
     setThinkingLevel() {},

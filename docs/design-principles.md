@@ -351,7 +351,7 @@ More concurrent actions and script workers increase memory use and simultaneous 
 Request pacing covers only OpenAI Responses worker requests per provider and model in each session.
 Projects can adjust the cap in `slate.json` for their workload and provider limits.
 
-Slate derives `PI_CODEMODE_MAX_WORKERS` from effective action concurrency while Slate owns the variable.
+Slate sets `PI_CODEMODE_MAX_WORKERS` to four times the action limit while Slate owns the variable.
 This variable controls script workers per process.
 Child processes inherit it, including bash tool commands and nested pi sessions.
 Each nested pi has its own pool of the inherited size.
@@ -381,9 +381,9 @@ Repo-local note (not from the report): the P7 recursion guard denies Slate's own
 The optional `workerExtensions` key selects host extensions to load into workers.
 Home or trusted project settings supply the key in `slate.json`.
 See the [configuration reference](configuration.md).
-Slate loads three internal worker components, even with an empty extension allowlist: reminder, nested-call lifecycle, and codemode.
-The lifecycle component joins admitted nested tool calls during settlement.
-Codemode is a pi tool that runs JavaScript that calls other tools.
+Slate loads four internal worker components, even if the allowlist is empty: step tool, reminder, nested-call lifecycle and codemode.
+Slate joins every admitted nested tool call during settlement.
+Codemode is a Pi tool that runs JavaScript that calls other tools.
 If it cannot load, the worker runs without it and reports a warning.
 These components supply no dispatch tools.
 
@@ -394,7 +394,7 @@ Three load-time barriers limit which host extensions can load:
 
 1. Only allowlisted host units load through pi's resource loader.
    Automatic extension discovery is disabled.
-   The three internal components load separately as Slate-owned factories.
+   The four internal components load separately as Slate-owned factories.
    Loader errors produce warnings.
    Candidates come from extensions represented in the host tool registry.
    An extension with no registered tools is not a candidate on its own.
@@ -404,14 +404,15 @@ Three load-time barriers limit which host extensions can load:
 3. Slate rejects the whole unit if it registers a built-in or reserved tool name.
    Slate reserves `thread`, `threads`, `episode`, `thread_status`, `thread_result`, `slate_change`, `slate_log`, and `slate_status` even when thread lookup is off.
    The built-ins are `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls`.
-   Slate also reserves `codemode` for its internal component.
-   A worker extension that registers this name is withheld.
-   The built-in tool lists do not limit owned codemode.
-   A worker extension can deactivate codemode without a warning.
+   Slate reserves `codemode` and `codemode_cancel` for its own worker tools.
+   Slate withholds load units that register either name.
    Slate checks only tool names.
    Pi 1.10.0 reports duplicates and keeps the first across extensions.
    Within one extension it silently replaces the first.
    Pi allows an extension tool to replace a same-named built-in.
+
+The built-in tool lists do not limit `codemode` or `codemode_cancel`.
+Worker extensions can deactivate them without a warning.
 
 Exclusion happens before loading the unit.
 Loading an extension activates its event handlers, tools, and flags.

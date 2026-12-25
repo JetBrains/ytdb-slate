@@ -40,12 +40,14 @@ interface PromptGate {
 
 function session(counter: { disposed: number }, promptGate?: PromptGate) {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
-  const messages: unknown[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   let delegatedRequests = 0;
   return {
     messages,
     get delegatedRequests() { return delegatedRequests; },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -74,7 +76,10 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     },
     async abort() {},
     async bindExtensions() {},
-    extensionRunner: { async emit() {} },
+    extensionRunner: { async emit() {}, createToolContext() {} },
+    _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
+    _commitBoundaryDrafts() {},
+    _executeNestedToolCall() {},
     dispose() { counter.disposed++; },
     async setModel(model: unknown) { (this as { model?: unknown }).model = model; return true; },
     setThinkingLevel(level: string) { this.thinkingLevel = level; },

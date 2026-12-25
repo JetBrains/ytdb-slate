@@ -56,10 +56,14 @@ import { createWorkerStep, WORKER_STEP_COMPONENT, WORKER_STEP_SOURCE, WORKER_STE
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
-import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
+import { bindWorkerScripts } from "./worker-script-host.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
+	workerScripts?: WorkerScripts;
+	workerHasQueuedWork?(): boolean;
 	/** Close extension-managed Pi operation admission before terminal settlement. */
 	closeManagedOperations(): void;
 	/** Abort and join startup, admitted operations, and Pi idle state. */
@@ -108,6 +112,8 @@ export const WORKER_PREAMBLE = [
 	"When codemode is available, use one script to run independent tool calls together, chain dependent calls, or filter large output.",
 	"Keep large intermediate data, such as copied text, in script variables instead of the context.",
 	"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
+	"Report in a text response without tool calls after scripts stop running and results arrive. Do not leave processes running with &. Use the bash timeout parameter instead of the timeout command. Check shell text for JavaScript escapes.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
 
@@ -509,6 +515,9 @@ export async function openWorkerSession(opts: {
 	requestContract?: WorkerRequestContract; // action-local expected pair and accepted attribution
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
+	testOnlyScriptSchedule?: Parameters<typeof createWorkerScripts>[1];
+	recordScript?: (fact: ScriptFact) => void;
+	recordScriptNested?: (name: string, failed: boolean) => void;
 	onStep?: (label: string) => void;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
 	reportCleanup?: WorkerCleanupReport;
@@ -595,7 +604,11 @@ export async function openWorkerSession(opts: {
 			void Promise.resolve(opts.reportCleanup(operation, error)).catch(() => {});
 		} catch { /* A report failure must not interrupt cleanup. */ }
 	};
-	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs);
+	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
+	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
+		owner => scriptHost?.releaseOwner(owner), warn);
+	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
+		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
 	let codemodeName: string | undefined;
 	let codemodeFactory: ExtensionFactory | undefined;
@@ -607,7 +620,14 @@ export async function openWorkerSession(opts: {
 			|| typeof codemode.createWorkerCodemodeComponent !== "function") {
 			throw new Error("Invalid worker codemode component exports");
 		}
-		const factory = codemode.createWorkerCodemodeComponent(warn);
+		const factory = codemode.createWorkerCodemodeComponent(warn, {
+			scripts,
+			context: (owner, signal) => {
+				if (!scriptHost) throw new Error("Pi worker script host is unavailable");
+				return scriptHost.context(owner, signal);
+			},
+			attachEvidence: (owner, id) => scriptHost?.attachEvidence(owner, id),
+		});
 		if (typeof factory !== "function") throw new Error("Invalid worker codemode component factory");
 		codemodeName = codemode.WORKER_CODEMODE_COMPONENT_NAME;
 		codemodePath = `<inline:${codemodeName}>`;
@@ -662,7 +682,7 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension failed to load — ${sanitizeForNotify(String(err.path))}: ${sanitizeForNotify(String(err.error))}`);
 	}
 	const ownedCodemode = codemodeFailure === undefined && (loaded.extensions ?? []).some(ext =>
-		ext.path === codemodePath && ext.tools instanceof Map && ext.tools.has("codemode"));
+		ext.path === codemodePath && ext.tools instanceof Map && OWNED_SCRIPT_TOOLS.every(name => ext.tools.has(name)));
 	if (!ownedCodemode) {
 		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "internal component did not register codemode");
 		warn(`slate: codemode is unavailable for this worker — ${sanitizeForNotify(reason)}`);
@@ -695,7 +715,7 @@ export async function openWorkerSession(opts: {
 				// gap-closer (the worker needs the real built-in), so this scan catches a
 				// LOAD-TIME shadow and fails the dispatch closed; a deferred shadow cannot
 				// be prevented.
-				if (SLATE_TOOL_NAMES.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (name === "codemode" && e.path !== codemodePath)) {
+				if (SLATE_TOOL_NAMES.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (OWNED_SCRIPT_TOOLS.includes(name) && e.path !== codemodePath)) {
 					const path = typeof e.path === "string" ? e.path : "extension";
 					collisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 				}
@@ -724,12 +744,12 @@ export async function openWorkerSession(opts: {
 	// refresh. PI_OFFLINE also disables model-network access.
 	const baseTools = opts.tools && opts.tools.length > 0 ? opts.tools : DEFAULT_WORKER_TOOLS;
 	const modifierTools = baseTools.every(name => name.startsWith("+") || name.startsWith("-"));
-	const isCodemode = (name: string) => /^(?:[+-])?codemode$/.test(name);
+	const isCodemode = (name: string) => OWNED_SCRIPT_TOOLS.includes(name.replace(/^[+-]/, ""));
 	const appendedTools = [
 		...extensionToolNames,
 		...(extensionPaths.length > 0 ? (opts.extensionToolNames ?? []) : []),
 	].filter(name => !isCodemode(name));
-	if (ownedCodemode) appendedTools.push("codemode");
+	if (ownedCodemode) appendedTools.push(...OWNED_SCRIPT_TOOLS);
 	appendedTools.push(WORKER_STEP_TOOL);
 	const workerTools = [...new Set([
 		...baseTools.filter(name => !isCodemode(name) && name !== WORKER_STEP_TOOL &&
@@ -761,7 +781,7 @@ export async function openWorkerSession(opts: {
 		// thread/threads/episode is filtered out no matter when it is registered
 		// (including a deferred before_agent_start registration) — a worker can never
 		// re-enter the orchestrator's dispatch surface (D7).
-		excludeTools: ownedCodemode ? SLATE_TOOL_NAMES : [...SLATE_TOOL_NAMES, "codemode"],
+		excludeTools: ownedCodemode ? SLATE_TOOL_NAMES : [...SLATE_TOOL_NAMES, ...OWNED_SCRIPT_TOOLS],
 		resourceLoader: loader,
 		sessionManager,
 		settingsManager,
@@ -811,12 +831,17 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
+	const reportSettlementError = (operation: string, error: unknown) =>
+		warn(`slate: worker settlement ${operation} failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
 	const workerSession = Object.assign(session, {
 		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
+		workerScripts: ownedCodemode ? scripts : undefined,
+		workerHasQueuedWork: () => scriptHost?.hasQueue() ?? false,
 		workerReminderCompletedTurn: workerReminder.completedTurn,
 		closeManagedOperations(): void {
 			managedAdmissionOpen = false;
+			scripts.stop();
 			nestedLifecycle.close();
 		},
 		activeManagedOperationCount(): number {
@@ -831,13 +856,13 @@ export async function openWorkerSession(opts: {
 		settleManagedOperations(): Promise<void> {
 			if (settlementPromise !== undefined) return settlementPromise;
 			settlementPromise = Promise.resolve().then(async () => {
-				try { await session.abort(); } catch { /* classification uses captured messages */ }
+				try { await session.abort(); } catch (error) { reportSettlementError("abort", error); }
 				try { await startupPromise; } catch { /* startup failure remains independently visible */ }
 				while (activeManagedOperations.size > 0) {
 					await Promise.allSettled([...activeManagedOperations]);
 				}
-				try { await session.waitForIdle(); } catch { /* shutdown still runs */ }
-				try { await nestedLifecycle.join(); } finally { nestedLifecycle.clearWarning(); }
+				try { await session.waitForIdle(); } catch (error) { reportSettlementError("idle wait", error); }
+				try { await Promise.all([nestedLifecycle.join(), scripts.join()]); } finally { nestedLifecycle.clearWarning(); }
 			});
 			workerSession.closeManagedOperations();
 			nestedLifecycle.startWarning();
@@ -913,6 +938,7 @@ export async function openWorkerSession(opts: {
 		// Worker extension registrations flush during AgentSession construction.
 		// Compare the realized union only after createAgentSession returns and
 		// before extension startup can select a route or issue the first request.
+		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn);
 		inheritHostProviderRegistrations(ctx.modelRegistry, session.modelRuntime);
 	} catch (error) {
 		await workerSession.shutdownWorker();
@@ -948,7 +974,7 @@ export async function openWorkerSession(opts: {
 			const candidate = ext as unknown as { path?: unknown; tools?: unknown };
 			if (!(candidate.tools instanceof Map)) continue;
 			for (const name of candidate.tools.keys()) {
-				if (typeof name !== "string" || (!SLATE_TOOL_NAMES.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(name === "codemode" && candidate.path !== codemodePath))) continue;
+				if (typeof name !== "string" || (!SLATE_TOOL_NAMES.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(OWNED_SCRIPT_TOOLS.includes(name) && candidate.path !== codemodePath))) continue;
 				const path = typeof candidate.path === "string" ? candidate.path : "extension";
 				startupCollisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 			}

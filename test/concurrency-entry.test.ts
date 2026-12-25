@@ -119,7 +119,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     const api = factory();
     assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, undefined, "factory construction does not write");
     await start(api, empty.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "8");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "32");
     await capacity(await manager(api, empty.ctx), 8);
 
     writeFileSync(join(agent, "slate.json"), JSON.stringify({ maxConcurrent: 3, router: { models: { replace: [{ model: "luna-6", preferredProvider: "test", providers: { test: "worker" } }] } } }));
@@ -127,18 +127,18 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     assert.equal((await manager(api, empty.ctx)).getConfig().maxConcurrent, 3);
     const project = context(source("project", { maxConcurrent: 1 }));
     await start(api, project.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
     await capacity(await manager(api, project.ctx), 1);
     const untrusted = context(project.ctx.cwd, false);
     await start(api, untrusted.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "3");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "12");
 
     for (const override of [undefined, ""]) {
       if (override === undefined) delete process.env.PI_CODEMODE_MAX_WORKERS;
       else process.env.PI_CODEMODE_MAX_WORKERS = override;
       const invalid = context(source("invalid", { maxConcurrent: "secret-invalid-input" }));
       await start(api, invalid.ctx);
-      assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, override ?? "8");
+      assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, override ?? "32");
       assert.equal((await manager(api, invalid.ctx)).getConfig().maxConcurrent, 8);
       assert.deepEqual(invalid.warnings, ["slate: maxConcurrent must be a positive safe integer. Using 8."]);
     }
@@ -148,7 +148,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     const ownership = { ...shared[key] };
     disposal = async () => { throw new Error("dispose failed"); };
     await assert.rejects(start(api, empty.ctx), /dispose failed/);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
     assert.deepEqual(shared[key], ownership);
     assert.strictEqual(await manager(api, project.ctx), before);
     disposal = undefined;
@@ -189,7 +189,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
       assert.equal(result.thread.status, "successful");
       assert.match(result.episodeText, /done/);
       await capacity(published, 3);
-      assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, override ?? "3");
+      assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, override ?? "12");
     }
 
     delete process.env.PI_CODEMODE_MAX_WORKERS;
@@ -202,7 +202,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     const currentRecord = { ...shared[key] };
     held.release();
     await stale;
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
     assert.deepEqual(shared[key], currentRecord);
 
     const external = gate();
@@ -222,14 +222,14 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     const first = start(slow, project.ctx);
     disposal = undefined;
     await start(fast, empty.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "3");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "12");
     const earlier = await manager(fast, empty.ctx);
     reverse.release();
     await first;
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
     await capacity(earlier, 3);
     await fast.handlers.get("session_shutdown")![0]!({ reason: "replace" }, empty.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
 
     const retired = factory(), retireGate = gate();
     disposal = () => retireGate.promise;
@@ -239,14 +239,14 @@ test("startup commits the validated limit at manager publication", { timeout: 20
     const retirementRecord = { ...shared[key] };
     retireGate.release();
     await rejected;
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
     assert.deepEqual(shared[key], retirementRecord);
 
     const reloaded = await import(new URL("../extension/index.ts?reload-concurrency", import.meta.url).href);
     await start(factory(reloaded.default), empty.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "3");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "12");
     await start(factory(), project.ctx);
-    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "1");
+    assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, "4");
 
     const childCode = `
       import slate from ${JSON.stringify(new URL("../extension/index.ts", import.meta.url).href)};
@@ -268,7 +268,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
       if (mode === "empty") env.PI_CODEMODE_MAX_WORKERS = "";
       const child = spawnSync(process.execPath, ["--input-type=module", "-e", childCode], { env, encoding: "utf8", timeout: 10000 });
       assert.equal(child.status, 0, child.stderr);
-      assert.equal(JSON.parse(child.stdout.trim()), mode === "inherited" ? "1" : mode === "absent" ? "3" : "");
+      assert.equal(JSON.parse(child.stdout.trim()), mode === "inherited" ? "4" : mode === "absent" ? "12" : "");
     }
   } finally {
     try {
