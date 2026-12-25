@@ -48,6 +48,7 @@ import { registerSlateHandoff, sanitizeContextBudget } from "./handoff.ts";
 import { createLogicalRuntime, type LogicalRuntime } from "./logical-model-runtime.ts";
 import { registerSlateMode } from "./mode.ts";
 import { createThreadPanelSession } from "./thread-panel.ts";
+import { registerThreadTranscript } from "./thread-transcript.ts";
 import { applyPrivateProjectModel, reportPrivateProjectModel } from "./project-model-startup.ts";
 import { registerNotificationEvents } from "./notification-events.ts";
 import { createTerminalNotificationChannels } from "./notification-terminal.ts";
@@ -124,6 +125,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	registerSlateTools(pi, store, () => manager);
 	const lookupTools = createThreadLookupTools(pi, store, () => manager);
+	const transcript = registerThreadTranscript(pi, store, () => manager);
 
 	// The base-model tracker's only event ingest. Registered once, reads the LIVE
 	// tracker, and pairs each event with the thinking level pi has already clamped
@@ -133,6 +135,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		transcript.shutdown();
 		panel?.shutdown();
 		panel = undefined;
 		handoff.endReset();
@@ -226,11 +229,13 @@ export default function (pi: ExtensionAPI) {
 		manager = nextManager;
 		panel = createThreadPanelSession(() => nextManager.occupancy());
 		store.restore(ctx);
+		transcript.start(ctx);
 		lookupTools.setEnabled(manager.getConfig().workflow?.asyncThreadScheduling === true);
 		notifications.start(config, ctx);
 	});
 
 	pi.on("session_shutdown", async (event, ctx) => {
+		transcript.shutdown();
 		panel?.shutdown();
 		panel = undefined;
 		handoff.endReset(event.reason === "reload" ? ctx : undefined);

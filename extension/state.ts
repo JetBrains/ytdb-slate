@@ -7,7 +7,7 @@
  * State follows pi's session tree across restart, resume, and fork.
  */
 
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { closeSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isLogicalModelName, type LogicalModelEffort } from "./logical-model-definitions.ts";
@@ -18,6 +18,7 @@ import type { ObservationRecord } from "./observations.ts";
 // its own config shape and sanitizer, and this import is erased at load time.
 import type { RequestThrottleConfig, SanitizedRequestThrottle } from "./request-throttle.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { isTranscriptReference, openTranscript } from "./transcript-file.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
 import { createWritingReminderRuntime, type WritingReminderRuntime } from "./writing-reminder.ts";
 import type { ActionTemporary } from "./action-temporary.ts";
@@ -134,6 +135,12 @@ export interface ThreadRecord {
 	episodeId?: string;
 	/** Failure or cancellation reason. */
 	outcomeReason?: string;
+	transcript?: string;
+	transcriptWarnings?: string[];
+	task?: string;
+	taskPrefixLength?: number;
+	selectedModel?: string;
+	selectedEffort?: string;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -538,6 +545,12 @@ export const ADOPTED_THREAD_FIELDS = {
 	tools: true,
 	episodeId: true,
 	outcomeReason: true,
+	transcript: true,
+	transcriptWarnings: true,
+	task: true,
+	taskPrefixLength: true,
+	selectedModel: true,
+	selectedEffort: true,
 	createdAt: true,
 	updatedAt: true,
 } satisfies Record<keyof Required<ThreadRecord>, true>;
@@ -670,6 +683,12 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		tools,
 		episodeId,
 		outcomeReason,
+		...(t.transcript === undefined ? {} : { transcript: keep("transcript", t.transcript, isTranscriptReference(t.transcript) ? t.transcript : undefined) }),
+		...(t.transcriptWarnings === undefined ? {} : { transcriptWarnings: keep("transcriptWarnings", t.transcriptWarnings, stringList(t.transcriptWarnings)) }),
+		...(t.task === undefined ? {} : { task: keep("task", t.task, str(t.task)) }),
+		...(t.taskPrefixLength === undefined ? {} : { taskPrefixLength: keep("taskPrefixLength", t.taskPrefixLength, counter(t.taskPrefixLength)) }),
+		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
+		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
 		createdAt: keep("createdAt", t.createdAt, num(t.createdAt)) ?? now,
 		updatedAt: keep("updatedAt", t.updatedAt, num(t.updatedAt)) ?? now,
 	};
@@ -935,7 +954,11 @@ export class SlateStore {
 	snapshot(): SlateSnapshot {
 		return {
 			format: SLATE_STATE_FORMAT,
-			threads: [...this.threads.values()],
+			threads: Array.from(this.threads.values(), thread => {
+				if (thread.task === undefined) return thread;
+				const { task: _task, ...saved } = thread;
+				return saved;
+			}),
 			episodes: [...this.episodes.values()],
 			threadSeq: this.threadSeq,
 			...(this.currentChange ? { currentChange: this.currentChange, changeOwnerSessionId: this.changeOwnerSessionId, sourceChange: this.sourceChange } : {}),
@@ -956,16 +979,33 @@ export class SlateStore {
 		this.onDidChange?.();
 	}
 
+	appendTranscriptLink(thread: ThreadRecord, ref: string): void {
+		this.pi.appendEntry("slate-transcript-link", { id: thread.id, sessionId: thread.sessionId, ref });
+	}
+
 	/** Rebuild from the last slate-state entry on the current branch. */
 	restore(ctx: ExtensionContext): void {
 		let latest: SlateSnapshot | undefined;
+		const links = new Map<string, { sessionId: string; ref: string }>();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const e = entry as { type: string; customType?: string; data?: unknown };
 			if (e.type === "custom" && e.customType === "slate-state" && e.data) {
 				latest = e.data as SlateSnapshot;
 			}
+			if (e.type !== "custom" || e.customType !== "slate-transcript-link" || !e.data || typeof e.data !== "object") continue;
+			const { id, sessionId, ref } = e.data as Record<string, unknown>;
+			if (typeof id === "string" && typeof sessionId === "string" && sessionId &&
+				sessionId === ctx.sessionManager.getSessionId() && isTranscriptReference(ref)) links.set(id, { sessionId, ref });
 		}
 		this.adoptSnapshot(latest, ctx);
+		for (const [id, link] of links) {
+			const thread = this.threads.get(id);
+			if (!thread || thread.sessionId !== link.sessionId || thread.transcript) continue;
+			// Pi creates the file only when it records conversation content.
+			try { closeSync(openTranscript(ctx.cwd, link.ref)); }
+			catch { continue; }
+			thread.transcript = link.ref;
+		}
 		// Cost counters are NOT branch-scoped like the records above: money never
 		// un-spends, and dispatches on now-abandoned branches were still billed.
 		// Take the MAX over ALL slate-state entries (both counters are monotonic

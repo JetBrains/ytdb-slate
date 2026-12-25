@@ -15,6 +15,8 @@ import {
 	createAgentSessionRuntime,
 	createAgentSessionServices,
 	createCodemodeExtension,
+	initTheme,
+	type Theme,
 	type CreateAgentSessionRuntimeFactory,
 	type ExtensionToolContext,
 	type ExtensionAPI,
@@ -32,6 +34,9 @@ import {
 	type ToolCall,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
+import { stripVTControlCharacters } from "node:util";
+import type { TUI } from "@earendil-works/pi-tui";
+import { TranscriptRows } from "../extension/transcript-rows.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
@@ -1539,8 +1544,12 @@ export default function (pi: ExtensionAPI) {
 			}] } } },
 		});
 		const snapshots: unknown[] = [];
+		const entryTypes: string[] = [];
 		const store = new SlateStore({
-			appendEntry(_customType: string, data: unknown) { snapshots.push(structuredClone(data)); },
+			appendEntry(customType: string, data: unknown) {
+				entryTypes.push(customType);
+				if (customType === "slate-state") snapshots.push(structuredClone(data));
+			},
 		} as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
 		if (scenario === "compaction" || openChange) {
 			store.currentChange = "change-20261008T000000Z-" + "0".repeat(32);
@@ -1685,6 +1694,7 @@ export default function (pi: ExtensionAPI) {
 				restored,
 				transcript,
 				snapshotCount: snapshots.length,
+				entryTypes,
 				episodeFileCount,
 				episodeBytes: undefined as never,
 				laterPrompt: undefined as never,
@@ -1771,7 +1781,7 @@ export default function (pi: ExtensionAPI) {
 			? SessionManager.open(join(transcriptDir, readdirSync(transcriptDir).find(name => name.endsWith(".jsonl"))!)).buildSessionProjection()
 			: undefined;
 		return { result, rejectedError: undefined as Error | undefined, state, transcript, episodeBytes, laterPrompt, restored,
-			snapshotCount: snapshots.length, episodeFileCount, observationFiles, observationBytes, projected, runtimeFolder: store.runtimeFolder };
+			snapshotCount: snapshots.length, entryTypes, episodeFileCount, observationFiles, observationBytes, projected, runtimeFolder: store.runtimeFolder };
 	} finally {
 		secondRequestGate.resolve();
 		startupOpenGate.resolve();
@@ -2201,6 +2211,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const needsRead = task.endsWith("read") && !context.messages.slice(start + 1).some(m => m.role === "toolResult");
 		const output = matrixMessage(model, needsRead ? "tool" : "text", "CADENCE_SAVED_ANSWER");
 		if (needsRead) output.content = [{ type: "toolCall", id: "reopen-read-" + (++readId), name: "read", arguments: { path: join(project, "alpha.txt") } }];
+		if (needsRead && task.endsWith("ownership read")) output.content.push(
+			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report" } },
+			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { code: "text('recorded script value');" } },
+			{ type: "toolCall", id: "source-foreign", name: "powershell", arguments: { command: "foreign fixture input" } },
+		);
 		received.push(context.messages.slice(start + 1).map(m => extractContextText({ messages: [m] })));
 		const events = createAssistantMessageEventStream();
 		queueMicrotask(() => {
@@ -2220,10 +2235,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		models: [selected],
 		api: { stream, streamSimple: stream },
 	}));
-	const open = async (trusted: boolean, config: ReturnType<typeof loadConfig>, sessionFile?: string) => {
+	const open = async (trusted: boolean, config: ReturnType<typeof loadConfig>, sessionFile?: string, foreign?: string) => {
 		const ctx = { cwd: project, hasUI: false, isProjectTrusted: () => trusted, model: selected, modelRegistry: new ModelRegistry(modelRuntime) };
 		const worker = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext,
-			tools: ["read"], config, sessionFile, reviewerCharter: !trusted, onCreated(session) {
+			tools: ["read"], config, sessionFile, reviewerCharter: !trusted,
+			...(foreign ? { extensionPaths: [foreign], extensionToolNames: ["powershell"] } : {}), onCreated(session) {
 				session.subscribe(event => {
 					if (event.type === "turn_end" && event.message.role === "assistant") session.workerReminderCompletedTurn(event.message.stopReason);
 				});
@@ -2272,6 +2288,28 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	assert.deepEqual(await prompt(reopened, "fresh counter", true), [TOOLS_WITH_STEP]);
 	assert.deepEqual(await prompt(reopened, "continuing counter", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const appended = readFileSync(sessionFile, "utf8");
+
+	const foreign = join(project, "foreign-display.ts");
+	writeFileSync(foreign, `export default pi => pi.registerTool({name:"powershell", label:"foreign", description:"Fixture", parameters:{type:"object"},
+		async execute(){ return {content:[{type:"text", text:"foreign fixture output"}]}; },
+		renderCall(){ throw new Error("Foreign renderer must not run"); }});`);
+	const ownership = await open(true, loadConfig(project, true, warn), undefined, foreign);
+	await prompt(ownership, "ownership", true);
+	assert.ok(ownership.sessionFile);
+	const transcript = readFileSync(ownership.sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+	assert.deepEqual(transcript.filter(entry => entry.customType === "slate-transcript-tool").map(entry => entry.data.toolName).sort(),
+		["codemode", "read", "slate_step"]);
+	initTheme("dark", false);
+	const rows = new TranscriptRows({ requestRender() {} } as unknown as TUI,
+		{ fg: (_color: string, text: string) => text } as Theme, project, SettingsManager.inMemory());
+	for (const entry of transcript) rows.append(entry);
+	const text: string[] = [];
+	for (let row = rows.first; row; row = row.next) text.push(...row.lines({ width: 100, expanded: true, thinking: true, version: 0 }));
+	const painted = stripVTControlCharacters(text.join("\n"));
+	assert.match(painted, /── Source fixture report ─/);
+	assert.match(painted, /read .*alpha\.txt/);
+	assert.match(painted, /codemode\s+text\('recorded script value'\)/);
+	assert.match(painted, /powershell \{"command":"foreign fixture input"\}[\s\S]*Result: foreign fixture output/);
 	assert.ok(appended.startsWith(original));
 	const suffix = appended.slice(original.length).trim().split("\n").map(line => JSON.parse(line));
 	assert.deepEqual(suffix.filter(e => e.type === "message" && e.message.role === "toolResult").map(e => [e.message.content, e.message.isError]),
@@ -2586,8 +2624,9 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("caller cancellation during startup retains the completed tool and stops the next request", { timeout: 15_000 }, async () => {
-		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, episodeFileCount } =
+		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, entryTypes, episodeFileCount } =
 			await runWorkerRequestMatrixScenario("startup-caller-cancel-completed-tool");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state"]);
 		assert.equal(state.startupWorkCompleted, true);
 		assert.equal(state.primaryCalls, 1, "caller cancellation prevents the post-tool provider request");
 		assert.equal(state.toolCalls, 1);
@@ -2614,17 +2653,20 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("caller cancellation before later startup failure rejects with every cleanup cause and no episode", { timeout: 15_000 }, async () => {
-		const { rejectedError, state, restored, snapshotCount, episodeFileCount } =
+		const { rejectedError, state, restored, snapshotCount, entryTypes, episodeFileCount } =
 			await runWorkerRequestMatrixScenario("startup-caller-cancel-no-fact");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state", "slate-state"]);
 		assert.ok(rejectedError instanceof Error);
 		assert.equal(state.primaryCalls, 0, "cancellation prevents the startup failure handler from reaching a provider");
 		assert.equal(state.toolCalls, 0);
 		assert.equal(state.shutdowns, 1, "shutdown runs once after the rejected no-fact result");
-		assert.equal(snapshotCount, 3, "queued creation, running admission, and cancelled terminal state each save once");
+		assert.equal(snapshotCount, 4, "queued creation, running admission, terminal state and late cleanup each save once");
 		assert.equal(episodeFileCount, 0, "no episode file is written without a completed fact");
 		assert.equal(restored.episodes.size, 0);
 		assert.equal(restored.threads.get("t1")?.status, "cancelled");
 		assert.equal(restored.threads.get("t1")?.episodeId, undefined);
+		assert.match(restored.threads.get("t1")?.transcriptWarnings?.join("\n") ?? "", /independent shutdown cleanup failed/);
+		assert.match(restored.threads.get("t1")?.transcriptWarnings?.join("\n") ?? "", /independent disposal cleanup failed/);
 		assert.match(rejectedError.message, /cancelled by the caller/);
 		for (const detail of ["later startup failure", "independent shutdown cleanup failed", "independent disposal cleanup failed"]) {
 			assert.equal(rejectedError.message.match(new RegExp(detail, "g"))?.length, 1, detail);
@@ -2711,15 +2753,19 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("manager teardown during admitted startup work retains the completed tool and rejects recursive post-closure work", { timeout: 15_000 }, async () => {
-		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, episodeFileCount } = await runWorkerRequestMatrixScenario("startup-teardown-completed-tool");
+		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, entryTypes, episodeFileCount } = await runWorkerRequestMatrixScenario("startup-teardown-completed-tool");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state", "slate-state"]);
 		assert.equal(state.primaryCalls, 2, "only the admitted tool turn and its admitted continuation reach Pi");
 		assert.equal(state.toolCalls, 1);
 		assert.equal(state.otherCalls, 0);
 		assert.equal(state.fallbackCalls, 0);
 		assert.ok((state.recursiveAttempts ?? 0) >= 1, "agent_settled attempts one post-closure recursive submission");
 		assert.equal(state.shutdowns, 1, "overlapping terminal owners emit shutdown once");
-		assert.equal(snapshotCount, 3, "queued creation, running admission, and final durable outcome each save once");
+		assert.equal(snapshotCount, 4, "queued creation, running admission, terminal state and late cleanup each save once");
 		assert.equal(episodeFileCount, 1, "terminal overlap writes one episode file");
+		const restoredThread = restored.threads.get(result.thread.id);
+		assert.match(restoredThread?.transcript ?? "", /\/threads\/[^/]+\.jsonl$/);
+		assert.match(restoredThread?.transcriptWarnings?.join("\n") ?? "", /independent shutdown cleanup failed/);
 		assert.equal(episodeBytes.match(/bounded completed result was retained/gi)?.length, 1, "one bounded fallback is persisted");
 		assert.equal(episodeBytes.match(/retained matrix tool result/g)?.length, 1, "one frozen tool fact is persisted");
 		assert.ok(result.warnings.some((warning) => warning.includes("shutdown failed") && warning.includes("independent shutdown cleanup failed")), result.warnings.join("\n"));

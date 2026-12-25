@@ -97,4 +97,24 @@ export class SettingsManager {
   static fromStorage(...args) { return codingAgentStub.settingsFromStorage(...args); }
 }
 export const getMarkdownTheme = () => ({});
+export const getLanguageFromPath = () => undefined;
+
+function realDisplayOnly() { throw new Error("Use the real Pi package to draw transcripts."); }
+class RealDisplayOnly { constructor() { realDisplayOnly(); } }
+export {
+  RealDisplayOnly as AssistantMessageComponent,
+  RealDisplayOnly as UserMessageComponent,
+  RealDisplayOnly as CustomMessageComponent,
+  RealDisplayOnly as CompactionSummaryMessageComponent,
+  RealDisplayOnly as BranchSummaryMessageComponent,
+  RealDisplayOnly as ToolExecutionComponent,
+  realDisplayOnly as createReadToolDefinition,
+  realDisplayOnly as createWriteToolDefinition,
+  realDisplayOnly as createEditToolDefinition,
+  realDisplayOnly as createBashToolDefinition,
+  realDisplayOnly as createPowerShellToolDefinition,
+  realDisplayOnly as createFindToolDefinition,
+  realDisplayOnly as createGrepToolDefinition,
+  realDisplayOnly as createLsToolDefinition,
+};
 export const keyHint = (key) => key;

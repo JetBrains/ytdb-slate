@@ -111,6 +111,12 @@ Slate independently implements the thread-weaving architecture from the Random L
 | `/slate effective` | Show the effective logical-model policy and remembered route selections. |
 | `/slate handoff [focus]` | Continue work in a replacement session or request a reset in the same session, with an optional focus. See [handoff routes](docs/safety-and-trust.md#fresh-session-entry). |
 | `/slate resume` | Clear a context-budget pause and accept user prompts again. |
+| `/threads` | List the running and waiting worker threads of this session. |
+| `/thread <ID>` | Read a worker thread in a dialog. Use Tab to find an identifier such as `t42`. |
+
+The dialog shows the recorded messages, calls, results and warnings. The dialog starts at the end. Scroll up to keep earlier text in view while new messages arrive.
+
+Press `t` to show or hide thinking text. Press `o` to switch between short and full tool output. Press `q` to return to the editor without stopping work. The dialog works in both fullscreen and regular terminal modes, even when orchestrator mode is off.
 
 ## Configuration
 
@@ -127,7 +133,7 @@ Slate limits which extensions worker threads can load and which project settings
 Plans:
 
 1. Exact design guarantees, reasoning, and review against the approved design ([SLA-402](https://youtrack.jetbrains.com/issue/SLA-402), [SLA-403](https://youtrack.jetbrains.com/issue/SLA-403), [SLA-404](https://youtrack.jetbrains.com/issue/SLA-404)).
-2. Asynchronous threads, a detailed cost breakdown, and a read-only view of thread execution.
+2. Asynchronous threads and a detailed cost breakdown.
 3. Remote development on your infrastructure through one browser application, from a laptop, desktop or phone, with notifications when an agent needs attention.
 
 See [roadmap](docs/roadmap.md) for details.

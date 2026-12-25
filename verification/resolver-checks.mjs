@@ -7582,7 +7582,11 @@ The accounting covers:`),
 			const complete = {
 				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "successful", type: "reviewer", model: "p/pin",
 				tools: ["read"],
-				episodeId: "t2.e1", outcomeReason: "done", createdAt: 111, updatedAt: 222,
+				episodeId: "t2.e1", outcomeReason: "done",
+				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
+				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
+				selectedModel: "example", selectedEffort: "high",
+				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
 			const bad = [undefined, null, {}, { id: "legacy" }, { id: "t1", name: "x", status: "idle", type: "general" }].map(sane);
@@ -7593,7 +7597,9 @@ The accounting covers:`),
 			const hostile = sane({
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
-				episodeId: 8, outcomeReason: [], createdAt: "1", updatedAt: null,
+				episodeId: 8, outcomeReason: [], transcript: "../transcript.jsonl", transcriptWarnings: [1], task: [],
+				taskPrefixLength: -1,
+				selectedModel: false, selectedEffort: 6, createdAt: "1", updatedAt: null,
 			});
 			const adoptedKeys = Object.keys(state.ADOPTED_THREAD_FIELDS ?? {});
 			checkAll("state-thread-record", "current-format single-action records round-trip while invalid fields are rejected or normalized", [
@@ -7603,7 +7609,8 @@ The accounting covers:`),
 				["wrong-typed and wrong-valued episode ids both keep the failed record", wrongEpisodeIds.every((entry) => entry.out?.status === "failed" && entry.out?.episodeId === undefined && entry.repairs.some((note) => /ignoring episodeId/.test(note))), wrongEpisodeIds],
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
-				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
+					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});

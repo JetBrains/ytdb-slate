@@ -120,6 +120,7 @@ test("real worker assembly delivers the charter only to review thread types", { 
     modelRuntime: { getRegisteredProviderIds: () => [] },
     async bindExtensions() {},
     extensionRunner: { async emit() {} },
+    subscribe() { return () => {}; },
     dispose() {},
     agent: { state: { tools: [] } },
   } as unknown as WorkerSession;

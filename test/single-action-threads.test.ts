@@ -17,7 +17,9 @@ import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
 import { renderCompactResult } from "../extension/render.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
+import { setImmediate as immediate } from "node:timers/promises";
+import { registerThreadTranscript, type TranscriptDialog } from "../extension/thread-transcript.ts";
 import { initTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchProgress, type DispatchResult } from "../extension/threads.ts";
@@ -2456,7 +2458,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   const base = recovery ? recoveryRuntime() : fixtureRuntime();
   let validations = 0;
   const hooks = {
-    opening: async () => {},
+    opening: async (_observeAgain?: () => void) => {},
     readReviewFile: (file: string) => readFileSync(file, "utf8"),
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
     closing: async (_report?: (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void) => {},
@@ -2530,7 +2532,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     internals.requestContracts.set(args.thread.id, contract);
     internals.live.set(args.thread.id, session);
     args.observeSession(session);
-    try { await hooks.opening(); }
+    try { await hooks.opening(() => args.observeSession(session)); }
     catch (error) {
       args.observeStartupFailure?.(String((error as Error).message));
       throw error;
@@ -2575,6 +2577,271 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     ownStep: () => { ownsStep = true; }, step: (label: string) => workerStep?.(label),
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
+
+test("a worker transcript and task restore during an unfinished action without a duplicate snapshot", { timeout: 3000 }, async (t) => {
+  const entries: { type: string; customType: string; data: unknown }[] = [];
+  const f = startFixture(t, false, undefined, 1, (customType, data) => {
+    entries.push({ type: "custom", customType, data: structuredClone(data) });
+  });
+  const held = f.gate();
+  const contextFile = join(f.ctx.cwd, CONFIG_DIR_NAME, "slate", "episodes", "t9.e1.md");
+  mkdirSync(join(contextFile, ".."), { recursive: true });
+  writeFileSync(contextFile, "prior work");
+  f.store.episodes.set("t9.e1", { id: "t9.e1", threadId: "t9", task: "earlier task", file: contextFile, status: "ok", createdAt: 1 });
+  Object.assign(f.opts, { contextEpisodeIds: ["t9.e1"] });
+  const ref = join(CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "threads", "2026-12-25T00-00-00-000Z_worker.jsonl");
+  const file = join(f.ctx.cwd, ref);
+  Object.assign(f.session, { sessionManager: { getSessionFile: () => file, getLeafId: () => null } });
+  f.prompt.run = async () => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, "{}\n"); await held.hold(); f.answer("done"); };
+  const dispatch = f.start();
+  await held.entered;
+  const restored = new SlateStore({} as ExtensionAPI);
+  const restore = (sessionId: string) => restored.restore({ ...f.ctx, hasUI: true, ui: { notify() {} },
+    sessionManager: { getSessionId: () => sessionId, getBranch: () => entries, getEntries: () => entries } } as unknown as ExtensionContext);
+  restore("single-action");
+  assert.equal(restored.threads.get("t1")?.status, "failed");
+  const savedRef = ref.split("\\").join("/");
+  assert.equal(restored.threads.get("t1")?.transcript, savedRef);
+  assert.equal(restored.threads.get("t1")?.taskPrefixLength, "## Context from prior episodes (loaded by Slate)\n\nprior work\n\n## Action\n\n".length);
+  assert(!JSON.stringify(entries).includes(f.opts.task), "snapshots do not copy the live task");
+  const link = (newRef: string) => ({ type: "custom", customType: "slate-transcript-link", data: { id: "t1", sessionId: "single-action", ref: newRef } });
+  entries.push(link("invalid reference"));
+  restore("single-action");
+  assert.equal(restored.threads.get("t1")?.transcript, savedRef, "an invalid reference cannot replace a valid link");
+  entries.pop();
+  entries.push(link(savedRef.replace("_worker", "_missing")));
+  restore("single-action");
+  assert.equal(restored.threads.get("t1")?.transcript, undefined, "a valid reference to a missing file is not restored");
+  entries.pop();
+  const snapshotThread = (entries.filter(e => e.customType === "slate-state").at(-1)!.data as ReturnType<SlateStore["snapshot"]>).threads[0]!;
+  snapshotThread.sessionId = "earlier";
+  restore("single-action");
+  assert.equal(restored.threads.get("t1")?.sessionId, "earlier");
+  assert.equal(restored.threads.get("t1")?.transcript, undefined, "the link and thread must have the same session");
+  snapshotThread.sessionId = "single-action";
+  assert.equal(entries.filter(e => e.customType === "slate-state").length, 2);
+  restore("fork");
+  assert.equal(restored.threads.get("t1")?.transcript, undefined);
+  held.release();
+  await dispatch.terminal;
+});
+
+test("a rejected early link write warns once and lets the worker finish", { timeout: 3000 }, async (t) => {
+  const notices: string[] = [];
+  let attempts = 0;
+  const f = startFixture(t, false, undefined, 1, (kind) => {
+    if (kind !== "slate-transcript-link") return;
+    attempts++;
+    throw new Error("link write refused");
+  });
+  f.hooks.opening = async (observeAgain) => { observeAgain!(); };
+  Object.assign(f.ctx, { hasUI: true, ui: { notify: (notice: string) => notices.push(notice) } });
+  const path = join(f.ctx.cwd, CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "threads", "2026-12-25T00-00-00-000Z_worker.jsonl");
+  Object.assign(f.session, { sessionManager: { getSessionFile: () => path, getLeafId: () => null, getBranch: () => [] } });
+  const result = await f.start().terminal;
+  assert.equal(result.episode.status, "ok");
+  assert.equal(f.entries(), 1);
+  assert.equal(result.thread.transcript, undefined);
+  assert.equal(attempts, 2);
+  assert.deepEqual(result.thread.transcriptWarnings, ["Slate could not save the worker transcript link."]);
+  assert.deepEqual(notices, ["slate: thread t1: save transcript link failed: link write refused."]);
+});
+
+test("a terminal state is durable before a held teardown close releases its slot", { timeout: 3000 }, async (t) => {
+  let saved: ReturnType<SlateStore["snapshot"]> | undefined;
+  const f = startFixture(t, false, undefined, 1, (kind, data) => {
+    if (kind === "slate-state") saved = structuredClone(data) as typeof saved;
+  });
+  const work = f.gate(), closing = f.gate();
+  f.prompt.run = async () => { f.answer("retained output"); await work.hold(); };
+  f.hooks.closing = () => closing.hold();
+  const dispatch = f.start();
+  await work.entered;
+  const teardown = f.manager.disposeAll("quit");
+  work.release();
+  await closing.entered;
+  assert.equal(saved?.threads[0]?.status, "failed");
+  assert.equal(f.manager.inspectionStatus(f.store.threads.get("t1")!), "running");
+  closing.release();
+  await Promise.allSettled([dispatch.terminal, teardown]);
+  assert.equal(f.manager.inspectionStatus(f.store.threads.get("t1")!), "failed");
+});
+
+test("successful work keeps late worker cleanup warnings after restore", { timeout: 3000 }, async (t) => {
+  const entries: { type: string; customType: string; data: unknown }[] = [];
+  const f = startFixture(t, false, undefined, 1, (customType, data) => {
+    entries.push({ type: "custom", customType, data: structuredClone(data) });
+  });
+  const closing = f.gate();
+  f.hooks.closing = async () => {
+    await closing.hold();
+    throw new Error("post-summary close failed");
+  };
+  const dispatch = f.start();
+  await closing.entered;
+  const thread = f.store.threads.get("t1")!;
+  assert.equal(thread.status, "successful");
+  assert.equal(f.manager.inspectionStatus(thread), "running");
+  assert.equal(f.store.episodes.get("t1.e1")?.status, "ok");
+  closing.release();
+  await assert.rejects(dispatch.terminal, /post-summary close failed/);
+  const restored = new SlateStore({} as ExtensionAPI);
+  restored.restore({ ...f.ctx,
+    sessionManager: { getSessionId: () => "single-action", getBranch: () => entries, getEntries: () => entries },
+  } as unknown as ExtensionContext);
+  assert.deepEqual(restored.threads.get("t1")?.transcriptWarnings, ["Worker cleanup failed: post-summary close failed."]);
+  assert.equal(f.manager.inspectionStatus(thread), "successful");
+});
+
+for (const failure of ["running save", "route refusal"] as const) {
+  test(`a removed record retains its outcome after ${failure}`, { timeout: 3000 }, async (t) => {
+    let record: ThreadRecord | undefined;
+    const f = startFixture(t, false, undefined, 1, (kind, data) => {
+      if (kind !== "slate-state") return;
+      const live = (data as ReturnType<SlateStore["snapshot"]>).threads[0];
+      if (live) record ??= f.store.threads.get(live.id);
+      if (failure === "running save" && live?.status === "running") throw new Error("running save refused");
+    });
+    if (failure === "route refusal") f.hooks.validation = async () => ({
+      ok: false, kind: "unavailable", reason: "route refused",
+    });
+    const result = await f.start().terminal.then(() => assert.fail("dispatch succeeded"), (error: Error) => error.message);
+    assert.equal(f.store.threads.has("t1"), false);
+    assert.equal(record?.status, "failed");
+    assert.equal(record?.outcomeReason, result);
+  });
+}
+
+function transcriptCommands(t: TestContext, f: ReturnType<typeof startFixture>) {
+  type Command = { handler(args: string, ctx: ExtensionCommandContext): Promise<void>; getArgumentCompletions?(prefix: string): { value: string }[] };
+  const handlers = new Map<string, Command>(), notices: string[] = [];
+  const editor = { setText() {}, getText: () => "", onSubmit() {} };
+  let dialog: TranscriptDialog | undefined;
+  let sessionId = f.ctx.sessionManager.getSessionId();
+  const tui = {
+    terminal: { rows: 20 }, getFocusedComponent: () => dialog ?? editor, requestRender() {},
+    showOverlay(value: TranscriptDialog) { dialog = value; value.focused = true; return { hide() { dialog = undefined; } }; },
+  } as unknown as TUI;
+  const ctx = { ...f.ctx, mode: "tui", hasUI: true, isProjectTrusted: () => false, sessionManager: { getSessionId: () => sessionId },
+    ui: { notify: (message: string) => notices.push(message), getEditorText: () => editor.getText(), getToolsExpanded: () => false,
+      setWidget: (_key: string, factory: (tui: TUI, theme: { fg(color: string, text: string): string }) => void) =>
+        factory(tui, { fg: (_color, text) => text }),
+    },
+  } as unknown as ExtensionCommandContext;
+  initTheme("dark", false);
+  const lifecycle = registerThreadTranscript({ registerCommand: (name: string, command: Command) => handlers.set(name, command) } as unknown as ExtensionAPI,
+    f.store, () => f.manager);
+  lifecycle.start(ctx);
+  t.after(lifecycle.shutdown);
+  return {
+    list: () => handlers.get("threads")!.handler("", ctx), open: (id: string) => handlers.get("thread")!.handler(id, ctx),
+    complete: () => handlers.get("thread")!.getArgumentCompletions!("").map(item => item.value), notices,
+    setSessionId: (value: string) => { sessionId = value; },
+    get dialog() { return dialog; },
+  };
+}
+
+test("a stopped waiter is not active and the thread command says why", { timeout: 3000 }, async (t) => {
+  const f = startFixture(t), work = f.gate(), waiting = deferred(), stop = new AbortController();
+  const commands = transcriptCommands(t, f);
+  f.prompt.run = async () => { await work.hold(); f.answer("done"); };
+  const holder = f.start();
+  await work.entered;
+  const waiter = f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, stop.signal, progress => {
+    if (progress.displayStatus === "waiting") waiting.resolve();
+  }));
+  await waiting.promise;
+  const record = f.store.threads.get("t2")!;
+  assert.equal(f.manager.inspectionStatus(record), "queued");
+  assert.equal(f.manager.occupancy().waiting, 1);
+  await commands.list();
+  assert.match(commands.notices.at(-1)!, /t2  Waiting/);
+  await commands.open("t2");
+  assert.match(commands.notices.at(-1)!, /waits for a free slot/);
+  stop.abort();
+  assert.equal(f.manager.occupancy().waiting, 0);
+  assert.equal(f.manager.inspectionStatus(record), "cancelled");
+  await commands.list();
+  assert.doesNotMatch(commands.notices.at(-1)!, /t2/);
+  await commands.open("t2");
+  assert.equal(commands.notices.at(-1), "Thread t2 stopped while waiting.");
+  assert.equal(commands.dialog, undefined);
+  work.release();
+  await holder.terminal;
+  await assert.rejects(waiter, /cancelled before the action started/);
+});
+
+test("a refused effort saves its removal before close and reports the shutdown failure", { timeout: 3000 }, async (t) => {
+  let saved: ReturnType<SlateStore["snapshot"]> | undefined;
+  const f = startFixture(t, false, undefined, 1, (kind, data) => {
+    if (kind === "slate-state") saved = structuredClone(data) as typeof saved;
+  });
+  const opening = f.gate(), closing = f.gate();
+  f.hooks.opening = opening.hold;
+  f.session.setThinkingLevel = () => { throw new Error("EFFORT REFUSED"); };
+  f.hooks.closing = async () => {
+    await closing.hold();
+    f.report("slate: worker extension shutdown failed — SHUTDOWN BROKE");
+  };
+  const action = f.start();
+  await opening.entered;
+  const record = f.store.threads.get("t1")!;
+  opening.release();
+  await closing.entered;
+  assert.deepEqual(saved?.threads, []);
+  assert.equal(record.status, "failed");
+  const reason = "Logical worker startup could not apply fixed effort: EFFORT REFUSED.";
+  assert.equal(record.outcomeReason, reason);
+  closing.release();
+  await assert.rejects(action.terminal, /EFFORT REFUSED.*Lifecycle failures:.*SHUTDOWN BROKE/);
+  assert.equal(record.outcomeReason, reason);
+  assert.equal(f.entries(), 0);
+});
+
+test("a removed thread remains active until its slot is released", { timeout: 3000 }, async (t) => {
+  const f = startFixture(t), opening = f.gate(), closing = f.gate();
+  const commands = transcriptCommands(t, f);
+  f.hooks.opening = opening.hold;
+  f.hooks.validation = async () => ({ ok: false, kind: "unavailable", reason: "route refused" });
+  f.hooks.closing = async () => { await closing.hold(); throw new Error("close failed"); };
+  const action = f.start();
+  await opening.entered;
+  const record = f.store.threads.get("t1")!;
+  opening.release();
+  await closing.entered;
+  assert.equal(f.store.threads.has("t1"), false);
+  assert.deepEqual(f.manager.occupancy().running.map(thread => thread.id), ["t1"]);
+  await commands.list();
+  assert.match(commands.notices.at(-1)!, /t1  Running/);
+  assert.deepEqual(commands.complete(), ["t1"]);
+  commands.setSessionId("other session");
+  await commands.list();
+  assert.equal(commands.notices.at(-1), "No active threads.");
+  assert.deepEqual(commands.complete(), []);
+  await commands.open("t1");
+  assert.equal(commands.notices.at(-1), "Thread t1 belongs to an earlier session.");
+  commands.setSessionId("single-action");
+  await commands.open("t1");
+  await immediate();
+  const dialog = commands.dialog!;
+  const running = dialog.render(100).join("\n");
+  assert.match(running, /Running/);
+  assert.doesNotMatch(running, /route refused|no longer has this thread/);
+  closing.release();
+  await assert.rejects(action.terminal, /route refused.*Worker cleanup failed: close failed/);
+  assert.deepEqual(f.manager.occupancy().running, []);
+  assert.equal(f.manager.inspectionStatus(record), "failed");
+  assert.deepEqual(f.manager.inspectionWarnings(record), ["Worker cleanup failed: close failed."]);
+  assert.equal(commands.dialog, dialog);
+  dialog.read();
+  const output = dialog.render(100).join("\n");
+  assert.match(output, /Failed/);
+  assert.match(output, /route refused/);
+  assert.match(output, /Worker cleanup failed: close failed/);
+  await commands.list();
+  assert.equal(commands.notices.at(-1), "No active threads.");
+  assert.deepEqual(commands.complete(), []);
+});
 
 function startGate() {
   const entered = deferred(), release = deferred();

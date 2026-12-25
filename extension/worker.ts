@@ -57,6 +57,7 @@ import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HE
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { isTranscriptPiTool } from "./transcript-rows.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
@@ -811,6 +812,20 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
+	// Record the tool source with the call. A tool name alone does not identify its owner.
+	session.subscribe((event) => {
+		if (event.type !== "tool_execution_start") return;
+		try {
+			const { toolName, toolCallId } = event;
+			const owner = session.getAllTools().find(tool => tool.name === toolName)?.sourceInfo.path;
+			if (isTranscriptPiTool(toolName, owner, ownedCodemode ? codemodePath : undefined) || (toolName === WORKER_STEP_TOOL && owner === WORKER_STEP_SOURCE)) {
+				sessionManager.appendCustomEntry("slate-transcript-tool", { toolName, toolCallId });
+			}
+		} catch (error) {
+			try { warn(`Slate could not record a transcript tool source: ${sanitizeForNotify(String(error))}.`); }
+			catch { /* Pi must still save the message. */ }
+		}
+	});
 	const workerSession = Object.assign(session, {
 		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
