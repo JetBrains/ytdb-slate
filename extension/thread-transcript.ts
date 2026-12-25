@@ -72,7 +72,7 @@ export class TranscriptDialog implements Component {
 		this.thinking = !settings.getHideThinkingBlock();
 		const task = (thread.episodeId && privateArgs.store.episodes?.get(thread.episodeId)?.task) || thread.task;
 		this.rows = new TranscriptRows(tui, theme, ctx.cwd, settings, task, thread.taskPrefixLength);
-		this.task = new TranscriptRow(({ width }) => this.rows.taskSeen || !task ? [] :
+		this.task = new TranscriptRow(({ width }) => this.rows.taskRow || !task ? [] :
 			this.rows.taskLines(width, task));
 	}
 
@@ -98,11 +98,11 @@ export class TranscriptDialog implements Component {
 		const ref = manager.inspectionTranscript(thread);
 		if (ref && (this.running || !this.fileSeen || this.reader.pendingFinalRead)) {
 			try {
-				const taskSeen = this.rows.taskSeen;
+				const taskRow = this.rows.taskRow;
 				this.reader.read(ctx.cwd, ref, entry => {
 					if (this.rows.append(entry) && this.position) this.unread = true;
 				}, !this.running);
-				if (this.rows.taskSeen !== taskSeen) this.task.refresh();
+				if (this.rows.taskRow !== taskRow) this.task.refresh();
 				this.fileSeen = true;
 			} catch (error) {
 				if (!isMissingTranscript(error) || this.fileSeen || thread.transcript) throw error;
@@ -110,7 +110,7 @@ export class TranscriptDialog implements Component {
 		}
 		this.task.next = this.rows.first;
 		if (this.rows.first) this.rows.first.prev = this.task;
-		if (this.rows.taskSeen && this.position?.row === this.task) this.position = { row: this.rows.first!, line: 0 };
+		if (this.rows.taskRow && this.position?.row === this.task) this.position.row = this.rows.taskRow;
 		const notes = [
 			...(!this.running && store.threads.get(thread.id) !== thread ? ["Slate no longer has this thread."] : []),
 			...(!this.running && thread.outcomeReason ? [thread.outcomeReason] : []),
@@ -333,7 +333,8 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 			if (!editor || !surface) return notify(busy);
 			const ticket = ++epoch;
 			setImmediate(() => {
-				if (epoch !== ticket || close || host !== surface || manager.inspectionThread(id) !== thread) return;
+				if (epoch !== ticket || close || host !== surface) return;
+				if (manager.inspectionThread(id) !== thread) return notify(`Unknown thread ${id}.`);
 				const { tui, theme } = surface;
 				if (tui.getFocusedComponent() !== editor) return notify(busy);
 				let handle: OverlayHandle | undefined;

@@ -8,13 +8,16 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate as immediate, setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters as strip } from "node:util";
-import { createBashTool, createEditTool, createEditToolDefinition, createReadTool, createWriteTool, initTheme, SettingsManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
+import { createBashToolDefinition, createEditToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, initTheme, SessionManager, SettingsManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type ExtensionToolContext, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, KeybindingsManager, setCapabilityOverrides, setKeybindings, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SlateStore, type ThreadRecord } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { registerThreadTranscript, type TranscriptDialog } from "../extension/thread-transcript.ts";
 import { openTranscript, TranscriptReader, transcriptReference, type TranscriptEntry } from "../extension/transcript-file.ts";
 import { stepLines, TranscriptRows, transcriptText } from "../extension/transcript-rows.ts";
+
+import { createWorkerStep } from "../extension/worker-step.ts";
 
 const ref = ".pi/slate/runtime-20261225T000000Z-0123456789abcdef0123456789abcdef/threads/2026-12-25T00-00-00-000Z_worker.jsonl";
 const line = (entry: TranscriptEntry) => JSON.stringify(entry) + "\n";
@@ -160,6 +163,137 @@ function renderer(t: TestContext) {
 	return { rows, render, call, result, record, cwd, colors };
 }
 
+type TestTool = ToolDefinition<any, any, any>;
+
+function execute(tool: TestTool, id: string, input: ToolCall["arguments"], cwd: string) {
+	const args = tool.prepareArguments ? tool.prepareArguments(structuredClone(input)) : input;
+	return tool.execute(id, validateToolArguments(tool, { type: "toolCall", name: tool.name, id, arguments: args as ToolCall["arguments"] }),
+		undefined, undefined, { cwd, sessionManager: SessionManager.inMemory(cwd) } as unknown as ExtensionToolContext);
+}
+
+function stepTool(): ToolDefinition {
+	let tool: ToolDefinition | undefined;
+	createWorkerStep().extension({ registerTool(definition: ToolDefinition) { tool = definition; } } as ExtensionAPI);
+	return tool!;
+}
+
+test("only the exact successful Slate step reply is hidden", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	const fixed = { ...await execute(stepTool(), "fixed", { label: "Activity" }, f.cwd), isError: false };
+	const [block] = fixed.content;
+	for (const [id, expected, result, owned] of [
+		["real", undefined, fixed, true],
+		["absent", undefined, { ...fixed, details: undefined }, true],
+		["foreign", "Result: Step received.", fixed, false],
+		["failure", "Error: Step received.", { ...fixed, isError: true }, true],
+		["missing-status", "Reply: Step received.", { ...fixed, isError: undefined }, true],
+		["second-block", "second text", { ...fixed, content: [block, { type: "text", text: "second text" }] }, true],
+		["different-type", "Reply: Step received.", { ...fixed, content: [{ ...block, type: "unknown" }] }, true],
+		["cleaned-text", "Reply: Step received.", { ...fixed, content: [{ ...block, text: "Step\u202e received." }] }, true],
+		["extra-detail", '"note":"details stay"', { ...fixed, details: { note: "details stay" } }, true],
+		["array-detail", "[]", { ...fixed, details: [] }, true],
+		["null-detail", "null", { ...fixed, details: null }, true],
+	] as const) {
+		f.call("slate_step", id, { label: "Activity " + id }, owned);
+		f.record(id, result);
+		const display = strip(f.rows.last!.lines({ width: 100, expanded: true, thinking: true, version: 1 }).join("\n"));
+		if (expected) assert(display.includes(expected), `${id}: ${display}`);
+		else assert.doesNotMatch(display, /Step received/, id);
+	}
+});
+
+test("Pi execution can coerce required null and nested values but transcript rendering does not", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	writeFileSync(join(f.cwd, "null"), "contents of null path");
+	writeFileSync(join(f.cwd, "edit.txt"), "12");
+	for (const [tool, input, shown, executed] of [
+		[createReadToolDefinition(f.cwd), { path: null }, /read \{"path":null\}/, /contents of null path/],
+		[createWriteToolDefinition(f.cwd), { path: "write.txt", content: null }, /"content":null/, /Successfully wrote/],
+		[createEditToolDefinition(f.cwd), { path: "edit.txt", edits: [{ oldText: 12, newText: "replacement" }] }, /"oldText":12/, /replacement/],
+	] as const) {
+		f.call(tool.name, tool.name, input);
+		const result = await execute(tool, tool.name, input, f.cwd);
+		assert.match(JSON.stringify(result), executed);
+		f.record(tool.name, result);
+		assert.match(strip(f.render(true)), shown);
+	}
+	assert.equal(readFileSync(join(f.cwd, "write.txt"), "utf8"), "null");
+	assert.equal(readFileSync(join(f.cwd, "edit.txt"), "utf8"), "replacement");
+});
+
+test("recorded aliases and ranges must agree with the Pi call display", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	writeFileSync(join(f.cwd, "null"), "first\nsecond\nthird");
+	writeFileSync(join(f.cwd, "elsewhere.txt"), "wrong file");
+	const tool = createReadToolDefinition(f.cwd);
+	for (const [id, args, displayed] of [
+		["alias", { path: null, file_path: "elsewhere.txt" }, /"path":null,"file_path":"elsewhere\.txt"/],
+		["conflict", { path: "null", file_path: "elsewhere.txt" }, /"path":"null","file_path":"elsewhere\.txt"/],
+		["zero", { path: "null", offset: 0, limit: 2 }, /"offset":0,"limit":2/],
+		["fraction", { path: "null", limit: 1.5 }, /"limit":1\.5/],
+		["unsafe", { path: "null", limit: 9007199254740992 }, /"limit":9007199254740992/],
+	] as const) {
+		f.call("read", id, args);
+		const result = await execute(tool, id, args, f.cwd);
+		assert.match(JSON.stringify(result), /first/);
+		assert.doesNotMatch(JSON.stringify(result), /wrong file/);
+		f.record(id, result);
+		assert.match(strip(f.rows.last!.lines({ width: 100, expanded: true, thinking: true, version: 1 }).join("\n")), displayed, id);
+	}
+});
+
+test("Pi display omits optional nulls and uses successful edit preparation", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	const ls = createLsToolDefinition(f.cwd);
+	const input = { limit: null };
+	f.call("ls", "ls", input);
+	f.record("ls", await execute(ls, "ls", input, f.cwd));
+	writeFileSync(join(f.cwd, "edit.txt"), "before");
+	const edit = { path: "edit.txt", edits: { oldText: "before", newText: "after" } };
+	const tool = createEditToolDefinition(f.cwd);
+	f.call("edit", "edit", edit);
+	f.record("edit", await execute(tool, "edit", edit, f.cwd));
+	const display = strip(f.render(true));
+	assert.match(display, /ls \./);
+	assert.doesNotMatch(display, /limit null|"limit"/);
+	assert.match(display, /edit edit\.txt[\s\S]*after/);
+});
+
+test("a throwing Pi preparation leaves the recorded edit visible", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	writeFileSync(join(f.cwd, "edit.txt"), "before");
+	const edit = { path: "edit.txt", edits: { oldText: "before", newText: "after" } };
+	f.call("edit", "edit", edit);
+	f.record("edit", await execute(createEditToolDefinition(f.cwd), "edit", edit, f.cwd));
+	const clone = structuredClone;
+	const mock = t.mock.method(globalThis, "structuredClone", (value: unknown) => Object.freeze(clone(value)));
+	const display = strip(f.render(true));
+	assert.equal(mock.mock.callCount(), 1);
+	assert.match(display, /edit \{"path":"edit\.txt","edits":\{/);
+	assert.match(display, /after/);
+	assert.doesNotMatch(display, /could not be drawn/);
+});
+
+for (const [ext, prefix, suffix] of [
+	["css", "body{background:url(data:image/png;base64,", ")}"],
+	["md", "![img](data:image/png;base64,", ")"],
+	["xml", "<png>data:image/png;base64,", "</png>"],
+	["yaml", "png: data:image/png;base64,", ""],
+]) {
+	test(`expanded Pi read keeps the form for embedded PNG data in ${ext}`, { timeout: 2000 }, async t => {
+		const f = renderer(t);
+		const path = `data.${ext}`;
+		writeFileSync(join(f.cwd, path), prefix + "a+/b".repeat(4_600) + suffix + "\nretained end");
+		const args = { path };
+		f.call("read", "asset", args);
+		f.record("asset", await execute(createReadToolDefinition(f.cwd), "asset", args, f.cwd));
+		const display = strip(f.render(true));
+		assert.match(display, /retained end/);
+		assert.match(display, new RegExp(`read data\\.${ext}`));
+		assert.doesNotMatch(display, /Large part shown/);
+	});
+}
+
 test("relative Markdown links are inert with and without an existing file", (t) => {
 	setCapabilityOverrides({ hyperlinks: true });
 	t.after(() => setCapabilityOverrides({}));
@@ -177,7 +311,7 @@ test("relative Markdown links are inert with and without an existing file", (t) 
 	assert.match(after, /\x1b\]8;;mailto:a@example\.invalid/);
 });
 
-test("tool rows use recorded input and output only", { timeout: 2500 }, (t) => {
+test("tool rows use recorded input and output only", { timeout: 2500 }, async (t) => {
 	const f = renderer(t);
 	writeFileSync(join(f.cwd, "target.txt"), "CURRENT FILE SECRET");
 	f.call("edit", "failed", { path: "target.txt", oldText: "recorded before", newText: "recorded after" });
@@ -185,14 +319,18 @@ test("tool rows use recorded input and output only", { timeout: 2500 }, (t) => {
 	f.call("edit", "pending", { path: "target.txt", oldText: "missing result input" });
 	f.call("read", "foreign", { path: "foreign input" }, false);
 	f.result("foreign", "foreign output");
-	f.call("slate_step", "foreign-step", { label: "foreign report" }, false);
-	f.result("foreign-step", "Step received.");
-	f.call("slate_step", "slate-step", { label: "recorded report" });
-	f.result("slate-step", "Step received.");
+	const step = stepTool();
+	for (const [id, label, own] of [["foreign-step", "foreign report", false], ["slate-step", "recorded report", true]] as const) {
+		f.call("slate_step", id, { label }, own);
+		f.record(id, { ...await execute(step, id, { label }, f.cwd), isError: false });
+	}
 	f.call("slate_step", "other-reply", { label: "second report" });
 	f.result("other-reply", "other reply");
-	f.call("read", "builtin", { path: "target.txt" });
-	f.result("builtin", "recorded read output");
+	const read = { path: "target.txt" };
+	f.call("read", "builtin", read);
+	writeFileSync(join(f.cwd, read.path), "recorded read output");
+	f.record("builtin", await execute(createReadToolDefinition(f.cwd), "builtin", read, f.cwd));
+	writeFileSync(join(f.cwd, read.path), "CURRENT FILE SECRET");
 	const short = strip(f.render());
 	const full = strip(f.render(true));
 	assert.match(short, /More output\. Press o/);
@@ -213,6 +351,9 @@ test("failed, pending and completed edit rows never touch the live target", { ti
 	const f = renderer(t);
 	const path = join(f.cwd, "target.txt");
 	writeFileSync(path, "before");
+	const args = { path: "target.txt", edits: [{ oldText: "before", newText: "after" }] };
+	const done = await execute(createEditToolDefinition(f.cwd), "done", args, f.cwd);
+	writeFileSync(path, "before");
 	const accesses: string[] = [];
 	const original = fs.readFile;
 	const restore = t.mock.method(fs, "readFile", (...args: Parameters<typeof fs.readFile>) => {
@@ -221,12 +362,11 @@ test("failed, pending and completed edit rows never touch the live target", { ti
 	});
 	syncBuiltinESMExports();
 	t.after(() => { restore.mock.restore(); syncBuiltinESMExports(); });
-	const args = { path: "target.txt", edits: [{ oldText: "before", newText: "after" }] };
 	f.call("edit", "failed", args);
 	f.result("failed", "recorded failure", true);
 	f.call("edit", "pending", args);
 	f.call("edit", "done", args);
-	f.record("done", { content: [], details: { diff: "+ after" } });
+	f.record("done", done);
 	assert.match(strip(f.render(true)), /recorded failure/);
 	const component = new ToolExecutionComponent("edit", "positive", args, {}, createEditToolDefinition(f.cwd),
 		{ requestRender() {} } as unknown as TUI, f.cwd);
@@ -340,7 +480,7 @@ test("emphasis-heavy Markdown parts take the plain form before the length limit"
 test("isolated changed pairs share one edit work limit", (t) => {
 	const f = renderer(t);
 	const diff = `-1 ${"(A".repeat(500)}\n+1 ${")B".repeat(500)}\n 2 gap\n`.repeat(200);
-	f.call("edit", "edit", { path: "file.txt" });
+	f.call("edit", "edit", { path: "file.txt", edits: [{ oldText: "before", newText: "after" }] });
 	f.record("edit", { content: [{ type: "text", text: "recorded edit" }], details: { diff } });
 	const full = strip(f.render(true));
 	assert.equal(full.match(/Large part shown/g)?.length, 1);
@@ -392,14 +532,14 @@ test("ordinary recorded Pi tools keep Pi output in both forms", { timeout: 3000 
 	const f = renderer(t);
 	const args = { path: "file.txt", content: Array.from({ length: 2400 }, (_, i) => `line ${i} ${"word ".repeat(4)}`).join("\n") };
 	const edit = { path: args.path, edits: [{ oldText: args.content.split("\n").slice(30, 38).join("\n"), newText: "replacement\n".repeat(7) + "end" }] };
-	async function record<Input extends object>(name: string, input: Input, tool: { execute(id: string, args: Input): Promise<{ content: unknown }> }) {
-		f.call(name, name, input);
-		f.record(name, await tool.execute(name, input));
+	async function record(tool: TestTool, input: ToolCall["arguments"]) {
+		f.call(tool.name, tool.name, input);
+		f.record(tool.name, await execute(tool, tool.name, input, f.cwd));
 	}
-	await record("write", args, createWriteTool(f.cwd));
-	await record("read", { path: args.path }, createReadTool(f.cwd));
-	await record("edit", edit, createEditTool(f.cwd));
-	if (process.platform !== "win32") await record("bash", { command: "printf 'shell line %s\\n' {1..6000}" }, createBashTool(f.cwd));
+	await record(createWriteToolDefinition(f.cwd), args);
+	await record(createReadToolDefinition(f.cwd), { path: args.path });
+	await record(createEditToolDefinition(f.cwd), edit);
+	if (process.platform !== "win32") await record(createBashToolDefinition(f.cwd), { command: "printf 'shell line %s\\n' {1..6000}" });
 	const short = strip(f.render());
 	const full = strip(f.render(true));
 	assert.doesNotMatch(short + full, /Large part shown as plain text/);
@@ -416,7 +556,7 @@ test("ordinary recorded Pi tools keep Pi output in both forms", { timeout: 3000 
 test("recorded tool arguments win over conflicting display arguments", (t) => {
 	const f = renderer(t);
 	for (const [i, name] of ["read", "write", "edit"].entries()) {
-		f.call(name, String(i), { path: "used.txt", file_path: "ignored.txt", content: "written" });
+		f.call(name, String(i), { path: "used.txt", file_path: "ignored.txt", content: "written", edits: [{ oldText: "before", newText: "after" }] });
 		f.record(String(i), { content: [{ type: "text", text: "reply" }], details: { diff: "+1 changed" } });
 	}
 	f.call("bash", "number", { command: 42 });
@@ -438,7 +578,7 @@ test("tool file links use only absolute recorded paths", (t) => {
 	for (const [i, path] of ["dir/relative.txt", undefined, absolute].entries()) {
 		for (const name of path ? ["read", "write", "edit", "ls"] : ["ls"]) {
 			const id = `${i}-${name}`;
-			f.call(name, id, { path, content: "written" });
+			f.call(name, id, { path, content: "written", edits: [{ oldText: "before", newText: "after" }] });
 			f.record(id, { content: [{ type: "text", text: "reply" }], details: { diff: "+1 changed" } });
 		}
 	}
@@ -476,6 +616,16 @@ for (const [stopReason, errorMessage, expected] of [
 	});
 }
 
+test("a simple row omits empty details and preserves the tool reply and duration", { timeout: 2000 }, async t => {
+	const f = renderer(t);
+	const input = { label: "Foreign step" };
+	f.call("slate_step", "foreign", input, false);
+	f.record("foreign", { ...await execute(stepTool(), "foreign", input, f.cwd), isError: false, durationMs: 1200 });
+	const display = strip(f.render(true));
+	assert.match(display, /Result: Step received\.\nTook 1\.2s/);
+	assert.doesNotMatch(display, /^\{\}$/m);
+});
+
 test("simple rows retain failure, tool duration, and compaction size", (t) => {
 	const f = renderer(t);
 	f.call("foreign", "failure", { code: "run" }, false);
@@ -503,7 +653,7 @@ test("normal code, lists, edits and large tool results retain Pi display", (t) =
 	f.result("w", "saved");
 	f.call("edit", "e", { path: "file.ts", edits: [{ oldText: "old ".repeat(13) + "\n".repeat(4), newText: "new ".repeat(9) }] });
 	f.record("e", { content: [{ type: "text", text: "edited" }], details: { diff: "-1 old line\n".repeat(700) + "+1 new line\n".repeat(700) } });
-	f.call("edit", "json", { path: "file.json" });
+	f.call("edit", "json", { path: "file.json", edits: [{ oldText: "old", newText: "new" }] });
 	f.record("json", { content: [{ type: "text", text: "edited" }], details: {
 		diff: `-1 ${"abc,".repeat(7500)}old,${"def,".repeat(7500)}old\n+1 ${"abc,".repeat(7500)}new,${"def,".repeat(7500)}new`,
 	} });
@@ -541,7 +691,7 @@ test("a recorded single-line edit with many changed words takes the simple form"
 	const input = { path: "slow.txt", edits: [{ oldText: before, newText: after }] };
 	writeFileSync(join(f.cwd, input.path), before);
 	f.call("edit", "slow", input);
-	f.record("slow", await createEditTool(f.cwd).execute("slow", input));
+	f.record("slow", await execute(createEditToolDefinition(f.cwd), "slow", input, f.cwd));
 	assert.match(strip(f.render()), /Large part shown[\s\S]*More output/);
 	assert.match(strip(f.render(true)), /old end[\s\S]*new end[\s\S]*Large part shown/);
 });
@@ -1038,6 +1188,45 @@ test("the first saved task replaces the cached provisional task", { timeout: 200
 	writeFileSync(f.file, line(user("assigned task")));
 	f.overlay!.read();
 	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
+});
+
+test("saved setup and context do not move the reader inside the provisional task", { timeout: 2000 }, async t => {
+	const f = commands(t);
+	f.thread.task = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n");
+	const context = "## Context from prior episodes (loaded by Slate)\n\nPrior result.\n\n## Action\n\n";
+	f.thread.taskPrefixLength = context.length;
+	f.thread.transcript = undefined;
+	f.setLiveReference();
+	rmSync(f.file);
+	await f.send("t1");
+	await immediate();
+	f.paint();
+	f.overlay!.handleInput("b");
+	const body = () => f.paint().split("\n").slice(1, -1);
+	const before = body();
+	assert.match(before.join("\n"), /Paragraph 5[0-9]/);
+	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) + line(user(context + f.thread.task)));
+	f.overlay!.read();
+	assert.deepEqual(body(), before);
+	assert.match(f.paint(), /New messages/);
+	f.overlay!.handleInput("g");
+	assert.match(f.paint(), /Model: saved\/chosen[\s\S]*Prior result/);
+});
+
+test("thread removal during opening reports its ID unless the session changes", { timeout: 2000 }, async t => {
+	const f = commands(t);
+	await f.send("t1");
+	f.store.threads.delete("t1");
+	await immediate();
+	assert.equal(f.mounts, 0);
+	assert.deepEqual(f.notices, ["Unknown thread t1."]);
+	f.store.threads.set("t1", f.thread);
+	await f.send("t1");
+	f.store.threads.delete("t1");
+	f.emit("session_shutdown");
+	await immediate();
+	assert.equal(f.mounts, 0);
+	assert.deepEqual(f.notices, ["Unknown thread t1."]);
 });
 
 test("scroll position and new messages stay local", { timeout: 2000 }, async (t) => {

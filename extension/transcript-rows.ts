@@ -7,6 +7,7 @@ import {
 	createPowerShellToolDefinition, createCodemodeExtension,
 	getLanguageFromPath, getMarkdownTheme, type ExtensionAPI, type SettingsManager, type Theme, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { Check } from "typebox/value";
 import { visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
 import { protectDisplay } from "./render.ts";
 import type { TranscriptEntry } from "./transcript-file.ts";
@@ -93,7 +94,7 @@ const workLimit = 250_000_000;
 
 function highlightWork(code: string): number {
 	let work = code.length * 1_200;
-	for (const match of code.matchAll(/"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|(?<run>[^\n;,(){}="'`]+)/gu)) {
+	for (const match of code.matchAll(/"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|(?<run>[\w \t\\.]+)/gu)) {
 		work += 2 * (match.groups?.run?.length ?? 0) ** 2;
 		if (work > workLimit) break;
 	}
@@ -203,11 +204,28 @@ function toolWork(name: string, input: TranscriptEntry, reply: string, diff: str
 	return highlightWork(name === "write" ? string(input.content) : name === "read" && expanded ? reply : "");
 }
 
-// Pi runs path but displays file_path. Pi can also convert an argument before it runs the tool.
-function displayDiffers(input: TranscriptEntry): boolean {
-	return (input.path != null && input.file_path != null && input.path !== input.file_path) ||
-		["path", "file_path", "command", "content", "pattern", "glob", "code"].some(key => input[key] != null && typeof input[key] !== "string") ||
-		["offset", "limit", "timeout"].some(key => input[key] != null && typeof input[key] !== "number");
+type DisplayTool = ToolDefinition<any, any, any>;
+
+function displayInput(tool: DisplayTool, input: unknown): TranscriptEntry | undefined {
+	if (object(input) !== input) return;
+	const args = { ...object(input) };
+	const required = object(tool.parameters).required as string[] | undefined;
+	for (const key of Object.keys(args)) {
+		if (args[key] === null && !required?.includes(key)) delete args[key];
+	}
+	if (args.file_path !== undefined && args.file_path !== args.path) return;
+	if (["read", "ls", "find", "grep"].includes(tool.name)) {
+		for (const key of ["offset", "limit"]) {
+			const value = args[key];
+			if (value !== undefined && (!Number.isSafeInteger(value) || Number(value) < 1)) return;
+		}
+	}
+	try {
+		const prepared = tool.prepareArguments ? tool.prepareArguments(structuredClone(args)) : args;
+		return Check(tool.parameters, prepared) ? args : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 const fileLink = /\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/gu;
@@ -216,10 +234,12 @@ function contents(data: unknown): string {
 	return typeof data === "string" ? data : array(data).map(block => string(block.text)).join("\n");
 }
 
+const noDetails = (data: unknown) => data === undefined || (object(data) === data && Object.keys(object(data)).length === 0);
+
 const resultLabel = (result: TranscriptEntry) => result.isError === true ? "Error" : "Result";
 
 function resultText(result: TranscriptEntry, reply: string): string {
-	const details = result.details === undefined ? "" : `\n${recordedValue(result.details)}`;
+	const details = noDetails(result.details) ? "" : `\n${recordedValue(result.details)}`;
 	const time = typeof result.durationMs === "number" ? `\nTook ${(result.durationMs / 1000).toFixed(1)}s` : "";
 	return reply + details + time;
 }
@@ -244,7 +264,6 @@ function codemodeDefinition(): ToolDefinition {
 	return tool;
 }
 
-type DisplayTool = NonNullable<ConstructorParameters<typeof ToolExecutionComponent>[4]>;
 const factories = new Map<string, (cwd: string) => DisplayTool>(Object.entries({
 	read: createReadToolDefinition, write: createWriteToolDefinition, edit: createEditToolDefinition,
 	bash: createBashToolDefinition, powershell: createPowerShellToolDefinition,
@@ -310,6 +329,7 @@ export class TranscriptRow {
 interface ToolPart {
 	name: string;
 	input: unknown;
+	recordedInput: unknown;
 	result?: TranscriptEntry;
 	unsafeInput: boolean;
 	unsafeDetails?: boolean;
@@ -323,7 +343,7 @@ export class TranscriptRows {
 	last?: TranscriptRow;
 	model = "";
 	effort = "";
-	taskSeen = false;
+	taskRow?: TranscriptRow;
 	damaged = false;
 	private calls = new Map<string, ToolPart>();
 	private sources = new Map<string, string>();
@@ -381,19 +401,19 @@ export class TranscriptRows {
 		}
 		const definition = own ? factories.get(name) : undefined;
 		const details = object(result?.details);
-		const args = object(input);
-		const rich = definition && result && !part.unsafeInput && !part.unsafeDetails &&
-			!(name === "edit" && (result.isError || !string(details.diff)));
-		const large = rich && toolWork(name, args, reply, string(details.diff), expanded) > workLimit;
-		if (!rich || large) {
+		const tool = definition && result && !part.unsafeInput && !part.unsafeDetails &&
+			!(name === "edit" && (result.isError || !string(details.diff))) ? definition(this.cwd) : undefined;
+		const display = tool && displayInput(tool, part.recordedInput);
+		const args = display && object(clean(display, { key: false }));
+		const large = args && toolWork(name, args, reply, string(details.diff), expanded) > workLimit;
+		if (!args || !result || large) {
 			const text = `${transcriptText(name, true)} ${recordedValue(input)}${result ? `\n${resultLabel(result)}: ${resultText(result, reply)}` : ""}`;
 			const note = large ? wrap(largeNote, width) : [];
 			const lines = wrap(text, width);
 			return !expanded && lines.length > 5 ? [...lines.slice(0, 5), ...note, ...wrap("More output. Press o to show it.", width)] : [...lines, ...note];
 		}
-		const tool = definition(this.cwd);
 		// Keep arguments incomplete so Pi never starts a live edit preview.
-		const component = new ToolExecutionComponent(name, id, input, { showImages: false, outputPad: this.settings.getOutputPad() },
+		const component = new ToolExecutionComponent(name, id, args, { showImages: false, outputPad: this.settings.getOutputPad() },
 			tool, this.ui, this.cwd);
 		component.setExpanded(expanded);
 		component.updateResult({ content: array(result.content).map(block => ({ type: "text", text: string(block.text) })),
@@ -427,7 +447,7 @@ export class TranscriptRows {
 				call.result = result;
 				call.unsafeDetails = unsafe.key;
 				const recorded = array(msg.content);
-				call.fixedStepReply = msg.isError === false && msg.details === undefined && recorded.length === 1 &&
+				call.fixedStepReply = msg.isError === false && noDetails(msg.details) && recorded.length === 1 &&
 					recorded[0]?.type === "text" && recorded[0].text === "Step received.";
 				this.setToolRow(call);
 				call.row.refresh();
@@ -452,7 +472,7 @@ export class TranscriptRows {
 				const draw = (style: Draw) => this.tool(part, id, style);
 				const inputState = { key: false };
 				const input = clean(block.arguments, inputState);
-				const part: ToolPart = { name, input, unsafeInput: inputState.key || (factories.has(name) && displayDiffers(object(block.arguments))), own: this.sources.get(id) === name, row: this.add(draw) };
+				const part: ToolPart = { name, input, recordedInput: block.arguments, unsafeInput: inputState.key, own: this.sources.get(id) === name, row: this.add(draw) };
 				this.setToolRow(part);
 				this.calls.set(id, part);
 			}
@@ -466,16 +486,17 @@ export class TranscriptRows {
 			const raw = typeof msg.content === "string" ? msg.content :
 				messageBlocks(msg.content).map(block => string(block.text)).join("\n");
 			const prefix = this.taskPrefixLength;
-			if (!this.taskSeen && wrapped && prefix && prefix < raw.length && raw.slice(prefix - heading.length, prefix) === heading) {
+			const hasPrefix = !this.taskRow && wrapped && prefix && prefix < raw.length &&
+				raw.slice(prefix - heading.length, prefix) === heading;
+			if (hasPrefix) {
 				this.plain(transcriptText(raw.slice(0, prefix - heading.length)).trimEnd());
 				taskText = transcriptText(raw.slice(prefix));
-				this.taskSeen = true;
-			} else if (!this.taskSeen && task !== undefined && wrapped && text.endsWith(heading + task)) {
+			} else if (!this.taskRow && task !== undefined && wrapped && text.endsWith(heading + task)) {
 				this.plain(text.slice(0, -heading.length - task.length).trimEnd());
 				taskText = task;
 			}
-			if (taskText === task) this.taskSeen = true;
-			this.add(({ width }) => this.userLines(width, taskText));
+			const row = this.add(({ width }) => this.userLines(width, taskText));
+			if (hasPrefix || taskText === task) this.taskRow ??= row;
 			return;
 		}
 		if (role === "custom") {
