@@ -18,6 +18,7 @@ import type { ObservationRecord } from "./observations.ts";
 // its own config shape and sanitizer, and this import is erased at load time.
 import type { RequestThrottleConfig, SanitizedRequestThrottle } from "./request-throttle.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { isTranscriptReference } from "./transcript-file.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
 import { createWritingReminderRuntime, type WritingReminderRuntime } from "./writing-reminder.ts";
 import type { ActionTemporary } from "./action-temporary.ts";
@@ -134,6 +135,11 @@ export interface ThreadRecord {
 	episodeId?: string;
 	/** Failure or cancellation reason. */
 	outcomeReason?: string;
+	transcript?: string;
+	transcriptWarnings?: string[];
+	task?: string;
+	selectedModel?: string;
+	selectedEffort?: string;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -538,6 +544,11 @@ export const ADOPTED_THREAD_FIELDS = {
 	tools: true,
 	episodeId: true,
 	outcomeReason: true,
+	transcript: true,
+	transcriptWarnings: true,
+	task: true,
+	selectedModel: true,
+	selectedEffort: true,
 	createdAt: true,
 	updatedAt: true,
 } satisfies Record<keyof Required<ThreadRecord>, true>;
@@ -670,6 +681,11 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		tools,
 		episodeId,
 		outcomeReason,
+		...(t.transcript === undefined ? {} : { transcript: keep("transcript", t.transcript, isTranscriptReference(t.transcript) ? t.transcript : undefined) }),
+		...(t.transcriptWarnings === undefined ? {} : { transcriptWarnings: keep("transcriptWarnings", t.transcriptWarnings, stringList(t.transcriptWarnings)) }),
+		...(t.task === undefined ? {} : { task: keep("task", t.task, str(t.task)) }),
+		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
+		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
 		createdAt: keep("createdAt", t.createdAt, num(t.createdAt)) ?? now,
 		updatedAt: keep("updatedAt", t.updatedAt, num(t.updatedAt)) ?? now,
 	};

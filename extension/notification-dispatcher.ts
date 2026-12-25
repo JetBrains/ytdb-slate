@@ -140,11 +140,11 @@ export class NotificationDispatcher {
 		if (outcome === "error") this.#arm("run", "error");
 		else if (outcome !== "cancelled" && !onlyThreads) this.#arm("run", "input-needed");
 	}
-	dialog(start: boolean): void {
+	dialog(start: boolean, ignoreUnmatchedEnd = false): void {
 		if (!this.#current()) return;
 		const wasOpen = this.#starts > this.#ends;
 		if (start) this.#starts++;
-		else this.#ends++;
+		else if (wasOpen || !ignoreUnmatchedEnd) this.#ends++;
 		const open = this.#starts > this.#ends;
 		if (!open) this.#cancel("dialog");
 		else if (!wasOpen) this.#arm("dialog", "input-needed");

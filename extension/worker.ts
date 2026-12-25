@@ -811,6 +811,21 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
+	// Record the tool source with the call. A tool name alone does not identify its owner.
+	session.subscribe((event) => {
+		if (event.type !== "tool_execution_start") return;
+		try {
+			const { toolName, toolCallId } = event;
+			const owner = session.getAllTools().find(tool => tool.name === toolName)?.sourceInfo.path;
+			const builtin = PI_BUILTIN_TOOL_NAMES.includes(toolName) && owner === `builtin:${toolName}`;
+			if (builtin || (toolName === WORKER_STEP_TOOL && owner === WORKER_STEP_SOURCE)) {
+				sessionManager.appendCustomEntry("slate-transcript-tool", { toolName, toolCallId });
+			}
+		} catch (error) {
+			try { warn(`Slate could not record a transcript tool source: ${sanitizeForNotify(String(error))}.`); }
+			catch { /* Pi must still save the message. */ }
+		}
+	});
 	const workerSession = Object.assign(session, {
 		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,

@@ -566,6 +566,22 @@ test("confirmed cancellation restores only a suspended live session", { timeout:
 	await f.emit("ui_prompt_start"); await f.advance(100); assert.equal(f.delivered.length, 1);
 });
 
+test("a prompt end from before a cancelled switch does not silence later overlapping waits", { timeout: 5000 }, async (t) => {
+	const f = policy(t);
+	await f.emit("ui_prompt_start");
+	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.emit("ui_prompt_end");
+	await f.emit("ui_prompt_start");
+	assert.equal(f.timers.size, 1, "the first real question after replacement arms a wait");
+	await f.emit("ui_prompt_start");
+	await f.emit("ui_prompt_end");
+	await f.advance(30);
+	await f.advance(0);
+	assert.equal(f.delivered.length, 1, "the other question still needs input");
+	await f.emit("ui_prompt_end");
+	assert.equal(f.timers.size, 0);
+});
+
 test("replacement restoration preserves existing and later cancellation evidence during an active run", { timeout: 5000 }, async (t) => {
 	for (const later of [false, true]) {
 		const f = policy(t), controller = new AbortController();

@@ -2625,6 +2625,8 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(restored.episodes.size, 0);
 		assert.equal(restored.threads.get("t1")?.status, "cancelled");
 		assert.equal(restored.threads.get("t1")?.episodeId, undefined);
+		assert.match(restored.threads.get("t1")?.transcriptWarnings?.join("\n") ?? "", /independent shutdown cleanup failed/);
+		assert.match(restored.threads.get("t1")?.transcriptWarnings?.join("\n") ?? "", /independent disposal cleanup failed/);
 		assert.match(rejectedError.message, /cancelled by the caller/);
 		for (const detail of ["later startup failure", "independent shutdown cleanup failed", "independent disposal cleanup failed"]) {
 			assert.equal(rejectedError.message.match(new RegExp(detail, "g"))?.length, 1, detail);
@@ -2720,6 +2722,9 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(state.shutdowns, 1, "overlapping terminal owners emit shutdown once");
 		assert.equal(snapshotCount, 3, "queued creation, running admission, and final durable outcome each save once");
 		assert.equal(episodeFileCount, 1, "terminal overlap writes one episode file");
+		const restoredThread = restored.threads.get(result.thread.id);
+		assert.match(restoredThread?.transcript ?? "", /\/threads\/[^/]+\.jsonl$/);
+		assert.match(restoredThread?.transcriptWarnings?.join("\n") ?? "", /independent shutdown cleanup failed/);
 		assert.equal(episodeBytes.match(/bounded completed result was retained/gi)?.length, 1, "one bounded fallback is persisted");
 		assert.equal(episodeBytes.match(/retained matrix tool result/g)?.length, 1, "one frozen tool fact is persisted");
 		assert.ok(result.warnings.some((warning) => warning.includes("shutdown failed") && warning.includes("independent shutdown cleanup failed")), result.warnings.join("\n"));

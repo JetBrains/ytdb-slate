@@ -243,7 +243,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		catch { dispatcher.dialogMessage(undefined); }
 		dispatcher.dialog(true);
 	});
-	pi.on("ui_prompt_end", () => { dispatcher?.dialog(false); });
+	pi.on("ui_prompt_end", () => { dispatcher?.dialog(false, true); });
 	return {
 		retire,
 		cancelled: () => [...signals].some((signal) => signal.aborted),
