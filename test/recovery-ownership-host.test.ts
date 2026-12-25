@@ -15,6 +15,8 @@ import {
 	createAgentSessionRuntime,
 	createAgentSessionServices,
 	createCodemodeExtension,
+	initTheme,
+	type Theme,
 	type CreateAgentSessionRuntimeFactory,
 	type ExtensionToolContext,
 	type ExtensionAPI,
@@ -32,6 +34,9 @@ import {
 	type ToolCall,
 	type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
+import { stripVTControlCharacters } from "node:util";
+import type { TUI } from "@earendil-works/pi-tui";
+import { TranscriptRows } from "../extension/transcript-rows.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
@@ -2201,6 +2206,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const needsRead = task.endsWith("read") && !context.messages.slice(start + 1).some(m => m.role === "toolResult");
 		const output = matrixMessage(model, needsRead ? "tool" : "text", "CADENCE_SAVED_ANSWER");
 		if (needsRead) output.content = [{ type: "toolCall", id: "reopen-read-" + (++readId), name: "read", arguments: { path: join(project, "alpha.txt") } }];
+		if (needsRead && task.endsWith("ownership read")) output.content.push(
+			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report" } },
+			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { code: "text('recorded script value');" } },
+			{ type: "toolCall", id: "source-foreign", name: "powershell", arguments: { command: "foreign fixture input" } },
+		);
 		received.push(context.messages.slice(start + 1).map(m => extractContextText({ messages: [m] })));
 		const events = createAssistantMessageEventStream();
 		queueMicrotask(() => {
@@ -2220,10 +2230,11 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		models: [selected],
 		api: { stream, streamSimple: stream },
 	}));
-	const open = async (trusted: boolean, config: ReturnType<typeof loadConfig>, sessionFile?: string) => {
+	const open = async (trusted: boolean, config: ReturnType<typeof loadConfig>, sessionFile?: string, foreign?: string) => {
 		const ctx = { cwd: project, hasUI: false, isProjectTrusted: () => trusted, model: selected, modelRegistry: new ModelRegistry(modelRuntime) };
 		const worker = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext,
-			tools: ["read"], config, sessionFile, reviewerCharter: !trusted, onCreated(session) {
+			tools: ["read"], config, sessionFile, reviewerCharter: !trusted,
+			...(foreign ? { extensionPaths: [foreign], extensionToolNames: ["powershell"] } : {}), onCreated(session) {
 				session.subscribe(event => {
 					if (event.type === "turn_end" && event.message.role === "assistant") session.workerReminderCompletedTurn(event.message.stopReason);
 				});
@@ -2272,6 +2283,28 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	assert.deepEqual(await prompt(reopened, "fresh counter", true), [TOOLS_WITH_STEP]);
 	assert.deepEqual(await prompt(reopened, "continuing counter", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const appended = readFileSync(sessionFile, "utf8");
+
+	const foreign = join(project, "foreign-display.ts");
+	writeFileSync(foreign, `export default pi => pi.registerTool({name:"powershell", label:"foreign", description:"Fixture", parameters:{type:"object"},
+		async execute(){ return {content:[{type:"text", text:"foreign fixture output"}]}; },
+		renderCall(){ throw new Error("Foreign renderer must not run"); }});`);
+	const ownership = await open(true, loadConfig(project, true, warn), undefined, foreign);
+	await prompt(ownership, "ownership", true);
+	assert.ok(ownership.sessionFile);
+	const transcript = readFileSync(ownership.sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+	assert.deepEqual(transcript.filter(entry => entry.customType === "slate-transcript-tool").map(entry => entry.data.toolName).sort(),
+		["codemode", "read", "slate_step"]);
+	initTheme("dark", false);
+	const rows = new TranscriptRows({ requestRender() {} } as unknown as TUI,
+		{ fg: (_color: string, text: string) => text } as Theme, project, SettingsManager.inMemory());
+	for (const entry of transcript) rows.append(entry);
+	const text: string[] = [];
+	for (let row = rows.first; row; row = row.next) text.push(...row.lines({ width: 100, expanded: true, thinking: true, version: 0 }));
+	const painted = stripVTControlCharacters(text.join("\n"));
+	assert.match(painted, /── Source fixture report ─/);
+	assert.match(painted, /read .*alpha\.txt/);
+	assert.match(painted, /codemode\s+text\('recorded script value'\)/);
+	assert.match(painted, /powershell \{"command":"foreign fixture input"\}[\s\S]*Result: foreign fixture output/);
 	assert.ok(appended.startsWith(original));
 	const suffix = appended.slice(original.length).trim().split("\n").map(line => JSON.parse(line));
 	assert.deepEqual(suffix.filter(e => e.type === "message" && e.message.role === "toolResult").map(e => [e.message.content, e.message.isError]),

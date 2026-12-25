@@ -85,9 +85,11 @@ export class TranscriptDialog implements Component {
 		const ref = manager.inspectionTranscript(thread);
 		if (ref && (this.running || !this.fileSeen || this.reader.pendingFinalRead)) {
 			try {
+				const taskSeen = this.rows.taskSeen;
 				this.reader.read(ctx.cwd, ref, entry => {
 					if (this.rows.append(entry) && this.position) this.unread = true;
 				}, !this.running);
+				if (this.rows.taskSeen !== taskSeen) this.task.refresh();
 				this.fileSeen = true;
 			} catch (error) {
 				if (!isMissingTranscript(error) || this.fileSeen || thread.transcript) throw error;
@@ -161,9 +163,10 @@ export class TranscriptDialog implements Component {
 		const start = this.painted[0];
 		if (!start) return;
 		if (delta < 0) {
-			this.position = this.backwards(start.row, start.line, 1 - delta).at(-1) ?? start;
-		} else {
-			const lines = this.collect(start, delta + this.page);
+			const lines = this.backwards(start.row, start.line, 1 - delta);
+			if (lines.length > 1) this.position = lines.at(-1);
+		} else if (delta > 0) {
+			const lines = this.collect(start, delta + this.page + 1);
 			this.position = lines.length <= delta + this.page ? undefined : lines[delta];
 			if (!this.position) this.unread = false;
 		}
@@ -220,7 +223,13 @@ export class TranscriptDialog implements Component {
 			if (this.position) {
 				this.position.line = Math.min(this.position.line, Math.max(0, this.lines(this.position.row).length - 1));
 			}
-			this.painted = this.position ? this.collect(this.position, this.page) : this.tail();
+			const visible = this.position && this.collect(this.position, this.page + 1);
+			if (visible && visible.length > this.page) this.painted = visible.slice(0, this.page);
+			else {
+				this.position = undefined;
+				this.unread = false;
+				this.painted = this.tail();
+			}
 			const body = this.painted.map(({ row, line }) => this.lines(row)[line] ?? "");
 			const fill = " ".repeat(width);
 			return [

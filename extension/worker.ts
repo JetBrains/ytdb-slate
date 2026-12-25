@@ -57,6 +57,7 @@ import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HE
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { isTranscriptPiTool } from "./transcript-rows.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
@@ -817,8 +818,7 @@ export async function openWorkerSession(opts: {
 		try {
 			const { toolName, toolCallId } = event;
 			const owner = session.getAllTools().find(tool => tool.name === toolName)?.sourceInfo.path;
-			const builtin = PI_BUILTIN_TOOL_NAMES.includes(toolName) && owner === `builtin:${toolName}`;
-			if (builtin || (toolName === WORKER_STEP_TOOL && owner === WORKER_STEP_SOURCE)) {
+			if (isTranscriptPiTool(toolName, owner, ownedCodemode ? codemodePath : undefined) || (toolName === WORKER_STEP_TOOL && owner === WORKER_STEP_SOURCE)) {
 				sessionManager.appendCustomEntry("slate-transcript-tool", { toolName, toolCallId });
 			}
 		} catch (error) {

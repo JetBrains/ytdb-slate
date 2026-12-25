@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate as immediate, setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters as strip } from "node:util";
-import { initTheme, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { setCapabilityOverrides, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { createBashTool, createEditTool, createEditToolDefinition, createReadTool, createWriteTool, initTheme, SettingsManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { getKeybindings, KeybindingsManager, setCapabilityOverrides, setKeybindings, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SlateStore, type ThreadRecord } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { registerThreadTranscript, type TranscriptDialog } from "../extension/thread-transcript.ts";
@@ -74,6 +76,26 @@ test("control strings are removed before isolated controls and message tabs surv
 	assert.equal(transcriptText(raw, true), "A B C �");
 });
 
+const completeControls = [
+	"\x1b]52;drop\x07", "\x9d8;;drop\x9c", "\x1bPdrop\x1b\\", "\x90drop\x9c",
+	"\x1b_drop\x1b\\", "\x9fdrop\x9c", "\x1b^drop\x1b\\", "\x9edrop\x9c",
+	"\x1bXdrop\x1b\\", "\x98drop\x9c", "\x1b[31m", "\x9b31m", "\x00", "\u202e",
+];
+
+test("every control class is removed from rendered messages and tool data", (t) => {
+	const f = renderer(t);
+	for (const [index, control] of completeControls.entries()) {
+		const marker = `left${index}${control}right${index}`;
+		f.rows.append({ type: "message", message: { role: "assistant", content: [{ type: "text", text: marker }] } });
+		f.call("foreign", String(index), { value: marker }, false);
+		f.result(String(index), marker + "\n\tindented");
+	}
+	const view = f.render(true, 180);
+	for (const index of completeControls.keys()) assert.equal(view.match(new RegExp(`left${index}right${index}\\b`, "g"))?.length, 3);
+	assert.doesNotMatch(view, /drop|\u202e|\x00/);
+	assert.equal(strip(view).match(/^ {3}indented$/gm)?.length, completeControls.length);
+});
+
 test("step reports span the width and keep every wrapped part", () => {
 	const lines = stepLines("Check the count tests", 12, text => "\x1b[32m" + text + "\x1b[0m");
 	assert.equal(lines[0], "");
@@ -100,9 +122,11 @@ function renderer(t: TestContext) {
 		] } });
 		if (own) rows.append({ type: "custom", customType: "slate-transcript-tool", data: { toolName: name, toolCallId: id } });
 	};
-	const result = (id: string, text: string, isError = false) => rows.append({ type: "message", message: {
-		role: "toolResult", toolCallId: id, content: [{ type: "text", text }], isError } });
-	return { rows, render, call, result, cwd, colors };
+	const record = (id: string, result: { content: unknown; details?: unknown; isError?: boolean }) => rows.append({
+		type: "message", message: { role: "toolResult", toolCallId: id, ...result },
+	});
+	const result = (id: string, text: string, isError = false) => record(id, { content: [{ type: "text", text }], isError });
+	return { rows, render, call, result, record, cwd, colors };
 }
 
 test("relative Markdown links are inert with and without an existing file", (t) => {
@@ -154,6 +178,34 @@ test("tool rows use recorded input and output only", { timeout: 2500 }, (t) => {
 	assert.doesNotMatch(full, /CURRENT FILE SECRET/);
 });
 
+test("failed, pending and completed edit rows never touch the live target", { timeout: 2000 }, async (t) => {
+	const f = renderer(t);
+	const path = join(f.cwd, "target.txt");
+	writeFileSync(path, "before");
+	const accesses: string[] = [];
+	const original = fs.readFile;
+	const restore = t.mock.method(fs, "readFile", (...args: Parameters<typeof fs.readFile>) => {
+		if (args[0] === path) accesses.push("read");
+		return original(...args);
+	});
+	syncBuiltinESMExports();
+	t.after(() => { restore.mock.restore(); syncBuiltinESMExports(); });
+	const args = { path: "target.txt", edits: [{ oldText: "before", newText: "after" }] };
+	f.call("edit", "failed", args);
+	f.result("failed", "recorded failure", true);
+	f.call("edit", "pending", args);
+	f.call("edit", "done", args);
+	f.record("done", { content: [], details: { diff: "+ after" } });
+	assert.match(strip(f.render(true)), /recorded failure/);
+	const component = new ToolExecutionComponent("edit", "positive", args, {}, createEditToolDefinition(f.cwd),
+		{ requestRender() {} } as unknown as TUI, f.cwd);
+	component.setArgsComplete();
+	component.render(88);
+	await until(() => accesses.length > 0);
+	await immediate();
+	assert.deepEqual(accesses, ["read"]);
+});
+
 test("recorded context, summaries, model changes and malformed parts stay ordered", (t) => {
 	const f = renderer(t);
 	f.rows.append({ type: "message", message: { role: "system", content: "hidden instructions" } });
@@ -192,6 +244,138 @@ test("large parts remain complete without rich rendering", { timeout: 1500 }, (t
 	assert.match(full, /other side/);
 });
 
+for (const form of ["\x1b]", "\x9d", "\x1bP", "\x90", "\x1b_", "\x9f", "\x1b^", "\x9e", "\x1bX", "\x98", "\x1b[", "\x9b"]) {
+	test(`incomplete control ${JSON.stringify(form)} stays visible and takes bounded time`, () => {
+		const unit = form + (form.endsWith("[") || form === "\x9b" ? "123" : "tail");
+		const visible = unit.slice(form.length);
+		assert.equal(transcriptText(unit + "\u202e"), visible);
+		const repetitions = Math.ceil(1_000_000 / unit.length);
+		const started = performance.now();
+		assert.equal(transcriptText(unit.repeat(repetitions)), visible.repeat(repetitions));
+		assert(performance.now() - started < 750);
+	});
+}
+
+test("mixed complete and incomplete controls keep only unfinished text", () => {
+	assert.equal(transcriptText("A\x1b]8;;unfinished\x1bPdrop\x1b\\B\x9d52;c;drop\x07C\x9b31mD"), "A8;;unfinishedBCD");
+	assert.equal(transcriptText("A\x1b]8;;unfinished"), "A8;;unfinished");
+});
+
+test("tool data keeps original keys and treats image labels as data", (t) => {
+	const f = renderer(t);
+	for (const [id, input] of [
+		["first", '{"command":"keep first","c\\u202eommand":"also first"}'],
+		["second", '{"c\\u202eommand":"also second","command":"keep second"}'],
+	] as const) {
+		f.call("bash", id, { ...JSON.parse(input), nested: JSON.parse('{"__proto__":{"type":"image","folder":"keep nested"}}') });
+		f.record(id, { content: [{ type: "image", data: "opaque-image", mimeType: "image/png" }], details: {
+			...JSON.parse(input), value: { type: "image", folder: "keep details" },
+			attachment: { type: "image", data: "opaque-detail", mimeType: "image/png" },
+		} });
+	}
+	const out = strip(f.render(true, 180));
+	for (const value of ["keep first", "also first", "keep second", "also second", "__proto__", "keep nested", "keep details"]) assert(out.includes(value), value);
+	assert.equal(out.match(/Image not shown/g)?.length, 4);
+	assert.doesNotMatch(out, /opaque-|\u202e/);
+});
+
+test("foreign tool output starts with the input and expands without escaping line breaks", (t) => {
+	const f = renderer(t);
+	f.call("foreign", "tool", { code: "first\n\tindented" }, false);
+	f.result("tool", "result head\n" + "item\n".repeat(12) + "result tail");
+	assert.match(strip(f.render()), /foreign.*first/);
+	assert.match(strip(f.render()), /More output\. Press o/);
+	assert.doesNotMatch(strip(f.render()), /result tail/);
+	assert.match(strip(f.render(true)), /first\n {3}indented[\s\S]*result tail/);
+});
+
+test("emphasis-heavy Markdown parts take the plain form before the length limit", (t) => {
+	const f = renderer(t);
+	const stress = "*a ".repeat(2_650) + "large end";
+	f.rows.append(user(stress));
+	f.rows.append(user(stress));
+	const start = performance.now();
+	const out = strip(f.render(true, 200));
+	assert.equal(out.match(/Large part shown/g)?.length, 2);
+	assert.equal(out.match(/large end/g)?.length, 2);
+	assert(performance.now() - start < 750);
+});
+
+test("a multiline edit exceeds the total size limit without a long line", (t) => {
+	const f = renderer(t);
+	const oldText = ("A".repeat(1999) + "\n").repeat(200);
+	const newText = ("B".repeat(1999) + "\n").repeat(200);
+	f.call("edit", "edit", { path: "file.txt", edits: [{ oldText, newText }] });
+	f.record("edit", { content: [{ type: "text", text: "recorded edit" }], details: { diff: "recorded diff" } });
+	const full = strip(f.render(true));
+	assert.equal(full.match(/Large part shown/g)?.length, 1);
+	for (const ch of ["A", "B"]) assert.equal(full.match(new RegExp(ch, "g"))?.length, 399_800);
+	assert.match(strip(f.render()), /More output/);
+});
+
+test("a single long read word exceeds the line limit without exceeding the total limit", (t) => {
+	const f = renderer(t);
+	f.call("read", "read", { path: "file.txt" });
+	f.result("read", "R".repeat(50_000));
+	const full = strip(f.render(true));
+	assert.equal(full.match(/Large part shown/g)?.length, 1);
+	assert.equal(full.match(/R/g)?.length, 50_001);
+	assert.match(strip(f.render()), /More output/);
+});
+
+test("Pi presents codemode and PowerShell from recorded data", (t) => {
+	const f = renderer(t);
+	f.call("codemode", "script", { code: "const one = 1;\nreturn one;" });
+	f.record("script", { content: [{ type: "text", text: "Script completed\nWall time 1.0 seconds\nOutput:\n" },
+		{ type: "text", text: "script output" }], details: { calls: [{ status: "ok", name: "bash", args: "echo one", durationMs: 10 }] } });
+	f.call("powershell", "shell", { command: "Write-Output hello" });
+	f.result("shell", "ps output");
+	const out = strip(f.render(true));
+	assert.match(out, /codemode\s+const one = 1;\s+return one;/);
+	assert.match(out, /✓ bash.*echo one.*10ms/);
+	assert.match(out, /script output/);
+	assert.match(out, /Write-Output hello[\s\S]*ps output/);
+	assert.doesNotMatch(out, /\{"command"|"calls":|Script completed/);
+});
+
+test("separator spacing merges only display spacers", (t) => {
+	const f = renderer(t);
+	f.call("slate_step", "first", { label: "first report" });
+	f.call("slate_step", "second", { label: "second report" });
+	f.call("read", "file", { path: "target.txt" });
+	f.result("file", "recorded read\n\nlast recorded line");
+	f.call("slate_step", "third", { label: "third report" });
+	f.rows.append(user("A plain user message"));
+	const view = strip(f.render(true));
+	assert.match(view, /first report[^\n]*\n[^\S\n]*\n── second report[^\n]*\n[^\S\n]*\n[^\n]*target\.txt/);
+	assert.match(view, /recorded read[^\n]*\n[^\S\n]*\n[^\n]*last recorded line[^\n]*\n[^\S\n]*\n── third report[^\n]*\n[^\S\n]*\n[^\n]*A plain user message/);
+});
+
+test("ordinary recorded Pi tools keep Pi output in both forms", { timeout: 3000 }, async (t) => {
+	const f = renderer(t);
+	const args = { path: "file.txt", content: Array.from({ length: 2400 }, (_, i) => `line ${i} ${"word ".repeat(4)}`).join("\n") };
+	const edit = { path: args.path, edits: [{ oldText: args.content.split("\n").slice(30, 38).join("\n"), newText: "replacement\n".repeat(7) + "end" }] };
+	async function record<Input extends object>(name: string, input: Input, tool: { execute(id: string, args: Input): Promise<{ content: unknown }> }) {
+		f.call(name, name, input);
+		f.record(name, await tool.execute(name, input));
+	}
+	await record("write", args, createWriteTool(f.cwd));
+	await record("read", { path: args.path }, createReadTool(f.cwd));
+	await record("edit", edit, createEditTool(f.cwd));
+	if (process.platform !== "win32") await record("bash", { command: "printf 'shell line %s\\n' {1..6000}" }, createBashTool(f.cwd));
+	const short = strip(f.render());
+	const full = strip(f.render(true));
+	assert.doesNotMatch(short + full, /Large part shown as plain text/);
+	assert.match(short, /More output/);
+	assert.doesNotMatch(short, /line 1500/);
+	assert.match(full, /line 1500/);
+	assert.match(full, /replacement/);
+	if (process.platform !== "win32") {
+		assert.doesNotMatch(short, /shell line 5000/);
+		assert.match(full, /shell line 5000/);
+	}
+});
+
 function commands(t: TestContext) {
 	const { cwd, file } = fixture(t);
 	initTheme("dark", false);
@@ -202,9 +386,10 @@ function commands(t: TestContext) {
 	store.threads.set(thread.id, thread);
 	writeFileSync(file, line(user("assigned task")));
 	const notices: string[] = [];
+	let liveReference: string | undefined;
 	const manager = {
 		inspectionStatus: (record: ThreadRecord) => record.status === "queued" && record.id === "t3" ? "cancelled" : record.status,
-		inspectionTranscript: (record: ThreadRecord) => record.transcript,
+		inspectionTranscript: (record: ThreadRecord) => record.transcript ?? liveReference,
 		inspectionWarnings: (record: ThreadRecord) => record.transcriptWarnings ?? [],
 	} as unknown as ThreadManager;
 	const editor = { setText() {}, getText: () => "draft", onSubmit() {} };
@@ -214,6 +399,7 @@ function commands(t: TestContext) {
 	let mounts = 0;
 	let dispose: (() => void) | undefined;
 	let failRender = false;
+	let expanded = false;
 	const tui = {
 		mode: "fullscreen", terminal: { rows: 10 },
 		requestRender() {},
@@ -225,7 +411,7 @@ function commands(t: TestContext) {
 	} as unknown as TUI;
 	const ctx = { cwd, mode: "tui", hasUI: true, isProjectTrusted: () => false,
 		sessionManager: { getSessionId: () => "same" },
-		ui: { getEditorText: () => "draft", getToolsExpanded: () => false, notify: (text: string) => notices.push(text),
+		ui: { getEditorText: () => "draft", getToolsExpanded: () => expanded, notify: (text: string) => notices.push(text),
 			setWidget(_key: string, factory: (tui: TUI, theme: Theme) => { dispose: () => void }) {
 				dispose?.();
 				dispose = factory(tui, new Proxy(theme, { get(target, key, receiver) {
@@ -243,7 +429,7 @@ function commands(t: TestContext) {
 	const emit = (event: string) => event === "session_start" ? lifecycle.start(ctx) : lifecycle.shutdown();
 	emit("session_start");
 	t.after(() => { emit("session_shutdown"); dispose?.(); });
-	return { file, notices, thread, store, emit, send: (id: string) => registered.get("thread")!.handler(id, ctx),
+	return { cwd, file, notices, thread, store, emit, setExpanded: (value: boolean) => { expanded = value; }, setLiveReference: () => { liveReference = ref; }, send: (id: string) => registered.get("thread")!.handler(id, ctx),
 		list: () => registered.get("threads")!.handler("", ctx),
 		complete: (prefix: string) => registered.get("thread")!.getArgumentCompletions!(prefix),
 		get mounts() { return mounts; },
@@ -337,6 +523,33 @@ test("waiting, stopped, and noninteractive commands avoid opening a file", { tim
 	assert.equal(f.mounts, 0);
 });
 
+async function until(observed: () => boolean): Promise<void> {
+	const end = performance.now() + 1000;
+	while (!observed()) {
+		assert(performance.now() < end, "The dialog did not update");
+		await delay(5);
+	}
+}
+
+test("header, warnings, command notices, list and completion use safe one-line text", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(22);
+	const fixtureText = "left" + completeControls.join("") + "right\n\tend";
+	f.thread.description = f.thread.selectedModel = fixtureText;
+	f.thread.selectedEffort = "max";
+	f.thread.transcriptWarnings = [fixtureText];
+	await f.list();
+	assert.equal(f.notices.pop(), "Active threads\nt1  Running  leftright  end");
+	assert.deepEqual(f.complete("t"), [{ value: "t1", label: "t1", description: "leftright  end" }]);
+	await f.send(fixtureText);
+	assert.equal(f.notices.pop(), "Unknown thread leftright  end.");
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(160), /Model: leftright  end \| Effort: max/);
+	assert.match(f.paint(160), /Warning: leftright  end/);
+	assert.doesNotMatch(f.paint(160), /drop|\u202e|\x00/);
+});
+
 test("unwritten running sessions and damaged files keep their useful context", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.thread.transcript = undefined;
@@ -347,15 +560,54 @@ test("unwritten running sessions and damaged files keep their useful context", {
 	assert.match(f.notices.pop()!, /already open/);
 	f.thread.transcript = ref;
 	writeFileSync(f.file, "{broken}\n" + line(user("completed message")) + "{incomplete");
-	await delay(200);
+	await until(() => f.paint().includes("completed message"));
 	assert.match(f.paint(), /completed message/);
 	assert.match(f.paint(), /damaged record/);
 	f.size(2);
 	assert.equal(f.paint().split("\n").length, 2);
 	rmSync(f.file);
-	await delay(200);
+	await until(() => !f.overlay);
 	assert.equal(f.overlay, undefined);
 	assert.match(f.notices.pop()!, /could not read/);
+});
+
+test("dialog uses main view preferences and keeps local changes on reopen", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	const agent = join(f.cwd, "agent");
+	mkdirSync(agent);
+	const originalAgent = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (originalAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = originalAgent;
+	});
+	const originalKeys = getKeybindings();
+	setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle output" } }, { "app.tools.expand": "ctrl+k" }));
+	t.after(() => setKeybindings(originalKeys));
+	const prefs = join(agent, "settings.json");
+	const settings = JSON.stringify({ hideThinkingBlock: true });
+	writeFileSync(prefs, settings);
+	f.setExpanded(true);
+	f.size(34);
+	appendFileSync(f.file, line({ type: "message", message: { role: "assistant", content: [
+		{ type: "thinking", thinking: "recorded thoughts" }, { type: "text", text: "recorded answer" },
+		{ type: "toolCall", name: "read", id: "file", arguments: { path: "file.txt" } },
+	] } }) + line({ type: "custom", customType: "slate-transcript-tool", data: { toolName: "read", toolCallId: "file" } }) +
+		line({ type: "message", message: { role: "toolResult", toolCallId: "file", content: [{ type: "text", text: "recorded output" }] } }));
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(), /recorded output/);
+	assert.doesNotMatch(f.paint(), /recorded thoughts/);
+	f.overlay!.handleInput("t");
+	assert.match(f.paint(), /recorded thoughts/);
+	f.overlay!.handleInput("\x0b");
+	assert.doesNotMatch(f.paint(), /recorded output/);
+	f.overlay!.handleInput("q");
+	assert.equal(readFileSync(prefs, "utf8"), settings);
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(), /recorded output/);
+	assert.doesNotMatch(f.paint(), /recorded thoughts/);
 });
 
 test("a fullscreen click expands one tool row and a regular click does nothing", { timeout: 2000 }, async (t) => {
@@ -403,15 +655,71 @@ test("a linked thread with no summary retains its warnings and link after restor
 	assert.equal(reloaded.threads.get(thread.id)?.episodeId, undefined);
 });
 
-test("scroll position, new messages, final status, errors, and a normal close stay local", { timeout: 3000 }, async (t) => {
+test("forward keys and wheel move by exact screen lines, then follow", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.thread.task = "";
+	writeFileSync(f.file, line({ type: "model_change", provider: "test", modelId: "00" }));
+	for (let i = 1; i < 19; i++) appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: String(i).padStart(2, "0") }));
+	f.size(6);
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	const paint = () => f.paint().split("\n").slice(1, -1).map(text => text.slice(-2));
+	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
+	dialog.handleInput("g");
+	assert.deepEqual(paint(), ["00", "01", "02", "03"]);
+	dialog.handleInput("\x1b[B");
+	assert.deepEqual(paint(), ["01", "02", "03", "04"]);
+	dialog.handleInput(" ");
+	assert.deepEqual(paint(), ["05", "06", "07", "08"]);
+	dialog.handleInput("\x1b[6~");
+	assert.deepEqual(paint(), ["09", "10", "11", "12"]);
+	dialog.handleMouse({ type: "wheel", wheelDelta: 3 } as TuiMouseEvent);
+	assert.deepEqual(paint(), ["10", "11", "12", "13"]);
+	dialog.handleInput("\x1b[6~");
+	assert.deepEqual(paint(), ["14", "15", "16", "17"]);
+	dialog.handleInput("\x1b[B");
+	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
+	appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: "19" }));
+	dialog.read();
+	assert.deepEqual(paint(), ["16", "17", "18", "19"]);
+	assert.doesNotMatch(f.paint(), /New messages/);
+});
+
+test("an ineffective Up keeps a short transcript following", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(), /assigned task/);
+	f.overlay!.handleInput("\x1b[A");
+	appendFileSync(f.file, line(user(Array.from({ length: 30 }, (_, i) => `row-${i}`).join("\n\n"))));
+	f.overlay!.read();
+	assert.match(f.paint(), /row-29/);
+	assert.doesNotMatch(f.paint(), /New messages/);
+});
+
+test("the first saved task replaces the cached provisional task", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.thread.transcript = undefined;
+	f.setLiveReference();
+	rmSync(f.file);
+	await f.send("t1");
+	await immediate();
+	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
+	writeFileSync(f.file, line(user("assigned task")));
+	f.overlay!.read();
+	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
+});
+
+test("scroll position and new messages stay local", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	for (let i = 0; i < 18; i++) appendFileSync(f.file, line(user(`Message ${i}`)));
 	await f.send("t1");
 	await immediate();
 	assert.match(f.paint(), /Message 17/);
-	f.overlay!.handleInput("\\x1b[A");
+	f.overlay!.handleInput("\x1b[A");
 	assert(f.paint().includes("Message 16"));
-	f.overlay!.handleInput("\\x1b[B");
+	f.overlay!.handleInput("\x1b[B");
 	assert(f.paint().includes("Message 17"));
 	f.overlay!.handleInput("b");
 	assert.doesNotMatch(f.paint(), /Message 17/);
@@ -422,26 +730,35 @@ test("scroll position, new messages, final status, errors, and a normal close st
 	f.overlay!.handleInput("g");
 	const anchor = f.paint().split("\n").slice(1, -1);
 	appendFileSync(f.file, line(user("newest message")));
-	await delay(200);
+	await until(() => f.paint().includes("New messages"));
 	assert.deepEqual(f.paint().split("\n").slice(1, -1), anchor);
 	assert.match(f.paint(), /New messages/);
 	f.overlay!.handleInput("G");
 	assert.match(f.paint(), /newest message/);
 	assert.doesNotMatch(f.paint(), /New messages/);
+});
+
+test("the dialog shows final status and warnings until a normal close", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	await f.send("t1");
+	await immediate();
 	f.overlay!.handleInput("\x1b");
 	assert(f.overlay);
 	f.thread.status = "failed";
 	f.thread.outcomeReason = "finished without another message";
 	f.thread.transcriptWarnings = ["saved warning"];
-	await delay(200);
+	await until(() => f.paint().includes("Failed"));
 	assert.match(f.paint(), /Failed/);
 	assert.match(f.paint(), /saved warning/);
 	f.store.threads.delete("t1");
-	await delay(200);
+	await until(() => f.paint().includes("no longer has this thread"));
 	assert.match(f.paint(), /no longer has this thread/);
 	f.overlay!.handleInput("q");
 	assert.equal(f.overlay, undefined);
-	f.store.threads.set("t1", f.thread);
+});
+
+test("a dialog draw error closes the overlay and reports one notice", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
 	await f.send("t1");
 	await immediate();
 	f.brokenTheme();

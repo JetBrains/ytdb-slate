@@ -1,31 +1,111 @@
-import { stripVTControlCharacters } from "node:util";
 import {
 	AssistantMessageComponent, UserMessageComponent, CustomMessageComponent,
 	CompactionSummaryMessageComponent, BranchSummaryMessageComponent, ToolExecutionComponent,
 	createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition,
 	createBashToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition,
-	getMarkdownTheme, type SettingsManager, type Theme,
+	createPowerShellToolDefinition, createCodemodeExtension,
+	getMarkdownTheme, type ExtensionAPI, type SettingsManager, type Theme, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
 import { protectDisplay } from "./render.ts";
 import type { TranscriptEntry } from "./transcript-file.ts";
 
-// Remove control strings that can contain text before stripping individual controls.
-const controlString = /(?:\x1b\]|\x9d)[^\x1b\x07\x90\x98\x9c\x9d\x9e\x9f]*(?:\x07|\x1b\\|\x9c)|(?:\x1b[P_X^]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9c\x9d\x9e\x9f]*(?:\x1b\\|\x9c)/gu;
-export const transcriptText = (text: string, oneLine = false): string =>
-	protectDisplay(stripVTControlCharacters(text.replace(controlString, "")), oneLine);
+// Keep the text of a control string if it has no terminator.
+function withoutSequences(text: string): string {
+	const pieces: string[] = [];
+	let start = 0;
+	for (let i = 0; i < text.length;) {
+		const code = text.charCodeAt(i);
+		const esc = code === 0x1b;
+		if (!esc && (code < 0x90 || code > 0x9f)) { i++; continue; }
+		const next = text.charAt(i + 1);
+		const osc = code === 0x9d || (esc && next === "]");
+		const controlString = osc || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f ||
+			(esc && (next === "P" || next === "X" || next === "^" || next === "_"));
+		const csi = code === 0x9b || (esc && next === "[");
+		if (!esc && !controlString && !csi) { i++; continue; }
+		pieces.push(text.slice(start, i));
+		const begin = i + (esc && (controlString || csi) ? 2 : 1);
+		let j = begin;
+		let end = begin;
+		if (controlString) {
+			for (; j < text.length; j++) {
+				const ch = text.charCodeAt(j);
+				if (ch === 0x9c || (osc && ch === 7)) { end = j + 1; break; }
+				if (ch === 0x1b) {
+					if (text.charAt(j + 1) === "\\") end = j + 2;
+					break;
+				}
+				if (ch === 0x90 || ch === 0x98 || ch === 0x9b || ch === 0x9d || ch === 0x9e || ch === 0x9f) break;
+			}
+		} else {
+			if (csi) while (text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
+			while (text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
+			const ch = text.charCodeAt(j);
+			if (ch >= (csi ? 0x40 : 0x30) && ch <= 0x7e) end = j + 1;
+		}
+		start = end;
+		i = Math.max(j, end);
+	}
+	return pieces.length ? pieces.join("") + text.slice(start) : text;
+}
+
+export const transcriptText = (text: string, oneLine = false): string => protectDisplay(withoutSequences(text), oneLine);
 export const wrapTranscript = (text: string, width: number) => text.split("\n").flatMap(line => wrapTextWithAnsi(line.replaceAll("\t", "   "), width));
 const wrap = wrapTranscript;
 const object = (data: unknown): TranscriptEntry => data && typeof data === "object" && !Array.isArray(data) ? data as TranscriptEntry : {};
 const string = (data: unknown) => typeof data === "string" ? data : "";
 const array = (data: unknown): TranscriptEntry[] => Array.isArray(data) ? data.map(object) : [];
+const messageBlocks = (data: unknown): TranscriptEntry[] => array(data).map(block => block.type === "image" ? imageNote : block);
 
-function clean(data: unknown): unknown {
+const imageNote = { type: "text", text: "[Image not shown]" };
+
+function clean(data: unknown, unsafe: { key: boolean }, details = false): unknown {
 	if (typeof data === "string") return transcriptText(data);
 	if (!data || typeof data !== "object") return data;
-	if (Array.isArray(data)) return data.map(clean);
-	if (object(data).type === "image") return { type: "text", text: "[Image not shown]" };
-	return Object.fromEntries(Object.entries(data).map(([key, value]) => [transcriptText(key), clean(value)]));
+	if (Array.isArray(data)) return data.map(value => clean(value, unsafe, details));
+	const item = object(data);
+	if (details && item.type === "image" && typeof item.data === "string" && typeof item.mimeType === "string") return imageNote;
+	return Object.fromEntries(Object.entries(item).map(([key, value]) => {
+		if (transcriptText(key) !== key) unsafe.key = true;
+		return [key, clean(value, unsafe, details)];
+	}));
+}
+
+function recordedValue(data: unknown): string {
+	if (typeof data === "string") {
+		return JSON.stringify(data).replace(/\\(?:[\\"nt]|u[0-9a-f]{4})/gu, token =>
+			token === "\\n" ? "\n" : token === "\\t" ? "\t" : token);
+	}
+	if (Array.isArray(data)) return `[${data.map(recordedValue).join(",")}]`;
+	if (data && typeof data === "object") return `{${Object.entries(data).map(([key, value], index) => {
+		const visible = transcriptText(key);
+		const name = JSON.stringify(visible);
+		return `${visible !== key ? `Property ${index + 1} ` : ""}${name}:${recordedValue(value)}`;
+	}).join(",")}}`;
+	return JSON.stringify(data) ?? "";
+}
+
+const largeNote = "[Large part shown as plain text]";
+function expensiveMarkdown(text: string): boolean {
+	if (text.length > 8_000) return true;
+	let marks = 0;
+	for (const char of text) if (char === "*" || char === "_") marks++;
+	return marks * text.length > 4_000_000;
+}
+
+function toolSize(data: unknown, lineLimit: number): number {
+	if (typeof data === "string") {
+		let start = 0;
+		for (let i = 0; i < data.length; i++) {
+			if (data[i] === "\n") start = i + 1;
+			else if (i - start >= lineLimit) return Infinity;
+		}
+		return data.length;
+	}
+	if (Array.isArray(data)) return data.reduce<number>((sum, item) => sum + 1 + toolSize(item, lineLimit), 0);
+	if (data && typeof data === "object") return Object.values(data).reduce<number>((sum, item) => sum + 1 + toolSize(item, lineLimit), 0);
+	return 1;
 }
 
 function contents(data: unknown): string {
@@ -42,9 +122,27 @@ export function stepLines(label: string, width: number, accent: (text: string) =
 	return ["", ...lines, ""];
 }
 
-const factories = new Map(Object.entries({ read: createReadToolDefinition, write: createWriteToolDefinition,
-	edit: createEditToolDefinition, bash: createBashToolDefinition, find: createFindToolDefinition,
-	grep: createGrepToolDefinition, ls: createLsToolDefinition }));
+function codemodeDefinition(): ToolDefinition {
+	let tool: ToolDefinition | undefined;
+	createCodemodeExtension({ mode: "on", models: false })({
+		registerTool(definition: ToolDefinition) { tool = definition; },
+		on() {},
+	} as unknown as ExtensionAPI);
+	if (!tool) throw new Error("Pi did not register the codemode tool");
+	return tool;
+}
+
+type DisplayTool = NonNullable<ConstructorParameters<typeof ToolExecutionComponent>[4]>;
+const factories = new Map<string, (cwd: string) => DisplayTool>(Object.entries({
+	read: createReadToolDefinition, write: createWriteToolDefinition, edit: createEditToolDefinition,
+	bash: createBashToolDefinition, powershell: createPowerShellToolDefinition,
+	find: createFindToolDefinition, grep: createGrepToolDefinition, ls: createLsToolDefinition,
+	codemode: codemodeDefinition,
+}));
+
+export function isTranscriptPiTool(name: string, source: string | undefined, codemodePath: string | undefined): boolean {
+	return factories.has(name) && (name === "codemode" ? codemodePath !== undefined && source === codemodePath : source === `builtin:${name}`);
+}
 
 interface Draw {
 	width: number;
@@ -53,24 +151,40 @@ interface Draw {
 	version: number;
 }
 
+type RowLines = readonly string[] | { lines: readonly string[] };
+const piLines = (lines: readonly string[]): RowLines => ({ lines });
+const blankPiLine = /^(?:\x1b\[[0-9;:]*m| )*$/u;
+
 export class TranscriptRow {
 	prev?: TranscriptRow;
 	next?: TranscriptRow;
 	tool = false;
+	separator = false;
 	expanded?: boolean;
-	private cache?: { width: number; version: number; lines: string[] };
-	private draw: (style: Draw) => readonly string[];
-	constructor(draw: (style: Draw) => readonly string[]) { this.draw = draw; }
+	private cache?: { width: number; version: number; lines: string[]; leading: number; trailing: number };
+	private draw: (style: Draw) => RowLines;
+	constructor(draw: (style: Draw) => RowLines) { this.draw = draw; }
 	refresh(): void { this.cache = undefined; }
 	lines(style: Draw): string[] {
-		if (this.cache?.width === style.width && this.cache.version === style.version) return this.cache.lines;
-		let lines: string[];
+		const { lines, leading, trailing } = this.cachedLines(style);
+		const afterSeparator = this.prev?.separator && this.prev.cachedLines(style).lines.at(-1) === "";
+		const start = afterSeparator ? this.separator ? 1 : leading : 0;
+		const end = this.next?.separator ? trailing : 0;
+		return start || end ? lines.slice(start, lines.length - end) : lines;
+	}
+	private cachedLines(style: Draw): NonNullable<TranscriptRow["cache"]> {
+		if (this.cache?.width === style.width && this.cache.version === style.version) return this.cache;
+		let lines: string[], leading = 0, trailing = 0;
 		try {
-			lines = this.draw({ ...style, expanded: this.expanded ?? style.expanded })
-				.map(line => line.replace(/^(?:\x1b\]133;[^\x07\x1b]*(?:\x07|\x1b\\))+/u, ""));
+			const draw = this.draw({ ...style, expanded: this.expanded ?? style.expanded });
+			const pi = "lines" in draw;
+			lines = (pi ? draw.lines : draw).map(line => line.replace(/^(?:\x1b\]133;[^\x07\x1b]*(?:\x07|\x1b\\))+/u, ""));
+			if (pi) {
+				while (leading < lines.length && blankPiLine.test(lines[leading]!)) leading++;
+				while (trailing < lines.length - leading && blankPiLine.test(lines[lines.length - trailing - 1]!)) trailing++;
+			}
 		} catch { lines = wrap("[This transcript part could not be drawn]", style.width); }
-		this.cache = { width: style.width, version: style.version, lines };
-		return lines;
+		return this.cache = { width: style.width, version: style.version, lines, leading, trailing };
 	}
 }
 
@@ -78,6 +192,8 @@ interface ToolPart {
 	name: string;
 	input: unknown;
 	result?: TranscriptEntry;
+	unsafeInput: boolean;
+	unsafeDetails?: boolean;
 	own: boolean;
 	row: TranscriptRow;
 }
@@ -105,7 +221,7 @@ export class TranscriptRows {
 		this.task = task;
 	}
 
-	private add(draw: (style: Draw) => readonly string[]): TranscriptRow {
+	private add(draw: (style: Draw) => RowLines): TranscriptRow {
 		const row = new TranscriptRow(draw);
 		row.prev = this.last;
 		if (this.last) this.last.next = row;
@@ -122,56 +238,72 @@ export class TranscriptRows {
 		};
 	}
 
-	taskLines(width: number, task: string): readonly string[] {
+	taskLines(width: number, task: string): RowLines {
 		const text = transcriptText(task);
-		return text.length > 8_000 ? wrap(`${text}\n[Large part shown as plain text]`, width) :
-			new UserMessageComponent(text, this.markdown(), this.settings.getOutputPad()).render(width);
+		return expensiveMarkdown(text) ? wrap(`${text}\n${largeNote}`, width) :
+			piLines(new UserMessageComponent(text, this.markdown(), this.settings.getOutputPad()).render(width));
 	}
 
 	private plain(text: string): void { this.add(({ width }) => wrap(text, width)); }
 
-	private tool(part: ToolPart, id: string, { width, expanded }: Draw): readonly string[] {
+	private tool(part: ToolPart, id: string, { width, expanded }: Draw): RowLines {
 		const { name, input, result, own } = part;
 		const reply = contents(result?.content);
-		if (name === "slate_step" && own) {
-			const label = string(object(input).label) || JSON.stringify(input) || "No report text";
+		if (name === "slate_step" && own && !part.unsafeInput && !part.unsafeDetails) {
+			const label = string(object(input).label) || recordedValue(input) || "No report text";
 			const fixed = own && result?.isError === false && reply === "Step received." &&
 				array(result.content).length === 1 && array(result.content)[0]?.type === "text";
 			return [...stepLines(label, width, text => this.theme.fg("accent", text)),
 				...(result && !fixed ? wrap(`Reply: ${reply}`, width) : [])];
 		}
 		const definition = own ? factories.get(name) : undefined;
-		const extra = result?.details === undefined ? "" : `\n${JSON.stringify(result.details, null, 2)}`;
-		const args = JSON.stringify(input) ?? "";
-		const size = args.length + reply.length + extra.length;
-		const longLine = (text: string) => text.split("\n").some(line => line.length > 2_000);
-		const large = size > (name === "edit" ? 8_000 : 64_000) || [args, reply, extra].some(longLine);
-		if (!definition || !result || large || (name === "edit" && (result.isError || !object(result.details).diff))) {
-			const note = definition && large ? "\n[Large part shown as plain text]" : "";
-			return wrap(`${transcriptText(name, true)} ${args}${result ? `\nResult: ${reply}${extra}` : ""}${note}`, width);
+		const details = object(result?.details);
+		const { content: _duplicate, ...truncation } = object(details.truncation);
+		const sizedDetails = details.truncation ? { ...details, truncation } : result?.details;
+		const large = definition && toolSize([input, reply, sizedDetails], 8_000) > 128_000;
+		if (!definition || !result || large || part.unsafeInput || part.unsafeDetails ||
+			(name === "edit" && (result.isError || typeof details.diff !== "string" || !details.diff))) {
+			const extra = result?.details === undefined ? "" : `\n${recordedValue(result.details)}`;
+			const text = `${transcriptText(name, true)} ${recordedValue(input)}${result ? `\nResult: ${reply}${extra}` : ""}`;
+			const note = large ? wrap(largeNote, width) : [];
+			const lines = wrap(text, width);
+			return !expanded && lines.length > 5 ? [...lines.slice(0, 5), ...note, ...wrap("More output. Press o to show it.", width)] : [...lines, ...note];
 		}
+		const tool = definition(this.cwd);
+		// Keep arguments incomplete so Pi never starts a live edit preview.
 		const component = new ToolExecutionComponent(name, id, input, { showImages: false, outputPad: this.settings.getOutputPad() },
-			definition(this.cwd), this.ui, this.cwd);
+			tool, this.ui, this.cwd);
 		component.setExpanded(expanded);
 		component.updateResult({ content: array(result.content).map(block => ({ type: "text", text: string(block.text) })),
-			details: result.details, isError: result.isError === true }, false);
+			details: result.details, isError: result.isError === true,
+			durationMs: typeof result.durationMs === "number" ? result.durationMs : undefined }, false);
 		const lines = component.render(width);
 		if (!expanded && name === "read" && !result.isError && reply) {
-			return [...lines, ...wrap(this.theme.fg("muted", "More output. Press o to show it."), width)];
+			return piLines([...lines, ...wrap(this.theme.fg("muted", "More output. Press o to show it."), width)]);
 		}
-		return lines;
+		return piLines(lines);
+	}
+
+	private setToolRow(part: ToolPart): void {
+		part.row.separator = part.name === "slate_step" && part.own && !part.unsafeInput && !part.unsafeDetails;
+		part.row.tool = !part.row.separator;
 	}
 
 	private message(msg: TranscriptEntry): void {
 		const role = msg.role;
-		const text = contents(msg.content);
-		const content = array(msg.content);
 		if (role === "system") return;
+		const unsafe = { key: false };
+		const content = messageBlocks(msg.content).map(block => role === "assistant" && block.type === "toolCall" ? block : object(clean(block, unsafe)));
+		const text = typeof msg.content === "string" ? transcriptText(msg.content) : contents(content);
 		if (role === "toolResult") {
 			const id = string(msg.toolCallId);
 			const call = this.calls.get(id);
-			if (call) { call.result = msg; call.row.refresh(); }
-			else this.plain(`Result for ${transcriptText(string(msg.toolName), true)}: ${text}`);
+			if (call) {
+				call.result = { content, isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
+				call.unsafeDetails = unsafe.key;
+				this.setToolRow(call);
+				call.row.refresh();
+			} else this.plain(`Result for ${transcriptText(string(msg.toolName), true)}: ${text}`);
 			return;
 		}
 		if (role === "assistant") {
@@ -180,16 +312,18 @@ export class TranscriptRows {
 			if (blocks.length || msg.errorMessage || ["length", "error", "aborted"].includes(string(msg.stopReason))) this.add(({ width, thinking }) => {
 				const visible = blocks.filter(block => thinking || block.type !== "thinking");
 				const raw = visible.map(block => string(block.text ?? block.thinking)).join("\n");
-				if (raw.length > 8_000) return wrap(`${raw}\n[Large part shown as plain text]`, width);
-				return new AssistantMessageComponent({ ...msg, content: blocks } as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0],
-					!thinking, this.markdown(), undefined, this.settings.getOutputPad()).render(width);
+				if (expensiveMarkdown(raw)) return wrap(`${raw}\n${largeNote}`, width);
+				return piLines(new AssistantMessageComponent({ ...msg, errorMessage: typeof msg.errorMessage === "string" ? transcriptText(msg.errorMessage) : undefined, content: blocks } as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0],
+					!thinking, this.markdown(), undefined, this.settings.getOutputPad()).render(width));
 			});
 			for (const block of content) if (block.type === "toolCall") {
 				const id = string(block.id), name = string(block.name);
 				if (!id || !name) { this.damaged = true; continue; }
 				const draw = (style: Draw) => this.tool(part, id, style);
-				const part: ToolPart = { name, input: block.arguments, own: this.sources.get(id) === name, row: this.add(draw) };
-				part.row.tool = part.own && factories.has(name);
+				const inputState = { key: false };
+				const input = clean(block.arguments, inputState);
+				const part: ToolPart = { name, input, unsafeInput: inputState.key, own: this.sources.get(id) === name, row: this.add(draw) };
+				this.setToolRow(part);
 				this.calls.set(id, part);
 			}
 			return;
@@ -203,15 +337,15 @@ export class TranscriptRows {
 				taskText = task;
 			}
 			if (taskText === task) this.taskSeen = true;
-			this.add(({ width }) => taskText.length > 8_000 ? wrap(`${taskText}\n[Large part shown as plain text]`, width) :
-				new UserMessageComponent(taskText, this.markdown(), this.settings.getOutputPad()).render(width));
+			this.add(({ width }) => expensiveMarkdown(taskText) ? wrap(`${taskText}\n${largeNote}`, width) :
+				piLines(new UserMessageComponent(taskText, this.markdown(), this.settings.getOutputPad()).render(width)));
 			return;
 		}
 		if (role === "custom") {
 			const label = transcriptText(string(msg.customType), true);
-			this.add(({ width }) => text.length > 8_000 ? wrap(`${label}\n${text}\n[Large part shown as plain text]`, width) :
-				new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
-					undefined, this.markdown(), this.settings.getOutputPad()).render(width));
+			this.add(({ width }) => expensiveMarkdown(text) ? wrap(`${label}\n${text}\n${largeNote}`, width) :
+				piLines(new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
+					undefined, this.markdown(), this.settings.getOutputPad()).render(width)));
 			return;
 		}
 		if (text) this.plain(`${transcriptText(string(role), true) || "Message"}: ${text}`);
@@ -220,12 +354,12 @@ export class TranscriptRows {
 
 	append(raw: TranscriptEntry): boolean {
 		const previous = this.last;
-		try { this.appendClean(clean(raw) as TranscriptEntry); }
+		try { this.appendEntry(raw); }
 		catch { this.damaged = true; }
 		return previous !== this.last || object(raw.message).role === "toolResult";
 	}
 
-	private appendClean(entry: TranscriptEntry): void {
+	private appendEntry(entry: TranscriptEntry): void {
 		switch (entry.type) {
 			case "message": this.message(object(entry.message)); break;
 			case "custom_message": this.message({ ...entry, role: "custom" }); break;
@@ -237,7 +371,7 @@ export class TranscriptRows {
 				const part = this.calls.get(toolCallId);
 				if (part && part.name === toolName) {
 					part.own = true;
-					part.row.tool = factories.has(toolName);
+					this.setToolRow(part);
 					part.row.refresh();
 				}
 				break;
@@ -252,17 +386,17 @@ export class TranscriptRows {
 				break;
 			case "compaction":
 			case "branch_summary": {
-				const summary = string(entry.summary);
+				const summary = transcriptText(string(entry.summary));
 				const label = entry.type === "compaction" ? "Compaction summary" : "Branch summary";
 				this.add(({ width, expanded }) => {
-					if (summary.length > 8_000) return wrap(`${label}\n${summary}\n[Large part shown as plain text]`, width);
+					if (expensiveMarkdown(summary)) return wrap(`${label}\n${summary}\n${largeNote}`, width);
 					const timestamp = Date.parse(string(entry.timestamp)) || 0;
 					const pad = this.settings.getOutputPad();
 					const component = entry.type === "compaction"
 						? new CompactionSummaryMessageComponent({ role: "compactionSummary", summary, tokensBefore: Number(entry.tokensBefore) || 0, timestamp }, this.markdown(), pad)
 						: new BranchSummaryMessageComponent({ role: "branchSummary", summary, fromId: string(entry.fromId), timestamp }, this.markdown(), pad);
 					component.setExpanded(expanded);
-					return component.render(width);
+					return piLines(component.render(width));
 				});
 				break;
 			}

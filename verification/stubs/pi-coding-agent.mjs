@@ -111,6 +111,7 @@ export {
   realDisplayOnly as createWriteToolDefinition,
   realDisplayOnly as createEditToolDefinition,
   realDisplayOnly as createBashToolDefinition,
+  realDisplayOnly as createPowerShellToolDefinition,
   realDisplayOnly as createFindToolDefinition,
   realDisplayOnly as createGrepToolDefinition,
   realDisplayOnly as createLsToolDefinition,
