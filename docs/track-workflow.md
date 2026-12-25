@@ -51,8 +51,8 @@ List special cases.
 If two models coexist for one concept, state their boundary, how to translate and when the older one ends.
 Explain why the shared model cannot serve a use before adding a specialized model.
 
-In every interaction with the user, actively use diagrams beside text, tables and pseudocode.
-Draw a diagram for event order, state changes, connected parts or data flow unless a short text is clearer.
+::tw-forms In every user interaction, actively use diagrams beside text, tables and pseudocode.
+Draw a diagram for event order, state changes, connected parts or data flow unless short text is clearer.
 Otherwise use the clearest form or combination for the user.
 Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior.
 Pseudocode describes a procedure without executable syntax.

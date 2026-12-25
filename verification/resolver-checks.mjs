@@ -4990,7 +4990,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "2add4f6cb22bedb0f900c7fcae67494e014a4c57afed87a2026bf5d5a81bbb07";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "276c36d255f719212de39c7c3092f786413465b18b45d386bbc6ce4f3f83af73";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6179,7 +6179,8 @@ ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${assignedDutyGroups["workflow-form"].slice(0, 7).map(([, sentence]) => sentence).join(" ")}
+::tw-forms ${dutySentence("interaction-forms")}
+${assignedDutyGroups["workflow-form"].slice(1, 7).map(([, sentence]) => sentence).join("\n")}
 
 ::tw-diagram-rules ${dutySentence("tw-diagram-rules")}
 
