@@ -364,7 +364,7 @@ class Semaphore {
 }
 
 export class ThreadManager {
-	private readonly slotHolders = new Map<string, RunningThread>();
+	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread }>();
 	private readonly slotWaiters = new Map<string, AbortSignal | undefined>();
 	private live = new Map<string, WorkerSession>();
 	/** Action-local request owners. Removed and invalidated before shutdown awaits. */
@@ -435,7 +435,7 @@ export class ThreadManager {
 		for (const signal of this.slotWaiters.values()) {
 			if (!signal?.aborted) waiting++;
 		}
-		const running = [...this.slotHolders.values()].sort((a, b) =>
+		const running = [...this.slotHolders.values()].map(slot => slot.running).sort((a, b) =>
 			a.id.length - b.id.length || (a.id < b.id ? -1 : 1));
 		return { running, waiting };
 	}
@@ -448,8 +448,18 @@ export class ThreadManager {
 		return this.finalWarnings.get(thread);
 	}
 
+	inspectionThreads(): ThreadRecord[] {
+		const threads = new Map(this.store.threads);
+		for (const [id, slot] of this.slotHolders) threads.set(id, slot.thread);
+		return [...threads.values()];
+	}
+
+	inspectionThread(id: string): ThreadRecord | undefined {
+		return this.slotHolders.get(id)?.thread ?? this.store.threads.get(id);
+	}
+
 	inspectionStatus(thread: ThreadRecord): ThreadRecord["status"] {
-		if (this.store.threads.get(thread.id) === thread && this.slotHolders.has(thread.id)) return "running";
+		if (this.slotHolders.get(thread.id)?.thread === thread) return "running";
 		return thread.status === "queued" && this.slotWaiters.get(thread.id)?.aborted ? "cancelled" : thread.status;
 	}
 
@@ -994,10 +1004,10 @@ export class ThreadManager {
 			acquired = true;
 			this.slotWaiters.delete(thread.id);
 			checkStop();
-			this.slotHolders.set(thread.id, Object.freeze({
+			this.slotHolders.set(thread.id, { thread, running: Object.freeze({
 				id: thread.id, label: thread.description || thread.name, started,
 				model: initialRoute?.logicalModel, effort: initialRoute?.effort,
-			}));
+			}) });
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
@@ -1013,9 +1023,14 @@ export class ThreadManager {
 				let retention: string | undefined;
 				let folderReason: string | undefined;
 				try { await shutdown(); } catch (error) {
-					failure ??= { error };
+					const warning = `Worker cleanup failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`;
+					if (!failure) failure = { error };
+					else if (failure.error !== error) {
+						const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
+						failure.error = new Error(`${reason} ${warning}`, { cause: failure.error });
+					}
 					if (independent) this.warnIndependent(thread, ctx, "close worker", error);
-					cleanupWarnings.push(`Worker cleanup failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`);
+					cleanupWarnings.push(warning);
 					if (temporary) {
 						retention = retainedActionTemporary(temporary.path, error);
 						folderReason = "worker close did not complete";
@@ -1756,6 +1771,8 @@ export class ThreadManager {
 			} catch {
 				/* the in-memory removal remains authoritative */
 			}
+			// The finalizer reports a rejected close. Include lifecycle warnings here after close.
+			await closeOwnedWorker().catch(() => {});
 			const message = appendLifecycleWarnings(aborted.message);
 			throw aborted instanceof DispatchStop ? new DispatchStop(message) : new Error(message);
 		}

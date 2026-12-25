@@ -40,7 +40,6 @@ function focusedEditor(tui: FocusTUI, ctx: ExtensionContext): EditorComponent | 
 
 export class TranscriptDialog implements Component {
 	private focus = false;
-	private removed = false;
 	private closed = false;
 	private running = true;
 	private status: ThreadRecord["status"] = "running";
@@ -94,7 +93,6 @@ export class TranscriptDialog implements Component {
 
 	read(): void {
 		const { ctx, thread, store, manager } = this.args;
-		this.removed = store.threads.get(thread.id) !== thread;
 		this.status = manager.inspectionStatus(thread);
 		this.running = this.status === "running";
 		const ref = manager.inspectionTranscript(thread);
@@ -114,8 +112,8 @@ export class TranscriptDialog implements Component {
 		if (this.rows.first) this.rows.first.prev = this.task;
 		if (this.rows.taskSeen && this.position?.row === this.task) this.position = { row: this.rows.first!, line: 0 };
 		const notes = [
-			...(this.removed ? ["Slate no longer has this thread."] : []),
-			...(thread.outcomeReason ? [thread.outcomeReason] : []),
+			...(!this.running && store.threads.get(thread.id) !== thread ? ["Slate no longer has this thread."] : []),
+			...(!this.running && thread.outcomeReason ? [thread.outcomeReason] : []),
 			...(this.reader.damaged || this.rows.damaged ? ["Warning: The transcript contains a damaged record."] : []),
 			...manager.inspectionWarnings(thread).map(warning => `Warning: ${warning}`),
 		].map(line => transcriptText(line, true)).join("\n");
@@ -281,16 +279,15 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 		else console.warn(message);
 		return false;
 	};
-	const current = (ctx: ExtensionContext) => Array.from(store.threads.values()).filter(
-		thread => thread.sessionId && thread.sessionId === ctx.sessionManager.getSessionId(),
-	);
 	const description = (thread: ThreadRecord) => transcriptText(thread.description || "No description", true);
 	pi.registerCommand("threads", {
 		description: "List active Slate threads",
 		handler: async (_args, ctx) => {
 			if (!interactive(ctx)) return;
 			const manager = currentManager();
-			const active = current(ctx).flatMap(thread => {
+			const sessionId = ctx.sessionManager.getSessionId();
+			const active = manager.inspectionThreads().flatMap(thread => {
+				if (!sessionId || thread.sessionId !== sessionId) return [];
 				const status = manager.inspectionStatus(thread);
 				return status === "queued" || status === "running"
 					? [transcriptText(`${thread.id}  ${statusLabel[status]}  ${description(thread)}`, true)] : [];
@@ -301,8 +298,10 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 	pi.registerCommand("thread", {
 		description: "Read a Slate thread transcript",
 		getArgumentCompletions: prefix => {
-			const threads = Array.from(store.threads.values())
-				.filter(thread => thread.sessionId && thread.sessionId === session?.getSessionId() && thread.id.startsWith(prefix));
+			const sessionId = session?.getSessionId();
+			if (!sessionId) return [];
+			const threads = currentManager().inspectionThreads()
+				.filter(thread => thread.sessionId === sessionId && thread.id.startsWith(prefix));
 			return threads.some(thread => thread.id === prefix) ? [] :
 				threads.map(thread => ({ value: thread.id, label: thread.id, description: description(thread) }));
 		},
@@ -311,11 +310,11 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 			const notify = (text: string) => ctx.ui.notify(transcriptText(text, true), "info");
 			const id = args.trim();
 			if (!id) return notify("Use /thread followed by a thread ID, such as /thread t42.");
-			const thread = store.threads.get(id);
+			const manager = currentManager();
+			const thread = manager.inspectionThread(id);
 			if (!thread) return notify(`Unknown thread ${id}.`);
 			const sessionId = ctx.sessionManager.getSessionId();
 			if (!sessionId || thread.sessionId !== sessionId) return notify(`Thread ${id} belongs to an earlier session.`);
-			const manager = currentManager();
 			const status = manager.inspectionStatus(thread);
 			if (status === "queued") return notify(`Thread ${id} waits for a free slot and has no messages yet.`);
 			if (status === "cancelled" && thread.status === "queued") return notify(`Thread ${id} stopped while waiting.`);
@@ -327,7 +326,7 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 			if (!editor || !surface) return notify(busy);
 			const ticket = ++epoch;
 			setImmediate(() => {
-				if (epoch !== ticket || close || host !== surface || store.threads.get(id) !== thread) return;
+				if (epoch !== ticket || close || host !== surface || manager.inspectionThread(id) !== thread) return;
 				const { tui, theme } = surface;
 				if (tui.getFocusedComponent() !== editor) return notify(busy);
 				let handle: OverlayHandle | undefined;

@@ -388,6 +388,8 @@ function commands(t: TestContext) {
 	const notices: string[] = [];
 	let liveReference: string | undefined;
 	const manager = {
+		inspectionThreads: () => [...store.threads.values()],
+		inspectionThread: (id: string) => store.threads.get(id),
 		inspectionStatus: (record: ThreadRecord) => record.status === "queued" && record.id === "t3" ? "cancelled" : record.status,
 		inspectionTranscript: (record: ThreadRecord) => record.transcript ?? liveReference,
 		inspectionWarnings: (record: ThreadRecord) => record.transcriptWarnings ?? [],
@@ -832,6 +834,27 @@ test("the final read shows a result, reason and one damage warning", { timeout: 
 	assert.doesNotMatch(output, /unfinished|broken/);
 	assert.equal(output.match(/contains a damaged record/g)?.length, 1);
 });
+
+for (const completeRecord of [false, true]) {
+	test(`the final read flags an incomplete tail alone with a complete record: ${completeRecord}`, { timeout: 2000 }, async (t) => {
+		const f = commands(t);
+		await f.send("t1");
+		await immediate();
+		const dialog = f.overlay!;
+		appendFileSync(f.file, (completeRecord ? line(user("last complete message")) : "") + "{unfinished");
+		if (!completeRecord) {
+			dialog.read();
+			assert.doesNotMatch(f.paint(), /damaged record/);
+		}
+		f.thread.status = "failed";
+		dialog.read();
+		dialog.read();
+		const output = f.paint();
+		if (completeRecord) assert.match(output, /last complete message/);
+		assert.doesNotMatch(output, /unfinished/);
+		assert.equal(output.match(/contains a damaged record/g)?.length, 1);
+	});
+}
 
 test("a dialog draw error closes the overlay and reports one notice", { timeout: 2000 }, async (t) => {
 	const f = commands(t);

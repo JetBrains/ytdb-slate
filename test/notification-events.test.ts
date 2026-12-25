@@ -566,6 +566,23 @@ test("confirmed cancellation restores only a suspended live session", { timeout:
 	await f.emit("ui_prompt_start"); await f.advance(100); assert.equal(f.delivered.length, 1);
 });
 
+test("a question opened during a cancelled Slate handoff notifies on return", { timeout: 5000 }, async (t) => {
+	const f = policy(t);
+	await f.events.ownReplacement(f.ctx, async () => {
+		await f.emit("session_before_switch");
+		assert.equal(f.keys.size, 0);
+		await f.emit("ui_prompt_start");
+		await f.advance(30);
+		assert.deepEqual(f.delivered, []);
+	});
+	await f.advance(30);
+	await f.advance(0);
+	assert.equal(f.delivered.length, 1);
+	await f.emit("ui_prompt_end");
+	await f.advance(30);
+	assert.equal(f.delivered.length, 1);
+});
+
 for (const open of [0, 1, 2]) {
 	test(`prompt balance survives replacement with ${open} open questions`, { timeout: 2000 }, async (t) => {
 		const f = policy(t);
