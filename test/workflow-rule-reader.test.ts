@@ -241,7 +241,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "design-diagram-rules", "design-alternatives", "design-goal-boundary", "design-reader", "design-report-changes",
     ]],
     ["docs/track-workflow.md", [
-      "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
+      "tw-forms", "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
       "tw-explanation-rule", "tw-candidate-replacement", "tw-user-request", "tw-record-disclosure", "tw-record-request", "tw-change-close", "tw-archive-offer", "tw-current-duties", "tw-current-writer-rules", "tw-boundary-route", "tw-boundary-gate", "tw-boundary-record", "tw-boundary-proof",
     ]],
     ["docs/change-records.md", ["records-lasting-write", "records-lasting-write-task", "records-lasting-write-privacy"]],
@@ -252,7 +252,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 58);
+  assert.equal(owners.length, 59);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);

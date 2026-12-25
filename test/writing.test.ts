@@ -201,11 +201,11 @@ test("reminder requirement block keeps its structural roster", () => {
   for (const entry of WRITING_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   for (const entry of DESIGN_REQUIREMENTS) assert.ok(content.includes(`- ${entry.text}`));
   const items = [
-    "Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+    "Actively draw diagrams for event order, state changes, connected parts or data flow unless a short text is clearer. Use tables or pseudocode if clearer. No form replaces text. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
     "Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
     "Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-    "Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+    "Unless asked to be brief, explain each new or changed problem, finding, investigation result, solution, design update or decision request in one connected text per problem: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Keep every causal step.",
     "Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
   ].map((item) => `- ${item}`);
   assert.deepEqual(content.split("\n").slice(-11), [`- ${DESIGN_REQUIREMENTS.at(-1)!.text}`, "",
