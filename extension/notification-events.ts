@@ -63,7 +63,8 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	let suspendedConfig: object | undefined;
 	let observedRun = false;
 	let owner: ExtensionContext["sessionManager"] | undefined;
-	let pending = 0, unknownBoundary = false;
+	let pending = 0, unknownBoundary = false, promptBalance = 0;
+	let resumePrompt = false;
 	let run: RunEvidence | undefined;
 	const seen = new WeakSet<object>();
 	// A request can prepare before session startup installs notification policy.
@@ -118,11 +119,14 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		foreignPending = false;
 		owner = undefined;
 		pending = 0;
+		promptBalance = 0;
+		resumePrompt = false;
 		run = undefined;
 		reset();
 	};
 	const start = (config: object, ctx: ExtensionContext, preserveRun = false) => {
 		reset(preserveRun);
+		if (owner !== ctx.sessionManager) { promptBalance = 0; resumePrompt = false; }
 		if (ctx.mode !== "tui" || !options.currentLifecycle()) return;
 		const settings = notificationSettings(config);
 		const warn = (message: string) => { if (ctx.hasUI) ctx.ui.notify(message, "warning"); else console.warn(message); };
@@ -132,6 +136,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			current: () => dispatcher === owned && options.currentLifecycle(),
 			idle: () => ctx.isIdle(), queued: () => ctx.hasPendingMessages(), recovering: options.recovering,
 			now: options.now, schedule: options.schedule,
+			promptBalance,
 		});
 		if (!preserveRun && owner !== ctx.sessionManager) {
 			owner = ctx.sessionManager;
@@ -141,6 +146,11 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			unknownBoundary = !quiet(ctx);
 		}
 		dispatcher = owned;
+		if (resumePrompt) {
+			try { owned.dialogMessage(latestCompletedMessage(ctx)); } catch { /* No saved message is needed for the wait. */ }
+			owned.resumeDialog();
+			resumePrompt = false;
+		}
 		liveConfig = config;
 		// resetExtensionUI clears subscriptions. Every session_start installs a fresh listener.
 		try { unsubscribe = ctx.ui.onTerminalInput(() => { try { owned.activity(); } catch { /* Input stays unchanged. */ } return undefined; }); }
@@ -148,8 +158,11 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	};
 	const suspend = () => {
 		const request = ownRequest.getStore();
-		if (!request || request.claimed) foreignPending = true;
-		else request.claimed = true;
+		if (!request || request.claimed) {
+			foreignPending = true;
+			promptBalance = 0;
+			resumePrompt = false;
+		} else request.claimed = true;
 		suspendedConfig = liveConfig ?? suspendedConfig;
 		liveConfig = undefined;
 		run = undefined;
@@ -235,7 +248,12 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		}
 	});
 	pi.on("ui_prompt_start", (_event, ctx) => {
-		if (!dispatcher) return;
+		if (owner !== ctx.sessionManager || foreignPending) return;
+		promptBalance++;
+		if (!dispatcher) {
+			if (promptBalance === 1) resumePrompt = true;
+			return;
+		}
 		// Persistence follows all message_end replacements and precedes tool execution.
 		// During message_end itself, only the previous persisted response is available.
 		// The newest context edit wins, including content replacement and omission.
@@ -243,7 +261,12 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		catch { dispatcher.dialogMessage(undefined); }
 		dispatcher.dialog(true);
 	});
-	pi.on("ui_prompt_end", () => { dispatcher?.dialog(false, true); });
+	pi.on("ui_prompt_end", (_event, ctx) => {
+		if (owner !== ctx.sessionManager || foreignPending) return;
+		promptBalance--;
+		if (promptBalance <= 0) resumePrompt = false;
+		dispatcher?.dialog(false);
+	});
 	return {
 		retire,
 		cancelled: () => [...signals].some((signal) => signal.aborted),

@@ -2576,6 +2576,113 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
 
+test("a worker transcript and task restore during an unfinished action without a duplicate snapshot", { timeout: 3000 }, async (t) => {
+  const entries: { type: string; customType: string; data: unknown }[] = [];
+  const f = startFixture(t, false, undefined, 1, (customType, data) => {
+    entries.push({ type: "custom", customType, data: structuredClone(data) });
+  });
+  const held = f.gate();
+  const ref = join(CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "threads", "2026-12-25T00-00-00-000Z_worker.jsonl");
+  const file = join(f.ctx.cwd, ref);
+  Object.assign(f.session, { sessionManager: { getSessionFile: () => file, getLeafId: () => null } });
+  f.prompt.run = async () => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, "{}\n"); await held.hold(); f.answer("done"); };
+  const dispatch = f.start();
+  await held.entered;
+  const restored = new SlateStore({} as ExtensionAPI);
+  const restore = (sessionId: string) => restored.restore({ ...f.ctx, hasUI: true, ui: { notify() {} },
+    sessionManager: { getSessionId: () => sessionId, getBranch: () => entries, getEntries: () => entries } } as unknown as ExtensionContext);
+  restore("single-action");
+  assert.equal(restored.threads.get("t1")?.status, "failed");
+  assert.equal(restored.threads.get("t1")?.transcript, ref.split("\\").join("/"));
+  assert(!JSON.stringify(entries).includes(f.opts.task), "snapshots do not copy the live task");
+  assert.equal(entries.filter(e => e.customType === "slate-state").length, 2);
+  restore("fork");
+  assert.equal(restored.threads.get("t1")?.transcript, undefined);
+  held.release();
+  await dispatch.terminal;
+});
+
+test("a rejected early link write warns once and lets the worker finish", { timeout: 3000 }, async (t) => {
+  const notices: string[] = [];
+  const f = startFixture(t, false, undefined, 1, (kind) => {
+    if (kind === "slate-transcript-link") throw new Error("link write refused");
+  });
+  Object.assign(f.ctx, { hasUI: true, ui: { notify: (notice: string) => notices.push(notice) } });
+  const path = join(f.ctx.cwd, CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "threads", "2026-12-25T00-00-00-000Z_worker.jsonl");
+  Object.assign(f.session, { sessionManager: { getSessionFile: () => path, getLeafId: () => null, getBranch: () => [] } });
+  const result = await f.start().terminal;
+  assert.equal(result.episode.status, "ok");
+  assert.equal(f.entries(), 1);
+  assert.equal(result.thread.transcript, undefined);
+  assert.deepEqual(result.thread.transcriptWarnings, ["Slate could not save the worker transcript link."]);
+  assert.deepEqual(notices, ["slate: thread t1: save transcript link failed: link write refused."]);
+});
+
+test("a terminal state is durable before a held teardown close releases its slot", { timeout: 3000 }, async (t) => {
+  let saved: ReturnType<SlateStore["snapshot"]> | undefined;
+  const f = startFixture(t, false, undefined, 1, (kind, data) => {
+    if (kind === "slate-state") saved = structuredClone(data) as typeof saved;
+  });
+  const work = f.gate(), closing = f.gate();
+  f.prompt.run = async () => { f.answer("retained output"); await work.hold(); };
+  f.hooks.closing = () => closing.hold();
+  const dispatch = f.start();
+  await work.entered;
+  const teardown = f.manager.disposeAll("quit");
+  work.release();
+  await closing.entered;
+  assert.equal(saved?.threads[0]?.status, "failed");
+  assert.equal(f.manager.inspectionStatus(f.store.threads.get("t1")!), "running");
+  closing.release();
+  await Promise.allSettled([dispatch.terminal, teardown]);
+  assert.equal(f.manager.inspectionStatus(f.store.threads.get("t1")!), "failed");
+});
+
+test("successful work keeps late worker cleanup warnings after restore", { timeout: 3000 }, async (t) => {
+  const entries: { type: string; customType: string; data: unknown }[] = [];
+  const f = startFixture(t, false, undefined, 1, (customType, data) => {
+    entries.push({ type: "custom", customType, data: structuredClone(data) });
+  });
+  const closing = f.gate();
+  f.hooks.closing = async () => {
+    await closing.hold();
+    throw new Error("post-summary close failed");
+  };
+  const dispatch = f.start();
+  await closing.entered;
+  const thread = f.store.threads.get("t1")!;
+  assert.equal(thread.status, "successful");
+  assert.equal(f.manager.inspectionStatus(thread), "running");
+  assert.equal(f.store.episodes.get("t1.e1")?.status, "ok");
+  closing.release();
+  await assert.rejects(dispatch.terminal, /post-summary close failed/);
+  const restored = new SlateStore({} as ExtensionAPI);
+  restored.restore({ ...f.ctx,
+    sessionManager: { getSessionId: () => "single-action", getBranch: () => entries, getEntries: () => entries },
+  } as unknown as ExtensionContext);
+  assert.deepEqual(restored.threads.get("t1")?.transcriptWarnings, ["Worker cleanup failed: post-summary close failed."]);
+  assert.equal(f.manager.inspectionStatus(thread), "successful");
+});
+
+for (const failure of ["running save", "route refusal"] as const) {
+  test(`a removed record retains its outcome after ${failure}`, { timeout: 3000 }, async (t) => {
+    let record: ThreadRecord | undefined;
+    const f = startFixture(t, false, undefined, 1, (kind, data) => {
+      if (kind !== "slate-state") return;
+      const live = (data as ReturnType<SlateStore["snapshot"]>).threads[0];
+      if (live) record ??= f.store.threads.get(live.id);
+      if (failure === "running save" && live?.status === "running") throw new Error("running save refused");
+    });
+    if (failure === "route refusal") f.hooks.validation = async () => ({
+      ok: false, kind: "unavailable", reason: "route refused",
+    });
+    const result = await f.start().terminal.then(() => assert.fail("dispatch succeeded"), (error: Error) => error.message);
+    assert.equal(f.store.threads.has("t1"), false);
+    assert.equal(record?.status, "failed");
+    assert.equal(record?.outcomeReason, result);
+  });
+}
+
 function startGate() {
   const entered = deferred(), release = deferred();
   return { entered: entered.promise, release: () => release.resolve(), hold: () => { entered.resolve(); return release.promise; } };

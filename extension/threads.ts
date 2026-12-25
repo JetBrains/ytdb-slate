@@ -378,8 +378,9 @@ export class ThreadManager {
 	private readonly independentEnabled: boolean;
 	private readonly independentStops = new Map<string, AbortController>();
 	private quitting = false;
-	private finalWarnings = new WeakMap<ThreadRecord, readonly string[]>();
+	private finalWarnings = new WeakMap<ThreadRecord, string[]>();
 	private transcriptPaths = new WeakMap<ThreadRecord, string>();
+	private transcriptLinkWarnings = new WeakSet<ThreadRecord>();
 	private unsavedTerminal = new WeakSet<ThreadRecord>();
 	private liveWarnings = new WeakMap<ThreadRecord, string[]>();
 	/** One manager-wide teardown operation. Its presence permanently closes this manager. */
@@ -448,15 +449,17 @@ export class ThreadManager {
 	}
 
 	inspectionStatus(thread: ThreadRecord): ThreadRecord["status"] {
+		if (this.store.threads.get(thread.id) === thread && this.slotHolders.has(thread.id)) return "running";
 		return thread.status === "queued" && this.slotWaiters.get(thread.id)?.aborted ? "cancelled" : thread.status;
 	}
 
 	inspectionTranscript(thread: ThreadRecord): string | undefined {
-		return thread.transcript ?? this.transcriptPaths.get(thread);
+		return thread.transcript ?? (thread.status === "running" || this.store.threads.get(thread.id) !== thread
+			? this.transcriptPaths.get(thread) : undefined);
 	}
 
 	inspectionWarnings(thread: ThreadRecord): readonly string[] {
-		return this.liveWarnings.get(thread) ?? thread.transcriptWarnings ?? [];
+		return this.finalWarnings.get(thread) ?? this.liveWarnings.get(thread) ?? thread.transcriptWarnings ?? [];
 	}
 
 	getConfig(): SlateConfig {
@@ -534,6 +537,14 @@ export class ThreadManager {
 		console.warn(message);
 	}
 
+	private warnTranscriptLink(thread: ThreadRecord, ctx: ExtensionContext, error: unknown): void {
+		if (this.transcriptLinkWarnings.has(thread)) return;
+		this.transcriptLinkWarnings.add(thread);
+		const warnings = this.finalWarnings.get(thread) ?? this.liveWarnings.get(thread);
+		warnings?.push("Slate could not save the worker transcript link.");
+		this.warnIndependent(thread, ctx, "save transcript link", error);
+	}
+
 	private saveAction(
 		thread: ThreadRecord, ctx: ExtensionContext, independent: boolean, operation: string,
 		episodeError?: EpisodePersistenceError,
@@ -549,18 +560,15 @@ export class ThreadManager {
 					thread.transcript = ref;
 				} catch (error) {
 					if (!isMissingTranscript(error)) {
-						const warning = "Slate could not save the worker transcript link.";
-						const live = this.liveWarnings.get(thread);
-						if (live && !live.includes(warning)) live.push(warning);
-						thread.transcriptWarnings = [...new Set([...(warnings ?? []), warning])];
-						this.warnIndependent(thread, ctx, "save transcript link", error);
+						this.warnTranscriptLink(thread, ctx, error);
+						const currentWarnings = this.finalWarnings.get(thread) ?? this.liveWarnings.get(thread);
+						if (currentWarnings?.length) thread.transcriptWarnings = [...currentWarnings];
 					}
 				}
 			}
 		}
 		try { this.store.save(); } catch (error) {
 			if (terminal) this.unsavedTerminal.add(thread);
-			if (thread.transcript && !independent && operation !== "save cleanup warnings") this.warnIndependent(thread, ctx, "save transcript link", error);
 			if (independent) {
 				let outcome = thread.status === "queued" || thread.status === "running" ? "" : ` Unsaved state: ${thread.status}.`;
 				if (episodeError !== undefined) {
@@ -692,7 +700,7 @@ export class ThreadManager {
 		try {
 			this.store.save();
 		} catch (error) {
-			this.store.threads.delete(id);
+			this.removeThread(record, "failed", error instanceof Error ? error.message : String(error));
 			throw error;
 		}
 		return record;
@@ -787,14 +795,6 @@ export class ThreadManager {
 					reportCleanup: args.reportCleanup,
 					onCreated: (created) => {
 						opening = created;
-						try {
-							const ref = transcriptReference(args.ctx.cwd, created.sessionManager?.getSessionFile?.());
-							if (ref) this.transcriptPaths.set(args.thread, ref);
-							else if (created.sessionManager?.getSessionFile?.()) throw new Error("Invalid worker transcript location.");
-						} catch (error) {
-							args.report("Slate could not link the worker transcript.");
-							this.warnIndependent(args.thread, args.ctx, "link worker transcript", error);
-						}
 						args.observeSession?.(created);
 						if (this.teardownStarted || args.requestContract?.invalidationSignal.aborted === true) {
 							created.closeManagedOperations();
@@ -898,14 +898,22 @@ export class ThreadManager {
 		return { ok: true, model: { provider: candidate.provider, id: candidate.model }, effort };
 	}
 
-	private cancelBeforeStart(thread: ThreadRecord): never {
+	private removeThread(thread: ThreadRecord, status: "failed" | "cancelled", reason: string): void {
+		thread.status = status;
+		thread.outcomeReason = reason;
+		thread.updatedAt = Date.now();
 		this.store.threads.delete(thread.id);
+	}
+
+	private cancelBeforeStart(thread: ThreadRecord): never {
+		const reason = `Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`;
+		this.removeThread(thread, "cancelled", reason);
 		try {
 			this.store.save();
 		} catch {
 			/* the in-memory removal remains authoritative */
 		}
-		throw new DispatchStop(`Thread ${thread.id} was cancelled before the action started. No thread or episode was recorded.`);
+		throw new DispatchStop(reason);
 	}
 
 	private async runDispatch(
@@ -1030,9 +1038,9 @@ export class ThreadManager {
 			} finally {
 				progress?.close();
 				if (temporary) this.store.actionTemporaryOwners.delete(temporary);
+				const final = [...warnings, ...cleanupWarnings];
+				this.finalWarnings.set(thread, final);
 				if (this.store.threads.get(thread.id) === thread && thread.status !== "queued" && thread.status !== "running") {
-					const final = [...warnings, ...cleanupWarnings];
-					this.finalWarnings.set(thread, final);
 					if (final.length && (thread.transcriptWarnings?.length !== final.length ||
 						final.some((warning, index) => thread.transcriptWarnings?.[index] !== warning))) {
 						thread.transcriptWarnings = final;
@@ -1045,7 +1053,6 @@ export class ThreadManager {
 					}
 				}
 				this.liveWarnings.delete(thread);
-				this.transcriptPaths.delete(thread);
 				this.slotWaiters.delete(thread.id);
 				if (acquired) {
 					this.slotHolders.delete(thread.id);
@@ -1136,12 +1143,8 @@ export class ThreadManager {
 				try { this.saveAction(thread, ctx, independent, operation, episodeError); }
 				catch (error) { saveError = error; }
 			};
-			if (!independent && (cancelledDuringStartup || this.teardownStarted)) {
-				try { await close(); } finally { save(); }
-			} else {
-				save();
-				await close();
-			}
+			save();
+			await close();
 			return saveError;
 		};
 		let unsubscribe: (() => void) | undefined;
@@ -1406,18 +1409,18 @@ export class ThreadManager {
 		};
 
 		thread.status = "running";
+		if (prompt !== opts.task) thread.taskPrefixLength = prompt.length - opts.task.length;
 		display.status = "running";
 		thread.updatedAt = Date.now();
 		try {
 			this.saveAction(thread, ctx, independent, "save running state");
 		} catch (error) {
 			if (independent) throw error;
-			this.store.threads.delete(thread.id);
+			const reason = `Slate could not start thread ${thread.id}: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}. ` +
+				"Nothing ran and no episode was recorded.";
+			this.removeThread(thread, "failed", reason);
 			try { this.store.save(); } catch { /* the in-memory rollback remains authoritative */ }
-			throw new Error(
-				`Slate could not start thread ${thread.id}: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}. ` +
-					"Nothing ran and no episode was recorded.",
-			);
+			throw new Error(reason);
 		}
 
 		try {
@@ -1466,6 +1469,16 @@ export class ThreadManager {
 					},
 					observeSession: (created) => {
 						startupSession = created;
+						try {
+							const file = created.sessionManager?.getSessionFile?.();
+							if (file) {
+								const ref = transcriptReference(ctx.cwd, file);
+								if (!ref) throw new Error("Invalid worker transcript location.");
+								this.transcriptPaths.set(thread, ref);
+								// Save the link before a startup handler can write worker messages.
+								this.store.appendTranscriptLink(thread, ref);
+							}
+						} catch (error) { this.warnTranscriptLink(thread, ctx, error); }
 						if (unsubscribe === undefined) unsubscribe = created.subscribe(observeWorkerEvent);
 						// Append after capture and before startup handlers can request a turn.
 						// Pi appends this non-triggering message synchronously while idle.
@@ -1737,13 +1750,11 @@ export class ThreadManager {
 		if (aborted) {
 			// Apply-time rejection occurs before the worker call. Remove the accepted
 			// placeholder so an unbilled abort leaves neither a thread nor an episode.
-			this.store.threads.delete(thread.id);
+			this.removeThread(thread, aborted instanceof DispatchStop ? "cancelled" : "failed", aborted.message);
 			try {
 				this.store.save();
 			} catch {
 				/* the in-memory removal remains authoritative */
-			} finally {
-				await closeOwnedWorker();
 			}
 			const message = appendLifecycleWarnings(aborted.message);
 			throw aborted instanceof DispatchStop ? new DispatchStop(message) : new Error(message);

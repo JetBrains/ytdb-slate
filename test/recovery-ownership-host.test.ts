@@ -1544,8 +1544,12 @@ export default function (pi: ExtensionAPI) {
 			}] } } },
 		});
 		const snapshots: unknown[] = [];
+		const entryTypes: string[] = [];
 		const store = new SlateStore({
-			appendEntry(_customType: string, data: unknown) { snapshots.push(structuredClone(data)); },
+			appendEntry(customType: string, data: unknown) {
+				entryTypes.push(customType);
+				if (customType === "slate-state") snapshots.push(structuredClone(data));
+			},
 		} as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
 		if (scenario === "compaction" || openChange) {
 			store.currentChange = "change-20261008T000000Z-" + "0".repeat(32);
@@ -1690,6 +1694,7 @@ export default function (pi: ExtensionAPI) {
 				restored,
 				transcript,
 				snapshotCount: snapshots.length,
+				entryTypes,
 				episodeFileCount,
 				episodeBytes: undefined as never,
 				laterPrompt: undefined as never,
@@ -1776,7 +1781,7 @@ export default function (pi: ExtensionAPI) {
 			? SessionManager.open(join(transcriptDir, readdirSync(transcriptDir).find(name => name.endsWith(".jsonl"))!)).buildSessionProjection()
 			: undefined;
 		return { result, rejectedError: undefined as Error | undefined, state, transcript, episodeBytes, laterPrompt, restored,
-			snapshotCount: snapshots.length, episodeFileCount, observationFiles, observationBytes, projected, runtimeFolder: store.runtimeFolder };
+			snapshotCount: snapshots.length, entryTypes, episodeFileCount, observationFiles, observationBytes, projected, runtimeFolder: store.runtimeFolder };
 	} finally {
 		secondRequestGate.resolve();
 		startupOpenGate.resolve();
@@ -2619,8 +2624,9 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("caller cancellation during startup retains the completed tool and stops the next request", { timeout: 15_000 }, async () => {
-		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, episodeFileCount } =
+		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, entryTypes, episodeFileCount } =
 			await runWorkerRequestMatrixScenario("startup-caller-cancel-completed-tool");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state"]);
 		assert.equal(state.startupWorkCompleted, true);
 		assert.equal(state.primaryCalls, 1, "caller cancellation prevents the post-tool provider request");
 		assert.equal(state.toolCalls, 1);
@@ -2647,13 +2653,14 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("caller cancellation before later startup failure rejects with every cleanup cause and no episode", { timeout: 15_000 }, async () => {
-		const { rejectedError, state, restored, snapshotCount, episodeFileCount } =
+		const { rejectedError, state, restored, snapshotCount, entryTypes, episodeFileCount } =
 			await runWorkerRequestMatrixScenario("startup-caller-cancel-no-fact");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state", "slate-state"]);
 		assert.ok(rejectedError instanceof Error);
 		assert.equal(state.primaryCalls, 0, "cancellation prevents the startup failure handler from reaching a provider");
 		assert.equal(state.toolCalls, 0);
 		assert.equal(state.shutdowns, 1, "shutdown runs once after the rejected no-fact result");
-		assert.equal(snapshotCount, 3, "queued creation, running admission, and cancelled terminal state each save once");
+		assert.equal(snapshotCount, 4, "queued creation, running admission, terminal state and late cleanup each save once");
 		assert.equal(episodeFileCount, 0, "no episode file is written without a completed fact");
 		assert.equal(restored.episodes.size, 0);
 		assert.equal(restored.threads.get("t1")?.status, "cancelled");
@@ -2746,14 +2753,15 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 	});
 
 	await t.test("manager teardown during admitted startup work retains the completed tool and rejects recursive post-closure work", { timeout: 15_000 }, async () => {
-		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, episodeFileCount } = await runWorkerRequestMatrixScenario("startup-teardown-completed-tool");
+		const { result, state, episodeBytes, laterPrompt, restored, snapshotCount, entryTypes, episodeFileCount } = await runWorkerRequestMatrixScenario("startup-teardown-completed-tool");
+		assert.deepEqual(entryTypes, ["slate-state", "slate-state", "slate-transcript-link", "slate-state", "slate-state"]);
 		assert.equal(state.primaryCalls, 2, "only the admitted tool turn and its admitted continuation reach Pi");
 		assert.equal(state.toolCalls, 1);
 		assert.equal(state.otherCalls, 0);
 		assert.equal(state.fallbackCalls, 0);
 		assert.ok((state.recursiveAttempts ?? 0) >= 1, "agent_settled attempts one post-closure recursive submission");
 		assert.equal(state.shutdowns, 1, "overlapping terminal owners emit shutdown once");
-		assert.equal(snapshotCount, 3, "queued creation, running admission, and final durable outcome each save once");
+		assert.equal(snapshotCount, 4, "queued creation, running admission, terminal state and late cleanup each save once");
 		assert.equal(episodeFileCount, 1, "terminal overlap writes one episode file");
 		const restoredThread = restored.threads.get(result.thread.id);
 		assert.match(restoredThread?.transcript ?? "", /\/threads\/[^/]+\.jsonl$/);

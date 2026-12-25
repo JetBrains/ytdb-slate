@@ -212,13 +212,15 @@ export class TranscriptRows {
 	private cwd: string;
 	private settings: Pick<SettingsManager, "getCodeBlockIndent" | "getShowLinkUrls" | "getOutputPad">;
 	private task?: string;
+	private taskPrefixLength?: number;
 
-	constructor(ui: TUI, theme: Theme, cwd: string, settings: TranscriptRows["settings"], task?: string) {
+	constructor(ui: TUI, theme: Theme, cwd: string, settings: TranscriptRows["settings"], task?: string, taskPrefixLength?: number) {
 		this.ui = ui;
 		this.theme = theme;
 		this.cwd = cwd;
 		this.settings = settings;
 		this.task = task;
+		this.taskPrefixLength = taskPrefixLength;
 	}
 
 	private add(draw: (style: Draw) => RowLines): TranscriptRow {
@@ -331,9 +333,17 @@ export class TranscriptRows {
 		if (role === "user") {
 			let taskText = text;
 			const task = this.task === undefined ? undefined : transcriptText(this.task);
-			const heading = "\n## Action\n";
-			if (!this.taskSeen && task !== undefined && text.startsWith("## Context from prior episodes (loaded by Slate)\n") && text.endsWith(heading + "\n" + task)) {
-				this.plain(text.slice(0, -heading.length - task.length - 1).trimEnd());
+			const heading = "\n## Action\n\n";
+			const wrapped = text.startsWith("## Context from prior episodes (loaded by Slate)\n");
+			const raw = typeof msg.content === "string" ? msg.content :
+				messageBlocks(msg.content).map(block => string(block.text)).join("\n");
+			const prefix = this.taskPrefixLength;
+			if (!this.taskSeen && wrapped && prefix && prefix < raw.length && raw.slice(prefix - heading.length, prefix) === heading) {
+				this.plain(transcriptText(raw.slice(0, prefix - heading.length)).trimEnd());
+				taskText = transcriptText(raw.slice(prefix));
+				this.taskSeen = true;
+			} else if (!this.taskSeen && task !== undefined && wrapped && text.endsWith(heading + task)) {
+				this.plain(text.slice(0, -heading.length - task.length).trimEnd());
 				taskText = task;
 			}
 			if (taskText === task) this.taskSeen = true;

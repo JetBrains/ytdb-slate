@@ -18,10 +18,24 @@ type FocusTUI = TUI & { getFocusedComponent(): Component | null };
 function focusedEditor(tui: FocusTUI, ctx: ExtensionContext): EditorComponent | undefined {
 	const component = tui.getFocusedComponent() as Partial<EditorComponent> | null;
 	if (typeof component?.setText !== "function" || typeof component.getText !== "function" ||
-		typeof component.onSubmit !== "function" || (component.getExpandedText?.() ?? component.getText()) !== ctx.ui.getEditorText()) {
-		return undefined;
-	}
-	return component as EditorComponent;
+		typeof component.onSubmit !== "function") return undefined;
+	// Pi reads its main editor through this method even when a question has focus.
+	const key = typeof component.getExpandedText === "function" ? "getExpandedText" : "getText";
+	const original = component[key]!;
+	const descriptor = Object.getOwnPropertyDescriptor(component, key);
+	let read = false;
+	try {
+		Object.defineProperty(component, key, { configurable: true, value() {
+			read = true;
+			return original.call(component);
+		} });
+		try { ctx.ui.getEditorText(); }
+		finally {
+			if (descriptor) Object.defineProperty(component, key, descriptor);
+			else Reflect.deleteProperty(component, key);
+		}
+	} catch { return undefined; }
+	return read ? component as EditorComponent : undefined;
 }
 
 export class TranscriptDialog implements Component {
@@ -57,9 +71,10 @@ export class TranscriptDialog implements Component {
 		const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
 		this.expanded = ctx.ui.getToolsExpanded();
 		this.thinking = !settings.getHideThinkingBlock();
-		this.rows = new TranscriptRows(tui, theme, ctx.cwd, settings, thread.task);
-		this.task = new TranscriptRow(({ width }) => this.rows.taskSeen || !thread.task ? [] :
-			this.rows.taskLines(width, thread.task));
+		const task = (thread.episodeId && privateArgs.store.episodes?.get(thread.episodeId)?.task) || thread.task;
+		this.rows = new TranscriptRows(tui, theme, ctx.cwd, settings, task, thread.taskPrefixLength);
+		this.task = new TranscriptRow(({ width }) => this.rows.taskSeen || !task ? [] :
+			this.rows.taskLines(width, task));
 	}
 
 	private args: {
@@ -80,7 +95,7 @@ export class TranscriptDialog implements Component {
 	read(): void {
 		const { ctx, thread, store, manager } = this.args;
 		this.removed = store.threads.get(thread.id) !== thread;
-		this.status = this.removed ? "cancelled" : manager.inspectionStatus(thread);
+		this.status = manager.inspectionStatus(thread);
 		this.running = this.status === "running";
 		const ref = manager.inspectionTranscript(thread);
 		if (ref && (this.running || !this.fileSeen || this.reader.pendingFinalRead)) {
@@ -247,7 +262,6 @@ export class TranscriptDialog implements Component {
 export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, currentManager: () => ThreadManager) {
 	let host: { tui: FocusTUI; theme: Theme } | undefined;
 	let session: ExtensionContext["sessionManager"] | undefined;
-	let submit: EditorComponent["onSubmit"];
 	let close: ((reason?: string) => void) | undefined;
 	let epoch = 0;
 	const stop = () => { epoch++; close?.(); host = undefined; };
@@ -286,9 +300,12 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 	});
 	pi.registerCommand("thread", {
 		description: "Read a Slate thread transcript",
-		getArgumentCompletions: prefix => Array.from(store.threads.values())
-			.filter(thread => thread.sessionId && thread.sessionId === session?.getSessionId() && thread.id.startsWith(prefix))
-			.map(thread => ({ value: thread.id, label: thread.id, description: description(thread) })),
+		getArgumentCompletions: prefix => {
+			const threads = Array.from(store.threads.values())
+				.filter(thread => thread.sessionId && thread.sessionId === session?.getSessionId() && thread.id.startsWith(prefix));
+			return threads.some(thread => thread.id === prefix) ? [] :
+				threads.map(thread => ({ value: thread.id, label: thread.id, description: description(thread) }));
+		},
 		handler: async (args, ctx) => {
 			if (!interactive(ctx)) return;
 			const notify = (text: string) => ctx.ui.notify(transcriptText(text, true), "info");
@@ -307,7 +324,7 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 			const surface = bindHost(ctx);
 			const editor = surface && focusedEditor(surface.tui, ctx);
 			const busy = "The transcript did not open because the editor does not have input.";
-			if (!editor || !surface || (submit && editor.onSubmit !== submit)) return notify(busy);
+			if (!editor || !surface) return notify(busy);
 			const ticket = ++epoch;
 			setImmediate(() => {
 				if (epoch !== ticket || close || host !== surface || store.threads.get(id) !== thread) return;
@@ -343,11 +360,9 @@ export function registerThreadTranscript(pi: ExtensionAPI, store: SlateStore, cu
 			stop();
 			session = ctx.sessionManager;
 			if (ctx.hasUI && ctx.mode === "tui" && typeof ctx.ui.setWidget === "function") {
-				const surface = bindHost(ctx);
-				// Pi gives replacement editors the same submit callback.
-				submit = surface && focusedEditor(surface.tui, ctx)?.onSubmit;
+				bindHost(ctx);
 			}
 		},
-		shutdown() { stop(); session = undefined; submit = undefined; },
+		shutdown() { stop(); session = undefined; },
 	};
 }

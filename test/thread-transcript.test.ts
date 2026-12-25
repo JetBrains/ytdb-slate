@@ -411,7 +411,7 @@ function commands(t: TestContext) {
 	} as unknown as TUI;
 	const ctx = { cwd, mode: "tui", hasUI: true, isProjectTrusted: () => false,
 		sessionManager: { getSessionId: () => "same" },
-		ui: { getEditorText: () => "draft", getToolsExpanded: () => expanded, notify: (text: string) => notices.push(text),
+		ui: { getEditorText: () => editor.getText(), getToolsExpanded: () => expanded, notify: (text: string) => notices.push(text),
 			setWidget(_key: string, factory: (tui: TUI, theme: Theme) => { dispose: () => void }) {
 				dispose?.();
 				dispose = factory(tui, new Proxy(theme, { get(target, key, receiver) {
@@ -440,7 +440,9 @@ function commands(t: TestContext) {
 		mode: (mode: string) => { Object.assign(tui, { mode }); },
 		noninteractive: () => { Object.assign(ctx, { mode: "rpc" }); },
 		question() { focus = question; if (overlay) overlay.focused = false; },
-		editor() { focus = editor; } };
+		editor() { focus = editor; },
+		reloadBox() { focus = {}; },
+	};
 }
 
 test("questions before and during opening keep focus and the next command can open", { timeout: 2000 }, async (t) => {
@@ -480,6 +482,59 @@ test("reload fences delayed openings, and an append during opening is visible", 
 	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
 	f.emit("session_shutdown");
 	assert.equal(f.overlay, undefined);
+});
+
+test("an editor question with the same text cannot replace the main editor after reload", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.emit("session_shutdown");
+	f.reloadBox();
+	f.emit("session_start");
+	f.question();
+	await f.send("t1");
+	await immediate();
+	assert.equal(f.mounts, 0);
+	f.editor();
+	await f.send("t1");
+	await immediate();
+	assert.equal(f.mounts, 1);
+});
+
+test("list and completion include all current records with their allowed states", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	for (let n = 2; n <= 14; n++) {
+		const id = `t${n}`;
+		const status = n === 2 || n === 3 ? "queued" : n === 4 ? "successful" : "running";
+		f.store.threads.set(id, { ...f.thread, id, status, sessionId: n === 14 ? "earlier" : "same" });
+	}
+	await f.list();
+	assert.deepEqual(f.notices.pop()?.split("\n"), [
+		"Active threads", "t1  Running  safe name", "t2  Waiting  safe name",
+		...Array.from({ length: 9 }, (_, n) => `t${n + 5}  Running  safe name`),
+	]);
+	assert.deepEqual(f.complete("t").map(({ value }) => value), Array.from({ length: 13 }, (_, n) => `t${n + 1}`));
+});
+
+test("a restored no-episode thread separates its task without a stored task copy", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	const prefix = "## Context from prior episodes (loaded by Slate)\n\nPrior context\n\n## Action\n\n";
+	f.thread.task = undefined;
+	f.thread.taskPrefixLength = prefix.length;
+	f.thread.status = "failed";
+	writeFileSync(f.file, line(user(prefix + "Restored unique task")));
+	f.size(24);
+	await f.send("t1");
+	await immediate();
+	const output = f.paint();
+	assert.match(output, /Prior context/);
+	assert.doesNotMatch(output, /## Action|^\s*Action\s*$/m);
+	assert.equal(output.match(/Restored unique task/g)?.length, 1);
+});
+
+test("completion yields to the exact ID even with longer matches", (t) => {
+	const f = commands(t);
+	f.store.threads.set("t10", { ...f.thread, id: "t10" });
+	assert.deepEqual(f.complete("t").map(({ value }) => value), ["t1", "t10"]);
+	assert.deepEqual(f.complete("t1"), []);
 });
 
 test("commands share scope and distinguish waiting, earlier, unlinked, and missing files", { timeout: 2000 }, async (t) => {
@@ -755,6 +810,27 @@ test("the dialog shows final status and warnings until a normal close", { timeou
 	assert.match(f.paint(), /no longer has this thread/);
 	f.overlay!.handleInput("q");
 	assert.equal(f.overlay, undefined);
+});
+
+test("the final read shows a result, reason and one damage warning", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(28);
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	appendFileSync(f.file, "{broken}\n" + line(user("last completed result")) + "{unfinished");
+	f.thread.status = "failed";
+	f.thread.outcomeReason = "final reason";
+	f.thread.transcriptWarnings = ["late warning"];
+	dialog.read();
+	dialog.read();
+	const output = f.paint();
+	assert.match(output, /Failed/);
+	assert.match(output, /last completed result/);
+	assert.match(output, /final reason/);
+	assert.match(output, /late warning/);
+	assert.doesNotMatch(output, /unfinished|broken/);
+	assert.equal(output.match(/contains a damaged record/g)?.length, 1);
 });
 
 test("a dialog draw error closes the overlay and reports one notice", { timeout: 2000 }, async (t) => {

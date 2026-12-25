@@ -566,6 +566,42 @@ test("confirmed cancellation restores only a suspended live session", { timeout:
 	await f.emit("ui_prompt_start"); await f.advance(100); assert.equal(f.delivered.length, 1);
 });
 
+for (const open of [0, 1, 2]) {
+	test(`prompt balance survives replacement with ${open} open questions`, { timeout: 2000 }, async (t) => {
+		const f = policy(t);
+		for (let i = 0; i < open; i++) await f.emit("ui_prompt_start");
+		await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+		await f.advance(30);
+		await f.advance(0);
+		assert.deepEqual(f.delivered, [], "old waits stay retired");
+		if (open === 0) await f.emit("ui_prompt_end");
+		await f.emit("ui_prompt_start");
+		for (let i = 0; i < open; i++) await f.emit("ui_prompt_end");
+		await f.advance(30);
+		await f.advance(0);
+		assert.equal(f.delivered.length, open === 0 ? 0 : 1);
+		if (open > 0) await f.emit("ui_prompt_end");
+		await f.emit("ui_prompt_start");
+		await f.advance(30);
+		await f.advance(0);
+		assert.equal(f.delivered.length, open === 0 ? 1 : 2);
+	});
+}
+
+test("a reversed prompt pair cancels across dispatcher replacement", { timeout: 2000 }, async (t) => {
+	const f = policy(t);
+	await f.emit("ui_prompt_end");
+	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.emit("ui_prompt_start");
+	await f.advance(30);
+	await f.advance(0);
+	assert.deepEqual(f.delivered, []);
+	await f.emit("ui_prompt_start");
+	await f.advance(30);
+	await f.advance(0);
+	assert.equal(f.delivered.length, 1);
+});
+
 test("a prompt end from before a cancelled switch does not silence later overlapping waits", { timeout: 5000 }, async (t) => {
 	const f = policy(t);
 	await f.emit("ui_prompt_start");

@@ -25,6 +25,7 @@ export interface NotificationDispatcherOptions {
 	readonly now?: () => number;
 	readonly schedule?: (delay: number, callback: () => void) => () => void;
 	readonly warn?: (message: string) => void;
+	readonly promptBalance?: number;
 }
 interface Wait { readonly kind: "run" | "dialog"; readonly event: NotificationEvent; readonly since: number; cancel?: () => void; preparing?: boolean; deferred?: boolean; resume?: () => void }
 interface Attempt { readonly controller: AbortController; cancel: () => void; started: boolean; accepted?: boolean }
@@ -62,8 +63,8 @@ export class NotificationDispatcher {
 	#activity: number;
 	#run?: Wait;
 	#dialog?: Wait;
-	#starts = 0;
-	#ends = 0;
+	#promptBalance: number;
+	#inheritedPrompt: boolean;
 	#observedRun = false;
 	#settled = false;
 	#onlyThreads = false;
@@ -78,6 +79,8 @@ export class NotificationDispatcher {
 		this.#now = options.now ?? (() => performance.now());
 		this.#schedule = options.schedule ?? schedule;
 		this.#activity = this.#now();
+		this.#promptBalance = options.promptBalance ?? 0;
+		this.#inheritedPrompt = this.#promptBalance > 0;
 	}
 	#current(): boolean {
 		try { return !this.#retired && this.#options.mode === "tui" && this.#options.current(); }
@@ -140,14 +143,25 @@ export class NotificationDispatcher {
 		if (outcome === "error") this.#arm("run", "error");
 		else if (outcome !== "cancelled" && !onlyThreads) this.#arm("run", "input-needed");
 	}
-	dialog(start: boolean, ignoreUnmatchedEnd = false): void {
+	resumeDialog(): void {
+		if (this.#current() && this.#promptBalance > 0 && !this.#dialog) {
+			this.#inheritedPrompt = false;
+			this.#arm("dialog", "input-needed");
+		}
+	}
+
+	dialog(start: boolean): void {
 		if (!this.#current()) return;
-		const wasOpen = this.#starts > this.#ends;
-		if (start) this.#starts++;
-		else if (wasOpen || !ignoreUnmatchedEnd) this.#ends++;
-		const open = this.#starts > this.#ends;
-		if (!open) this.#cancel("dialog");
-		else if (!wasOpen) this.#arm("dialog", "input-needed");
+		const wasOpen = this.#promptBalance > 0;
+		this.#promptBalance += start ? 1 : -1;
+		const open = this.#promptBalance > 0;
+		if (!open) {
+			this.#inheritedPrompt = false;
+			this.#cancel("dialog");
+		} else if (start && (!wasOpen || this.#inheritedPrompt)) {
+			this.#inheritedPrompt = false;
+			this.#arm("dialog", "input-needed");
+		}
 	}
 	#arm(kind: Wait["kind"], event: NotificationEvent): void {
 		const wait: Wait = { kind, event, since: this.#now() };
@@ -185,7 +199,7 @@ export class NotificationDispatcher {
 		try {
 			return (wait.kind === "run" ? this.#run : this.#dialog) === wait && this.#current() &&
 				now - Math.max(wait.since, this.#activity) >= options.settings.minimumDelayMs &&
-				(wait.kind === "run" ? options.idle() && !options.queued() && !this.#recovering() : this.#starts > this.#ends);
+				(wait.kind === "run" ? options.idle() && !options.queued() && !this.#recovering() : this.#promptBalance > 0);
 		} catch { return false; }
 	}
 	#prepare(wait: Wait): void {

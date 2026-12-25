@@ -7584,7 +7584,8 @@ The accounting covers:`),
 				tools: ["read"],
 				episodeId: "t2.e1", outcomeReason: "done",
 				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
-				transcriptWarnings: ["saved warning"], task: "Inspect the output.", selectedModel: "example", selectedEffort: "high",
+				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
+				selectedModel: "example", selectedEffort: "high",
 				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
@@ -7597,6 +7598,7 @@ The accounting covers:`),
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
 				episodeId: 8, outcomeReason: [], transcript: "../transcript.jsonl", transcriptWarnings: [1], task: [],
+				taskPrefixLength: -1,
 				selectedModel: false, selectedEffort: 6, createdAt: "1", updatedAt: null,
 			});
 			const adoptedKeys = Object.keys(state.ADOPTED_THREAD_FIELDS ?? {});
@@ -7608,7 +7610,7 @@ The accounting covers:`),
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
 				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
-					"task", "selectedModel", "selectedEffort", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});
