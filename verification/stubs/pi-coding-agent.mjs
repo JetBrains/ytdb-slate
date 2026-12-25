@@ -97,6 +97,7 @@ export class SettingsManager {
   static fromStorage(...args) { return codingAgentStub.settingsFromStorage(...args); }
 }
 export const getMarkdownTheme = () => ({});
+export const getLanguageFromPath = () => undefined;
 
 function realDisplayOnly() { throw new Error("Use the real Pi package to draw transcripts."); }
 class RealDisplayOnly { constructor() { realDisplayOnly(); } }

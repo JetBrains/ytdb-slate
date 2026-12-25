@@ -1,10 +1,11 @@
+import { isAbsolute } from "node:path";
 import {
 	AssistantMessageComponent, UserMessageComponent, CustomMessageComponent,
 	CompactionSummaryMessageComponent, BranchSummaryMessageComponent, ToolExecutionComponent,
 	createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition,
 	createBashToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition,
 	createPowerShellToolDefinition, createCodemodeExtension,
-	getMarkdownTheme, type ExtensionAPI, type SettingsManager, type Theme, type ToolDefinition,
+	getLanguageFromPath, getMarkdownTheme, type ExtensionAPI, type SettingsManager, type Theme, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
 import { protectDisplay } from "./render.ts";
@@ -27,7 +28,7 @@ function withoutSequences(text: string): string {
 		pieces.push(text.slice(start, i));
 		const begin = i + (esc && (controlString || csi) ? 2 : 1);
 		let j = begin;
-		let end = begin;
+		let end = i + 1;
 		if (controlString) {
 			for (; j < text.length; j++) {
 				const ch = text.charCodeAt(j);
@@ -87,29 +88,140 @@ function recordedValue(data: unknown): string {
 }
 
 const largeNote = "[Large part shown as plain text]";
-function expensiveMarkdown(text: string): boolean {
-	if (text.length > 8_000) return true;
-	let marks = 0;
-	for (const char of text) if (char === "*" || char === "_") marks++;
-	return marks * text.length > 4_000_000;
+// This limit bounds the estimated work of drawing one part.
+const workLimit = 250_000_000;
+
+function highlightWork(code: string): number {
+	let work = code.length * 1_200;
+	for (const match of code.matchAll(/"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|(?<run>[^\n;,(){}="'`]+)/gu)) {
+		work += 2 * (match.groups?.run?.length ?? 0) ** 2;
+		if (work > workLimit) break;
+	}
+	return work;
 }
 
-function toolSize(data: unknown, lineLimit: number): number {
-	if (typeof data === "string") {
-		let start = 0;
-		for (let i = 0; i < data.length; i++) {
-			if (data[i] === "\n") start = i + 1;
-			else if (i - start >= lineLimit) return Infinity;
+// Pi can scan the rest of a paragraph for each unpaired emphasis mark.
+function paragraphWork(text: string): number {
+	const open = { "*": 0, _: 0, escape: 0, word: 0 };
+	let work = 0, from = 0;
+	const pending = (index: number) => 2.7 * (index - from) * (open["*"] + open._ + open.escape + open.word);
+	for (const { 0: mark, index } of text.matchAll(/`[^`]*`|\\.|\s+|\*+|_+/gu)) {
+		work += pending(index);
+		from = index;
+		const kind = mark[0]!;
+		if (kind === "\\") open.escape++;
+		else if (/\s/u.test(kind)) open.word = 0;
+		else if (kind === "*" || kind === "_") {
+			work += 120 * (open["*"] + open._);
+			const before = text[index - 1] ?? " ", after = text[index + mark.length] ?? " ";
+			const inWord = kind === "_" && /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after);
+			const size = Math.min(mark.length, 3);
+			if (inWord) open.word++;
+			else if (/\S/u.test(before) && open[kind]) open[kind] = Math.max(0, open[kind] - size);
+			else if (/\S/u.test(after)) open[kind] += size;
 		}
-		return data.length;
 	}
-	if (Array.isArray(data)) return data.reduce<number>((sum, item) => sum + 1 + toolSize(item, lineLimit), 0);
-	if (data && typeof data === "object") return Object.values(data).reduce<number>((sum, item) => sum + 1 + toolSize(item, lineLimit), 0);
-	return 1;
+	return work + pending(text.length);
 }
+
+function markdownWork(text: string): number {
+	let work = text.length * 600;
+	if (work > workLimit) return work;
+	const prose: string[] = [];
+	let fence = "", highlight = false;
+	let code: string[] = [];
+	for (const line of text.split("\n")) {
+		const marker = /^[ \t>]*(`{3,}|~{3,})(.*)$/u.exec(line);
+		if (fence) {
+			if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim()) {
+				if (highlight) work += highlightWork(code.join("\n"));
+				fence = "";
+				code = [];
+			} else if (highlight) code.push(line);
+		} else if (marker && !/[`~]/u.test(marker[2]!)) {
+			fence = marker[1]!;
+			highlight = !!marker[2]!.trim();
+			prose.push("");
+		} else {
+			const nested = /^(?: {0,3}>){11}|^ {0,3}(?:[-+*][ \t]+){11}/u.test(line);
+			const rule = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,})$/u.test(line);
+			if (nested && !rule) return Infinity;
+			prose.push(line);
+		}
+	}
+	if (fence && highlight) work += highlightWork(code.join("\n"));
+	for (const paragraph of prose.join("\n").split(/\n[ \t>]*(?:\n|(?=[-+*][ \t]|\d+[.)][ \t]|[|#]))/u)) {
+		work += paragraphWork(paragraph);
+		if (work > workLimit) break;
+	}
+	return work;
+}
+
+const words = (line: string): string[] => line.match(/[\w\u00ad\u00c0-\u02ff\u1e00-\u1eff]+|[^\s\w\u00ad\u00c0-\u02ff\u1e00-\u1eff]/gu) ?? [];
+
+// Count steps of the word comparison without storing its edit history.
+function comparisonWork(before: string[], after: string[], limit: number): number {
+	const reach = new Int32Array(before.length + after.length + 3);
+	const zero = after.length + 1;
+	let work = 0, low = -Infinity, high = Infinity;
+	for (let edits = 0; work <= limit; edits++) {
+		let diagonal = Math.max(low, -edits);
+		if ((diagonal + edits) % 2) diagonal++;
+		for (; diagonal <= Math.min(high, edits) && work <= limit; diagonal += 2) {
+			const added = reach[zero + diagonal + 1]!, removed = reach[zero + diagonal - 1]! + 1;
+			let position = diagonal === -edits || (diagonal !== edits && removed <= added) ? added : removed;
+			work += 50;
+			while (work <= limit && position < before.length && position - diagonal < after.length && before[position] === after[position - diagonal]) {
+				position++;
+				work += 40;
+			}
+			reach[zero + diagonal] = position;
+			const oldEnd = position >= before.length, newEnd = position - diagonal >= after.length;
+			if (oldEnd && newEnd) return work;
+			if (oldEnd) high = Math.min(high, diagonal - 1);
+			if (newEnd) low = Math.max(low, diagonal + 1);
+		}
+	}
+	return work;
+}
+
+// Pi compares words only if one removed line is next to one added line.
+function editWork(diff: string): number {
+	const lines = diff.split("\n");
+	let work = 0;
+	for (let i = 0; i < lines.length && work <= workLimit; i++) {
+		if (lines[i]![0] !== "-" || lines[i - 1]?.[0] === "-" || lines[i + 1]?.[0] !== "+" || lines[i + 2]?.[0] === "+") continue;
+		work += comparisonWork(words(lines[i]!), words(lines[i + 1]!), workLimit - work);
+	}
+	return work;
+}
+
+function toolWork(name: string, input: TranscriptEntry, reply: string, diff: string, expanded: boolean): number {
+	if (name === "edit") return editWork(diff);
+	if (name === "codemode") return highlightWork(string(input.code));
+	if (!getLanguageFromPath(string(input.path ?? input.file_path))) return 0;
+	return highlightWork(name === "write" ? string(input.content) : name === "read" && expanded ? reply : "");
+}
+
+// Pi runs path but displays file_path. Pi can also convert an argument before it runs the tool.
+function displayDiffers(input: TranscriptEntry): boolean {
+	return (input.path != null && input.file_path != null && input.path !== input.file_path) ||
+		["path", "file_path", "command", "content", "pattern", "glob", "code"].some(key => input[key] != null && typeof input[key] !== "string") ||
+		["offset", "limit", "timeout"].some(key => input[key] != null && typeof input[key] !== "number");
+}
+
+const fileLink = /\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/gu;
 
 function contents(data: unknown): string {
 	return typeof data === "string" ? data : array(data).map(block => string(block.text)).join("\n");
+}
+
+const resultLabel = (result: TranscriptEntry) => result.isError === true ? "Error" : "Result";
+
+function resultText(result: TranscriptEntry, reply: string): string {
+	const details = result.details === undefined ? "" : `\n${recordedValue(result.details)}`;
+	const time = typeof result.durationMs === "number" ? `\nTook ${(result.durationMs / 1000).toFixed(1)}s` : "";
+	return reply + details + time;
 }
 
 export function stepLines(label: string, width: number, accent: (text: string) => string): string[] {
@@ -167,10 +279,17 @@ export class TranscriptRow {
 	refresh(): void { this.cache = undefined; }
 	lines(style: Draw): string[] {
 		const { lines, leading, trailing } = this.cachedLines(style);
-		const afterSeparator = this.prev?.separator && this.prev.cachedLines(style).lines.at(-1) === "";
+		if (!lines.length) return lines;
+		const before = this.separator || leading ? this.near("prev", style) : undefined;
+		const afterSeparator = before?.separator && before.cachedLines(style).lines.at(-1) === "";
 		const start = afterSeparator ? this.separator ? 1 : leading : 0;
-		const end = this.next?.separator ? trailing : 0;
+		const end = trailing && this.near("next", style)?.separator ? trailing : 0;
 		return start || end ? lines.slice(start, lines.length - end) : lines;
+	}
+	private near(side: "prev" | "next", style: Draw): TranscriptRow | undefined {
+		let row = this[side];
+		while (row && !row.cachedLines(style).lines.length) row = row[side];
+		return row;
 	}
 	private cachedLines(style: Draw): NonNullable<TranscriptRow["cache"]> {
 		if (this.cache?.width === style.width && this.cache.version === style.version) return this.cache;
@@ -194,6 +313,7 @@ interface ToolPart {
 	result?: TranscriptEntry;
 	unsafeInput: boolean;
 	unsafeDetails?: boolean;
+	fixedStepReply?: boolean;
 	own: boolean;
 	row: TranscriptRow;
 }
@@ -241,8 +361,11 @@ export class TranscriptRows {
 	}
 
 	taskLines(width: number, task: string): RowLines {
-		const text = transcriptText(task);
-		return expensiveMarkdown(text) ? wrap(`${text}\n${largeNote}`, width) :
+		return this.userLines(width, transcriptText(task));
+	}
+
+	private userLines(width: number, text: string): RowLines {
+		return markdownWork(text) > workLimit ? wrap(`${text}\n${largeNote}`, width) :
 			piLines(new UserMessageComponent(text, this.markdown(), this.settings.getOutputPad()).render(width));
 	}
 
@@ -251,22 +374,19 @@ export class TranscriptRows {
 	private tool(part: ToolPart, id: string, { width, expanded }: Draw): RowLines {
 		const { name, input, result, own } = part;
 		const reply = contents(result?.content);
-		if (name === "slate_step" && own && !part.unsafeInput && !part.unsafeDetails) {
+		if (part.row.separator) {
 			const label = string(object(input).label) || recordedValue(input) || "No report text";
-			const fixed = own && result?.isError === false && reply === "Step received." &&
-				array(result.content).length === 1 && array(result.content)[0]?.type === "text";
 			return [...stepLines(label, width, text => this.theme.fg("accent", text)),
-				...(result && !fixed ? wrap(`Reply: ${reply}`, width) : [])];
+				...(result && !part.fixedStepReply ? wrap(`${result.isError === true ? "Error" : "Reply"}: ${resultText(result, reply)}`, width) : [])];
 		}
 		const definition = own ? factories.get(name) : undefined;
 		const details = object(result?.details);
-		const { content: _duplicate, ...truncation } = object(details.truncation);
-		const sizedDetails = details.truncation ? { ...details, truncation } : result?.details;
-		const large = definition && toolSize([input, reply, sizedDetails], 8_000) > 128_000;
-		if (!definition || !result || large || part.unsafeInput || part.unsafeDetails ||
-			(name === "edit" && (result.isError || typeof details.diff !== "string" || !details.diff))) {
-			const extra = result?.details === undefined ? "" : `\n${recordedValue(result.details)}`;
-			const text = `${transcriptText(name, true)} ${recordedValue(input)}${result ? `\nResult: ${reply}${extra}` : ""}`;
+		const args = object(input);
+		const rich = definition && result && !part.unsafeInput && !part.unsafeDetails &&
+			!(name === "edit" && (result.isError || !string(details.diff)));
+		const large = rich && toolWork(name, args, reply, string(details.diff), expanded) > workLimit;
+		if (!rich || large) {
+			const text = `${transcriptText(name, true)} ${recordedValue(input)}${result ? `\n${resultLabel(result)}: ${resultText(result, reply)}` : ""}`;
 			const note = large ? wrap(largeNote, width) : [];
 			const lines = wrap(text, width);
 			return !expanded && lines.length > 5 ? [...lines.slice(0, 5), ...note, ...wrap("More output. Press o to show it.", width)] : [...lines, ...note];
@@ -279,7 +399,8 @@ export class TranscriptRows {
 		component.updateResult({ content: array(result.content).map(block => ({ type: "text", text: string(block.text) })),
 			details: result.details, isError: result.isError === true,
 			durationMs: typeof result.durationMs === "number" ? result.durationMs : undefined }, false);
-		const lines = component.render(width);
+		const rendered = component.render(width);
+		const lines = isAbsolute(string(args.path)) ? rendered : rendered.map(line => line.replace(fileLink, ""));
 		if (!expanded && name === "read" && !result.isError && reply) {
 			return piLines([...lines, ...wrap(this.theme.fg("muted", "More output. Press o to show it."), width)]);
 		}
@@ -299,24 +420,31 @@ export class TranscriptRows {
 		const text = typeof msg.content === "string" ? transcriptText(msg.content) : contents(content);
 		if (role === "toolResult") {
 			const id = string(msg.toolCallId);
+			const result = { content: typeof msg.content === "string" ? [{ type: "text", text }] : content,
+				isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
 			const call = this.calls.get(id);
 			if (call) {
-				call.result = { content, isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
+				call.result = result;
 				call.unsafeDetails = unsafe.key;
+				const recorded = array(msg.content);
+				call.fixedStepReply = msg.isError === false && msg.details === undefined && recorded.length === 1 &&
+					recorded[0]?.type === "text" && recorded[0].text === "Step received.";
 				this.setToolRow(call);
 				call.row.refresh();
-			} else this.plain(`Result for ${transcriptText(string(msg.toolName), true)}: ${text}`);
+			} else this.plain(`${resultLabel(result)} for ${transcriptText(string(msg.toolName), true)}: ${resultText(result, text)}`);
 			return;
 		}
 		if (role === "assistant") {
 			if (msg.provider && msg.model) this.model = `${transcriptText(string(msg.provider), true)}/${transcriptText(string(msg.model), true)}`;
 			const blocks = content.filter(block => block.type === "text" || block.type === "thinking");
 			if (blocks.length || msg.errorMessage || ["length", "error", "aborted"].includes(string(msg.stopReason))) this.add(({ width, thinking }) => {
-				const visible = blocks.filter(block => thinking || block.type !== "thinking");
-				const raw = visible.map(block => string(block.text ?? block.thinking)).join("\n");
-				if (expensiveMarkdown(raw)) return wrap(`${raw}\n${largeNote}`, width);
-				return piLines(new AssistantMessageComponent({ ...msg, errorMessage: typeof msg.errorMessage === "string" ? transcriptText(msg.errorMessage) : undefined, content: blocks } as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0],
-					!thinking, this.markdown(), undefined, this.settings.getOutputPad()).render(width));
+				const draw = (content: TranscriptEntry[]) => new AssistantMessageComponent({ ...msg, errorMessage: typeof msg.errorMessage === "string" ? transcriptText(msg.errorMessage) : undefined, content } as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0],
+					!thinking, this.markdown(), undefined, this.settings.getOutputPad()).render(width);
+				const visible = blocks.flatMap(block => block.type !== "thinking" ? [string(block.text)] :
+					thinking ? [string(block.thinking)] : string(block.thinking).trim() ? ["Thinking..."] : []);
+				if (visible.reduce((work, part) => work + markdownWork(part), 0) <= workLimit) return piLines(draw(blocks));
+				// Without content, Pi draws only the reason why the message ended.
+				return [...wrap(`${visible.join("\n")}\n${largeNote}`, width), ...draw([])];
 			});
 			for (const block of content) if (block.type === "toolCall") {
 				const id = string(block.id), name = string(block.name);
@@ -324,7 +452,7 @@ export class TranscriptRows {
 				const draw = (style: Draw) => this.tool(part, id, style);
 				const inputState = { key: false };
 				const input = clean(block.arguments, inputState);
-				const part: ToolPart = { name, input, unsafeInput: inputState.key, own: this.sources.get(id) === name, row: this.add(draw) };
+				const part: ToolPart = { name, input, unsafeInput: inputState.key || (factories.has(name) && displayDiffers(object(block.arguments))), own: this.sources.get(id) === name, row: this.add(draw) };
 				this.setToolRow(part);
 				this.calls.set(id, part);
 			}
@@ -347,13 +475,12 @@ export class TranscriptRows {
 				taskText = task;
 			}
 			if (taskText === task) this.taskSeen = true;
-			this.add(({ width }) => expensiveMarkdown(taskText) ? wrap(`${taskText}\n${largeNote}`, width) :
-				piLines(new UserMessageComponent(taskText, this.markdown(), this.settings.getOutputPad()).render(width)));
+			this.add(({ width }) => this.userLines(width, taskText));
 			return;
 		}
 		if (role === "custom") {
 			const label = transcriptText(string(msg.customType), true);
-			this.add(({ width }) => expensiveMarkdown(text) ? wrap(`${label}\n${text}\n${largeNote}`, width) :
+			this.add(({ width }) => markdownWork(text) > workLimit ? wrap(`${label}\n${text}\n${largeNote}`, width) :
 				piLines(new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
 					undefined, this.markdown(), this.settings.getOutputPad()).render(width)));
 			return;
@@ -399,11 +526,15 @@ export class TranscriptRows {
 				const summary = transcriptText(string(entry.summary));
 				const label = entry.type === "compaction" ? "Compaction summary" : "Branch summary";
 				this.add(({ width, expanded }) => {
-					if (expensiveMarkdown(summary)) return wrap(`${label}\n${summary}\n${largeNote}`, width);
+					const tokensBefore = Number(entry.tokensBefore) || 0;
+					if (expanded && markdownWork(summary) > workLimit) {
+						const size = entry.type === "compaction" ? ` (compacted from ${tokensBefore.toLocaleString()} tokens)` : "";
+						return wrap(`${label}${size}\n${summary}\n${largeNote}`, width);
+					}
 					const timestamp = Date.parse(string(entry.timestamp)) || 0;
 					const pad = this.settings.getOutputPad();
 					const component = entry.type === "compaction"
-						? new CompactionSummaryMessageComponent({ role: "compactionSummary", summary, tokensBefore: Number(entry.tokensBefore) || 0, timestamp }, this.markdown(), pad)
+						? new CompactionSummaryMessageComponent({ role: "compactionSummary", summary, tokensBefore, timestamp }, this.markdown(), pad)
 						: new BranchSummaryMessageComponent({ role: "branchSummary", summary, fromId: string(entry.fromId), timestamp }, this.markdown(), pad);
 					component.setExpanded(expanded);
 					return piLines(component.render(width));

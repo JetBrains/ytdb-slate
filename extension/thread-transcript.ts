@@ -172,8 +172,16 @@ export class TranscriptDialog implements Component {
 		return this.backwards(this.noticeText ? this.notice : this.rows.last ?? this.task, Infinity, this.page).reverse();
 	}
 
+	private pending(amount: number): Cursor[] | undefined {
+		const cursor = this.position;
+		if (!cursor) return undefined;
+		const line = Math.min(cursor.line, Math.max(0, this.lines(cursor.row).length - 1));
+		return this.collect({ row: cursor.row, line }, amount);
+	}
+
 	private move(delta: number): void {
-		const start = this.painted[0];
+		const pending = this.pending(this.page + 1);
+		const start = pending && pending.length > this.page ? pending[0] : this.tail()[0];
 		if (!start) return;
 		if (delta < 0) {
 			const lines = this.backwards(start.row, start.line, 1 - delta);
@@ -233,12 +241,11 @@ export class TranscriptDialog implements Component {
 			const footer = `${this.unread ? "New messages | " : ""}q Back  ↑↓ Line  Space/b Page  g/G Start/End  t Thinking  o${keys ? "/" + keys : ""} Output`;
 			if (height < 3) return [theme.fg("accent", limit(transcriptText(header, true))), limit(footer)].slice(0, height);
 			this.page = height - 2;
-			if (this.position) {
-				this.position.line = Math.min(this.position.line, Math.max(0, this.lines(this.position.row).length - 1));
-			}
-			const visible = this.position && this.collect(this.position, this.page + 1);
-			if (visible && visible.length > this.page) this.painted = visible.slice(0, this.page);
-			else {
+			const visible = this.pending(this.page + 1);
+			if (visible && visible.length > this.page) {
+				this.painted = visible.slice(0, this.page);
+				this.position = this.painted[0];
+			} else {
 				this.position = undefined;
 				this.unread = false;
 				this.painted = this.tail();
