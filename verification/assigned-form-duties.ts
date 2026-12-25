@@ -90,7 +90,7 @@ export const assignedDutyGroups = {
     ["interaction-explanation-pointer", "Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior."],
     ["pseudocode-definition", "Pseudocode describes a procedure without executable syntax."],
     ["presentation-explanation", "Explain diagrams and pseudocode in text."],
-    ["presentation-placement", "Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure."],
+    ["presentation-placement", "When drawing components, data flow, sequences, states, pipelines or argument structure, use top-level Mermaid."],
     ["tw-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
   ],
   "workflow-omissions": [

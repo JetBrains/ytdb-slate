@@ -786,11 +786,11 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   assert.doesNotMatch(normalized, /Give diagrams, tables and prose equal value/);
   assert.match(normalized, /Assume the user knows software but not this project\. \d+\. Follow these interaction requirements:/);
   const items = [
-    "- Actively use diagrams beside text, tables and pseudocode. Draw event order, states, connected parts and data flow unless a short text is clearer. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+    "- Actively draw diagrams for event order, state changes, connected parts or data flow unless a short text is clearer. Use tables or pseudocode if clearer. No form replaces text. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
     "- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
     "- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
     "- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-    "- Unless asked to be brief, explain each new or changed problem, finding, result, solution, design update or decision request. Give each problem one connected text: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Tables and diagrams never replace text. Keep every causal step.",
+    "- Unless asked to be brief, explain each new or changed problem, finding, investigation result, solution, design update or decision request in one connected text per problem: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Keep every causal step.",
     "- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
   ];
   const interaction = (source: string, heading: string, indent: string) => {

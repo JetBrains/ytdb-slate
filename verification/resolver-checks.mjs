@@ -927,11 +927,11 @@ try {
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
-			"- Actively use diagrams beside text, tables and pseudocode. Draw event order, states, connected parts and data flow unless a short text is clearer. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+			"- Actively draw diagrams for event order, state changes, connected parts or data flow unless a short text is clearer. Use tables or pseudocode if clearer. No form replaces text. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-			"- Unless asked to be brief, explain each new or changed problem, finding, result, solution, design update or decision request. Give each problem one connected text: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Tables and diagrams never replace text. Keep every causal step.",
+			"- Unless asked to be brief, explain each new or changed problem, finding, investigation result, solution, design update or decision request in one connected text per problem: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Keep every causal step.",
 			"- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
 		];
 		const exactReminder = [
@@ -4990,7 +4990,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "787d70a8019ceea06931be338031d41249445732bbc78cfd5243f392d89f6b63";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "2add4f6cb22bedb0f900c7fcae67494e014a4c57afed87a2026bf5d5a81bbb07";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },

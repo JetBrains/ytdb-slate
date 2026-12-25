@@ -57,7 +57,7 @@ Otherwise use the clearest form or combination for the user.
 Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior.
 Pseudocode describes a procedure without executable syntax.
 Explain diagrams and pseudocode in text.
-Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure.
+When drawing components, data flow, sequences, states, pipelines or argument structure, use top-level Mermaid.
 
 ::tw-diagram-rules Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 
@@ -338,14 +338,14 @@ Each problem must still be clear on its own.
 A subject without a problem also gets one connected text.
 After the problem texts, state which relevant behavior stays the same.
 Put decisions last, give the current behavior for each and follow `track-workflow.md::tw-user-request`.
-Each problem text has this order:
+State each fact about existing code, a library or another program in its own sentence at the step where it matters.
+Order each text as follows:
 1. Show how the affected part normally works, step by step.
-2. State each fact about existing code, a library or another program in its own sentence at the step where it matters.
-3. Give one scenario: starting condition, events in order and the wrong result someone can observe.
+2. Give one scenario: starting condition, events in order and the wrong result someone can observe.
    State whether an ordinary user action, another component or only a fault can cause that sequence.
-4. Explain what produces the wrong result.
+3. Explain what produces the wrong result.
    If an earlier repair failed, explain why it left the cause in place.
-5. Put current behavior beside proposed behavior in the same form.
+4. Put current behavior beside proposed behavior in the same form.
    For each rule in the solution, state what it prevents and what it does not.
 
 ::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
