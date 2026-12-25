@@ -6,7 +6,7 @@ import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
-	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted", text: string) => string;
+	fg: (color: "error" | "toolTitle" | "warning" | "success" | "toolOutput" | "muted" | "mdLink", text: string) => string;
 	bold: (text: string) => string;
 };
 type DisplayContext = {
@@ -179,16 +179,18 @@ function fitRowLine(line: string, width: number, prefix = "", nextPrefix: string
 	return [hasAm ? prefix + "…" : prefix || "."];
 }
 
+const THREAD_QUOTE_MARK = "│";
+
 class RowText extends Text {
 	private fitted?: { width: number; lines: string[] };
 	private readonly sourceText: string;
 	private readonly indent: boolean;
-	private readonly mark: boolean;
-	constructor(text: string, indent = false, mark = false) {
+	private readonly quote: boolean;
+	constructor(text: string, indent = false, quote = false) {
 		super(text, 0, 0);
 		this.sourceText = text;
 		this.indent = indent;
-		this.mark = mark;
+		this.quote = quote;
 	}
 	override invalidate(): void {
 		super.invalidate();
@@ -197,9 +199,9 @@ class RowText extends Text {
 	override render(width: number): string[] {
 		if (width < 1) return [];
 		if (this.fitted?.width === width) return this.fitted.lines;
-		const lines = this.mark
+		const lines = this.quote
 			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
-				.flatMap(line => width === 1 ? ["|"] : fitRowLine(line, width, "|"))
+				.flatMap(line => width === 1 ? [THREAD_QUOTE_MARK] : fitRowLine(line, width, THREAD_QUOTE_MARK))
 				.slice(-DISPLAY_LINES)
 			: this.indent
 				? this.sourceText.split("\n").flatMap(text => {
@@ -337,7 +339,7 @@ export function renderCompactResult(
 		const withLabel = (row: Text) => {
 			const id = details.threadId;
 			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
-				? transcriptRow(row, step, id, context.state, transcript) : row;
+				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
 		};
 		if (expanded && tool === "thread") {
 			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
@@ -497,7 +499,7 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 }
 
 function transcriptRow(row: Text, step: string, id: string, owner: object,
-	{ visible, click, paintedLine }: TranscriptRowInput): Component {
+	{ visible, click, paintedLine }: TranscriptRowInput, theme: ThemeLike): Component {
 	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 	let cached: { source: readonly string[]; lines: string[] } | undefined;
 	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
@@ -508,7 +510,8 @@ function transcriptRow(row: Text, step: string, id: string, owner: object,
 			if (!fits(width)) return source;
 			if (cached?.source !== source) {
 				const labelRow = stepRow?.render(width).length ?? 0;
-				cached = { source, lines: [...source.slice(0, labelRow), TRANSCRIPT_LABEL, ...source.slice(labelRow)] };
+				const label = theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`);
+				cached = { source, lines: [...source.slice(0, labelRow), label, ...source.slice(labelRow)] };
 			}
 			return cached.lines;
 		},

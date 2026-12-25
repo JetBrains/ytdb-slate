@@ -22,6 +22,7 @@ import { createWorkerStep } from "../extension/worker-step.ts";
 const ref = ".pi/slate/runtime-20261225T000000Z-0123456789abcdef0123456789abcdef/threads/2026-12-25T00-00-00-000Z_worker.jsonl";
 const line = (entry: TranscriptEntry) => JSON.stringify(entry) + "\n";
 const user = (text: string): TranscriptEntry => ({ type: "message", message: { role: "user", content: text } });
+const hiddenNote = () => line({ type: "custom_message", customType: "start", content: "Begin", display: false });
 function fixture(t: TestContext) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-transcript-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -403,6 +404,41 @@ test("failed, pending and completed edit rows never touch the live target", { ti
 	await until(() => accesses.length > 0);
 	await immediate();
 	assert.deepEqual(accesses, ["read"]);
+});
+
+test("initial choices update transcript state without rows across split reads", (t) => {
+	const { rows, render } = renderer(t);
+	const { cwd, file } = fixture(t);
+	const reader = new TranscriptReader();
+	const read = () => reader.read(cwd, ref, entry => rows.append(entry), false);
+	writeFileSync(file, '{"type":"model_change","provider":"initial",');
+	read();
+	assert.equal(rows.model, "");
+	assert.equal(render(), "");
+	appendFileSync(file, '"modelId":"worker"}\n{"type":"thinking_level_change","thinkingLevel":"low"}\n');
+	read();
+	assert.equal(rows.model, "initial/worker");
+	assert.equal(rows.effort, "low");
+	assert.equal(render(), "");
+	appendFileSync(file, JSON.stringify(user("assigned task")) + "\n");
+	appendFileSync(file, '{"type":"model_change","provider":"later","modelId":"worker"}\n{"type":"thinking_level_change","thinkingLevel":"high"}\n');
+	read();
+	assert.match(strip(render()), /assigned task[\s\S]*Model: later\/worker\nEffort: high/u);
+	assert.doesNotMatch(render(), /initial\/worker|Effort: low/u);
+});
+
+test("transcript boundary uses recorded messages even if they do not draw a row", (t) => {
+	const f = renderer(t);
+	f.rows.append({ type: "compaction", summary: "Earlier summary" });
+	f.rows.append({ type: "thinking_level_change", thinkingLevel: "low" });
+	assert.doesNotMatch(f.render(), /Effort:/u);
+	const noStartup = renderer(t);
+	noStartup.rows.append({ type: "custom_message", customType: "note", content: "Hidden", display: false });
+	assert.equal(noStartup.render(), "");
+	noStartup.rows.append({ type: "thinking_level_change", thinkingLevel: "high" });
+	assert.equal(noStartup.render(), "Effort: high");
+	noStartup.rows.append(user("assigned task"));
+	assert.match(strip(noStartup.render()), /Effort: high[\s\S]*assigned task/u);
 });
 
 test("recorded context, summaries, model changes and malformed parts stay ordered", (t) => {
@@ -1111,7 +1147,7 @@ test("a linked thread with no summary retains its warnings and link after restor
 test("forward keys and wheel move by exact screen lines, then follow", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.thread.task = "";
-	writeFileSync(f.file, line({ type: "model_change", provider: "test", modelId: "00" }));
+	writeFileSync(f.file, hiddenNote() + line({ type: "model_change", provider: "test", modelId: "00" }));
 	for (let i = 1; i < 19; i++) appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: String(i).padStart(2, "0") }));
 	f.size(6);
 	await f.send("t1");
@@ -1143,7 +1179,7 @@ test("unpainted keys and wheel events move from the pending position", { timeout
 	const f = commands(t);
 	f.thread.task = "";
 	const model = (i: number) => line({ type: "model_change", provider: "batch", modelId: String(i) });
-	writeFileSync(f.file, Array.from({ length: 24 }, (_, i) => model(i)).join(""));
+	writeFileSync(f.file, hiddenNote() + Array.from({ length: 24 }, (_, i) => model(i)).join(""));
 	f.size(6);
 	await f.send("t1");
 	await immediate();
@@ -1220,6 +1256,23 @@ test("the first saved task replaces the cached provisional task", { timeout: 200
 	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
 });
 
+test("initial setup stays out of the body after drawing the provisional task", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.thread.transcript = undefined;
+	f.setLiveReference();
+	rmSync(f.file);
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(), /assigned task/u);
+	appendFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
+		line({ type: "thinking_level_change", thinkingLevel: "high" }));
+	f.overlay!.read();
+	f.overlay!.handleInput("G");
+	const [header, ...body] = f.paint().split("\n");
+	assert.match(header!, /Model: saved\/chosen/u);
+	assert.doesNotMatch(body.join("\n"), /Model:|Effort:/u);
+});
+
 test("saved setup and context do not move the reader inside the provisional task", { timeout: 2000 }, async t => {
 	const f = commands(t);
 	f.thread.task = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n");
@@ -1235,8 +1288,10 @@ test("saved setup and context do not move the reader inside the provisional task
 	const body = () => f.paint().split("\n").slice(1, -1);
 	const before = body();
 	assert.match(before.join("\n"), /Paragraph 5[0-9]/);
-	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) + line(user(context + f.thread.task)));
+	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
+		line({ type: "thinking_level_change", thinkingLevel: "high" }) + line(user(context + f.thread.task)));
 	f.overlay!.read();
+	assert.match(f.paint().split("\n")[0]!, /Effort: high/u);
 	assert.deepEqual(body(), before);
 	assert.match(f.paint(), /New messages/);
 	f.overlay!.handleInput("g");

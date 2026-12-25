@@ -3542,10 +3542,10 @@ test("the registered thread row shows complete events and keeps saved warnings a
   now += 1000;
   t.mock.timers.tick(1000);
   const live = row.render(120).join("\n");
-  assert.match(live, /\|complete message/u);
-  assert.match(live, /\|codemode: allowed-8-end/u);
-  assert.match(live, /\|example: allowed-3-end/u);
-  assert.ok(stripTerminalSequences(live).split("\n").some(line => line.trim() === "|unlisted-only"));
+  assert.match(live, /│complete message/u);
+  assert.match(live, /│codemode: allowed-8-end/u);
+  assert.match(live, /│example: allowed-3-end/u);
+  assert.ok(stripTerminalSequences(live).split("\n").some(line => line.trim() === "│unlisted-only"));
   assert.doesNotMatch(live, /hidden (?:delta|thought|argument)/u);
   for (const index of keys.keys()) assert.equal(live.split(`allowed-${index}-end`).length, 2);
   hold.release();
@@ -3708,7 +3708,7 @@ for (const ending of ["stop", "teardown", "settlement", "storage and close"] as 
       const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
       row.setExpanded(true);
       row.updateResult({ ...output, isError: true }, false);
-      assert.match(row.render(120).join("\n"), /\|worker output/u);
+      assert.match(row.render(120).join("\n"), /│worker output/u);
     }
   });
 }

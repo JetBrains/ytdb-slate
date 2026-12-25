@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as immediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { initTheme, SessionManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { getMarkdownTheme, initTheme, SessionManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Component, type Terminal, Text, TuiAltScreen, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import slateExtension from "../extension/index.ts";
 import { createTranscriptClick, renderThreadCall, renderThreadResult } from "../extension/render.ts";
@@ -131,7 +131,20 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6]] as const) {
 		const empty = ui.draw();
 		assert.match(empty.join("\n"), /No running threads/);
 		ui.click(ui.cell(empty, "No running threads"));
+		assert.equal(empty[1]!.trim(), "");
+		ui.click({ x: 0, y: 1 });
+		const separator = ui.cell(empty, "─".repeat(width));
+		ui.click(separator);
+		assert.equal(ui.drag(separator, 3), "────");
 		assert.deepEqual(hits, []);
+		current = { running: running.slice(0, 1), waiting: 0 };
+		tick();
+		const active = ui.draw();
+		assert.equal(active[1]!.trim(), "");
+		ui.click({ x: 0, y: 1 });
+		assert.deepEqual(hits, [], "padding with a running thread");
+		ui.click(ui.cell(active, "─".repeat(width)));
+		assert.deepEqual(hits, [], "separator with a running thread");
 		current = { running, waiting: 1 };
 		tick();
 		const original = ui.draw();
@@ -183,9 +196,31 @@ test("Pi draws the link after a wrapped step and keeps it active after a result 
 	const beside = { x: link.x + "[transcript]".length, y: link.y };
 	f.screen.resetTextSelection();
 	f.click(beside);
-	assert.match(f.draw().join("\n"), /Expanded evidence[ \n]+\|marker/, "a click beside the link expands the row");
+	assert.match(f.draw().join("\n"), /│Expanded evidence[ \n]+│marker/u, "a click beside the link expands the row");
 	f.screen.resetTextSelection();
 	f.click(f.cell(f.draw(), "[transcript]"));
+	assert.deepEqual(f.hits, ["t17"]);
+});
+
+test("Pi repaints the underlined link color when it invalidates the row for a theme change", (t) => {
+	const f = rowFixture(t, 40);
+	f.set({ threadId: "t17", displayStatus: "successful", displayAnswer: "Final evidence" });
+	f.tool.setExpanded(true);
+	const getLink = () => {
+		const link = f.cell(f.draw(), "[transcript]");
+		return { link, styled: f.screen.getScreenLines()[link.y]!.match(/\x1b\[[0-9;]+m\x1b\[4m\[transcript\]\x1b\[24m/u)?.[0] };
+	};
+	const expected = () => getMarkdownTheme().link("\x1b[4m[transcript]\x1b[24m").replace(/\x1b\[39m$/u, "");
+	const dark = getLink();
+	assert.equal(dark.styled, expected());
+	initTheme("light", false);
+	f.screen.invalidate();
+	const light = getLink();
+	assert.equal(light.styled, expected());
+	assert.notEqual(light.styled, dark.styled);
+	assert.deepEqual(light.link, dark.link);
+	assert.match(f.draw().join("\n"), /│Final evidence/u);
+	f.click(light.link);
 	assert.deepEqual(f.hits, ["t17"]);
 });
 
