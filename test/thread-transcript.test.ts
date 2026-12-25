@@ -411,7 +411,9 @@ test("recorded context, summaries, model changes and malformed parts stay ordere
 	f.rows.append({ type: "model_change", provider: "recorded", modelId: "before" });
 	f.rows.append({ type: "thinking_level_change", thinkingLevel: "low" });
 	f.rows.append(user("## Context from prior episodes (loaded by Slate)\n\nPrior result.\n\n## Action\n\nassigned task"));
-	f.rows.append({ type: "custom_message", customType: "slate-worker-reminder", content: "Recorded reminder", display: false });
+	assert.equal(f.rows.append({ type: "custom_message", customType: "slate-worker-reminder", content: "Recorded reminder", display: false }), false);
+	assert.equal(f.rows.damaged, false);
+	f.rows.append({ type: "custom_message", customType: "visible-note", content: "Recorded note", display: true });
 	f.rows.append({ type: "compaction", summary: "Recorded compaction summary", tokensBefore: 100, timestamp: "2026-12-25" });
 	f.rows.append({ type: "branch_summary", summary: "Recorded branch summary", fromId: "old", timestamp: "2026-12-25" });
 	f.rows.append({ type: "message", message: { role: "user", content: [{ type: "image", data: "opaque" }, { type: "text", text: "Recorded after" }] } });
@@ -423,8 +425,8 @@ test("recorded context, summaries, model changes and malformed parts stay ordere
 	f.rows.append({ type: "model_change", provider: "recorded", modelId: "after" });
 	assert.match(strip(f.render()), /Compacted from 100 tokens/);
 	const out = strip(f.render(true));
-	assert.match(out, /Model: recorded\/before[\s\S]*Effort: low[\s\S]*Prior result\.[\s\S]*assigned task[\s\S]*Recorded reminder[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
-	assert.doesNotMatch(out, /hidden instructions|opaque/);
+	assert.match(out, /Model: recorded\/before[\s\S]*Effort: low[\s\S]*Prior result\.[\s\S]*assigned task[\s\S]*\[visible-note\][\s\S]*Recorded note[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
+	assert.doesNotMatch(out, /hidden instructions|opaque|slate-worker-reminder|Recorded reminder/);
 	assert.equal(f.rows.damaged, true);
 	assert.equal(f.rows.model, "recorded/after");
 	assert.equal(f.rows.effort, "low");
@@ -1282,6 +1284,29 @@ test("scroll position and new messages stay local", { timeout: 2000 }, async (t)
 	f.overlay!.handleInput("G");
 	assert.match(f.paint(), /newest message/);
 	assert.doesNotMatch(f.paint(), /New messages/);
+});
+
+test("hidden custom messages leave the dialog position and notice unchanged", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	for (let i = 0; i < 18; i++) appendFileSync(f.file, line(user(`Message ${i}`)));
+	await f.send("t1");
+	await immediate();
+	f.overlay!.handleInput("g");
+	const body = () => f.paint().split("\n").slice(1, -1);
+	const anchor = body();
+	assert.match(anchor.join("\n"), /Message 0/);
+	assert.doesNotMatch(f.paint(), /Message 17/);
+	appendFileSync(f.file, line({ type: "custom_message", customType: "hidden-note", content: "Private note", display: false }));
+	f.overlay!.read();
+	assert.doesNotMatch(f.paint(), /New messages/);
+	assert.deepEqual(body(), anchor);
+	appendFileSync(f.file, line({ type: "custom_message", customType: "unmarked-note", content: "Unmarked note" }));
+	f.overlay!.read();
+	assert.match(f.paint(), /New messages/);
+	assert.deepEqual(body(), anchor);
+	f.overlay!.handleInput("G");
+	assert.match(f.paint(), /\[unmarked-note\][\s\S]*Unmarked note/);
+	assert.doesNotMatch(f.paint(), /hidden-note|Private note|New messages/);
 });
 
 test("the dialog shows final status and warnings until a normal close", { timeout: 2000 }, async (t) => {

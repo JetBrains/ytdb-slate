@@ -500,6 +500,7 @@ export class TranscriptRows {
 			return;
 		}
 		if (role === "custom") {
+			if (msg.display === false) return;
 			const label = transcriptText(string(msg.customType), true);
 			this.add(({ width }) => markdownWork(text) > workLimit ? wrap(`${label}\n${text}\n${largeNote}`, width) :
 				piLines(new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
