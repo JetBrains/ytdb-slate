@@ -1256,6 +1256,23 @@ test("the first saved task replaces the cached provisional task", { timeout: 200
 	assert.equal(f.paint().match(/assigned task/g)?.length, 1);
 });
 
+test("initial setup stays out of the body after drawing the provisional task", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.thread.transcript = undefined;
+	f.setLiveReference();
+	rmSync(f.file);
+	await f.send("t1");
+	await immediate();
+	assert.match(f.paint(), /assigned task/u);
+	appendFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
+		line({ type: "thinking_level_change", thinkingLevel: "high" }));
+	f.overlay!.read();
+	f.overlay!.handleInput("G");
+	const [header, ...body] = f.paint().split("\n");
+	assert.match(header!, /Model: saved\/chosen/u);
+	assert.doesNotMatch(body.join("\n"), /Model:|Effort:/u);
+});
+
 test("saved setup and context do not move the reader inside the provisional task", { timeout: 2000 }, async t => {
 	const f = commands(t);
 	f.thread.task = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n");
@@ -1271,8 +1288,10 @@ test("saved setup and context do not move the reader inside the provisional task
 	const body = () => f.paint().split("\n").slice(1, -1);
 	const before = body();
 	assert.match(before.join("\n"), /Paragraph 5[0-9]/);
-	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) + line(user(context + f.thread.task)));
+	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
+		line({ type: "thinking_level_change", thinkingLevel: "high" }) + line(user(context + f.thread.task)));
 	f.overlay!.read();
+	assert.match(f.paint().split("\n")[0]!, /Effort: high/u);
 	assert.deepEqual(body(), before);
 	assert.match(f.paint(), /New messages/);
 	f.overlay!.handleInput("g");

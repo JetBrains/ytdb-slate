@@ -75,7 +75,7 @@ test("wrapped Slate rows keep Thai and Lao vowels on one line", () => {
     for (const width of [8, 9, 10, 11, 12, 16, 20, 40]) {
       for (const [name, component] of [["step", step], ["preview", preview], ["episode", episode]] as const) {
         const rendered = component.render(width);
-        const lines = rendered.map(line => stripTerminalSequences(line).replace(/^\|/u, "").trim());
+        const lines = rendered.map(line => stripTerminalSequences(line).replace(/^│/u, "").trim());
         const label = `${name} at ${width} columns: ${lines.join(" / ")}`;
         assert.ok(rendered.every(line => visibleWidth(line) <= width), label);
         const visibleVowels = lines.reduce((count, line) => count + line.split(parts).length - 1, 0);
@@ -91,15 +91,15 @@ test("the marked preview wraps a flag and vowel before clipping", () => {
     const preview = renderCompactResult("thread", {
       details: { displayStatus: "running", displayPreview: `x${flag}${vowel}` },
     }, { expanded: true, isPartial: true }, theme);
-    const marked = (width: number) => preview.render(width).filter(line => line.startsWith("|")).map(line => line.trimEnd());
-    assert.deepEqual(marked(4), ["|x", `|${flag}${parts}`]);
+    const marked = (width: number) => preview.render(width).filter(line => line.startsWith("│")).map(line => line.trimEnd());
+    assert.deepEqual(marked(4), ["│x", `│${flag}${parts}`]);
     for (const width of [1, 2, 3]) {
       const lines = marked(width);
       assert.ok(lines.length > 0);
       assert.ok(lines.every(line => visibleWidth(line) <= width));
       assert.doesNotMatch(lines.join(""), new RegExp(`[${parts}]`, "u"));
     }
-    assert.ok(marked(3).includes("|…"));
+    assert.ok(marked(3).includes("│…"));
   }
 });
 
@@ -149,8 +149,8 @@ for (const tool of tools) {
           } else if (tool === "thread") {
             assert.doesNotMatch(call, /trusted|model|task/);
             assert.doesNotMatch(rendered, /FULL RESULT|progress-/);
-            assert.match(rendered.replace(/[\n|]/g, ""), /https:\/\/evil\.test\/auto/);
-            assert.match(rendered, /^\|FINAL ANSWER/m);
+            assert.match(rendered.replace(/[\n│]/g, ""), /https:\/\/evil\.test\/auto/);
+            assert.match(rendered, /^│FINAL ANSWER/m);
           } else {
             // Destination remains literal text, not an OSC 8 terminal hyperlink.
             assert.match(call.replace(/\n/g, ""), /https:\/\/evil\.test\/path/);
@@ -483,8 +483,8 @@ test("expanded thread rows hide arguments while compact context controls status"
   const result = { content: [{ type: "text", text: "partial content" }], details: { done: false,
     lines: ["old progress"], displayPreview: Array.from({ length: 20 }, (_, n) => "line-" + n).join("\n"), displayActivity: "Tool: read" } };
   const expanded = output(renderCompactResult("thread", result, { expanded: true, isPartial: true }, theme));
-  assert.match(expanded, /^⏳ thread running\n\|line-0\n/);
-  assert.match(expanded, /\n\|line-19$/);
+  assert.match(expanded, /^⏳ thread running\n│line-0\n/);
+  assert.match(expanded, /\n│line-19$/);
   assert.doesNotMatch(expanded, /old progress|partial content|Details:/);
   const final = output(renderCompactResult("thread", result, { expanded: false, isPartial: true }, theme, { isPartial: false }));
   assert.equal(final, "thread");
@@ -579,10 +579,10 @@ test("regular mode redraw measures the marked text and the box margin together",
         screen.draw();
         const lines = row.render(width);
         assert.ok(lines.every(line => visibleWidth(line) <= width), `${name}, width ${width}`);
-        const marked = lines.map(stripTerminalSequences).filter(line => line.startsWith(" |"));
+        const marked = lines.map(stripTerminalSequences).filter(line => line.startsWith(" │"));
         if (name === "thread") {
           assert.ok(marked.length);
-          for (const line of marked) assert.equal(segmenter.segment(line.slice(1)).containing(0)?.segment, "|");
+          for (const line of marked) assert.equal(segmenter.segment(line.slice(1)).containing(0)?.segment, "│");
         }
       };
       if (width === 80) {
@@ -608,7 +608,7 @@ test("regular mode redraw measures the marked text and the box margin together",
 test("wrapped thread call and compact error cannot start in the status column", () => {
   initTheme(undefined, false);
   const { registered } = registeredTools();
-  for (const width of [40, 80]) for (const token of ["✓ n successful", "⏳", "⚠", "✗", "thread ID:", "|"]) {
+  for (const width of [40, 80]) for (const token of ["✓ n successful", "⏳", "⚠", "✗", "thread ID:", "|", "│"]) {
     const label = "x".repeat(width - 10) + " " + token;
     for (const expanded of [false, true]) for (const args of [{ description: label }, { name: label }]) {
       const shortName = args.name !== undefined && width === 80;
@@ -858,9 +858,9 @@ test("preview and reopened answer keep fifty wrapped lines when the terminal res
     const row = renderCompactResult("thread", { details, content: [{ type: "text", text: "COMPRESSED RESULT" }] }, { expanded: true }, theme);
     for (const [width, first] of [[80, 50], [40, 75], [80, 50]]) {
       const lines = row.render(width!);
-      const marked = lines.filter(line => line.startsWith("|"));
+      const marked = lines.filter(line => line.startsWith("│"));
       assert.equal(marked.length, 50);
-      assert.match(marked[0]!, new RegExp(`^\\|${first}:`));
+      assert.match(marked[0]!, new RegExp(`^│${first}:`));
       assert.equal(marked.join("").match(/99:/g)?.length, 1);
       assert.ok(lines.every(line => visibleWidth(line) <= width!));
       assert.doesNotMatch(lines.join("\n"), /COMPRESSED RESULT|Details:/);

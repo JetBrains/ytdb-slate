@@ -166,18 +166,19 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 		assert.ok(lines.every(line => visibleWidth(line) <= width));
 		assert.doesNotMatch(lines.join("\n").replaceAll("\u001b[0m", ""), /[\t\u001b\u0007\u2028\u2029]/u);
 		assert.equal(lines.filter(line => line.startsWith("⚠ forged")).length, 0);
-		assert.ok(lines.some(line => line.startsWith("|")));
+		assert.ok(lines.some(line => line.startsWith("│")));
+		if (width === 1) assert.ok(lines.filter(line => line.startsWith("│")).every(line => line === "│"));
 	}
 	const wide = row.render(1000).map(line => line.trimEnd());
 	assert.match(wide[1]!, /^  reason +\]52;forged reason /);
-	assert.equal(wide[3], "|⚠ forged answer");
+	assert.equal(wide[3], "│⚠ forged answer");
 	assert.match(wide.at(-1)!, /^thread ID: t1.*type: reviewer.*selected model: model.*episode ID: e1.*total cost: ≥\$1/u);
 	const legacy = renderThreadResult({ details: { done: true, status: "ok", ranModel: "physical", episodeId: "e1" } }, { expanded: true }, theme);
 	assert.deepEqual(legacy.render(100).map(line => line.trimEnd()), ["✓ thread successful", "episode ID: e1"]);
 	const noAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "" } }, { expanded: true }, theme);
 	assert.equal(noAnswer.render(100)[1]?.trimEnd(), "The worker gave no final answer.");
 	const sameAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "The worker gave no final answer." } }, { expanded: true }, theme);
-	assert.equal(sameAnswer.render(100)[1]?.trimEnd(), "|The worker gave no final answer.");
+	assert.equal(sameAnswer.render(100)[1]?.trimEnd(), "│The worker gave no final answer.");
 });
 
 test("a failed expanded row uses the failed tool or a plain fallback", () => {

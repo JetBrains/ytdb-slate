@@ -179,16 +179,18 @@ function fitRowLine(line: string, width: number, prefix = "", nextPrefix: string
 	return [hasAm ? prefix + "…" : prefix || "."];
 }
 
+const THREAD_QUOTE_MARK = "│";
+
 class RowText extends Text {
 	private fitted?: { width: number; lines: string[] };
 	private readonly sourceText: string;
 	private readonly indent: boolean;
-	private readonly mark: string;
-	constructor(text: string, indent = false, mark = "") {
+	private readonly quote: boolean;
+	constructor(text: string, indent = false, quote = false) {
 		super(text, 0, 0);
 		this.sourceText = text;
 		this.indent = indent;
-		this.mark = mark;
+		this.quote = quote;
 	}
 	override invalidate(): void {
 		super.invalidate();
@@ -197,9 +199,9 @@ class RowText extends Text {
 	override render(width: number): string[] {
 		if (width < 1) return [];
 		if (this.fitted?.width === width) return this.fitted.lines;
-		const lines = this.mark
+		const lines = this.quote
 			? super.render(Math.max(1, width - 1)).slice(-DISPLAY_LINES)
-				.flatMap(line => width === 1 ? [this.mark] : fitRowLine(line, width, this.mark))
+				.flatMap(line => width === 1 ? [THREAD_QUOTE_MARK] : fitRowLine(line, width, THREAD_QUOTE_MARK))
 				.slice(-DISPLAY_LINES)
 			: this.indent
 				? this.sourceText.split("\n").flatMap(text => {
@@ -229,10 +231,10 @@ class ThreadRow extends RowText {
 	private readonly warningsAndFacts: RowText[];
 	private cache?: { width: number; lines: string[] };
 
-	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[], mark: string) {
+	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[]) {
 		super(status, true);
 		this.reason = new RowText(reason, true);
-		this.marked = new RowText(marked, false, mark);
+		this.marked = new RowText(marked, false, true);
 		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line, true));
 	}
 
@@ -246,7 +248,7 @@ class ThreadRow extends RowText {
 	}
 }
 
-function longThreadRow(details: DisplayDetails, status: string, title: string, errorText: string | undefined, mark: string) {
+function longThreadRow(details: DisplayDetails, status: string, title: string, errorText: string | undefined) {
 	const live = status === "waiting" || status === "running";
 	const finished = status === "successful" || status === "failed" || status === "cancelled" || details.done === true;
 	const statusReason = fullLine(details.displayStatusReason);
@@ -277,7 +279,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
 	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
-	return new ThreadRow(title, reasons.join("\n"), marked, warnings, mark);
+	return new ThreadRow(title, reasons.join("\n"), marked, warnings);
 }
 
 function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
@@ -340,8 +342,7 @@ export function renderCompactResult(
 				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
 		};
 		if (expanded && tool === "thread") {
-			const mark = transcript?.visible() ? "│" : "|";
-			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0], mark));
+			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
 		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.

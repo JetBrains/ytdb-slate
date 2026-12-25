@@ -693,6 +693,34 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 	f.panel.shutdown();
 });
 
+test("the active theme supplies the muted border color", (t) => {
+	const f = fixture(t);
+	const styled: Array<[string, string]> = [];
+	Object.assign(f.ctx.ui, { theme: { fg(slot: string, text: string) {
+		styled.push([slot, text]);
+		return text;
+	} } });
+	f.panel.setMode(true, f.ctx);
+	f.draw();
+	assert.ok(styled.length > 0);
+	assert.ok(styled.every(([slot, text]) => slot === "borderMuted" && text === rule(100)));
+	f.panel.shutdown();
+});
+
+test("the real Pi viewport keeps the conversation and all three editor lines", (t) => {
+	const editor = ["editor one", "editor two", "editor three"];
+	const chat = panelViewport(new Text(editor.join("\n"), 0, 0));
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	f.panel.setMode(true, f.ctx);
+	for (const height of [5, 6, 9, 10, 14, 15]) {
+		f.tui.terminal.height = height;
+		const frame = f.draw();
+		assert.ok(frame.includes("transcript"), `conversation at height ${height}`);
+		assert.deepEqual(frame.filter(line => editor.includes(line)), editor, `editor at height ${height}`);
+	}
+	f.panel.shutdown();
+});
+
 test("resize draws with current height and a wide count reduces the column count", (t) => {
 	const f = fixture(t);
 	f.tui.terminal.columns = 78;
