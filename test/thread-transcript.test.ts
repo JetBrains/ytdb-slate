@@ -461,10 +461,14 @@ test("model and effort groups preserve effective choices across every file split
 		choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata, notice(true),
 		choice.effort("startup-policy"), user("assigned task"),
 		choice.effort("default-1"), choice.effort("policy-1"), emptyAssistant,
-		choice.effort("default-2"), notice(false), systemMessage, metadata, choice.effort("policy-2"), toolMessage,
+		{ type: "message", message: { role: "assistant", content: [
+			{ type: "toolCall", id: "read-policy", name: "read", arguments: { path: "policy.txt" } },
+		] } },
+		choice.effort("default-2"), notice(false), systemMessage, metadata, choice.effort("policy-2"),
+		{ ...toolMessage, message: { ...toolMessage.message, toolCallId: "read-policy", content: "matched output" } },
 		choice.effort("after-tool"), choice.model("unused"), choice.model("used"), notice(true), choice.model("next"),
 		choice.effort("policy-3"), choice.model("latest"), compacted, choice.model("after-summary"),
-		branched, choice.model("after-branch"), user("next user message"), choice.model("final"),
+		branched, choice.model("after-branch"), user("next user message"), choice.model("final"), toolMessage,
 	].map(line);
 	const bytes = entries.join("");
 	const { cwd, file } = fixture(t);
@@ -487,7 +491,8 @@ test("model and effort groups preserve effective choices across every file split
 	]);
 	assert.equal(whole.model, "provider/final");
 	assert.equal(whole.effort, "policy-3");
-	assert.match(whole.text, /Effort: policy-2[\s\S]*Result for read: result[\s\S]*Effort: after-tool\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
+	assert.match(whole.text, /matched output[\s\S]*Effort: policy-2[\s\S]*Effort: after-tool\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
+	assert.match(whole.text, /Model: provider\/final[\s\S]*Result for read: result/u);
 	let boundary = 0;
 	for (const entry of entries) {
 		assert.deepEqual(readAt(boundary), whole, "split at " + boundary);

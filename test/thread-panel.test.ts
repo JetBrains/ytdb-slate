@@ -130,6 +130,17 @@ test("cell boundaries, complete times, hostile labels and no model or effort", (
 	assert.equal(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[1], "\u20661 running, 1 waiting\u2069");
 });
 
+test("eight columns keep both complete entries and their click areas", () => {
+	const targets: NonNullable<Parameters<typeof renderThreadPanel>[5]> = [];
+	const running = [{ id: "t9", label: "Check panel", started: 0 }, { id: "t10", label: "Read result", started: 590_000 }];
+	assert.deepEqual(renderThreadPanel({ running, waiting: 0 }, 600_000, 8, 10, undefined, targets).map(clean),
+		["t9 10:00", "t10 0:10", rule(8)]);
+	assert.deepEqual(targets, [
+		{ row: 0, start: 0, end: 8, id: "t9" },
+		{ row: 1, start: 0, end: 8, id: "t10" },
+	]);
+});
+
 test("panel skips an oversized identifier and keeps later entries", () => {
 	const list = [
 		{ id: "t123456789", label: "too wide", started: now },

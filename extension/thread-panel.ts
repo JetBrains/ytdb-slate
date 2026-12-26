@@ -77,36 +77,6 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 
 type PanelEntry = { id: string; label: string; time: string };
 
-function fitEntries(entries: PanelEntry[], shown: number, lines: number, width: number): PanelEntry[] {
-	const widths = new Set(entries.map(entry => entry.id.length));
-	const fitted: PanelEntry[] = [];
-	let first = 0;
-	while (fitted.length < shown) {
-		const size = Math.min(lines, shown - fitted.length);
-		let end = entries.length + 1;
-		let column: PanelEntry[] = [];
-		for (const idWidth of widths) {
-			const candidate: PanelEntry[] = [];
-			for (let i = first; i < end - 1; i++) {
-				const entry = entries[i]!;
-				if (entry.id.length > idWidth || idWidth + 1 + entry.time.length > width) continue;
-				candidate.push(entry);
-				if (candidate.length === size) {
-					end = i + 1;
-					column = candidate;
-					break;
-				}
-			}
-			// Finish each column as early as possible to leave more entries for the next.
-			if (end === first + size) break;
-		}
-		if (!column.length) return [];
-		fitted.push(...column);
-		first = end;
-	}
-	return fitted;
-}
-
 function renderPanelContent(state: ThreadOccupancy, now: number, width: number, lineLimit: number, dim: Dim,
 	targets?: PanelTarget[]): string[] {
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
@@ -118,16 +88,13 @@ function renderPanelContent(state: ThreadOccupancy, now: number, width: number, 
 	for (let columns = 1; columns <= maxColumns; columns++) {
 		const cellWidth = Math.floor((width - 3 * (columns - 1)) / columns);
 		const capacity = columns * lineLimit;
-		for (let shown = Math.min(entries.length, capacity); shown > (best?.entries.length ?? 0); shown--) {
-			const withCount = state.waiting > 0 || shown < entries.length;
-			if (withCount && (shown === capacity || (columns > 1 && visibleWidth(count) > cellWidth))) continue;
-			const lines = Math.ceil((shown + Number(withCount)) / columns);
-			const fitted = fitEntries(entries, shown, lines, cellWidth);
-			if (!fitted.length) continue;
-			best = { width: cellWidth, lines, entries: fitted, withCount };
-			break;
-		}
-		if (best?.entries.length === entries.length) break;
+		const eligible = entries.filter(({ id, time }) => id.length + 1 + time.length <= cellWidth);
+		const withCount = state.waiting > 0 || eligible.length < entries.length || eligible.length > capacity;
+		if (withCount && columns > 1 && visibleWidth(count) > cellWidth) continue;
+		const shown = Math.min(eligible.length, capacity - Number(withCount));
+		if (shown <= (best?.entries.length ?? 0)) continue;
+		const lines = Math.ceil((shown + Number(withCount)) / columns);
+		best = { width: cellWidth, lines, entries: eligible.slice(0, shown), withCount };
 	}
 	if (!best) return summary();
 	const { width: cellWidth, lines, entries: shown, withCount } = best;
@@ -141,7 +108,7 @@ function renderPanelContent(state: ThreadOccupancy, now: number, width: number, 
 		if (entry) {
 			const start = i - row;
 			const idWidth = Math.max(...shown.slice(start, start + lines).map(({ id }) => id.length));
-			const prefix = `${entry.id.padStart(idWidth)} ${entry.time}`;
+			const prefix = `${entry.id.padStart(Math.min(idWidth, cellWidth - 1 - entry.time.length))} ${entry.time}`;
 			const description = label(entry.label);
 			const space = cellWidth - prefix.length - 1;
 			text = space > 0 && description ? `${prefix} ${cut(description, space)}` : prefix;
