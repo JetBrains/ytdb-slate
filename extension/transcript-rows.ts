@@ -296,6 +296,10 @@ export class TranscriptRow {
 	private draw: (style: Draw) => RowLines;
 	constructor(draw: (style: Draw) => RowLines) { this.draw = draw; }
 	refresh(): void { this.cache = undefined; }
+	hide(): void {
+		this.draw = () => [];
+		this.refresh();
+	}
 	lines(style: Draw): string[] {
 		const { lines, leading, trailing } = this.cachedLines(style);
 		if (!lines.length) return lines;
@@ -346,6 +350,7 @@ export class TranscriptRows {
 	taskRow?: TranscriptRow;
 	damaged = false;
 	private hasMessage = false;
+	private choices: Partial<Record<"model_change" | "thinking_level_change", TranscriptRow>> = {};
 	private calls = new Map<string, ToolPart>();
 	private sources = new Map<string, string>();
 	private ui: TUI;
@@ -514,19 +519,22 @@ export class TranscriptRows {
 
 	append(raw: TranscriptEntry): boolean {
 		const previous = this.last;
+		const role = object(raw.message).role;
+		const conversation = raw.type === "message" && (role === "user" || role === "assistant" || role === "toolResult");
+		if (conversation) this.hasMessage = true;
 		try { this.appendEntry(raw); }
 		catch { this.damaged = true; }
-		return previous !== this.last || object(raw.message).role === "toolResult";
+		const added = previous !== this.last;
+		if (conversation || (added && raw.type !== "model_change" && raw.type !== "thinking_level_change")) this.choices = {};
+		return added || role === "toolResult";
 	}
 
 	private appendEntry(entry: TranscriptEntry): void {
 		switch (entry.type) {
 			case "message":
-				this.hasMessage = true;
 				this.message(object(entry.message));
 				break;
 			case "custom_message":
-				this.hasMessage = true;
 				this.message({ ...entry, role: "custom" });
 				break;
 			case "custom": {
@@ -543,13 +551,22 @@ export class TranscriptRows {
 				break;
 			}
 			case "model_change":
-				this.model = [entry.provider, entry.modelId].map(value => transcriptText(string(value), true)).join("/");
-				if (this.hasMessage) this.plain(`Model: ${this.model}`);
+			case "thinking_level_change": {
+				let text: string;
+				if (entry.type === "model_change") {
+					this.model = [entry.provider, entry.modelId].map(value => transcriptText(string(value), true)).join("/");
+					text = `Model: ${this.model}`;
+				} else {
+					this.effort = transcriptText(string(entry.thinkingLevel), true);
+					text = `Effort: ${this.effort || "unknown"}`;
+				}
+				if (this.hasMessage) {
+					// Keep a row in place if the dialog still points to it.
+					this.choices[entry.type]?.hide();
+					this.choices[entry.type] = this.add(({ width }) => wrap(text, width));
+				}
 				break;
-			case "thinking_level_change":
-				this.effort = transcriptText(string(entry.thinkingLevel), true);
-				if (this.hasMessage) this.plain(`Effort: ${this.effort || "unknown"}`);
-				break;
+			}
 			case "compaction":
 			case "branch_summary": {
 				const summary = transcriptText(string(entry.summary));

@@ -243,18 +243,20 @@ export class TranscriptDialog implements Component {
 			const header = `Slate thread ${thread.id} | ${statusLabel[this.status]} | Model: ${thread.selectedModel || this.rows.model || "unknown"} | Effort: ${thread.selectedEffort || this.rows.effort || "unknown"}`;
 			const limit = (text: string) => truncateToWidth(text, width);
 			const keys = this.keys.getKeys("app.tools.expand").join("/");
+			if (height >= 3) {
+				this.page = height - 2;
+				const visible = this.pending(this.page + 1);
+				if (visible && visible.length > this.page) {
+					this.painted = visible.slice(0, this.page);
+					this.position = this.painted[0];
+				} else {
+					this.position = undefined;
+					this.unread = false;
+					this.painted = this.tail();
+				}
+			}
 			const footer = `${this.unread ? "New messages | " : ""}q Back  ↑↓ Line  Space/b Page  g/G Start/End  t Thinking  o${keys ? "/" + keys : ""} Output`;
 			if (height < 3) return [theme.fg("accent", limit(transcriptText(header, true))), limit(footer)].slice(0, height);
-			this.page = height - 2;
-			const visible = this.pending(this.page + 1);
-			if (visible && visible.length > this.page) {
-				this.painted = visible.slice(0, this.page);
-				this.position = this.painted[0];
-			} else {
-				this.position = undefined;
-				this.unread = false;
-				this.painted = this.tail();
-			}
 			const body = this.painted.map(({ row, line }) => this.lines(row)[line] ?? "");
 			const fill = " ".repeat(width);
 			return [

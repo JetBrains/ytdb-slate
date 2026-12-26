@@ -297,6 +297,9 @@ Slate rejects a selected worker extension that defines either name.
 
 In orchestrator mode, Slate shows running worker threads at the top of Pi.
 The panel appears only in fullscreen display mode.
+Each entry shows the thread identifier, elapsed time and description.
+The panel shortens the description to fit.
+When a thread waits or not all running threads fit, the panel shows the total counts.
 The panel reserves one line for every five terminal lines, up to three.
 The panel keeps that height when no threads run.
 A separator spans the line below the panel when the terminal has at least six lines.

@@ -75,63 +75,87 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 	return lines;
 }
 
+type PanelEntry = { id: string; label: string; time: string };
+
+function fitEntries(entries: PanelEntry[], shown: number, lines: number, width: number): PanelEntry[] {
+	const widths = new Set(entries.map(entry => entry.id.length));
+	const fitted: PanelEntry[] = [];
+	let first = 0;
+	while (fitted.length < shown) {
+		const size = Math.min(lines, shown - fitted.length);
+		let end = entries.length + 1;
+		let column: PanelEntry[] = [];
+		for (const idWidth of widths) {
+			const candidate: PanelEntry[] = [];
+			for (let i = first; i < end - 1; i++) {
+				const entry = entries[i]!;
+				if (entry.id.length > idWidth || idWidth + 1 + entry.time.length > width) continue;
+				candidate.push(entry);
+				if (candidate.length === size) {
+					end = i + 1;
+					column = candidate;
+					break;
+				}
+			}
+			// Finish each column as early as possible to leave more entries for the next.
+			if (end === first + size) break;
+		}
+		if (!column.length) return [];
+		fitted.push(...column);
+		first = end;
+	}
+	return fitted;
+}
+
 function renderPanelContent(state: ThreadOccupancy, now: number, width: number, lineLimit: number, dim: Dim,
 	targets?: PanelTarget[]): string[] {
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
 	const count = `${state.running.length} running${state.waiting ? `, ${state.waiting} waiting` : ""}`;
 	const summary = () => [dim(cut(count, width))];
-	const entries = state.running.slice(0, 8).map((thread) => ({ ...thread, time: duration(now - thread.started) }));
-	let columns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
-	let cellWidth = width;
-	let shown = 0;
-	let withCount = false;
-	for (; columns >= 1; columns--) {
-		cellWidth = Math.floor((width - 3 * (columns - 1)) / columns);
+	const entries = state.running.map(({ id, label, started }) => ({ id, label, time: duration(now - started) }));
+	const maxColumns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
+	let best: { width: number; lines: number; entries: PanelEntry[]; withCount: boolean } | undefined;
+	for (let columns = 1; columns <= maxColumns; columns++) {
+		const cellWidth = Math.floor((width - 3 * (columns - 1)) / columns);
 		const capacity = columns * lineLimit;
-		shown = Math.min(entries.length, capacity);
-		while (shown > 0) {
-			withCount = state.waiting > 0 || shown < state.running.length;
+		for (let shown = Math.min(entries.length, capacity); shown > (best?.entries.length ?? 0); shown--) {
+			const withCount = state.waiting > 0 || shown < entries.length;
+			if (withCount && (shown === capacity || (columns > 1 && visibleWidth(count) > cellWidth))) continue;
 			const lines = Math.ceil((shown + Number(withCount)) / columns);
-			if (shown + Number(withCount) <= capacity && entries.slice(0, shown).every((entry, i) => {
-				const start = Math.floor(i / lines) * lines;
-				const idWidth = Math.max(...entries.slice(start, Math.min(start + lines, shown)).map(({ id }) => id.length));
-				return idWidth + 1 + entry.time.length <= cellWidth;
-			})) break;
-			shown--;
+			const fitted = fitEntries(entries, shown, lines, cellWidth);
+			if (!fitted.length) continue;
+			best = { width: cellWidth, lines, entries: fitted, withCount };
+			break;
 		}
-		withCount = state.waiting > 0 || shown < state.running.length;
-		if (columns === 1 || !withCount || visibleWidth(count) <= cellWidth) break;
+		if (best?.entries.length === entries.length) break;
 	}
-	if (!shown) return summary();
-	const lines = Math.ceil((shown + Number(withCount)) / columns);
+	if (!best) return summary();
+	const { width: cellWidth, lines, entries: shown, withCount } = best;
+	const cells = shown.length + Number(withCount);
 	const output = Array.from({ length: lines }, () => "");
 	const entriesDrawn: PanelTarget[] = [];
-	for (let i = 0; i < shown + Number(withCount); i++) {
+	for (let i = 0; i < cells; i++) {
 		const row = i % lines;
-		const entry = i < shown ? entries[i] : undefined;
+		const entry = shown[i];
 		let text = count;
-		let details = "";
 		if (entry) {
 			const start = i - row;
-			const idWidth = Math.max(...entries.slice(start, Math.min(start + lines, shown)).map(({ id }) => id.length));
+			const idWidth = Math.max(...shown.slice(start, start + lines).map(({ id }) => id.length));
 			const prefix = `${entry.id.padStart(idWidth)} ${entry.time}`;
 			const description = label(entry.label);
-			const full = description ? `${prefix} ${description}` : prefix;
-			text = prefix.length === cellWidth ? prefix : cut(full, cellWidth);
-			if (entry.model && entry.effort && text === full) {
-				const suffix = ` ${label(entry.model)} ${label(entry.effort)}`;
-				if (visibleWidth(full + suffix) <= cellWidth) details = suffix;
-			}
+			const space = cellWidth - prefix.length - 1;
+			text = space > 0 && description ? `${prefix} ${cut(description, space)}` : prefix;
 		} else if (visibleWidth(text) > cellWidth) {
 			text = cut(text, cellWidth);
 		}
-		const padding = i + lines < shown + Number(withCount) ? " ".repeat(Math.max(0, cellWidth - visibleWidth(text + details))) : "";
+		const textWidth = visibleWidth(text);
+		const padding = i + lines < cells ? " ".repeat(Math.max(0, cellWidth - textWidth)) : "";
 		if (targets && entry) {
 			const start = Math.floor(i / lines) * (cellWidth + 3);
 			entriesDrawn.push({ row, start: start + text.length - text.trimStart().length,
-				end: start + visibleWidth(text + details), id: entry.id });
+				end: start + textWidth, id: entry.id });
 		}
-		const cell = entry ? text + (details ? dim(details) : "") : dim((i >= lines ? LTR : "") + text);
+		const cell = entry ? text : dim((i >= lines ? LTR : "") + text);
 		output[row] = output[row]! + (i >= lines ? ` ${LTR}${dim("|")} ` : "") + ISOLATE + cell + END_ISOLATE + padding;
 	}
 	if (!output.every((line) => visibleWidth(prepareRowLine(line, " ")) <= width)) return summary();

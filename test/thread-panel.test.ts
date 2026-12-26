@@ -19,12 +19,11 @@ const examples = [
 const now = 4_000_000;
 const running = examples.map(([label, seconds], i) => ({ id: `t${21 + i}`, label, started: now - seconds * 1000 }));
 
-test("panel reproduces the five approved examples", () => {
+test("panel keeps column order, count text, times and height", () => {
 	const render = (list: typeof running, waiting: number, width: number, rows = 15) =>
 		renderThreadPanel({ running: list, waiting }, now, width, rows).map(clean);
 	assert.deepEqual(render(running.slice(0, 3), 0, 80), [
-		"t21 1:04:25 Read docs    | t22 8:11 Review diff     | t23 6:03 Check output",
-		"", "", rule(80),
+		"t21 1:04:25 Read docs", "t22 8:11 Review diff", "t23 6:03 Check output", rule(80),
 	]);
 	assert.deepEqual(render(running, 3, 80), [
 		"t21 1:04:25 Read docs    | t24 4:50 Check setup     | t27 1:04 Read tests",
@@ -46,6 +45,21 @@ test("panel reproduces the five approved examples", () => {
 	]);
 });
 
+test("panel matches the four design examples", () => {
+	const task = [
+		"Check the saved summary for the worker", "Run tests", "Read the transcript after a model switch",
+		"Review the saved row", "Read settings", "Check output", "Check the final cost", "Read notes", "Review checks",
+	];
+	const draw = (width: number, n: number) => clean(renderThreadPanel({
+		running: task.slice(0, n).map((label, i) => ({ id: "t" + (i + 1), label, started: now - 60_000 })),
+		waiting: 0,
+	}, now, width, 15)[0]!).split(" | ").map(s => s.trim());
+	assert.deepEqual(draw(100, 3), ["t1 1:00 Check the saved summary for the worker"]);
+	assert.deepEqual(draw(80, 4), ["t1 1:00 Check the saved summary for t…", "t3 1:00 Read the transcript after a m…"]);
+	assert.deepEqual(draw(100, 4), ["t1 1:00 Check the saved summary for the worker", "t3 1:00 Read the transcript after a model switch"]);
+	assert.deepEqual(draw(100, 9), ["t1 1:00 Check the saved summar…", "t4 1:00 Review the saved row", "t7 1:00 Check the final cost"]);
+});
+
 test("panel uses the maximum fitting entries and reserves its height at each size", () => {
 	const list = Array.from({ length: 12 }, (_, i) => ({ id: `t${i + 1}`, label: "task", started: now }));
 	for (let width = 20; width <= 130; width++) {
@@ -53,17 +67,22 @@ test("panel uses the maximum fitting entries and reserves its height at each siz
 		for (let height = 1; height <= 40; height++) {
 			const limit = Math.min(3, Math.floor(height / 5));
 			for (let n = 0; n <= 12; n++) for (let waiting = 0; waiting <= 3; waiting++) {
-				const capacity = cols * limit;
-				const needsCount = waiting > 0 || n > Math.min(capacity, 8);
-				const shown = Math.max(0, Math.min(n, 8, capacity - Number(needsCount)));
+				const candidates = Array.from({ length: cols }, (_, i) => {
+					const columns = i + 1;
+					const places = columns * limit;
+					const needsCount = waiting > 0 || n > places;
+					return { columns, needsCount, shown: Math.max(0, Math.min(n, places - Number(needsCount))) };
+				});
+				const { columns, needsCount, shown } = candidates.reduce((best, next) => next.shown > best.shown ? next : best);
 				const lines = renderThreadPanel({ running: list.slice(0, n), waiting }, now, width, height).map(clean);
 				assert.equal(lines.length, limit + Number(height >= 6));
 				assert.ok(lines.every(line => visibleWidth(line) <= width));
 				if (height >= 6) assert.equal(lines[limit], rule(width));
-				const used = limit === 0 ? 0 : Math.max(1, Math.ceil((shown + Number(needsCount)) / cols));
+				const used = limit === 0 ? 0 : Math.max(1, Math.ceil((shown + Number(needsCount)) / columns));
 				assert.deepEqual(lines.slice(used, limit), Array<string>(limit - used).fill(""));
 				const cells = lines.slice(0, limit).map(line => line.split(" | ").map(s => s.trim()));
-				const byColumn = Array.from({ length: cols }, (_, i) => cells.map(row => row[i]).filter(Boolean)).flat();
+				assert.equal(Math.max(...cells.map(row => row.length), 1), limit ? Math.max(1, Math.ceil((shown + Number(needsCount)) / used)) : 1);
+				const byColumn = Array.from({ length: columns }, (_, i) => cells.map(row => row[i]).filter(Boolean)).flat();
 				assert.deepEqual(byColumn.slice(0, shown).map(cell => cell!.split(" ")[0]), list.slice(0, shown).map(t => t.id));
 				if (limit > 0 && needsCount) {
 					const fullCount = waiting ? `${n} running, ${waiting} waiting` : `${n} running`;
@@ -83,7 +102,7 @@ test("the separator uses its own style and fits even at one column", () => {
 	assert.deepEqual(renderThreadPanel(state, now, 1, 6, dim, [], border), [dim("…"), border("─")]);
 });
 
-test("cell boundaries, complete times, hostile labels and model details", () => {
+test("cell boundaries, complete times, hostile labels and no model or effort", () => {
 	const list = [
 		{ id: "t1", started: now - 3599999, label: "  \u0301\x1b[2J👩‍💻 🇹🇭ำ 🇱🇦ຳ |│｜∣ ❘    עברית\u202e " },
 		{ id: "t10", started: now - 3600000, label: "ث".repeat(200), model: "my-model", effort: "high" },
@@ -104,11 +123,21 @@ test("cell boundaries, complete times, hostile labels and model details", () => 
 	assert.deepEqual(render(11, { running: [list[1]!], waiting: 0 }), ["t10 1:00:00", "", "", rule(11)]);
 	const short = { ...list[1]!, label: "task" };
 	assert.deepEqual(render(18, { running: [short], waiting: 0 }), ["t10 1:00:00 task", "", "", rule(18)]);
-	assert.deepEqual(render(45, { running: [short], waiting: 0 }), ["t10 1:00:00 task my-model high", "", "", rule(45)]);
+	assert.deepEqual(render(45, { running: [short], waiting: 0 }), ["t10 1:00:00 task", "", "", rule(45)]);
 	assert.deepEqual(render(80, { running: list.slice(0, 2), waiting: 0 })[0]!.match(/t1 59:59/u)?.[0], "t1 59:59");
 	assert.deepEqual(render(20, { running: list.slice(0, 2), waiting: 0 }).map(line => /^ *t\d+ /u.exec(line)?.[0].length),
 		[4, 4, undefined, undefined]);
-	assert.match(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[0]!, / \u200e\| \u2066\u200e1 running, 1 waiting/u);
+	assert.equal(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[1], "\u20661 running, 1 waiting\u2069");
+});
+
+test("panel skips an oversized identifier and keeps later entries", () => {
+	const list = [
+		{ id: "t123456789", label: "too wide", started: now },
+		{ id: "t2", label: "task", started: now },
+		{ id: "t3", label: "task", started: now },
+	];
+	assert.deepEqual(renderThreadPanel({ running: list, waiting: 0 }, now, 8, 15).map(clean),
+		["t2 0:00", "t3 0:00", "3 runni…", rule(8)]);
 });
 
 test("vertical separator forms become slashes at each range border", () => {
@@ -153,7 +182,7 @@ test("only complete standard emoji stay joined when spacing characters disagree"
 		{ id: "t1", label, started: now },
 		{ id: "t2", label: "Normal entry", started: now },
 		{ id: "t3", label: "Check output", started: now },
-	], waiting: 0 }, now, width, 15)[0]!;
+	], waiting: 0 }, now, width, 5)[0]!;
 	const sum = (group: string) => [...group].reduce((total, point) => total + visibleWidth(point), 0);
 	for (const [label, joined] of [["a🏽".repeat(30), "a🏽"], ["ൎ😀".repeat(12), "ൎ😀"]] as const) {
 		const line = draw(label, 100);
@@ -181,9 +210,9 @@ test("joined spacing characters cannot move adjacent entries", () => {
 		const line = renderThreadPanel({ running: [
 			{ id: "t1", label: hostile.repeat(200), started: now },
 			{ id: "t3", label: "Check output", started: now },
-		], waiting: 0 }, now, 80, 15)[0]!;
+		], waiting: 0 }, now, 80, 5)[0]!;
 		const prefix = line.slice(0, line.indexOf("|"));
-		assert.equal([...prefix].reduce((sum, point) => sum + visibleWidth(point), 0), 25, hostile);
+		assert.equal([...prefix].reduce((sum, point) => sum + visibleWidth(point), 0), 39, hostile);
 		assert.match(clean(line), / \| t3 0:00 Check output$/u);
 	}
 	const label = "हिन्दी தமிழ் മലയാളം ภาษาไทย ພາສາລາວ 한국어 العربية 👩🏽‍💻 🇹🇭 ✈️";

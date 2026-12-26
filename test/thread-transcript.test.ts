@@ -427,18 +427,73 @@ test("initial choices update transcript state without rows across split reads", 
 	assert.doesNotMatch(render(), /initial\/worker|Effort: low/u);
 });
 
-test("transcript boundary uses recorded messages even if they do not draw a row", (t) => {
-	const f = renderer(t);
-	f.rows.append({ type: "compaction", summary: "Earlier summary" });
-	f.rows.append({ type: "thinking_level_change", thinkingLevel: "low" });
-	assert.doesNotMatch(f.render(), /Effort:/u);
-	const noStartup = renderer(t);
-	noStartup.rows.append({ type: "custom_message", customType: "note", content: "Hidden", display: false });
-	assert.equal(noStartup.render(), "");
-	noStartup.rows.append({ type: "thinking_level_change", thinkingLevel: "high" });
-	assert.equal(noStartup.render(), "Effort: high");
-	noStartup.rows.append(user("assigned task"));
-	assert.match(strip(noStartup.render()), /Effort: high[\s\S]*assigned task/u);
+const choice = {
+	model: (modelId: string) => ({ type: "model_change", provider: "provider", modelId }),
+	effort: (thinkingLevel: string) => ({ type: "thinking_level_change", thinkingLevel }),
+};
+const notice = (display: boolean) => ({ type: "custom_message", customType: "note", content: "Notice", display });
+const systemMessage = { type: "message", message: { role: "system", content: "system" } };
+const metadata = { type: "custom", customType: "metadata" };
+const emptyAssistant = { type: "message", message: { role: "assistant", content: [] } };
+const toolMessage = { type: "message", message: { role: "toolResult", toolName: "read", content: "result" } };
+const compacted = { type: "compaction", summary: "Earlier summary" };
+const branched = { type: "branch_summary", summary: "Other summary", fromId: "branch" };
+
+test("only a recorded conversation message ends startup", (t) => {
+	const { rows, render } = renderer(t);
+	for (const record of [choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata,
+		notice(true), choice.model("ready"), systemMessage, choice.effort("low"), compacted, choice.effort("minimal"),
+		branched, choice.model("final-startup"), user("assigned task")]) rows.append(record);
+	assert.match(strip(render()), /Notice[\s\S]*assigned task/u);
+	assert.doesNotMatch(render(), /^(Model|Effort):/mu);
+	assert.equal(rows.model, "provider/final-startup");
+	assert.equal(rows.effort, "minimal");
+	for (const first of [emptyAssistant, toolMessage]) {
+		const { rows, render } = renderer(t);
+		rows.append(first);
+		rows.append(choice.effort("high"));
+		assert.match(render(), /^Effort: high$/mu);
+	}
+});
+
+test("model and effort groups preserve effective choices across every file split", (t) => {
+	const entries = [
+		choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata, notice(true),
+		choice.effort("startup-policy"), user("assigned task"),
+		choice.effort("default-1"), choice.effort("policy-1"), emptyAssistant,
+		choice.effort("default-2"), notice(false), systemMessage, metadata, choice.effort("policy-2"), toolMessage,
+		choice.effort("after-tool"), choice.model("unused"), choice.model("used"), notice(true), choice.model("next"),
+		choice.effort("policy-3"), choice.model("latest"), compacted, choice.model("after-summary"),
+		branched, choice.model("after-branch"), user("next user message"), choice.model("final"),
+	].map(line);
+	const bytes = entries.join("");
+	const { cwd, file } = fixture(t);
+	const readAt = (split: number) => {
+		const { rows, render } = renderer(t);
+		const reader = new TranscriptReader();
+		const read = () => reader.read(cwd, ref, entry => rows.append(entry), false);
+		writeFileSync(file, bytes.slice(0, split));
+		read();
+		render();
+		appendFileSync(file, bytes.slice(split));
+		read();
+		return { text: strip(render()), model: rows.model, effort: rows.effort };
+	};
+	const whole = readAt(bytes.length);
+	const choices = whole.text.split("\n").filter(line => /^(Model|Effort):/u.test(line));
+	assert.deepEqual(choices, [
+		"Effort: policy-1", "Effort: policy-2", "Effort: after-tool", "Model: provider/used", "Effort: policy-3",
+		"Model: provider/latest", "Model: provider/after-summary", "Model: provider/after-branch", "Model: provider/final",
+	]);
+	assert.equal(whole.model, "provider/final");
+	assert.equal(whole.effort, "policy-3");
+	assert.match(whole.text, /Effort: policy-2[\s\S]*Result for read: result[\s\S]*Effort: after-tool\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
+	let boundary = 0;
+	for (const entry of entries) {
+		assert.deepEqual(readAt(boundary), whole, "split at " + boundary);
+		boundary += entry.length;
+	}
+	assert.deepEqual(readAt(11), whole, "split inside a record");
 });
 
 test("recorded context, summaries, model changes and malformed parts stay ordered", (t) => {
@@ -461,8 +516,8 @@ test("recorded context, summaries, model changes and malformed parts stay ordere
 	f.rows.append({ type: "model_change", provider: "recorded", modelId: "after" });
 	assert.match(strip(f.render()), /Compacted from 100 tokens/);
 	const out = strip(f.render(true));
-	assert.match(out, /Model: recorded\/before[\s\S]*Effort: low[\s\S]*Prior result\.[\s\S]*assigned task[\s\S]*\[visible-note\][\s\S]*Recorded note[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
-	assert.doesNotMatch(out, /hidden instructions|opaque|slate-worker-reminder|Recorded reminder/);
+	assert.match(out, /Prior result\.[\s\S]*assigned task[\s\S]*\[visible-note\][\s\S]*Recorded note[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
+	assert.doesNotMatch(out, /hidden instructions|opaque|slate-worker-reminder|Recorded reminder|Model: recorded\/before|Effort: low/);
 	assert.equal(f.rows.damaged, true);
 	assert.equal(f.rows.model, "recorded/after");
 	assert.equal(f.rows.effort, "low");
@@ -833,6 +888,51 @@ function commands(t: TestContext) {
 	};
 }
 
+test("dialog scrolls from a replaced row and clears its new messages flag at the end", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(3);
+	appendFileSync(f.file, line(choice.effort("default")) + line(choice.model("current")));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	assert.equal(f.paint().split("\n")[1], "Model: provider/current");
+	dialog.handleInput("\x1b[A");
+	assert.equal(f.paint().split("\n")[1], "Effort: default");
+
+	appendFileSync(f.file, line(choice.effort("policy")) + line(user("after replacement")));
+	dialog.read();
+	let view = f.paint().split("\n");
+	assert.equal(view[1], "Model: provider/current");
+	assert.match(view[0]!, /Effort: policy/u);
+	assert.match(view[2]!, /^New messages/u);
+	dialog.handleInput("\x1b[B");
+	assert.equal(f.paint().split("\n")[1], "Effort: policy");
+	dialog.handleInput("G");
+	view = f.paint().split("\n");
+	assert.doesNotMatch(view[2]!, /New messages/u);
+	dialog.handleInput("g");
+	dialog.handleInput("\x1b[B");
+	assert.match(f.paint(), /assigned task/u);
+});
+
+test("replacement clears the new messages flag on the first frame at the end", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(4);
+	appendFileSync(f.file, line(choice.effort("default ".repeat(14))) + line(choice.model("current")));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	f.paint();
+	dialog.handleInput("\x1b[A");
+	assert.match(f.paint().split("\n")[1]!, /^Effort: default/u);
+
+	appendFileSync(f.file, line(choice.effort("policy")));
+	dialog.read();
+	const view = f.paint().split("\n");
+	assert.deepEqual(view.slice(1, 3), ["Model: provider/current", "Effort: policy"]);
+	assert.doesNotMatch(view[3]!, /New messages/u);
+});
+
 test("questions before and during opening keep focus and the next command can open", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.question();
@@ -1147,8 +1247,8 @@ test("a linked thread with no summary retains its warnings and link after restor
 test("forward keys and wheel move by exact screen lines, then follow", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.thread.task = "";
-	writeFileSync(f.file, hiddenNote() + line({ type: "model_change", provider: "test", modelId: "00" }));
-	for (let i = 1; i < 19; i++) appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: String(i).padStart(2, "0") }));
+	const model = (i: number) => line(emptyAssistant) + line(choice.model(String(i).padStart(2, "0")));
+	writeFileSync(f.file, hiddenNote() + Array.from({ length: 19 }, (_, i) => model(i)).join(""));
 	f.size(6);
 	await f.send("t1");
 	await immediate();
@@ -1169,7 +1269,7 @@ test("forward keys and wheel move by exact screen lines, then follow", { timeout
 	assert.deepEqual(paint(), ["14", "15", "16", "17"]);
 	dialog.handleInput("\x1b[B");
 	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
-	appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: "19" }));
+	appendFileSync(f.file, model(19));
 	dialog.read();
 	assert.deepEqual(paint(), ["16", "17", "18", "19"]);
 	assert.doesNotMatch(f.paint(), /New messages/);
@@ -1178,7 +1278,7 @@ test("forward keys and wheel move by exact screen lines, then follow", { timeout
 test("unpainted keys and wheel events move from the pending position", { timeout: 3000 }, async (t) => {
 	const f = commands(t);
 	f.thread.task = "";
-	const model = (i: number) => line({ type: "model_change", provider: "batch", modelId: String(i) });
+	const model = (i: number) => line(emptyAssistant) + line(choice.model(String(i)));
 	writeFileSync(f.file, hiddenNote() + Array.from({ length: 24 }, (_, i) => model(i)).join(""));
 	f.size(6);
 	await f.send("t1");
@@ -1212,7 +1312,7 @@ test("a click amid pending movements targets the row on screen", { timeout: 3000
 		{ type: "toolCall", name: "read", id, arguments: { path: `${id}.txt` } },
 	] } }) + line({ type: "custom", customType: "slate-transcript-tool", data: { toolName: "read", toolCallId: id } }) +
 		line({ type: "message", message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: `output ${id}` }] } });
-	writeFileSync(f.file, model(0) + reply("first") + reply("second") + Array.from({ length: 24 }, (_, i) => model(i + 1)).join(""));
+	writeFileSync(f.file, model(0) + reply("first") + reply("second") + Array.from({ length: 24 }, (_, i) => line(emptyAssistant) + model(i + 1)).join(""));
 	f.size(10);
 	await f.send("t1");
 	await immediate();
