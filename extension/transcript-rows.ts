@@ -251,7 +251,7 @@ export function stepLines(label: string, width: number, accent: (text: string) =
 		const start = pad ? `── ${line} ` : line;
 		return accent(start + "─".repeat(Math.max(0, width - visibleWidth(start))));
 	});
-	return ["", ...lines, ""];
+	return lines;
 }
 
 function codemodeDefinition(): ToolDefinition {
@@ -280,53 +280,50 @@ interface Draw {
 	thinking: boolean;
 	expanded: boolean;
 	version: number;
+	trailing?: number;
 }
 
-type RowLines = readonly string[] | { lines: readonly string[] };
-const piLines = (lines: readonly string[]): RowLines => ({ lines });
-const blankPiLine = /^(?:\x1b\[[0-9;:]*m| )*$/u;
+const blankLine = /^(?:\x1b\[[0-9;:]*m| )*$/u;
+// Pi emits a background code even for the terminal default (49).
+const backgroundStart = /^\x1b\[(?:4[0-9]|10[0-7]|48[;:][0-9;:]*)m/u;
+const outerBlank = (line: string) => !backgroundStart.test(line) && blankLine.test(line);
 
 export class TranscriptRow {
 	prev?: TranscriptRow;
 	next?: TranscriptRow;
 	tool = false;
-	separator = false;
 	expanded?: boolean;
-	private cache?: { width: number; version: number; lines: string[]; leading: number; trailing: number };
-	private draw: (style: Draw) => RowLines;
-	constructor(draw: (style: Draw) => RowLines) { this.draw = draw; }
+	private cache?: { width: number; version: number; lines: string[]; separated: string[]; textEnd: number };
+	private draw: (style: Draw) => readonly string[];
+	constructor(draw: (style: Draw) => readonly string[]) { this.draw = draw; }
 	refresh(): void { this.cache = undefined; }
 	hide(): void {
 		this.draw = () => [];
 		this.refresh();
 	}
 	lines(style: Draw): string[] {
-		const { lines, leading, trailing } = this.cachedLines(style);
+		const { lines, separated } = this.content(style);
 		if (!lines.length) return lines;
-		const before = this.separator || leading ? this.near("prev", style) : undefined;
-		const afterSeparator = before?.separator && before.cachedLines(style).lines.at(-1) === "";
-		const start = afterSeparator ? this.separator ? 1 : leading : 0;
-		const end = trailing && this.near("next", style)?.separator ? trailing : 0;
-		return start || end ? lines.slice(start, lines.length - end) : lines;
+		// The separator follows the row so its content keeps the same line indexes.
+		let next = this.next;
+		while (next && !next.content(style).lines.length) next = next.next;
+		return next ? separated : lines;
 	}
-	private near(side: "prev" | "next", style: Draw): TranscriptRow | undefined {
-		let row = this[side];
-		while (row && !row.cachedLines(style).lines.length) row = row[side];
-		return row;
-	}
-	private cachedLines(style: Draw): NonNullable<TranscriptRow["cache"]> {
+	content(style: Draw): NonNullable<TranscriptRow["cache"]> {
 		if (this.cache?.width === style.width && this.cache.version === style.version) return this.cache;
-		let lines: string[], leading = 0, trailing = 0;
+		let lines: string[];
+		const draw: Draw = { ...style, expanded: this.expanded ?? style.expanded };
 		try {
-			const draw = this.draw({ ...style, expanded: this.expanded ?? style.expanded });
-			const pi = "lines" in draw;
-			lines = (pi ? draw.lines : draw).map(line => line.replace(/^(?:\x1b\]133;[^\x07\x1b]*(?:\x07|\x1b\\))+/u, ""));
-			if (pi) {
-				while (leading < lines.length && blankPiLine.test(lines[leading]!)) leading++;
-				while (trailing < lines.length - leading && blankPiLine.test(lines[lines.length - trailing - 1]!)) trailing++;
-			}
+			lines = this.draw(draw)
+				.map(line => line.replace(/^(?:\x1b\]133;[^\x07\x1b]*(?:\x07|\x1b\\))+/u, ""));
 		} catch { lines = wrap("[This transcript part could not be drawn]", style.width); }
-		return this.cache = { width: style.width, version: style.version, lines, leading, trailing };
+		let start = 0, end = lines.length;
+		while (start < end && outerBlank(lines[start]!)) start++;
+		while (end > start && outerBlank(lines[end - 1]!)) end--;
+		let textEnd = Math.min(end, lines.length - (draw.trailing ?? 0));
+		while (textEnd > start && blankLine.test(lines[textEnd - 1]!)) textEnd--;
+		lines = lines.slice(start, end);
+		return this.cache = { width: style.width, version: style.version, lines, separated: [...lines, ""], textEnd: Math.max(0, textEnd - start) };
 	}
 }
 
@@ -352,6 +349,8 @@ export class TranscriptRows {
 	private hasMessage = false;
 	private choices: Partial<Record<"model_change" | "thinking_level_change", TranscriptRow>> = {};
 	private calls = new Map<string, ToolPart>();
+	private unanswered = new Set<ToolPart>();
+	private settled = false;
 	private sources = new Map<string, string>();
 	private ui: TUI;
 	private theme: Theme;
@@ -369,13 +368,19 @@ export class TranscriptRows {
 		this.taskPrefixLength = taskPrefixLength;
 	}
 
-	private add(draw: (style: Draw) => RowLines): TranscriptRow {
+	private add(draw: (style: Draw) => readonly string[]): TranscriptRow {
 		const row = new TranscriptRow(draw);
 		row.prev = this.last;
 		if (this.last) this.last.next = row;
 		else this.first = row;
 		this.last = row;
 		return row;
+	}
+
+	setSettled(settled: boolean): void {
+		if (this.settled === settled) return;
+		this.settled = settled;
+		for (const part of this.unanswered) if (!this.isStep(part)) part.row.refresh();
 	}
 
 	private markdown() {
@@ -386,56 +391,96 @@ export class TranscriptRows {
 		};
 	}
 
-	taskLines(width: number, task: string): RowLines {
+	taskLines(width: number, task: string): readonly string[] {
 		return this.userLines(width, transcriptText(task));
 	}
 
-	private userLines(width: number, text: string): RowLines {
+	private userLines(width: number, text: string): readonly string[] {
 		return markdownWork(text) > workLimit ? wrap(`${text}\n${largeNote}`, width) :
-			piLines(new UserMessageComponent(text, this.markdown(), this.settings.getOutputPad()).render(width));
+			new UserMessageComponent(text, this.markdown(), this.settings.getOutputPad()).render(width);
 	}
 
 	private plain(text: string): void { this.add(({ width }) => wrap(text, width)); }
 
-	private tool(part: ToolPart, id: string, { width, expanded }: Draw): RowLines {
+	private hint(width: number): string[] {
+		return wrap(this.theme.fg("muted", "More output. Press o to show it."), width);
+	}
+
+	private outputPad(width: number): number {
+		return Math.min(this.settings.getOutputPad(), Math.floor((width - 1) / 2));
+	}
+
+	private paint(lines: string[], width: number, result?: TranscriptEntry): string[] {
+		const color = result ? result.isError === true ? "toolErrorBg" : "toolSuccessBg" :
+			this.settled ? "toolErrorBg" : "toolPendingBg";
+		return lines.map(line => {
+			// Pi resets text styles around truncation marks. Keep the row background.
+			const text = line.replace(backgroundStart, "").replace(/\x1b\[49m$/u, "")
+				.replace(/(?:\x1b\[|\x9b)0*(?:;0*)*m/gu, "\x1b[22;23;24;25;27;28;29;39;54;55;59m");
+			return this.theme.bg(color, text + " ".repeat(Math.max(0, width - visibleWidth(text))));
+		});
+	}
+
+	private plainTool(heading: string, reply: string, style: Draw, result?: TranscriptEntry, large = false): string[] {
+		const { width, expanded } = style;
+		const pad = this.outputPad(width);
+		const input = heading ? wrap(heading, width - pad * 2) : [];
+		const output = reply ? wrap(reply, width - pad * 2) : [];
+		const cut = !expanded && (input.length > 5 || output.length > 5);
+		const lines = ["", ...(expanded ? input : input.slice(0, 5)), ...(expanded ? output : output.slice(0, 5))];
+		const notes = [...(large ? wrap(largeNote, width - pad * 2) : []), ...(cut ? this.hint(width - pad * 2) : [])];
+		style.trailing = notes.length + 1;
+		lines.push(...notes, "");
+		return this.paint(lines.map(line => " ".repeat(pad) + line), width, result);
+	}
+
+	private tool(part: ToolPart, id: string, style: Draw): string[] {
+		const { width, expanded } = style;
 		const { name, input, result, own } = part;
 		const reply = contents(result?.content);
-		if (part.row.separator) {
+		if (this.isStep(part)) {
 			const label = string(object(input).label) || recordedValue(input) || "No report text";
 			return [...stepLines(label, width, text => this.theme.fg("accent", text)),
-				...(result && !part.fixedStepReply ? wrap(`${result.isError === true ? "Error" : "Reply"}: ${resultText(result, reply)}`, width) : [])];
+				...(result && !part.fixedStepReply ? this.plainTool("", `${result.isError === true ? "Error" : "Reply"}: ${resultText(result, reply)}`, style, result) : [])];
 		}
+		const missing = !result && this.settled ? "No result recorded" : "";
 		const definition = own ? factories.get(name) : undefined;
 		const details = object(result?.details);
-		const tool = definition && result && !part.unsafeInput && !part.unsafeDetails &&
-			!(name === "edit" && (result.isError || !string(details.diff))) ? definition(this.cwd) : undefined;
+		const tool = definition && !part.unsafeInput && !part.unsafeDetails &&
+			!(name === "edit" && result && result.isError !== true && !string(details.diff)) ? definition(this.cwd) : undefined;
 		const display = tool && displayInput(tool, part.recordedInput);
 		const args = display && object(clean(display, { key: false }));
 		const large = args && toolWork(name, args, reply, string(details.diff), expanded) > workLimit;
-		if (!args || !result || large) {
-			const text = `${transcriptText(name, true)} ${recordedValue(input)}${result ? `\n${resultLabel(result)}: ${resultText(result, reply)}` : ""}`;
-			const note = large ? wrap(largeNote, width) : [];
-			const lines = wrap(text, width);
-			return !expanded && lines.length > 5 ? [...lines.slice(0, 5), ...note, ...wrap("More output. Press o to show it.", width)] : [...lines, ...note];
+		if (!args || large) {
+			const heading = this.theme.bold(transcriptText(name, true)) + " " + recordedValue(input);
+			return this.plainTool(heading, result ? `${resultLabel(result)}: ${resultText(result, reply)}` : missing, style, result, !!large);
 		}
 		// Keep arguments incomplete so Pi never starts a live edit preview.
-		const component = new ToolExecutionComponent(name, id, args, { showImages: false, outputPad: this.settings.getOutputPad() },
+		const pad = this.outputPad(width);
+		const component = new ToolExecutionComponent(name, id, args, { showImages: false, outputPad: pad },
 			tool, this.ui, this.cwd);
 		component.setExpanded(expanded);
-		component.updateResult({ content: array(result.content).map(block => ({ type: "text", text: string(block.text) })),
+		if (result) component.updateResult({ content: array(result.content).map(block => ({ type: "text", text: string(block.text) })),
 			details: result.details, isError: result.isError === true,
 			durationMs: typeof result.durationMs === "number" ? result.durationMs : undefined }, false);
-		const rendered = component.render(width);
+		const rendered = component.render(width).slice(1); // Pi puts a separator before its tool.
 		const lines = isAbsolute(string(args.path)) ? rendered : rendered.map(line => line.replace(fileLink, ""));
-		if (!expanded && name === "read" && !result.isError && reply) {
-			return piLines([...lines, ...wrap(this.theme.fg("muted", "More output. Press o to show it."), width)]);
-		}
-		return piLines(lines);
+		const innerWidth = width - pad * 2;
+		const added = missing ? wrap(missing, innerWidth) :
+			!expanded && name === "read" && result && !result.isError && reply ? this.hint(innerWidth) : [];
+		// Move Pi's final padding below the added text, or supply it if absent.
+		if (blankLine.test(lines.at(-1) ?? "")) lines.pop();
+		for (const line of added) lines.push(" ".repeat(pad) + line);
+		lines.push("");
+		return this.paint(lines, width, result);
+	}
+
+	private isStep(part: ToolPart): boolean {
+		return part.name === "slate_step" && part.own && !part.unsafeInput && !part.unsafeDetails;
 	}
 
 	private setToolRow(part: ToolPart): void {
-		part.row.separator = part.name === "slate_step" && part.own && !part.unsafeInput && !part.unsafeDetails;
-		part.row.tool = !part.row.separator;
+		part.row.tool = !this.isStep(part) || !!part.result && !part.fixedStepReply;
 	}
 
 	private message(msg: TranscriptEntry): void {
@@ -450,6 +495,7 @@ export class TranscriptRows {
 				isError: msg.isError, durationMs: msg.durationMs, details: clean(msg.details, unsafe, true) };
 			const call = this.calls.get(id);
 			if (call) {
+				this.unanswered.delete(call);
 				call.result = result;
 				call.unsafeDetails = unsafe.key;
 				const recorded = array(msg.content);
@@ -457,7 +503,10 @@ export class TranscriptRows {
 					recorded[0]?.type === "text" && recorded[0].text === "Step received.";
 				this.setToolRow(call);
 				call.row.refresh();
-			} else this.plain(`${resultLabel(result)} for ${transcriptText(string(msg.toolName), true)}: ${resultText(result, text)}`);
+			} else {
+				const name = transcriptText(string(msg.toolName), true) || "Tool";
+				this.add(style => this.plainTool(this.theme.bold(name), `${resultLabel(result)}: ${resultText(result, text)}`, style, result)).tool = true;
+			}
 			return;
 		}
 		if (role === "assistant") {
@@ -468,7 +517,7 @@ export class TranscriptRows {
 					!thinking, this.markdown(), undefined, this.settings.getOutputPad()).render(width);
 				const visible = blocks.flatMap(block => block.type !== "thinking" ? [string(block.text)] :
 					thinking ? [string(block.thinking)] : string(block.thinking).trim() ? ["Thinking..."] : []);
-				if (visible.reduce((work, part) => work + markdownWork(part), 0) <= workLimit) return piLines(draw(blocks));
+				if (visible.reduce((work, part) => work + markdownWork(part), 0) <= workLimit) return draw(blocks);
 				// Without content, Pi draws only the reason why the message ended.
 				return [...wrap(`${visible.join("\n")}\n${largeNote}`, width), ...draw([])];
 			});
@@ -481,6 +530,7 @@ export class TranscriptRows {
 				const part: ToolPart = { name, input, recordedInput: block.arguments, unsafeInput: inputState.key, own: this.sources.get(id) === name, row: this.add(draw) };
 				this.setToolRow(part);
 				this.calls.set(id, part);
+				this.unanswered.add(part);
 			}
 			return;
 		}
@@ -509,8 +559,8 @@ export class TranscriptRows {
 			if (msg.display === false) return;
 			const label = transcriptText(string(msg.customType), true);
 			this.add(({ width }) => markdownWork(text) > workLimit ? wrap(`${label}\n${text}\n${largeNote}`, width) :
-				piLines(new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
-					undefined, this.markdown(), this.settings.getOutputPad()).render(width)));
+				new CustomMessageComponent({ role: "custom", customType: label, content: text, display: true, timestamp: Number(msg.timestamp) || 0 },
+					undefined, this.markdown(), this.settings.getOutputPad()).render(width));
 			return;
 		}
 		if (text) this.plain(`${transcriptText(string(role), true) || "Message"}: ${text}`);
@@ -583,7 +633,7 @@ export class TranscriptRows {
 						? new CompactionSummaryMessageComponent({ role: "compactionSummary", summary, tokensBefore, timestamp }, this.markdown(), pad)
 						: new BranchSummaryMessageComponent({ role: "branchSummary", summary, fromId: string(entry.fromId), timestamp }, this.markdown(), pad);
 					component.setExpanded(expanded);
-					return piLines(component.render(width));
+					return component.render(width);
 				});
 				break;
 			}

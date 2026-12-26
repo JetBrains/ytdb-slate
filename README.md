@@ -116,7 +116,9 @@ Slate independently implements the thread-weaving architecture from the Random L
 
 In fullscreen mode, click a running thread in the panel or click `[transcript]` in its tool row to open the dialog.
 
-The dialog shows the recorded messages, calls, results and warnings. The dialog starts at the end. Scroll up to keep earlier text in view while new messages arrive.
+The dialog shows the recorded messages, calls, results and warnings. Tool backgrounds use the theme’s gray for calls awaiting a result, green for success and red for errors.
+A red row with “No result recorded” means that the thread ended without a saved result for that call.
+The dialog starts at the end. Scroll up to keep earlier text in view while new messages arrive.
 
 Press `t` to show or hide thinking text. Press `o` to switch between short and full tool output. Press `q` to return to the editor without stopping work. The dialog works in both fullscreen and regular terminal modes, even when orchestrator mode is off.
 
