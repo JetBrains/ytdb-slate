@@ -700,7 +700,7 @@ export default function(pi: any) {
 		assert.equal(state.primaryCalls, kickoffCase === "success" ? 1 : 0, "only successful adopted kickoff reaches the provider");
 		assert.equal(evidence.kickoffStarts, kickoffCase === "success" ? 1 : 0);
 		assert.equal((successor.getBranch().filter((item) => item.type === "custom" && item.customType === "slate-state").at(-1) as any)?.data.paused, kickoffCase === "paused");
-		if (kickoffCase === "paused") assert.match(evidence.failure ?? "", /Choose a permitted model and effort, then run \/slate resume/);
+		if (kickoffCase === "paused") assert.match(evidence.failure ?? "", /Choose a permitted model, then run \/slate resume/);
 		if (kickoffCase === "reject") assert.match(evidence.failure ?? "", /kickoff failed.*fresh kickoff refused/);
 		assert.ok((successor.getBranch().find((item) => item.type === "custom" && item.customType === "slate-handoff") as any)?.data.kickoff, "the pending kickoff survives failed adoption");
 	} finally {

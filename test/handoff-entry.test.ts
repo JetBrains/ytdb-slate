@@ -45,7 +45,7 @@ function fixture(manager = SessionManager.inMemory("/tmp"), allowed = true, shar
   return { pi, store, hooks, ctx, handlers, manager, messages, warnings, runtime, routing, base };
 }
 
-async function transfer(parent: ReturnType<typeof fixture>, options: { allowed?: boolean; reject?: boolean; failSave?: boolean; shared?: boolean; configure?: (child: ReturnType<typeof fixture>) => void; successor?: SessionManager; run?: () => void | Promise<void> } = {}, purpose?: HandoffPurpose) {
+async function transfer(parent: ReturnType<typeof fixture>, options: { allowed?: boolean; reject?: boolean; failSave?: boolean; shared?: boolean; configure?: (child: ReturnType<typeof fixture>) => void; successor?: SessionManager; expected?: { model: string; level: string }; run?: () => void | Promise<void> } = {}, purpose?: HandoffPurpose) {
   const child = fixture(options.successor, options.allowed ?? true, options.shared);
   let turns = 0;
   let sendFailure: { error: unknown } | undefined;
@@ -69,8 +69,8 @@ async function transfer(parent: ReturnType<typeof fixture>, options: { allowed?:
           child.pi.sendMessage(message);
           if (delivery?.triggerTurn) {
             assert.equal(child.store.paused, false);
-            assert.equal(child.ctx.model.id, "gpt-6-luna");
-            assert.equal(child.pi.getThinkingLevel(), "max");
+            assert.equal(child.ctx.model.id, options.expected?.model ?? "gpt-6-luna");
+            assert.equal(child.pi.getThinkingLevel(), options.expected?.level ?? "max");
             if (options.run) await options.run();
             turns++;
           }
@@ -344,7 +344,7 @@ test("adoption gates the hidden kickoff and resume delivers it once across reloa
   const { child, turns } = await transfer(fixture(), { allowed: false }, "track-boundary");
   assert.equal(turns, 0);
   assert.equal(child.messages.some((m) => m.customType === "slate-kickoff"), false);
-  assert.match(child.warnings.join("\n"), /Choose a permitted model and effort, then run \/slate resume/);
+  assert.match(child.warnings.join("\n"), /Choose a permitted model, then run \/slate resume/);
   const resumed = fixture(child.manager);
   resumed.store.restore(resumed.ctx);
   assert.equal(resumed.store.paused, true);
@@ -377,12 +377,58 @@ test("successful adoption starts exactly one hidden kickoff and consumes the inh
   assert.doesNotMatch(second.content, /track-boundary|reached its context budget/);
 });
 
+function handoffData(c: ReturnType<typeof fixture>): { thinkingLevel?: unknown } {
+  const entry = c.manager.getBranch().find((e) => e.type === "custom" && e.customType === "slate-handoff");
+  assert.ok(entry?.type === "custom");
+  return entry.data as { thinkingLevel?: unknown };
+}
+
+test("adoption restores xhigh after a model switch selects the high policy level", { timeout: 2000 }, async () => {
+  const parent = fixture();
+  const model = { provider: "anthropic", id: "claude-opus-5-6" };
+  parent.ctx.model = model;
+  parent.base.adoptLogicalIdentity("opus-5-6");
+  parent.pi.setThinkingLevel("xhigh");
+  assert.equal(parent.runtime.effortFor("opus-5-6"), "high");
+
+  const { turns } = await transfer(parent, {
+    expected: { model: model.id, level: "xhigh" },
+    configure(c) {
+      c.ctx.modelRegistry.find = () => model;
+      c.pi.setModel = async () => { c.ctx.model = model; c.pi.setThinkingLevel("high"); return true; };
+    },
+  });
+  assert.equal(turns, 1);
+});
+
+for (const saved of [undefined, "turbo", 42]) test(`adoption falls back to the policy level for saved level ${saved}`, { timeout: 2000 }, async () => {
+  const { child, turns } = await transfer(fixture(), { configure(c) {
+    c.pi.setThinkingLevel("low");
+    const data = handoffData(c);
+    if (saved === undefined) delete data.thinkingLevel;
+    else data.thinkingLevel = saved;
+  } });
+  assert.equal(turns, 1);
+  assert.equal(child.store.paused, false);
+  assert.equal(child.pi.getThinkingLevel(), "max");
+  assert.deepEqual(child.warnings.filter((text) => !text.startsWith("slate: handoff state restored (")), saved === undefined ? [] : [
+    "slate: the saved handoff thinking level is invalid. Slate will use the policy level if available.",
+  ]);
+});
+
 const adoptionFailures: [string, RegExp, (child: ReturnType<typeof fixture>) => void][] = [
   ["mapping", /not one unambiguous allowed logical choice/, (c) => { c.routing.runtime = { ...c.runtime, reverseMap: () => ({ kind: "none" }) }; }],
-  ["fixed effort", /no allowed fixed effort/, (c) => { c.routing.runtime = { ...c.runtime, effortFor: () => undefined }; }],
+  ["fixed effort", /no allowed fixed effort/, (c) => {
+    delete handoffData(c).thinkingLevel;
+    c.routing.runtime = { ...c.runtime, effortFor: () => undefined };
+  }],
   ["busy ownership", /adoption is busy/, (c) => { c.runtime.ownership.acquire("held", SAVED_DEFAULT_RESOURCE_KEY); }],
-  ["clamped effort", /clamped effort/, (c) => { c.pi.getThinkingLevel = () => "low"; c.pi.setThinkingLevel = () => {}; }],
-  ["effort throw", /could not apply fixed effort.*effort failed/, (c) => {
+  ["clamped effort", /Pi kept thinking level low\. The handoff requires xhigh and remains paused/, (c) => {
+    handoffData(c).thinkingLevel = "xhigh";
+    c.pi.getThinkingLevel = () => "low";
+    c.pi.setThinkingLevel = () => {};
+  }],
+  ["effort throw", /could not apply the required handoff thinking level max.*effort failed/, (c) => {
     c.pi.getThinkingLevel = () => "low";
     c.pi.setThinkingLevel = () => { throw new Error("effort failed"); };
   }],
@@ -418,7 +464,7 @@ for (const [name, warning, configure] of adoptionFailures) test(`failed adoption
   assert.equal(pauses.length, name === "first save" ? 0 : 1);
   if (pauses.length) assert.deepEqual(pauses[0], {
     customType: "slate-pause",
-    content: "Handoff model adoption is pending. While paused, do not start a turn. Choose a permitted model and effort, then run /slate resume. Disregard this pause after adoption or resume succeeds.",
+    content: "Handoff model adoption is pending. While paused, do not start a turn. Choose a permitted model, then run /slate resume. Disregard this pause after adoption or resume succeeds.",
     display: false,
   });
 });
@@ -472,29 +518,43 @@ test("failed unpause save retains the kickoff and cannot duplicate it after relo
 });
 
 test("shared-route adoption and failed unpause save resume with the trusted identity exactly once", { timeout: 2000 }, async () => {
-  const { child, turns } = await transfer(fixture(), { shared: true, failSave: true });
+  const parent = fixture();
+  parent.pi.setThinkingLevel("xhigh");
+  const { child, turns } = await transfer(parent, { shared: true, failSave: true });
   assert.equal(turns, 0);
   assert.equal(child.store.paused, true);
+  assert.equal(child.pi.getThinkingLevel(), "xhigh");
+  assert.match(child.warnings.join("\n"), /could not persist the unpaused handoff state/);
   assert.equal(child.base.currentLogicalIdentity(), "luna-6");
   assert.equal(await child.hooks.resume!(child.ctx), true);
   assert.equal(await child.hooks.resume!(child.ctx), true);
   assert.equal(child.messages.filter((m) => m.customType === "slate-kickoff").length, 1);
 });
 
-for (const invalid of ["runtime", "model", "unmapped", "ambiguous", "effort"] as const) test(`adoption resume refuses invalid ${invalid} without claiming the pending kickoff`, { timeout: 2000 }, async () => {
+test("adoption resume accepts a permitted model at a non-policy level", { timeout: 2000 }, async () => {
+  const { child } = await transfer(fixture(), { allowed: false });
+  const resumed = fixture(child.manager);
+  resumed.store.restore(resumed.ctx);
+  resumed.pi.setThinkingLevel("low");
+  assert.equal(await resumed.hooks.resume!(resumed.ctx), true);
+  assert.equal(resumed.store.paused, false);
+  assert.equal(resumed.pi.getThinkingLevel(), "low");
+  assert.equal(resumed.messages.filter((m) => m.customType === "slate-kickoff").length, 1);
+});
+
+for (const invalid of ["runtime", "model", "unmapped", "ambiguous"] as const) test(`adoption resume refuses invalid ${invalid} without claiming the pending kickoff`, { timeout: 2000 }, async () => {
   const { child } = await transfer(fixture(), { allowed: false });
   const resumed = fixture(child.manager, invalid !== "runtime", invalid === "ambiguous", invalid !== "ambiguous");
   resumed.store.restore(resumed.ctx);
   if (invalid === "model") resumed.ctx.model = undefined;
   if (invalid === "unmapped") resumed.ctx.model = { provider: "unknown", id: "unknown" };
-  if (invalid === "effort") resumed.pi.setThinkingLevel("low");
   assert.equal(await resumed.hooks.resume!(resumed.ctx), false);
   assert.equal(resumed.store.paused, true);
   assert.equal(resumed.store.pauseReason, "adoption");
   const durable = fixture(child.manager);
   durable.store.restore(durable.ctx);
   assert.equal(durable.store.paused, true);
-  assert.match(resumed.warnings.join("\n"), /Choose a permitted model and effort, then run \/slate resume/);
+  assert.match(resumed.warnings.join("\n"), /Choose a permitted model, then run \/slate resume/);
   assert.equal(resumed.messages.length, 0);
   assert.equal(child.manager.getBranch().some((e) => e.type === "custom_message" && e.customType === "slate-kickoff-claimed"), false);
   assert.equal(await durable.hooks.resume!(durable.ctx), true);

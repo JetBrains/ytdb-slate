@@ -427,7 +427,7 @@ function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReaso
 	const message = !inSession
 		? `slate: paused for handoff — input rejected. Run /slate resume or /slate handoff${flag} [focus].`
 		: reason === "adoption"
-			? "slate: input rejected during model adoption. Choose a permitted model and effort, then run /slate resume."
+			? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
 			: "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
 	try {
 		if (ctx.hasUI) {
