@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import { SlateStore, type SlateConfig } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import { DESIGN_REQUIREMENTS, renderWritingReminder, WRITING_REQUIREMENTS } from "../extension/writing-reminder.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "slate-doctrine-contract-"));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "slate-doctrine-contract-")));
 
 after(() => rmSync(scratch, { recursive: true, force: true }));
 

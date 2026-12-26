@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 // Python owns both terminal ends and enforces a deadline for each SSH case.
-test("Linux SSH client receives sanitized terminal requests and bell, but no headless bytes", { timeout: 90000 }, (t) => {
-	if (process.platform !== "linux") { t.skip("SSH terminal read-back requires Linux"); return; }
+test("SSH client receives sanitized terminal requests and bell, but no headless bytes", { timeout: 90000 }, (t) => {
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("SSH terminal read-back requires Linux or macOS"); return; }
 	const unavailable = (message: string) => {
 		if (/^(true|1|yes|on)$/i.test(process.env.CI?.trim() ?? "")) assert.fail(`${message} in CI`);
 		t.skip(message);
@@ -28,7 +28,8 @@ test("Linux SSH client receives sanitized terminal requests and bell, but no hea
 	assert.equal(result.error, undefined, result.stderr);
 	assert.equal(result.status, 0, result.stderr);
 	const measured = JSON.parse(result.stdout) as { cases_ms: Record<string, number>; wall_ms: number };
-	assert.equal(Object.keys(measured.cases_ms).length, 19, "every explicit protocol, payload shape, envelope and headless case ran");
+	assert.equal(Object.keys(measured.cases_ms).length, 20, "every protocol, payload shape, envelope, headless and live cleanup case ran");
+	assert.ok(Object.hasOwn(measured.cases_ms, "live-cleanup"), "the live remote fixture cleanup case ran");
 	for (const [name, milliseconds] of Object.entries(measured.cases_ms)) {
 		assert.ok(milliseconds < 15000, `${name} exceeded its per-case bound`);
 		t.diagnostic(`${name}: ${milliseconds} ms`);
