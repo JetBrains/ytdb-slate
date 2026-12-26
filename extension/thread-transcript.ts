@@ -1,7 +1,7 @@
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, matchesKey, truncateToWidth, type Component, type EditorComponent,
 	type OverlayHandle, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { createTranscriptClick } from "./render.ts";
+import { createTranscriptClick, formatThreadContext, formatThreadCost, formatThreadModel, formatThreadTime } from "./render.ts";
 import type { SlateStore, ThreadRecord } from "./state.ts";
 import type { ThreadManager } from "./threads.ts";
 import { isMissingTranscript, TranscriptReader } from "./transcript-file.ts";
@@ -237,10 +237,14 @@ export class TranscriptDialog implements Component {
 	render(width: number): string[] {
 		if (this.closed || !this.focus) return [];
 		try {
-			const { tui, thread, theme } = this.args;
+			const { tui, thread, theme, manager } = this.args;
 			this.width = width;
 			const height = tui.terminal.rows;
-			const header = `Slate thread ${thread.id} | ${statusLabel[this.status]} | Model: ${thread.selectedModel || this.rows.model || "unknown"} | Effort: ${thread.selectedEffort || this.rows.effort || "unknown"}`;
+			const { timeMs, costUsd, contextTokens } = manager.inspectionValues(thread);
+			const header = [`Slate thread ${thread.id}`, statusLabel[this.status],
+				timeMs === undefined ? "" : formatThreadTime(timeMs),
+				formatThreadModel(transcriptText(thread.selectedModel ?? "", true), transcriptText(thread.selectedEffort ?? "", true)),
+				formatThreadCost(costUsd), formatThreadContext(contextTokens)].filter(Boolean).join(" | ");
 			const limit = (text: string) => truncateToWidth(text, width);
 			const keys = this.keys.getKeys("app.tools.expand").join("/");
 			if (height >= 3) {

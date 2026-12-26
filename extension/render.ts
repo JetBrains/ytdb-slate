@@ -47,6 +47,7 @@ export interface DisplayDetails {
 	displaySelectedModel?: string;
 	displaySelectedEffort?: string;
 	displayTotalCost?: string;
+	displayContextTokens?: number;
 	displayFinalTimeMs?: number;
 	displaySummary?: string;
 	count?: number;
@@ -140,6 +141,21 @@ export function formatThreadTime(ms: number): string {
 
 function fullLine(value: unknown): string {
 	return typeof value === "string" ? protectDisplay(value.replace(/[\v\f\u0085]/gu, " "), true).trim() : "";
+}
+
+export function formatThreadModel(model: unknown, effort: unknown): string {
+	const name = fullLine(model);
+	const level = short(effort);
+	return name && level ? `${name}/${level}` : name || level;
+}
+
+export function formatThreadCost(cost: number | undefined): string {
+	return cost === undefined ? "" : `$${cost.toFixed(4)}`;
+}
+
+export function formatThreadContext(count: unknown): string {
+	if (typeof count !== "number" || !Number.isInteger(count) || count <= 0) return "";
+	return `${count < 1000 ? count : `${Math.round(count / 1000)}k`} context`;
 }
 
 function inspection(value: unknown): string {
@@ -335,12 +351,12 @@ function threadTitle(details: Record<string, unknown>, args: unknown, finished: 
 }
 
 function threadFacts(details: Record<string, unknown>, waiting: boolean): string {
-	const model = fullLine(details.displaySelectedModel);
-	const effort = short(details.displaySelectedEffort);
+	const model = formatThreadModel(details.displaySelectedModel, details.displaySelectedEffort);
 	const saved = short(details.displayTotalCost);
 	const amount = waiting || saved === "≥$0.0000" ? "" : saved.replace(/^≥/u, "");
+	const context = waiting ? "" : formatThreadContext(details.displayContextTokens ?? object(details.usage).contextTokens);
 	const type = isThreadType(details.type) ? details.type : "";
-	return [type, model && effort ? `${model}/${effort}` : model || effort, amount].filter(Boolean).join(" ");
+	return [type, model, amount, context].filter(Boolean).join(" ");
 }
 
 export function renderCompactResult(
@@ -608,6 +624,7 @@ export class ActionDisplayProgress {
 	started?: number;
 	finalTimeMs?: number;
 	costUsd?: number;
+	contextTokens?: number;
 	summary?: string;
 	constructor(model?: string, effort?: string) {
 		this.model = model;
@@ -663,7 +680,8 @@ export class ActionDisplayProgress {
 			...(this.model === undefined ? {} : { displaySelectedModel: this.model }),
 			...(this.effort === undefined ? {} : { displaySelectedEffort: this.effort }),
 			...(this.finalTimeMs === undefined ? {} : { displayFinalTimeMs: this.finalTimeMs }),
-			...(this.costUsd === undefined ? {} : { displayTotalCost: `$${this.costUsd.toFixed(4)}` }),
+			...(this.costUsd === undefined ? {} : { displayTotalCost: formatThreadCost(this.costUsd) }),
+			...(this.contextTokens === undefined ? {} : { displayContextTokens: this.contextTokens }),
 			...(this.summary === undefined ? {} : { displaySummary: this.summary }),
 			displayActivity: this.activity, displayFailure: this.failure,
 			displayFailureReason: this.failureReason, displayWarning: this.warning,

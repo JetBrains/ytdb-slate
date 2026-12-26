@@ -839,6 +839,7 @@ function commands(t: TestContext) {
 		inspectionThread: (id: string) => store.threads.get(id),
 		inspectionStatus: (record: ThreadRecord) => record.status === "queued" && record.id === "t3" ? "cancelled" : record.status,
 		inspectionTranscript: (record: ThreadRecord) => record.transcript ?? liveReference,
+		inspectionValues: () => ({}),
 		inspectionWarnings: (record: ThreadRecord) => record.transcriptWarnings ?? [],
 	} as unknown as ThreadManager;
 	const editor = { setText() {}, getText: () => "draft", onSubmit() {} };
@@ -909,7 +910,7 @@ test("dialog scrolls from a replaced row and clears its new messages flag at the
 	dialog.read();
 	let view = f.paint().split("\n");
 	assert.equal(view[1], "Model: provider/current");
-	assert.match(view[0]!, /Effort: policy/u);
+	assert.equal(view[0], "Slate thread t1 | Running");
 	assert.match(view[2]!, /^New messages/u);
 	dialog.handleInput("\x1b[B");
 	assert.equal(f.paint().split("\n")[1], "Effort: policy");
@@ -1095,7 +1096,7 @@ test("stored headers and warnings and entered notices clean distinct payloads", 
 	await f.send("t1");
 	await immediate();
 	const view = f.overlay!.render(160).join("\n");
-	assert.match(view, /Model: modelAmodelZ  end/);
+	assert.match(view, /^Slate thread t1 \| Running \| modelAmodelZ  end/u);
 	assert.match(view, /Warning: warningAwarningZ  end/);
 	assert.doesNotMatch(view, /DROP|[\x85\u2069]/u);
 });
@@ -1114,7 +1115,7 @@ test("header, warnings, command notices, list and completion use safe one-line t
 	assert.equal(f.notices.pop(), "Unknown thread leftright  end.");
 	await f.send("t1");
 	await immediate();
-	assert.match(f.paint(160), /Model: leftright  end \| Effort: max/);
+	assert.match(f.paint(160), /^Slate thread t1 \| Running \| leftright  end\/max/u);
 	assert.match(f.paint(160), /Warning: leftright  end/);
 	assert.doesNotMatch(f.paint(160), /drop|\u202e|\x00/);
 });
@@ -1375,7 +1376,7 @@ test("initial setup stays out of the body after drawing the provisional task", {
 	f.overlay!.read();
 	f.overlay!.handleInput("G");
 	const [header, ...body] = f.paint().split("\n");
-	assert.match(header!, /Model: saved\/chosen/u);
+	assert.equal(header, "Slate thread t1 | Running");
 	assert.doesNotMatch(body.join("\n"), /Model:|Effort:/u);
 });
 
@@ -1397,11 +1398,11 @@ test("saved setup and context do not move the reader inside the provisional task
 	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
 		line({ type: "thinking_level_change", thinkingLevel: "high" }) + line(user(context + f.thread.task)));
 	f.overlay!.read();
-	assert.match(f.paint().split("\n")[0]!, /Effort: high/u);
+	assert.equal(f.paint().split("\n")[0], "Slate thread t1 | Running");
 	assert.deepEqual(body(), before);
 	assert.match(f.paint(), /New messages/);
 	f.overlay!.handleInput("g");
-	assert.match(f.paint(), /Model: saved\/chosen[\s\S]*Prior result/);
+	assert.match(f.paint(), /^Slate thread t1 \| Running[\s\S]*Prior result/u);
 });
 
 test("thread removal during opening reports its ID unless the session changes", { timeout: 2000 }, async t => {

@@ -7586,7 +7586,7 @@ The accounting covers:`),
 				episodeId: "t2.e1", outcomeReason: "done",
 				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
 				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
-				selectedModel: "example", selectedEffort: "high",
+				selectedModel: "example", selectedEffort: "high", finalTimeMs: 61500.5, finalCostUsd: 0.0123, finalContextTokens: 84000,
 				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
@@ -7600,7 +7600,8 @@ The accounting covers:`),
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
 				episodeId: 8, outcomeReason: [], transcript: "../transcript.jsonl", transcriptWarnings: [1], task: [],
 				taskPrefixLength: -1,
-				selectedModel: false, selectedEffort: 6, createdAt: "1", updatedAt: null,
+				selectedModel: false, selectedEffort: 6, finalTimeMs: -1, finalCostUsd: Infinity, finalContextTokens: 3.5,
+				createdAt: "1", updatedAt: null,
 			});
 			const adoptedKeys = Object.keys(state.ADOPTED_THREAD_FIELDS ?? {});
 			checkAll("state-thread-record", "current-format single-action records round-trip while invalid fields are rejected or normalized", [
@@ -7611,7 +7612,8 @@ The accounting covers:`),
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
 				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
-					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
+					"createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});

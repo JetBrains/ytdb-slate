@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createChangeFolder } from "../extension/artifact-names.ts";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -18,7 +18,7 @@ import { createThreadLookupTools, registerSlateTools } from "../extension/tools.
 import { renderCompactResult, type DisplayDetails } from "../extension/render.ts";
 import { renderThreadPanel } from "../extension/thread-panel.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
-import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { setImmediate as immediate } from "node:timers/promises";
 import { registerThreadTranscript, type TranscriptDialog } from "../extension/thread-transcript.ts";
 import { initTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -1023,7 +1023,12 @@ test("queued initial routes revalidate registry and credentials before opening a
       const first = manager.dispatch({ model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
       await firstPrompt;
       const second = manager.dispatch({ model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
-      while (store.threads.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
+      try { await waitForAdmission(() => store.threads.size >= 2, "the queued thread record"); }
+      catch (error) {
+        firstGate.resolve();
+        await settlesWithin(Promise.allSettled([first, second]), "dispatch cleanup after queue timeout");
+        throw error;
+      }
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
       firstGate.resolve();
@@ -1076,7 +1081,12 @@ test("manager teardown enrolls a semaphore-queued dispatch and waits for its ter
     try {
       await firstEntered.promise;
       second = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "second" }, ctx, undefined);
-      while (internals.actionFinalizers.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
+      try { await waitForAdmission(() => internals.actionFinalizers.size >= 2, "the queued action finalizer"); }
+      catch (error) {
+        releaseFirst.resolve();
+        await settlesWithin(Promise.allSettled([first, second]), "dispatch cleanup after finalizer timeout");
+        throw error;
+      }
       assert.equal(store.threads.size, 2);
       assert.equal(innerCalls, 1);
       teardown = manager.disposeAll().then(() => { teardownSettled = true; });
@@ -2005,6 +2015,14 @@ async function settlesWithin<T>(promise: Promise<T>, label: string, ms = 1_000):
   }
 }
 
+async function waitForAdmission(ready: () => boolean, label: string): Promise<void> {
+  const end = performance.now() + 1000;
+  while (!ready()) {
+    if (performance.now() >= end) throw new Error(`Timed out waiting for ${label}.`);
+    await immediate();
+  }
+}
+
 test("a synchronous startup preparation failure releases the opening and its exact request owner", { timeout: 4_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "slate-opening-preparation-"));
   try {
@@ -2506,9 +2524,9 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file));
   const listeners = new Set<(event: Record<string, unknown>) => void>();
   const messages: unknown[] = [];
-  const answer = (text: string, errorMessage?: string, cost?: number) => {
+  const answer = (text: string, errorMessage?: string, cost?: number, totalTokens?: number) => {
     const message = { role: "assistant", stopReason: errorMessage ? "error" : "stop", errorMessage, content: [{ type: "text", text }],
-      ...(cost === undefined ? {} : { usage: { cost: { total: cost } } }) };
+      ...(cost === undefined && totalTokens === undefined ? {} : { usage: { ...(cost === undefined ? {} : { cost: { total: cost } }), totalTokens } }) };
     messages.push(message);
     for (const listener of listeners) listener({ type: "message_end", message });
   };
@@ -2741,7 +2759,136 @@ for (const failure of ["running save", "route refusal"] as const) {
   });
 }
 
-function transcriptCommands(t: TestContext, f: ReturnType<typeof startFixture>) {
+function attachFixtureTranscript(f: ReturnType<typeof startFixture>, name = "worker") {
+  const file = join(f.ctx.cwd, CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "threads", `2026-12-25T00-00-00-000Z_${name}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ type: "session", version: 3, id: "worker", timestamp: new Date().toISOString(), cwd: f.ctx.cwd }) + "\n");
+  Object.assign(f.session, { sessionManager: { getSessionFile: () => file, getLeafId: () => undefined } });
+  return file;
+}
+
+function inspectRestoredSession(f: Pick<ReturnType<typeof startFixture>, "ctx">, history: SessionManager) {
+  const sessionManager = {
+    getSessionId: () => f.ctx.sessionManager.getSessionId(),
+    getEntries: () => history.getEntries(),
+    getBranch: () => history.getBranch(),
+  };
+  const ctx = { ...f.ctx, sessionManager } as ExtensionContext;
+  const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+  store.restore(ctx);
+  return { ctx, store, manager: new ThreadManager(store, {}) };
+}
+
+test("restart omits final values for two active threads and keeps a finished thread", { timeout: 3000 }, async t => {
+  const history = SessionManager.inMemory();
+  const f = startFixture(t, false, undefined, 3, (kind, data) => {
+    history.appendCustomEntry(kind, JSON.parse(JSON.stringify(data)));
+  });
+  const workers = [startFixture(t), startFixture(t), startFixture(t)];
+  const gates = workers.map((worker, index) => {
+    attachFixtureTranscript({ ...f, session: worker.session }, `worker-${index}`);
+    const gate = f.gate();
+    worker.prompt.run = async () => {
+      worker.answer("Worker answer.", undefined, 0.01 + index / 100, 84_000 + index * 1000);
+      await gate.hold();
+    };
+    return gate;
+  });
+  f.internals.openWorkerFor = async args => {
+    const worker = workers[Number(args.thread.id.slice(1)) - 1]!;
+    const opening = await worker.internals.openWorkerFor(args);
+    worker.internals.live.delete(args.thread.id);
+    f.internals.live.set(args.thread.id, opening.session);
+    return opening;
+  };
+  const runs = [];
+  for (const gate of gates) {
+    runs.push(f.start());
+    await settlesWithin(gate.entered, "the worker to report its live values");
+  }
+  gates[2]!.release();
+  const finished = await settlesWithin(runs[2]!.terminal, "the third worker to finish");
+  const restored = inspectRestoredSession(f, history);
+  const dialog = transcriptCommands(t, restored);
+  for (const id of ["t1", "t2"]) {
+    const thread = f.store.threads.get(id)!;
+    assert.ok(f.manager.inspectionValues(thread).contextTokens);
+    const saved = restored.store.threads.get(id)!;
+    assert.equal(saved.status, "failed");
+    assert.deepEqual(restored.manager.inspectionValues(saved), { costUsd: undefined, contextTokens: undefined });
+    await dialog.open(id);
+    await immediate();
+    assert.equal(stripTerminalSequences(dialog.dialog?.render(80)[0] ?? ""), `Slate thread ${id} | Failed | fixture/off`);
+    dialog.dialog?.handleInput("q");
+  }
+  const saved = restored.store.threads.get("t3")!;
+  assert.equal(saved.status, "successful");
+  assert.ok(finished.display);
+  assert.deepEqual(restored.manager.inspectionValues(saved), { timeMs: finished.display.displayFinalTimeMs,
+    costUsd: 0.03, contextTokens: 86_000 });
+  for (const gate of gates) gate.release();
+  await settlesWithin(Promise.all(runs.map(run => run.terminal)), "the two remaining workers to finish");
+});
+
+test("older dialog headers use episode reports without inventing a time or a selection", { timeout: 3000 }, async t => {
+  const f = startFixture(t);
+  const file = attachFixtureTranscript(f);
+  const transcript = relative(f.ctx.cwd, file);
+  const episodeFile = join(f.ctx.cwd, CONFIG_DIR_NAME, "slate", f.store.runtimeFolder, "episodes", "t1.e1.md");
+  mkdirSync(dirname(episodeFile), { recursive: true });
+  writeFileSync(episodeFile, "Old episode");
+  const base = { sessionId: f.ctx.sessionManager.getSessionId(), name: "saved", type: "general", transcript,
+    createdAt: 1, updatedAt: 2 } as const;
+  f.store.threads.set("t1", { ...base, id: "t1", status: "successful", episodeId: "t1.e1", selectedModel: "selected" });
+  f.store.threads.set("t2", { ...base, id: "t2", status: "failed", selectedEffort: "high" });
+  f.store.episodes.set("t1.e1", { id: "t1.e1", threadId: "t1", task: "old", status: "ok", file: episodeFile, createdAt: 1,
+    contextTokens: 1499, workerCostUsd: 0.0101, compressorCostUsd: 0.0202, compactionCostUsd: 0.0303 });
+  const history = SessionManager.inMemory();
+  history.appendCustomEntry("slate-state", f.store.snapshot());
+  const restored = inspectRestoredSession(f, history);
+  const dialog = transcriptCommands(t, restored);
+  for (const [id, header] of [["t1", "Done | selected | $0.0606 | 1k context"], ["t2", "Failed | high"]]) {
+    await dialog.open(id!);
+    await immediate();
+    assert.equal(stripTerminalSequences(dialog.dialog?.render(80)[0] ?? ""), `Slate thread ${id} | ${header}`);
+    dialog.dialog?.handleInput("q");
+  }
+  restored.store.episodes.get("t1.e1")!.contextTokens = 0;
+  await dialog.open("t1");
+  await immediate();
+  assert.equal(stripTerminalSequences(dialog.dialog?.render(80)[0] ?? ""), "Slate thread t1 | Done | selected | $0.0606");
+});
+
+test("validation drops each invalid saved final value by name and keeps other fields", () => {
+  const record: ThreadRecord = { id: "t1", name: "saved", type: "general", status: "failed", createdAt: 1, updatedAt: 2,
+    finalTimeMs: 1234.5, finalCostUsd: 0.0123, finalContextTokens: 84_000 };
+  for (const [field, faults] of [
+    ["finalTimeMs", [-1, NaN, "1234"]], ["finalCostUsd", [-1, Infinity, null]], ["finalContextTokens", [-1, 0.5, "84000"]],
+  ] as const) {
+    for (const fault of faults) {
+      const repairs: string[] = [];
+      const saved = sanitizeThreadRecord({ ...record, [field]: fault }, repairs);
+      assert.equal(saved?.[field], undefined);
+      assert.partialDeepStrictEqual(saved, { ...record, [field]: undefined });
+      assert.deepEqual(repairs, [`thread t1: ignoring ${field} (${typeof fault})`]);
+    }
+  }
+});
+
+test("saved row context rounds counts and excludes zero and waiting values", () => {
+  initTheme(undefined, false);
+  const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+  for (const [count, expected] of [[999, "999"], [1000, "1k"], [1499, "1k"], [1500, "2k"], [0, ""], [undefined, ""]] as const) {
+    const paint = (displayStatus: "successful" | "waiting") => renderCompactResult("thread", {
+      details: { type: "general", displayStatus, usage: { contextTokens: count } },
+    }, { expanded: false }, theme).render(80).map(line => stripTerminalSequences(line).trim());
+    assert.ok(paint("successful").includes(expected ? `general ${expected} context` : "general"));
+    assert.ok(paint("waiting").includes("general"));
+    assert.doesNotMatch(paint("waiting").join("\n"), / context/u);
+  }
+});
+
+function transcriptCommands(t: TestContext, f: Pick<ReturnType<typeof startFixture>, "ctx" | "store" | "manager">) {
   type Command = { handler(args: string, ctx: ExtensionCommandContext): Promise<void>; getArgumentCompletions?(prefix: string): { value: string }[] };
   const handlers = new Map<string, Command>(), notices: string[] = [];
   const editor = { setText() {}, getText: () => "", onSubmit() {} };
@@ -3310,6 +3457,8 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const recovery = f.gate();
   const reports = f.countStartPublications();
+  attachFixtureTranscript(f);
+  const commands = transcriptCommands(t, f);
   const stepResult = { role: "toolResult", toolName: "slate_step", toolCallId: "recover-step",
     content: [{ type: "text", text: "STEP-RECOVERY-RESULT" }] };
   f.ownStep();
@@ -3334,14 +3483,14 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
       emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: "temporary timeout" });
       emit({ type: "agent_end", willRetry: false });
       emit({ type: "auto_retry_end", success: false, attempt: 1 });
-      f.answer("", "temporary timeout", 0.01);
+      f.answer("", "temporary timeout", 0.01, 31_000);
     } else {
       const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.02 } } } };
       emit(compact);
       emit(compact);
       emit({ type: "tool_execution_start", toolName: "read", args: { path: "backup.txt" } });
       await recovery.hold();
-      f.answer("recovered", undefined, 0.03);
+      f.answer("recovered", undefined, 0.03, 84_000);
     }
   };
   const updates: Array<Parameters<NonNullable<Parameters<ToolDefinition["execute"]>[3]>>[0]> = [];
@@ -3366,17 +3515,24 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
     t.mock.timers.tick(1000);
     row.updateResult({ ...updates.at(-1)!, isError: false }, true);
     assert.match(stripTerminalSequences(row.render(80).join("\n")), /Tool: read/u);
-    assert.equal(facts(), "general luna-6/max $0.0300");
+    assert.equal(facts(), "general luna-6/max $0.0300 31k context");
+    await commands.open("t1");
+    await immediate();
+    assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
+      "Slate thread t1 | Running | 0:01 | luna-6/max | $0.0300 | 31k context");
   } finally { recovery.release(); }
   const saved = JSON.parse(JSON.stringify(await output));
   row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
-  assert.equal(facts(), "general luna-6/max $0.0600");
+  assert.equal(facts(), "general luna-6/max $0.0600 84k context");
+  commands.dialog?.read();
+  assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
+    "Slate thread t1 | Done | 0:01 | luna-6/max | $0.0600 | 84k context");
   const { start, terminal } = split;
   const result = await terminal;
   assert.equal(result.episode.status, "ok");
   assert.equal(result.episode.model, "backup/worker-2");
   assert.partialDeepStrictEqual(result.display, {
-    displaySelectedModel: "luna-6", displaySelectedEffort: "max", displayTotalCost: "$0.0600",
+    displaySelectedModel: "luna-6", displaySelectedEffort: "max", displayTotalCost: "$0.0600", displayContextTokens: 84_000,
   });
   assert.equal(result.episode.workerCostUsd, 0.04);
   assert.equal(result.episode.compactionCostUsd, 0.02);
@@ -3483,11 +3639,15 @@ for (const [ending, status, cost, quote] of [
 ] as const) {
   test(`row ending: ${ending}`, { timeout: 3000 }, async t => {
     initTheme(undefined, false);
-    const f = startFixture(t, false, undefined, 1, (_kind, data) => {
-      if (ending === "save failure" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "successful") {
+    const history = SessionManager.inMemory();
+    const f = startFixture(t, false, undefined, 1, (kind, data) => {
+      if (ending === "save failure" && kind === "slate-state" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "successful") {
         throw new Error("save fixture");
       }
+      history.appendCustomEntry(kind, JSON.parse(JSON.stringify(data)));
     });
+    attachFixtureTranscript(f);
+    const commands = transcriptCommands(t, f);
     const stop = new AbortController();
     const gate = f.gate(), close = f.gate();
     const waiting = ending === "waiting cancellation";
@@ -3497,6 +3657,8 @@ for (const [ending, status, cost, quote] of [
     const fixed = ending.startsWith("fixed episode");
     const storageFailure = ending.includes("write failure");
     const withCompressor = billed;
+    const count = fixed || refused || waiting ? undefined : 84_000;
+    const context = count ? "84k context" : "";
     let now = 2000;
     t.mock.method(performance, "now", () => now);
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -3508,7 +3670,7 @@ for (const [ending, status, cost, quote] of [
           return {
             role: "assistant", stopReason: ending === "compressor failure" ? "error" : "stop",
             errorMessage: ending === "compressor failure" ? "compressor fixture" : undefined,
-            usage: { cost: { total: ending === "summary" ? 0.03013 : 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
+            usage: { totalTokens: 123, cost: { total: ending === "summary" ? 0.03013 : 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
           };
         } };
       },
@@ -3517,6 +3679,9 @@ for (const [ending, status, cost, quote] of [
       mkdirSync(join(f.ctx.cwd, ".pi", "slate", f.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
     }
     f.hooks.closing = async () => {
+      f.emit({ type: "compaction_end", result: { usage: { cost: { total: 1 } } } });
+      f.emit({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [],
+        usage: { totalTokens: 99_000, cost: { total: 2 } } } });
       await close.hold();
       if (ending === "close failure") throw new Error("close fixture");
     };
@@ -3529,13 +3694,14 @@ for (const [ending, status, cost, quote] of [
       if (!fixed) {
         if (ending === "running cancellation") {
           f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
-            content: [], usage: { cost: { total: 0.01 } } } });
+            content: [], usage: { totalTokens: count, cost: { total: 0.01 } } } });
+          f.emit({ type: "message_end", message: { role: "assistant", stopReason: "aborted", content: [], usage: { totalTokens: 0 } } });
         } else {
-          f.answer("Worker answer.", undefined, ending === "summary" ? 0.01001 : ending === "fallback" ? 0 : billed ? 0.01 : undefined);
+          f.answer("Worker answer.", undefined, ending === "summary" ? 0.01001 : ending === "fallback" ? 0 : billed ? 0.01 : undefined, count);
         }
       }
       await gate.hold();
-      if (fixed || ending === "failed episode") f.answer("", "worker fixture");
+      if (fixed || ending === "failed episode") f.answer("", "worker fixture", undefined, 0);
     };
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
@@ -3546,6 +3712,18 @@ for (const [ending, status, cost, quote] of [
     const result = f.joinOnCleanup(Promise.resolve(tool.execute("row", args, stop.signal, update => updates.push(update), f.ctx as ExtensionToolContext)));
     const row = new ToolExecutionComponent("thread", "row", args, {}, tool, { requestRender() {} } as never, "/tmp");
     const lines = () => row.render(80).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+    const finalTime = withCompressor ? "1:02" : "1:01";
+    const expectedHeader = (state: string, time: string, amount?: string) =>
+      ["Slate thread t1", state, time, "fixture/off", amount, context].filter(Boolean).join(" | ");
+    const checkHeader = (dialog: TranscriptDialog | undefined, expected: string) => {
+      assert.ok(dialog);
+      dialog.read();
+      for (const width of [80, 42, 15, 1]) {
+        const painted: string[] = dialog.render(width).map(line => stripTerminalSequences(line));
+        assert.equal(painted[0], stripTerminalSequences(truncateToWidth(expected, width)));
+        assert.ok(painted.every(line => visibleWidth(line) <= width));
+      }
+    };
     try {
       assert.deepEqual(lines(), ["thread Run the task."]);
       if (waiting) {
@@ -3559,9 +3737,21 @@ for (const [ending, status, cost, quote] of [
         now = 3000;
         t.mock.timers.tick(1000);
         row.updateResult({ ...updates.at(-1)!, isError: false }, true);
-        const liveCost = ending === "summary" ? " $0.0300" : ending === "fallback" ? " $0.0000" :
-          billed || ending === "running cancellation" ? " $0.0100" : "";
-        assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.", `general fixture/off${liveCost}`, "⏳ running"]);
+        const liveCost = ending === "summary" ? "$0.0300" : ending === "fallback" ? "$0.0000" :
+          billed || ending === "running cancellation" ? "$0.0100" : undefined;
+        assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.",
+          ["general fixture/off", liveCost, context].filter(Boolean).join(" "), "⏳ running"]);
+        await commands.open("t1");
+        await immediate();
+        for (const second of [1, 2, 3]) {
+          now = 2000 + second * 1000;
+          const time = `0:0${second}`;
+          for (const width of [80, 160]) {
+            assert.equal(renderThreadPanel(f.manager.occupancy(), now, width, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
+              `t1 ${time} Run the task.`);
+          }
+          checkHeader(commands.dialog, expectedHeader("Running", time, liveCost));
+        }
         now = 63_000;
         if (ending === "running cancellation") stop.abort();
         gate.release();
@@ -3572,6 +3762,7 @@ for (const [ending, status, cost, quote] of [
         assert.equal(renderThreadPanel(occupancy, sampledAt, 80, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
           withCompressor ? "t1 1:02 Run the task." : "t1 1:01 Run the task.");
         now = sampledAt;
+        checkHeader(commands.dialog, expectedHeader("Running", finalTime, cost));
       }
     } finally {
       if (waiting) {
@@ -3586,14 +3777,14 @@ for (const [ending, status, cost, quote] of [
     const details = saved.details as DisplayDetails;
     const elapsed = refused || waiting ? undefined : withCompressor ? 62_000 : 61_000;
     assert.deepEqual(
-      [details.displayFinalTimeMs, details.displayTotalCost, details.displaySelectedModel, details.displaySelectedEffort, details.displaySummary],
-      [elapsed, cost, refused ? undefined : "fixture", refused ? undefined : "off", storedSummary ? "Stored summary." : undefined],
+      [details.displayFinalTimeMs, details.displayTotalCost, details.displaySelectedModel, details.displaySelectedEffort, details.displaySummary, details.displayContextTokens],
+      [elapsed, cost, refused ? undefined : "fixture", refused ? undefined : "off", storedSummary ? "Stored summary." : undefined, count],
     );
     const firstDone = updates.find(update => (update.details as DisplayDetails).done);
     const done = firstDone?.details as DisplayDetails | undefined;
     if (!refused && !waiting && ending !== "running cancellation") {
       assert.ok(done);
-      for (const key of ["displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer"]) {
+      for (const key of ["displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer", "displayContextTokens"]) {
         assert.equal(done[key], details[key], key);
       }
     }
@@ -3604,7 +3795,7 @@ for (const [ending, status, cost, quote] of [
       row.setExpanded(expanded);
       const view = lines();
       assert.deepEqual(view.slice(0, refused ? 2 : 3), [title,
-        ...(!refused ? [`general fixture/off${cost ? " " + cost : ""}`] : []), resultStatus]);
+        ...(!refused ? [["general fixture/off", cost, context].filter(Boolean).join(" ")] : []), resultStatus]);
       assert.deepEqual(view.filter(line => line.includes("Run the task.")), [title]);
       assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
       assert.equal(view.includes("Last message of the worker:"), expanded && quote === "│Worker answer.");
@@ -3629,6 +3820,23 @@ for (const [ending, status, cost, quote] of [
     else if (ending === "fixed episode") assert.match(content, /before the worker produced a response/u);
     else if (ending === "compressor failure" || ending === "fallback") assert.match(content, /Raw final worker output follows\./u);
     assert.equal(f.manager.occupancy().running.length, 0);
+    if (ending === "failed episode") {
+      assert.equal(f.store.episodes.get("t1.e1")?.contextTokens, 0);
+      const evidence = await lookupDispatch(f).result();
+      const text = evidence.content[0]?.type === "text" ? evidence.content[0].text : "";
+      assert.match(text, /Final worker context tokens: 0\./u);
+    }
+    const restored = inspectRestoredSession(f, history);
+    if (!refused && !waiting) {
+      const state = ending === "running cancellation" ? "Stopped" :
+        ["close failure", "save failure", "summary", "fallback", "compressor failure"].includes(ending) ? "Done" : "Failed";
+      checkHeader(commands.dialog, expectedHeader(state, finalTime, cost));
+      const reopened = transcriptCommands(t, restored);
+      await reopened.open("t1");
+      await immediate();
+      checkHeader(reopened.dialog, ending === "save failure" ? "Slate thread t1 | Failed | fixture/off" :
+        expectedHeader(state, finalTime, cost));
+    } else assert.equal(restored.store.threads.has("t1"), false);
   });
 }
 
@@ -4621,15 +4829,21 @@ for (const phase of ["waiting", "running", "terminal"] as const) {
   test(`independent save failure retains its outcome and reports ${phase} state`, { timeout: 3_000 }, async (t) => {
     const f = startFixture(t, false, true), notices: string[] = [];
     Object.assign(f.ctx, { hasUI: true, ui: { notify(text: string) { notices.push(text); } } });
+    const saved: Array<ReturnType<SlateStore["snapshot"]>> = [];
+    let now = 1_000;
+    t.mock.method(performance, "now", () => now);
     f.store.save = () => {
       const state = f.store.threads.get("t1")?.status;
+      if (phase === "running" && state === "running") now = 3_000;
       if (state === ({ waiting: "queued", running: "running", terminal: "successful" })[phase]) throw new Error("save fixture error");
+      saved.push(structuredClone(f.store.snapshot()));
     };
     const action = await f.independent();
     await assert.rejects(action.terminal, /save fixture error/);
     assert.equal(f.store.threads.get(action.id)?.status, phase === "terminal" ? "successful" : "failed");
     assert.equal(f.store.threads.get(action.id)?.outcomeReason, phase === "terminal" ? undefined : "save fixture error");
     assert.equal(f.entries(), phase === "terminal" ? 1 : 0);
+    if (phase !== "terminal") assert.equal(saved.at(-1)?.threads[0]?.finalTimeMs, phase === "running" ? 2_000 : undefined);
     assert.equal(notices.length, 1);
     assert.match(notices[0]!, new RegExp(`thread ${action.id}: save ${phase} state failed`));
     if (phase === "terminal") {

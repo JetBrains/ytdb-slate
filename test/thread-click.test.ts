@@ -334,12 +334,7 @@ test("Pi forwards clicks through repeated transcript opens without replacing ren
 	const thread: ThreadRecord = { id: "t17", sessionId, name: "click", description: "Read this thread",
 		status: "running", type: "general", createdAt: 1, updatedAt: 1, task: "Unique transcript task" };
 	store.threads.set(thread.id, thread);
-	const manager = {
-		inspectionThread: (id: string) => store.threads.get(id),
-		inspectionStatus: (record: ThreadRecord) => record.status,
-		inspectionTranscript: () => undefined,
-		inspectionWarnings: () => [],
-	} as unknown as ThreadManager;
+	const manager = new ThreadManager(store, {});
 	let send!: (id: string, ctx: ExtensionCommandContext) => Promise<void>;
 	const transcript = registerThreadTranscript({
 		registerCommand(name, { handler }) { if (name === "thread") send = handler; },

@@ -350,7 +350,7 @@ class Semaphore {
 }
 
 export class ThreadManager {
-	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread }>();
+	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread; display: ActionDisplayProgress }>();
 	private readonly slotWaiters = new Map<string, AbortSignal | undefined>();
 	private live = new Map<string, WorkerSession>();
 	/** Action-local request owners. Removed and invalidated before shutdown awaits. */
@@ -447,6 +447,32 @@ export class ThreadManager {
 	inspectionStatus(thread: ThreadRecord): ThreadRecord["status"] {
 		if (this.slotHolders.get(thread.id)?.thread === thread) return "running";
 		return thread.status === "queued" && this.slotWaiters.get(thread.id)?.aborted ? "cancelled" : thread.status;
+	}
+
+	inspectionValues(thread: ThreadRecord): { timeMs?: number; costUsd?: number; contextTokens?: number } {
+		const slot = this.slotHolders.get(thread.id);
+		if (slot?.thread === thread) {
+			const { display, running } = slot;
+			return { timeMs: display.finalTimeMs ?? performance.now() - running.started,
+				costUsd: display.costUsd, contextTokens: display.contextTokens };
+		}
+		if (thread.status === "queued" || thread.status === "running") return {};
+		const { finalTimeMs, finalCostUsd, finalContextTokens } = thread;
+		if (finalTimeMs !== undefined || finalCostUsd !== undefined || finalContextTokens !== undefined) {
+			return { timeMs: finalTimeMs, costUsd: finalCostUsd, contextTokens: finalContextTokens };
+		}
+		const episode = thread.episodeId === undefined ? undefined : this.store.episodes.get(thread.episodeId);
+		const parts = [episode?.workerCostUsd, episode?.compressorCostUsd, episode?.compactionCostUsd];
+		return {
+			costUsd: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
+			contextTokens: episode?.contextTokens,
+		};
+	}
+
+	private retainDisplayValues(thread: ThreadRecord, display: ActionDisplayProgress): void {
+		thread.finalTimeMs = display.finalTimeMs;
+		thread.finalCostUsd = display.costUsd;
+		thread.finalContextTokens = display.contextTokens;
 	}
 
 	inspectionTranscript(thread: ThreadRecord): string | undefined {
@@ -967,6 +993,7 @@ export class ThreadManager {
 			thread.status = signal?.aborted ? "cancelled" : "failed";
 			thread.outcomeReason = reason;
 			thread.updatedAt = Date.now();
+			this.retainDisplayValues(thread, display);
 			try { this.saveAction(thread, ctx, true, "save terminal state"); } catch { /* The record stays in memory. */ }
 		};
 		const checkStop = () => {
@@ -991,7 +1018,7 @@ export class ThreadManager {
 			this.slotWaiters.delete(thread.id);
 			checkStop();
 			const started = display.started = performance.now();
-			this.slotHolders.set(thread.id, { thread, running: Object.freeze({
+			this.slotHolders.set(thread.id, { thread, display, running: Object.freeze({
 				id: thread.id, label: thread.description || thread.name, started,
 				get finalTimeMs() { return display.finalTimeMs; },
 			}) });
@@ -1150,11 +1177,9 @@ export class ThreadManager {
 		};
 		const saveAndClose = async (operation: string, close: () => Promise<void>, episodeError?: EpisodePersistenceError) => {
 			let saveError: unknown;
-			const save = () => {
-				try { this.saveAction(thread, ctx, independent, operation, episodeError); }
-				catch (error) { saveError = error; }
-			};
-			save();
+			this.retainDisplayValues(thread, display);
+			try { this.saveAction(thread, ctx, independent, operation, episodeError); }
+			catch (error) { saveError = error; }
 			await close();
 			return saveError;
 		};
@@ -1409,6 +1434,7 @@ export class ThreadManager {
 				if (typeof contextTokens === "number" && Number.isFinite(contextTokens) && Number.isInteger(contextTokens) && contextTokens >= 0) {
 					reportedContextTokens = contextTokens;
 					usage.contextTokens = contextTokens;
+					if (contextTokens > 0) display.contextTokens = contextTokens;
 				}
 				if (!justSteps) {
 					display.response();

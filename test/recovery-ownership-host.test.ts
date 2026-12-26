@@ -4262,10 +4262,11 @@ for (const scenario of [
 		const host = await createAgentSessionRuntime(createRuntime, { cwd: root, agentDir, sessionManager });
 		const { session } = host;
 		const errors: string[] = [];
+		let disposedDirectly = false;
 		t.after(() => {
 			release.resolve();
 			settleRelease.resolve();
-			if (scenario !== "direct disposal") host.session.dispose();
+			if (!disposedDirectly) host.session.dispose();
 			assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
 		});
 		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", onError: e => errors.push(e.event + ": " + e.error), uiContext: {
@@ -4607,6 +4608,7 @@ for (const scenario of [
 		await within(run, "accepting run settles");
 		if (scenario === "direct disposal") {
 			assert.equal(sessionManager.getEntries().filter(entry => entry.type === "compaction").length, 1);
+			disposedDirectly = true;
 			session.dispose();
 			await new Promise<void>(resolve => setImmediate(resolve));
 			assert.equal(continuationRequests, 0);
