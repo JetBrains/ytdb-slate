@@ -2801,18 +2801,29 @@ test("restart omits final values for two active threads and keeps a finished thr
     f.internals.live.set(args.thread.id, opening.session);
     return opening;
   };
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
   const runs = [];
   for (const gate of gates) {
     runs.push(f.start());
     await settlesWithin(gate.entered, "the worker to report its live values");
+    now += 1000;
   }
   gates[2]!.release();
   const finished = await settlesWithin(runs[2]!.terminal, "the third worker to finish");
   const restored = inspectRestoredSession(f, history);
   const dialog = transcriptCommands(t, restored);
-  for (const id of ["t1", "t2"]) {
+  const live = transcriptCommands(t, f);
+  for (const [id, expectedHeader] of [
+    ["t1", "Slate thread t1 | Running | 0:03 | fixture/off | $0.0100 | 84k context"],
+    ["t2", "Slate thread t2 | Running | 0:02 | fixture/off | $0.0200 | 85k context"],
+  ] as const) {
     const thread = f.store.threads.get(id)!;
     assert.ok(f.manager.inspectionValues(thread).contextTokens);
+    await live.open(id);
+    await immediate();
+    assert.equal(stripTerminalSequences(live.dialog?.render(80)[0] ?? ""), expectedHeader, `Live header for ${id}`);
+    live.dialog?.handleInput("q");
     const saved = restored.store.threads.get(id)!;
     assert.equal(saved.status, "failed");
     assert.deepEqual(restored.manager.inspectionValues(saved), { costUsd: undefined, contextTokens: undefined });
@@ -3622,11 +3633,12 @@ for (const scenario of ["success", "success with async scheduling", "success wit
 }
 
 
-for (const [ending, status, cost, quote] of [
+for (const [ending, status, cost, quote, failedCount] of [
   ["summary", "successful", "$0.0602", "│ Stored summary."],
   ["fallback", "successful", "$0.0000", "│Worker answer."],
   ["failed episode", "failed", "$0.0400", "│ Stored summary."],
   ["fixed episode", "failed", undefined, undefined],
+  ["fixed episode with context", "failed", undefined, undefined, 84_000],
   ["waiting cancellation", "cancelled", undefined, undefined],
   ["running cancellation", "cancelled", "$0.0100", undefined],
   ["refusal", "failed", undefined, undefined],
@@ -3634,6 +3646,7 @@ for (const [ending, status, cost, quote] of [
   ["write failure with cost", "failed", "$0.0400", "│Worker answer."],
   ["write failure without cost", "failed", undefined, "│Worker answer."],
   ["fixed episode write failure", "failed", undefined, undefined],
+  ["fixed episode write failure with context", "failed", undefined, undefined, 84_000],
   ["save failure", "failed", "$0.0400", "│ Stored summary."],
   ["close failure", "failed", "$0.0400", "│ Stored summary."],
 ] as const) {
@@ -3657,8 +3670,9 @@ for (const [ending, status, cost, quote] of [
     const fixed = ending.startsWith("fixed episode");
     const storageFailure = ending.includes("write failure");
     const withCompressor = billed;
-    const count = fixed || refused || waiting ? undefined : 84_000;
+    const count = fixed || refused || waiting ? failedCount : 84_000;
     const context = count ? "84k context" : "";
+    const liveContext = fixed ? "" : context;
     let now = 2000;
     t.mock.method(performance, "now", () => now);
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -3701,7 +3715,7 @@ for (const [ending, status, cost, quote] of [
         }
       }
       await gate.hold();
-      if (fixed || ending === "failed episode") f.answer("", "worker fixture", undefined, 0);
+      if (fixed || ending === "failed episode") f.answer("", "worker fixture", undefined, failedCount ?? 0);
     };
     let tool!: ToolDefinition;
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
@@ -3713,8 +3727,8 @@ for (const [ending, status, cost, quote] of [
     const row = new ToolExecutionComponent("thread", "row", args, {}, tool, { requestRender() {} } as never, "/tmp");
     const lines = () => row.render(80).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
     const finalTime = withCompressor ? "1:02" : "1:01";
-    const expectedHeader = (state: string, time: string, amount?: string) =>
-      ["Slate thread t1", state, time, "fixture/off", amount, context].filter(Boolean).join(" | ");
+    const expectedHeader = (state: string, time: string, amount?: string, size = context) =>
+      ["Slate thread t1", state, time, "fixture/off", amount, size].filter(Boolean).join(" | ");
     const checkHeader = (dialog: TranscriptDialog | undefined, expected: string) => {
       assert.ok(dialog);
       dialog.read();
@@ -3740,7 +3754,7 @@ for (const [ending, status, cost, quote] of [
         const liveCost = ending === "summary" ? "$0.0300" : ending === "fallback" ? "$0.0000" :
           billed || ending === "running cancellation" ? "$0.0100" : undefined;
         assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.",
-          ["general fixture/off", liveCost, context].filter(Boolean).join(" "), "⏳ running"]);
+          ["general fixture/off", liveCost, liveContext].filter(Boolean).join(" "), "⏳ running"]);
         await commands.open("t1");
         await immediate();
         for (const second of [1, 2, 3]) {
@@ -3750,7 +3764,7 @@ for (const [ending, status, cost, quote] of [
             assert.equal(renderThreadPanel(f.manager.occupancy(), now, width, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
               `t1 ${time} Run the task.`);
           }
-          checkHeader(commands.dialog, expectedHeader("Running", time, liveCost));
+          checkHeader(commands.dialog, expectedHeader("Running", time, liveCost, liveContext));
         }
         now = 63_000;
         if (ending === "running cancellation") stop.abort();
@@ -3817,7 +3831,7 @@ for (const [ending, status, cost, quote] of [
         episode }]);
     } else if (storageFailure) assert.match(content,
       fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
-    else if (ending === "fixed episode") assert.match(content, /before the worker produced a response/u);
+    else if (fixed) assert.match(content, /before the worker produced a response/u);
     else if (ending === "compressor failure" || ending === "fallback") assert.match(content, /Raw final worker output follows\./u);
     assert.equal(f.manager.occupancy().running.length, 0);
     if (ending === "failed episode") {

@@ -823,7 +823,10 @@ test("a recorded single-line edit with many changed words takes the simple form"
 	assert.match(strip(f.render(true)), /old end[\s\S]*new end[\s\S]*Large part shown/);
 });
 
-function commands(t: TestContext) {
+function commands(t: TestContext, options: {
+	elapsed?: () => number;
+	onRender?: (dialog: TranscriptDialog) => void;
+} = {}) {
 	const { cwd, file } = fixture(t);
 	initTheme("dark", false);
 	const theme = { fg: (_color: string, text: string) => text } as Theme;
@@ -839,7 +842,7 @@ function commands(t: TestContext) {
 		inspectionThread: (id: string) => store.threads.get(id),
 		inspectionStatus: (record: ThreadRecord) => record.status === "queued" && record.id === "t3" ? "cancelled" : record.status,
 		inspectionTranscript: (record: ThreadRecord) => record.transcript ?? liveReference,
-		inspectionValues: () => ({}),
+		inspectionValues: () => ({ timeMs: options.elapsed?.() }),
 		inspectionWarnings: (record: ThreadRecord) => record.transcriptWarnings ?? [],
 	} as unknown as ThreadManager;
 	const editor = { setText() {}, getText: () => "draft", onSubmit() {} };
@@ -852,7 +855,7 @@ function commands(t: TestContext) {
 	let expanded = false;
 	const tui = {
 		mode: "fullscreen", terminal: { rows: 10 },
-		requestRender() {},
+		requestRender() { if (overlay) options.onRender?.(overlay); },
 		getFocusedComponent: () => focus,
 		showOverlay(dialog: TranscriptDialog) {
 			overlay = dialog; mounts++; focus = dialog; dialog.focused = true;
@@ -1120,6 +1123,26 @@ test("header, warnings, command notices, list and completion use safe one-line t
 	assert.doesNotMatch(f.paint(160), /drop|\u202e|\x00/);
 });
 
+test("dialog timer requests a new frame with the next second and transcript message", { timeout: 2000 }, async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+	const frames: string[][] = [];
+	const f = commands(t, {
+		elapsed: () => Date.now(),
+		onRender: dialog => frames.push(dialog.render(80).map(strip)),
+	});
+	await f.send("t1");
+	await immediate();
+	t.mock.timers.tick(900);
+	assert.equal(frames.at(-1)?.[0], "Slate thread t1 | Running | 0:00", "The timer requested a frame before one second");
+	const before = frames.length;
+	appendFileSync(f.file, line(user("message after the first frame")));
+	t.mock.timers.tick(150);
+	assert.equal(frames.length, before + 1, "The next timer tick requested a frame");
+	const frame = frames.at(-1)!;
+	assert.equal(frame[0], "Slate thread t1 | Running | 0:01");
+	assert.match(frame.join("\n"), /message after the first frame/u, "The timer read the new transcript message");
+});
+
 test("unwritten running sessions and damaged files keep their useful context", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.thread.transcript = undefined;
@@ -1135,6 +1158,11 @@ test("unwritten running sessions and damaged files keep their useful context", {
 	assert.match(f.paint(), /damaged record/);
 	f.size(2);
 	assert.equal(f.paint().split("\n").length, 2);
+	const width = 12;
+	const narrow = f.paint(width).split("\n");
+	assert.equal(narrow.length, 2);
+	assert.ok(visibleWidth(narrow[0]!) <= width, "The header fits in a narrow two-row dialog");
+	assert.ok(visibleWidth(narrow[1]!) <= width, "The footer fits in a narrow two-row dialog");
 	rmSync(f.file);
 	await until(() => !f.overlay);
 	assert.equal(f.overlay, undefined);
