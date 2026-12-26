@@ -185,16 +185,23 @@ export class TranscriptDialog implements Component {
 		return this.collect({ row: cursor.row, line }, amount);
 	}
 
+	private remember(cursor: Cursor | undefined): void {
+		// A separator follows the last content line even when the row changes height.
+		const lines = cursor && this.lines(cursor.row);
+		this.position = lines?.at(-1) === "" && cursor?.line === lines.length - 1 ?
+			{ row: cursor.row, line: Infinity } : cursor;
+	}
+
 	private move(delta: number): void {
 		const pending = this.pending(this.page + 1);
 		const start = pending && pending.length > this.page ? pending[0] : this.tail()[0];
 		if (!start) return;
 		if (delta < 0) {
 			const lines = this.backwards(start.row, start.line, 1 - delta);
-			if (lines.length > 1) this.position = lines.at(-1);
+			if (lines.length > 1) this.remember(lines.at(-1));
 		} else if (delta > 0) {
 			const lines = this.collect(start, delta + this.page + 1);
-			this.position = lines.length <= delta + this.page ? undefined : lines[delta];
+			this.remember(lines.length <= delta + this.page ? undefined : lines[delta]);
 			if (!this.position) this.unread = false;
 		}
 	}
@@ -254,7 +261,7 @@ export class TranscriptDialog implements Component {
 				const visible = this.pending(this.page + 1);
 				if (visible && visible.length > this.page) {
 					this.painted = visible.slice(0, this.page);
-					this.position = this.painted[0];
+					this.remember(this.painted[0]);
 				} else {
 					this.position = undefined;
 					this.unread = false;
