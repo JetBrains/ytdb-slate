@@ -1114,7 +1114,7 @@ export function registerSlateHandoff(
 				const savedLevel = pending.thinkingLevel;
 				const validSavedLevel = isThinkingLevel(savedLevel);
 				if (!validSavedLevel && savedLevel !== undefined) {
-					reportFailure(ctx, "slate: the saved handoff thinking level is invalid. Slate will use the policy level if available.");
+					reportFailure(ctx, "slate: the saved handoff thinking level is invalid. Slate will use the fixed level from the model routing policy if available.");
 				}
 				const requiredEffort = validSavedLevel ? savedLevel : runtime.effortFor(mapping.logicalModel);
 				if (!requiredEffort) {

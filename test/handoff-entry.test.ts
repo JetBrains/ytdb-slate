@@ -412,7 +412,7 @@ for (const saved of [undefined, "turbo", 42]) test(`adoption falls back to the p
   assert.equal(child.store.paused, false);
   assert.equal(child.pi.getThinkingLevel(), "max");
   assert.deepEqual(child.warnings.filter((text) => !text.startsWith("slate: handoff state restored (")), saved === undefined ? [] : [
-    "slate: the saved handoff thinking level is invalid. Slate will use the policy level if available.",
+    "slate: the saved handoff thinking level is invalid. Slate will use the fixed level from the model routing policy if available.",
   ]);
 });
 

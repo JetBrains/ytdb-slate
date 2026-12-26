@@ -46,7 +46,8 @@ The hard command accepts the four purpose options listed below.
 
 With the setting off, a handoff replaces the main session and restores its threads and episodes.
 Slate restores the saved thinking level after it restores the model.
-Slate uses the policy level if the saved level is missing or invalid, and warns if the saved level is invalid.
+If the saved level is missing or invalid, Slate uses the fixed thinking level that the model routing policy sets for that model.
+Slate warns if the saved level is invalid.
 Use `/slate handoff [--track-boundary|--post-check|--context-budget|--user-request] [focus]`.
 The leading option records the purpose separately from the focus and kickoff template.
 A bare new request means `user-request`.
