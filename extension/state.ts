@@ -141,6 +141,9 @@ export interface ThreadRecord {
 	taskPrefixLength?: number;
 	selectedModel?: string;
 	selectedEffort?: string;
+	finalTimeMs?: number;
+	finalCostUsd?: number;
+	finalContextTokens?: number;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -438,7 +441,7 @@ function counter(value: unknown): number | undefined {
 function tokenQuantity(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
-function moneyAmount(value: unknown): number | undefined {
+function nonnegativeNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
@@ -551,6 +554,9 @@ export const ADOPTED_THREAD_FIELDS = {
 	taskPrefixLength: true,
 	selectedModel: true,
 	selectedEffort: true,
+	finalTimeMs: true,
+	finalCostUsd: true,
+	finalContextTokens: true,
 	createdAt: true,
 	updatedAt: true,
 } satisfies Record<keyof Required<ThreadRecord>, true>;
@@ -689,6 +695,9 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		...(t.taskPrefixLength === undefined ? {} : { taskPrefixLength: keep("taskPrefixLength", t.taskPrefixLength, counter(t.taskPrefixLength)) }),
 		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
 		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
+		...(t.finalTimeMs === undefined ? {} : { finalTimeMs: keep("finalTimeMs", t.finalTimeMs, nonnegativeNumber(t.finalTimeMs)) }),
+		...(t.finalCostUsd === undefined ? {} : { finalCostUsd: keep("finalCostUsd", t.finalCostUsd, nonnegativeNumber(t.finalCostUsd)) }),
+		...(t.finalContextTokens === undefined ? {} : { finalContextTokens: keep("finalContextTokens", t.finalContextTokens, tokenQuantity(t.finalContextTokens)) }),
 		createdAt: keep("createdAt", t.createdAt, num(t.createdAt)) ?? now,
 		updatedAt: keep("updatedAt", t.updatedAt, num(t.updatedAt)) ?? now,
 	};
@@ -767,16 +776,16 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 		...(keep("contextTokens", e.contextTokens, tokenQuantity(e.contextTokens)) !== undefined
 			? { contextTokens: tokenQuantity(e.contextTokens) }
 			: {}),
-		...(keep("workerCostUsd", e.workerCostUsd, moneyAmount(e.workerCostUsd)) !== undefined
-			? { workerCostUsd: moneyAmount(e.workerCostUsd) }
+		...(keep("workerCostUsd", e.workerCostUsd, nonnegativeNumber(e.workerCostUsd)) !== undefined
+			? { workerCostUsd: nonnegativeNumber(e.workerCostUsd) }
 			: {}),
 		...(compressorUsage !== undefined ? { compressorUsage } : {}),
-		...(keep("compressorCostUsd", e.compressorCostUsd, moneyAmount(e.compressorCostUsd)) !== undefined
-			? { compressorCostUsd: moneyAmount(e.compressorCostUsd) }
+		...(keep("compressorCostUsd", e.compressorCostUsd, nonnegativeNumber(e.compressorCostUsd)) !== undefined
+			? { compressorCostUsd: nonnegativeNumber(e.compressorCostUsd) }
 			: {}),
 		...(compactionUsage !== undefined ? { compactionUsage } : {}),
-		...(keep("compactionCostUsd", e.compactionCostUsd, moneyAmount(e.compactionCostUsd)) !== undefined
-			? { compactionCostUsd: moneyAmount(e.compactionCostUsd) }
+		...(keep("compactionCostUsd", e.compactionCostUsd, nonnegativeNumber(e.compactionCostUsd)) !== undefined
+			? { compactionCostUsd: nonnegativeNumber(e.compactionCostUsd) }
 			: {}),
 		createdAt: keep("createdAt", e.createdAt, num(e.createdAt)) ?? Date.now(),
 	};

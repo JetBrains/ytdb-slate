@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI, type TuiMouseEvent, Container, VStack, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { type createTranscriptClick, prepareRowLine, protectDisplay } from "./render.ts";
+import { type createTranscriptClick, formatThreadTime, prepareRowLine, protectDisplay } from "./render.ts";
 import type { ThreadOccupancy } from "./threads.ts";
 
 export const THREAD_PANEL_WIDGET = "slate-thread-panel";
@@ -56,13 +56,6 @@ function label(value: string | undefined): string {
 	return splitSpacing(text);
 }
 
-function duration(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	const minutes = Math.floor(seconds / 60);
-	const ss = String(seconds % 60).padStart(2, "0");
-	return minutes < 60 ? `${minutes}:${ss}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${ss}`;
-}
-
 type PanelTarget = { row: number; start: number; end: number; id: string };
 
 export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain,
@@ -75,63 +68,54 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 	return lines;
 }
 
+type PanelEntry = { id: string; label: string; time: string };
+
 function renderPanelContent(state: ThreadOccupancy, now: number, width: number, lineLimit: number, dim: Dim,
 	targets?: PanelTarget[]): string[] {
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
 	const count = `${state.running.length} running${state.waiting ? `, ${state.waiting} waiting` : ""}`;
 	const summary = () => [dim(cut(count, width))];
-	const entries = state.running.slice(0, 8).map((thread) => ({ ...thread, time: duration(now - thread.started) }));
-	let columns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
-	let cellWidth = width;
-	let shown = 0;
-	let withCount = false;
-	for (; columns >= 1; columns--) {
-		cellWidth = Math.floor((width - 3 * (columns - 1)) / columns);
+	const entries = state.running.map(({ id, label, started, finalTimeMs }) => ({ id, label, time: formatThreadTime(finalTimeMs ?? now - started) }));
+	const maxColumns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
+	let best: { width: number; lines: number; entries: PanelEntry[]; withCount: boolean } | undefined;
+	for (let columns = 1; columns <= maxColumns; columns++) {
+		const cellWidth = Math.floor((width - 3 * (columns - 1)) / columns);
 		const capacity = columns * lineLimit;
-		shown = Math.min(entries.length, capacity);
-		while (shown > 0) {
-			withCount = state.waiting > 0 || shown < state.running.length;
-			const lines = Math.ceil((shown + Number(withCount)) / columns);
-			if (shown + Number(withCount) <= capacity && entries.slice(0, shown).every((entry, i) => {
-				const start = Math.floor(i / lines) * lines;
-				const idWidth = Math.max(...entries.slice(start, Math.min(start + lines, shown)).map(({ id }) => id.length));
-				return idWidth + 1 + entry.time.length <= cellWidth;
-			})) break;
-			shown--;
-		}
-		withCount = state.waiting > 0 || shown < state.running.length;
-		if (columns === 1 || !withCount || visibleWidth(count) <= cellWidth) break;
+		const eligible = entries.filter(({ id, time }) => id.length + 1 + time.length <= cellWidth);
+		const withCount = state.waiting > 0 || eligible.length < entries.length || eligible.length > capacity;
+		if (withCount && columns > 1 && visibleWidth(count) > cellWidth) continue;
+		const shown = Math.min(eligible.length, capacity - Number(withCount));
+		if (shown <= (best?.entries.length ?? 0)) continue;
+		const lines = Math.ceil((shown + Number(withCount)) / columns);
+		best = { width: cellWidth, lines, entries: eligible.slice(0, shown), withCount };
 	}
-	if (!shown) return summary();
-	const lines = Math.ceil((shown + Number(withCount)) / columns);
+	if (!best) return summary();
+	const { width: cellWidth, lines, entries: shown, withCount } = best;
+	const cells = shown.length + Number(withCount);
 	const output = Array.from({ length: lines }, () => "");
 	const entriesDrawn: PanelTarget[] = [];
-	for (let i = 0; i < shown + Number(withCount); i++) {
+	for (let i = 0; i < cells; i++) {
 		const row = i % lines;
-		const entry = i < shown ? entries[i] : undefined;
+		const entry = shown[i];
 		let text = count;
-		let details = "";
 		if (entry) {
 			const start = i - row;
-			const idWidth = Math.max(...entries.slice(start, Math.min(start + lines, shown)).map(({ id }) => id.length));
-			const prefix = `${entry.id.padStart(idWidth)} ${entry.time}`;
+			const idWidth = Math.max(...shown.slice(start, start + lines).map(({ id }) => id.length));
+			const prefix = `${entry.id.padStart(Math.min(idWidth, cellWidth - 1 - entry.time.length))} ${entry.time}`;
 			const description = label(entry.label);
-			const full = description ? `${prefix} ${description}` : prefix;
-			text = prefix.length === cellWidth ? prefix : cut(full, cellWidth);
-			if (entry.model && entry.effort && text === full) {
-				const suffix = ` ${label(entry.model)} ${label(entry.effort)}`;
-				if (visibleWidth(full + suffix) <= cellWidth) details = suffix;
-			}
+			const space = cellWidth - prefix.length - 1;
+			text = space > 0 && description ? `${prefix} ${cut(description, space)}` : prefix;
 		} else if (visibleWidth(text) > cellWidth) {
 			text = cut(text, cellWidth);
 		}
-		const padding = i + lines < shown + Number(withCount) ? " ".repeat(Math.max(0, cellWidth - visibleWidth(text + details))) : "";
+		const textWidth = visibleWidth(text);
+		const padding = i + lines < cells ? " ".repeat(Math.max(0, cellWidth - textWidth)) : "";
 		if (targets && entry) {
 			const start = Math.floor(i / lines) * (cellWidth + 3);
 			entriesDrawn.push({ row, start: start + text.length - text.trimStart().length,
-				end: start + visibleWidth(text + details), id: entry.id });
+				end: start + textWidth, id: entry.id });
 		}
-		const cell = entry ? text + (details ? dim(details) : "") : dim((i >= lines ? LTR : "") + text);
+		const cell = entry ? text : dim((i >= lines ? LTR : "") + text);
 		output[row] = output[row]! + (i >= lines ? ` ${LTR}${dim("|")} ` : "") + ISOLATE + cell + END_ISOLATE + padding;
 	}
 	if (!output.every((line) => visibleWidth(prepareRowLine(line, " ")) <= width)) return summary();

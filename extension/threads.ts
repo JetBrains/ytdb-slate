@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { isMissingTranscript, openTranscript, transcriptReference } from "./transcript-file.ts";
 import { closeSync } from "node:fs";
-import { ActionDisplayProgress, type DisplayDetails, type RowStatus } from "./render.ts";
+import { ActionDisplayProgress, type DisplayDetails } from "./render.ts";
 import { WORKER_STEP_TOOL } from "./worker-step.ts";
 import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
@@ -150,20 +150,7 @@ export interface UsageStats {
 	contextTokens: number;
 }
 
-export interface DispatchProgress {
-	displayStatus?: RowStatus;
-	displayStatusReason?: string;
-	displayActivity?: string;
-	displayStep?: string;
-	displayFailure?: string;
-	displayWarning?: boolean;
-	displayFailureReason?: string;
-	displayWarningSummary?: string;
-	displayWaitingWarning?: string;
-	displayPreview?: string;
-	displayAnswer?: string;
-	displayReason?: string;
-	warnings?: readonly string[];
+export interface DispatchProgress extends DisplayDetails {
 	threadId: string;
 	threadName: string;
 	lines: string[];
@@ -313,8 +300,7 @@ export interface RunningThread {
 	readonly id: string;
 	readonly label: string;
 	readonly started: number;
-	readonly model?: string;
-	readonly effort?: string;
+	readonly finalTimeMs?: number;
 }
 
 export interface ThreadOccupancy {
@@ -329,17 +315,17 @@ class Semaphore {
 	constructor(limit: number) {
 		this.limit = limit;
 	}
-	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<number> {
+	async acquire(signal?: AbortSignal, onStop?: () => void, onWait?: () => void): Promise<void> {
 		if (this.active < this.limit) {
 			this.active++;
-			return performance.now();
+			return;
 		}
 		// Wait for a slot transferred directly by release(); do NOT increment
 		// here — the releasing side keeps `active` unchanged when handing over.
-		return await new Promise<number>((resolve, reject) => {
+		return await new Promise<void>((resolve, reject) => {
 			const transfer = () => {
 				signal?.removeEventListener("abort", stop);
-				resolve(performance.now());
+				resolve();
 			};
 			const stop = () => {
 				this.waiters.splice(this.waiters.indexOf(transfer), 1);
@@ -364,7 +350,7 @@ class Semaphore {
 }
 
 export class ThreadManager {
-	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread }>();
+	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread; display: ActionDisplayProgress }>();
 	private readonly slotWaiters = new Map<string, AbortSignal | undefined>();
 	private live = new Map<string, WorkerSession>();
 	/** Action-local request owners. Removed and invalidated before shutdown awaits. */
@@ -461,6 +447,32 @@ export class ThreadManager {
 	inspectionStatus(thread: ThreadRecord): ThreadRecord["status"] {
 		if (this.slotHolders.get(thread.id)?.thread === thread) return "running";
 		return thread.status === "queued" && this.slotWaiters.get(thread.id)?.aborted ? "cancelled" : thread.status;
+	}
+
+	inspectionValues(thread: ThreadRecord): { timeMs?: number; costUsd?: number; contextTokens?: number } {
+		const slot = this.slotHolders.get(thread.id);
+		if (slot?.thread === thread) {
+			const { display, running } = slot;
+			return { timeMs: display.finalTimeMs ?? performance.now() - running.started,
+				costUsd: display.costUsd, contextTokens: display.contextTokens };
+		}
+		if (thread.status === "queued" || thread.status === "running") return {};
+		const { finalTimeMs, finalCostUsd, finalContextTokens } = thread;
+		if (finalTimeMs !== undefined || finalCostUsd !== undefined || finalContextTokens !== undefined) {
+			return { timeMs: finalTimeMs, costUsd: finalCostUsd, contextTokens: finalContextTokens };
+		}
+		const episode = thread.episodeId === undefined ? undefined : this.store.episodes.get(thread.episodeId);
+		const parts = [episode?.workerCostUsd, episode?.compressorCostUsd, episode?.compactionCostUsd];
+		return {
+			costUsd: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
+			contextTokens: episode?.contextTokens,
+		};
+	}
+
+	private retainDisplayValues(thread: ThreadRecord, display: ActionDisplayProgress): void {
+		thread.finalTimeMs = display.finalTimeMs;
+		thread.finalCostUsd = display.costUsd;
+		thread.finalContextTokens = display.contextTokens;
 	}
 
 	inspectionTranscript(thread: ThreadRecord): string | undefined {
@@ -952,7 +964,7 @@ export class ThreadManager {
 		let acquired = false;
 		let shutdown = async (): Promise<void> => {};
 		let captureErrorAnswer = () => {};
-		const display = new ActionDisplayProgress();
+		const display = new ActionDisplayProgress(opts.model, initialRoute?.effort);
 		let result: DispatchResult | undefined;
 		let failure: { error: unknown; stopOnly?: boolean } | undefined;
 		const warnings: string[] = [];
@@ -981,6 +993,7 @@ export class ThreadManager {
 			thread.status = signal?.aborted ? "cancelled" : "failed";
 			thread.outcomeReason = reason;
 			thread.updatedAt = Date.now();
+			this.retainDisplayValues(thread, display);
 			try { this.saveAction(thread, ctx, true, "save terminal state"); } catch { /* The record stays in memory. */ }
 		};
 		const checkStop = () => {
@@ -992,21 +1005,22 @@ export class ThreadManager {
 		try {
 			if (independent) this.saveAction(thread, ctx, true, "save waiting state");
 			if (signal?.aborted) checkStop();
-			const started = await this.semaphore.acquire(independent ? signal : undefined, () => {
+			await this.semaphore.acquire(independent ? signal : undefined, () => {
 				display.status = "cancelled";
 				retainEarlyOutcome(String(signal?.reason ?? OWNER_STOP_REASON));
 			}, () => {
 					this.slotWaiters.set(thread.id, signal);
-					progress?.update(() => ({ threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
+					progress?.update(() => ({ ...display.details(), threadId: thread.id, threadName: thread.name, done: false, displayStatus: "waiting",
 						lines: [], usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 },
 						warnings: [...warnings] }));
 				});
 			acquired = true;
 			this.slotWaiters.delete(thread.id);
 			checkStop();
-			this.slotHolders.set(thread.id, { thread, running: Object.freeze({
+			const started = display.started = performance.now();
+			this.slotHolders.set(thread.id, { thread, display, running: Object.freeze({
 				id: thread.id, label: thread.description || thread.name, started,
-				model: initialRoute?.logicalModel, effort: initialRoute?.effort,
+				get finalTimeMs() { return display.finalTimeMs; },
 			}) });
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
@@ -1016,6 +1030,7 @@ export class ThreadManager {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
 		} catch (error) {
+			display.stopTime();
 			failure = { error, stopOnly: error instanceof DispatchStop };
 			if (independent) retainEarlyOutcome(signal?.aborted ? String(signal.reason ?? OWNER_STOP_REASON) : sanitizeForNotify(error instanceof Error ? error.message : String(error), 200));
 		} finally {
@@ -1084,7 +1099,7 @@ export class ThreadManager {
 			for (const warning of cleanupWarnings) display.warn(warning);
 			const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
 			opts.onErrorDisplay?.({ threadId: thread.id, threadName: thread.name, type: thread.type,
-				episodeId: thread.episodeId, displaySelectedModel: opts.model, ...display.details(), displayReason: reason, displayFailureReason: reason,
+				episodeId: thread.episodeId, ...display.details(), displayReason: reason, displayFailureReason: reason,
 				...(display.status === "cancelled" && !failure.stopOnly ? { displayAdditionalError: reason } : {}),
 				warnings: [...warnings, ...cleanupWarnings] });
 			throw failure.error;
@@ -1123,6 +1138,11 @@ export class ThreadManager {
 		};
 		const compactionUsage: EpisodeUsage = {};
 		let compactionCostUsd: number | undefined;
+		const updateDisplayCost = (compressorCostUsd?: number) => {
+			if (workerCostUsd !== undefined || compactionCostUsd !== undefined || compressorCostUsd !== undefined) {
+				display.costUsd = (workerCostUsd ?? 0) + (compressorCostUsd ?? 0) + (compactionCostUsd ?? 0);
+			}
+		};
 		const seenCompactionEvents = new WeakSet<object>();
 		const addCompactionUsage = (reported: (EpisodeUsage & { cost?: { total?: number } }) | undefined) => {
 			if (reported === undefined) return;
@@ -1131,7 +1151,10 @@ export class ThreadManager {
 				if (value !== undefined) compactionUsage[field] = (compactionUsage[field] ?? 0) + value;
 			}
 			const cost = reported.cost?.total;
-			if (cost !== undefined) compactionCostUsd = (compactionCostUsd ?? 0) + cost;
+			if (cost !== undefined) {
+				compactionCostUsd = (compactionCostUsd ?? 0) + cost;
+				updateDisplayCost();
+			}
 		};
 		const emit = (done: boolean, status?: "ok" | "failed") => {
 			if (done && status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
@@ -1154,11 +1177,9 @@ export class ThreadManager {
 		};
 		const saveAndClose = async (operation: string, close: () => Promise<void>, episodeError?: EpisodePersistenceError) => {
 			let saveError: unknown;
-			const save = () => {
-				try { this.saveAction(thread, ctx, independent, operation, episodeError); }
-				catch (error) { saveError = error; }
-			};
-			save();
+			this.retainDisplayValues(thread, display);
+			try { this.saveAction(thread, ctx, independent, operation, episodeError); }
+			catch (error) { saveError = error; }
 			await close();
 			return saveError;
 		};
@@ -1407,11 +1428,13 @@ export class ThreadManager {
 				if (reportedCost !== undefined) {
 					workerCostUsd = (workerCostUsd ?? 0) + reportedCost;
 					usage.cost += reportedCost;
+					updateDisplayCost();
 				}
 				const contextTokens = msg.usage?.totalTokens;
 				if (typeof contextTokens === "number" && Number.isFinite(contextTokens) && Number.isInteger(contextTokens) && contextTokens >= 0) {
 					reportedContextTokens = contextTokens;
 					usage.contextTokens = contextTokens;
+					if (contextTokens > 0) display.contextTokens = contextTokens;
 				}
 				if (!justSteps) {
 					display.response();
@@ -1763,6 +1786,8 @@ export class ThreadManager {
 		}
 
 		if (aborted) {
+			display.stopTime();
+			captureErrorAnswer();
 			// Apply-time rejection occurs before the worker call. Remove the accepted
 			// placeholder so an unbilled abort leaves neither a thread nor an episode.
 			this.removeThread(thread, aborted instanceof DispatchStop ? "cancelled" : "failed", aborted.message);
@@ -1790,6 +1815,8 @@ export class ThreadManager {
 			else diagnostics ??= cancellationReason();
 		}
 		if (cancelledAction && !frozenCompletedFacts?.hasFacts) {
+			display.stopTime();
+			captureErrorAnswer();
 			const reason = independent || cancelledDuringStartup ? cancellationReason() : signal?.aborted === true ? "cancelled by the caller" : "cancelled during session teardown";
 			thread.status = "cancelled";
 			thread.outcomeReason = reason;
@@ -1860,6 +1887,7 @@ export class ThreadManager {
 					diagnostics: reason, workerModel: ranModel, workerCostUsd: totalActionCost, runtimeFolder: this.runtimeFolder,
 				});
 			} catch (error) {
+				display.stopTime();
 				const storageCause = error instanceof EpisodePersistenceError ? error.originalError : error;
 				const storageDetail = sanitizeForNotify(storageCause instanceof Error ? storageCause.message : String(storageCause), 200);
 				const storageReason = `failure episode persistence failed: ${storageDetail}`;
@@ -1876,6 +1904,7 @@ export class ThreadManager {
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
 				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
 			}
+			display.stopTime();
 			const episode: EpisodeRecord = {
 				id: episodeId, threadId: thread.id, task: opts.task, status: "failed", file: failed.file,
 				reason: opts.reason!, logicalModel: opts.model!,
@@ -1999,6 +2028,8 @@ export class ThreadManager {
 				stopWithoutRequest: independent,
 			});
 		} catch (error) {
+			display.stopTime();
+			updateDisplayCost(error instanceof EpisodePersistenceError ? error.costUsd : undefined);
 			// The live session has grown, but no episode will publish its new cache and
 			// prefix evidence. The next choice must not reuse the older measurements.
 			// Compression includes the episode-file write. If that write fails, the
@@ -2053,6 +2084,9 @@ export class ThreadManager {
 			throw new Error(appendLifecycleWarnings(`${persistenceMessage}${saveDetail}`));
 		}
 
+		display.stopTime();
+		updateDisplayCost(compressed.costUsd);
+		display.summary = compressed.summary;
 		const episode: EpisodeRecord = {
 			id: episodeId,
 			threadId: thread.id,

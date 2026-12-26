@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
 import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
-import { displayLabel, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
+import { displayLabel, isThreadType, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -45,7 +45,11 @@ export interface DisplayDetails {
 	displayReason?: string;
 	displayAdditionalError?: string;
 	displaySelectedModel?: string;
+	displaySelectedEffort?: string;
 	displayTotalCost?: string;
+	displayContextTokens?: number;
+	displayFinalTimeMs?: number;
+	displaySummary?: string;
 	count?: number;
 	failedCount?: number;
 }
@@ -128,8 +132,30 @@ function workerTextTail(content: readonly WorkerTextBlock[] = [], trimEnd = fals
 	return tail;
 }
 
+export function formatThreadTime(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	const minutes = Math.floor(seconds / 60);
+	const ss = String(seconds % 60).padStart(2, "0");
+	return minutes < 60 ? `${minutes}:${ss}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${ss}`;
+}
+
 function fullLine(value: unknown): string {
 	return typeof value === "string" ? protectDisplay(value.replace(/[\v\f\u0085]/gu, " "), true).trim() : "";
+}
+
+export function formatThreadModel(model: unknown, effort: unknown): string {
+	const name = fullLine(model);
+	const level = short(effort);
+	return name && level ? `${name}/${level}` : name || level;
+}
+
+export function formatThreadCost(cost: number | undefined): string {
+	return cost === undefined ? "" : `$${cost.toFixed(4)}`;
+}
+
+export function formatThreadContext(count: unknown): string {
+	if (typeof count !== "number" || !Number.isInteger(count) || count <= 0) return "";
+	return `${count < 1000 ? count : `${Math.round(count / 1000)}k`} context`;
 }
 
 function inspection(value: unknown): string {
@@ -228,21 +254,30 @@ function callText(tool: string, label: string, args: unknown, theme: ThemeLike, 
 class ThreadRow extends RowText {
 	private readonly marked: RowText;
 	private readonly reason: RowText;
-	private readonly warningsAndFacts: RowText[];
+	private readonly warnings: RowText[];
+	private readonly summary: Text;
 	private cache?: { width: number; lines: string[] };
 
-	constructor(status: string, reason: string, marked: string, warningsAndFacts: string[]) {
+	constructor(status: string, reason: string, marked: string, summary: string, warnings: string[]) {
 		super(status, true);
 		this.reason = new RowText(reason, true);
 		this.marked = new RowText(marked, false, true);
-		this.warningsAndFacts = warningsAndFacts.map(line => new RowText(line, true));
+		this.summary = new Text(summary, 0, 0);
+		this.warnings = warnings.map(line => new RowText(line, true));
 	}
 
 	override render(width: number): string[] {
 		if (width < 1) return [];
 		if (this.cache?.width === width) return this.cache.lines;
-		const lines = [...super.render(width), ...this.reason.render(width), ...this.marked.render(width),
-			...this.warningsAndFacts.flatMap(row => row.render(width))];
+		const prefix = width > 2 ? "│ " : "│";
+		const summary = this.summary.render(Math.max(1, width - prefix.length))
+			.flatMap(line => width === 1 ? [prefix] : fitRowLine(line, width, prefix));
+		if (summary.length > DISPLAY_LINES) {
+			const omitted = summary.length - DISPLAY_LINES + 1;
+			summary.splice(DISPLAY_LINES - 1, omitted, ...fitRowLine(`… (${omitted} lines not shown)`, width));
+		}
+		const lines = [...super.render(width), ...this.reason.render(width), ...this.marked.render(width), ...summary,
+			...this.warnings.flatMap(row => row.render(width))];
 		this.cache = { width, lines };
 		return lines;
 	}
@@ -256,8 +291,10 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 	const reason = status === "cancelled" ? CANCELLED_REASON :
 		statusReason || fullReason || fullLine(details.displayFailureReason) || fullLine(errorText) ||
 		(status === "failed" ? fullLine(details.displayFailure) || "Action failed." : "");
+	const summary = finished && typeof details.displaySummary === "string"
+		? protectDisplay(details.displaySummary).replace(/[\u2028\u2029]/gu, "\n").trimEnd() : "";
 	const body = live ? details.displayPreview : finished ? details.displayAnswer : undefined;
-	const marked = typeof body === "string" ? workerTextTail([{ type: "text", text: body }], !live) : "";
+	const marked = !summary && typeof body === "string" ? workerTextTail([{ type: "text", text: body }], !live) : "";
 	const messages = strings(details.warnings);
 	const waitingWarning = fullLine(details.displayWaitingWarning);
 	if (waitingWarning && !messages.some(message => fullLine(message) === waitingWarning)) messages.unshift(waitingWarning);
@@ -265,21 +302,13 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 	if (warnings.length === 0 && details.displayWarning === true) {
 		warnings.push(`⚠ ${fullLine(details.displayWarningSummary) || "Action warning."}`);
 	}
-	if (finished) {
-		const facts = [["thread ID", details.threadId], ["type", details.type], ["selected model", details.displaySelectedModel],
-			["episode ID", details.episodeId], ["total cost", details.displayTotalCost]];
-		const available = facts.flatMap(([label, value]) => {
-			const field = short(fullLine(value));
-			return field ? [`${label}: ${field}`] : [];
-		});
-		if (available.length) warnings.push(available.join(" · "));
-	}
 	const reported = status === "cancelled"
 		? [reason, statusReason, statusReason ? fullReason : "", fullLine(details.displayAdditionalError)]
 		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
-	if (!marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
-	return new ThreadRow(title, reasons.join("\n"), marked, warnings);
+	if (!live && marked) reasons.push("Last message of the worker:");
+	if (!summary && !marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
+	return new ThreadRow(title, reasons.join("\n"), marked, summary, warnings);
 }
 
 function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
@@ -307,10 +336,35 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 	}
 }
 
+type ThreadRowState = { title?: string };
+
+function threadTitle(details: Record<string, unknown>, args: unknown, finished: boolean, theme: ThemeLike): string | undefined {
+	const id = renderThreadId(details.threadId);
+	if (!id) return undefined;
+	const data = object(args);
+	const label = threadDescription(readLabelField(data, "description")) ||
+		short(readLabelField(data, "name"), 60) || short(details.threadName, 60);
+	const elapsed = details.displayFinalTimeMs;
+	const time = finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
+		? formatThreadTime(elapsed) : "";
+	return [theme.fg("toolTitle", theme.bold(id)), time, label].filter(Boolean).join(" ");
+}
+
+function threadFacts(details: Record<string, unknown>, waiting: boolean): string {
+	const model = formatThreadModel(details.displaySelectedModel, details.displaySelectedEffort);
+	const saved = short(details.displayTotalCost);
+	const amount = waiting || saved === "≥$0.0000" ? "" : saved.replace(/^≥/u, "");
+	const context = waiting ? "" : formatThreadContext(details.displayContextTokens ?? object(details.usage).contextTokens);
+	const type = isThreadType(details.type) ? details.type : "";
+	return [type, model, amount, context].filter(Boolean).join(" ");
+}
+
 export function renderCompactResult(
 	tool: string, result: unknown, options: DisplayOptions, theme: ThemeLike, context?: DisplayContext,
 	transcript?: TranscriptRowInput,
 ): Text | Component {
+	const rowState = tool === "thread" ? context?.state as ThreadRowState | undefined : undefined;
+	if (rowState) rowState.title = undefined;
 	try {
 		const data = object(result);
 		if (!validDetails(data.details)) return failedDisplay(tool, theme);
@@ -325,17 +379,22 @@ export function renderCompactResult(
 			(tool === "thread" && details.displayStatus === "failed");
 		const partial = !failed && details.done !== true && (context?.isPartial ?? options.isPartial) === true;
 		const expanded = context?.expanded ?? options.expanded;
-		const name = tool === "thread" ? short(details.threadName, 60) || short(readLabelField(object(context?.args), "name"), 60) || tool : tool;
 		const status = cancelled ? "cancelled" : failed ? "failed" : tool !== "thread" ? (partial ? "running" : "done") :
 			details.displayStatus === "waiting" ? "waiting" : details.displayStatus === "running" || (partial && details.done === false) ? "running" :
 				details.displayStatus === "successful" || (details.done === true && details.status === "ok") ? "successful" : "";
 		const reason = cancelled ? CANCELLED_REASON : short(details.displayStatusReason) || short(details.displayFailureReason);
 		const errorReason = tool === "thread" && details.displayStatus === undefined
 			? errorText?.split("\n\nReceived arguments:\n", 1)[0] : undefined;
-		let text = status ? theme.fg(failed ? "error" : partial ? "warning" : "success", `${failed ? "✗" : partial ? "⏳" : "✓"} ${name} ${status}`) : name;
+		const indicator = failed ? "✗" : partial || status === "waiting" || status === "running" ? "⏳" : "✓";
+		let text = status ? theme.fg(failed ? "error" : partial ? "warning" : "success",
+			tool === "thread" ? `${indicator} ${status}` : `${indicator} ${tool} ${status}`) : tool === "thread" ? "" : tool;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
 		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
-		if (step) text = `Step: ${step}\n${text}`;
+		if (tool === "thread") {
+			const facts = threadFacts(details, status === "waiting");
+			text = [step && `Step: ${step}`, facts, text].filter(Boolean).join("\n");
+			if (rowState) rowState.title = threadTitle(details, context?.args, failed || status === "successful" || details.done === true, theme);
+		}
 		const withLabel = (row: Text) => {
 			const id = details.threadId;
 			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
@@ -354,7 +413,8 @@ export function renderCompactResult(
 				? { ...details, lines: tail, earlierLines: Math.max(0, (lines as unknown[]).length - 50) } : data.details;
 			text += `\n${protectDisplay(errorText ?? contentText(result))}\nDetails:\n${inspection(inspected)}`;
 		} else {
-			if (!step && partial && typeof details.displayActivity === "string") text += `\n  ${short(details.displayActivity)}`;
+			const activity = short(details.displayActivity);
+			if (!step && partial && activity) text += `\n  ${activity}`;
 			const showDiagnostics = tool !== "thread" || options.threadDevMode === true || failed;
 			const failure = showDiagnostics ? short(details.displayFailure) : "";
 			if (failure) text += `\n  ${failure}`;
@@ -459,8 +519,22 @@ export function defaultRow(tool: string) {
 	};
 }
 
-export function renderThreadCall(args: unknown, theme: ThemeLike, context?: DisplayContext) {
-	return renderCompactCall("thread", args, theme, context);
+export function renderThreadCall(args: unknown, theme: ThemeLike, context?: DisplayContext): Component {
+	const fallback = renderCompactCall("thread", args, theme, context);
+	const state = context?.state as ThreadRowState | undefined;
+	let title: string | undefined;
+	let row: RowText | undefined;
+	return {
+		invalidate() { fallback.invalidate(); row?.invalidate(); },
+		render(width: number) {
+			// Pi draws interactive rows after both renderers run. Export draws the call first.
+			if (title !== state?.title) {
+				title = state?.title;
+				row = title ? new RowText(title, true) : undefined;
+			}
+			return (row ?? fallback).render(width);
+		},
+	};
 }
 export function createTranscriptClick(open?: (id: string) => void) {
 	let press: { owner: object; id: string; x: number; y: number } | undefined;
@@ -545,6 +619,20 @@ export class ActionDisplayProgress {
 	private preview = "";
 	private answer?: string;
 	private reason?: string;
+	private readonly model?: string;
+	private readonly effort?: string;
+	started?: number;
+	finalTimeMs?: number;
+	costUsd?: number;
+	contextTokens?: number;
+	summary?: string;
+	constructor(model?: string, effort?: string) {
+		this.model = model;
+		this.effort = effort;
+	}
+	stopTime(): void {
+		if (this.started !== undefined) this.finalTimeMs ??= performance.now() - this.started;
+	}
 	previewText(): string { return this.preview; }
 	private appendPreview(text: string): void {
 		if (text) this.preview = displayTail(this.preview ? `${this.preview}\n${text}` : text);
@@ -589,6 +677,12 @@ export class ActionDisplayProgress {
 			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
 			...(this.reason === undefined ? {} : { displayReason: this.reason }),
 			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),
+			...(this.model === undefined ? {} : { displaySelectedModel: this.model }),
+			...(this.effort === undefined ? {} : { displaySelectedEffort: this.effort }),
+			...(this.finalTimeMs === undefined ? {} : { displayFinalTimeMs: this.finalTimeMs }),
+			...(this.costUsd === undefined ? {} : { displayTotalCost: formatThreadCost(this.costUsd) }),
+			...(this.contextTokens === undefined ? {} : { displayContextTokens: this.contextTokens }),
+			...(this.summary === undefined ? {} : { displaySummary: this.summary }),
 			displayActivity: this.activity, displayFailure: this.failure,
 			displayFailureReason: this.failureReason, displayWarning: this.warning,
 			displayWarningSummary: this.warningSummary,

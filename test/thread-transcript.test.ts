@@ -427,18 +427,79 @@ test("initial choices update transcript state without rows across split reads", 
 	assert.doesNotMatch(render(), /initial\/worker|Effort: low/u);
 });
 
-test("transcript boundary uses recorded messages even if they do not draw a row", (t) => {
-	const f = renderer(t);
-	f.rows.append({ type: "compaction", summary: "Earlier summary" });
-	f.rows.append({ type: "thinking_level_change", thinkingLevel: "low" });
-	assert.doesNotMatch(f.render(), /Effort:/u);
-	const noStartup = renderer(t);
-	noStartup.rows.append({ type: "custom_message", customType: "note", content: "Hidden", display: false });
-	assert.equal(noStartup.render(), "");
-	noStartup.rows.append({ type: "thinking_level_change", thinkingLevel: "high" });
-	assert.equal(noStartup.render(), "Effort: high");
-	noStartup.rows.append(user("assigned task"));
-	assert.match(strip(noStartup.render()), /Effort: high[\s\S]*assigned task/u);
+const choice = {
+	model: (modelId: string) => ({ type: "model_change", provider: "provider", modelId }),
+	effort: (thinkingLevel: string) => ({ type: "thinking_level_change", thinkingLevel }),
+};
+const notice = (display: boolean) => ({ type: "custom_message", customType: "note", content: "Notice", display });
+const systemMessage = { type: "message", message: { role: "system", content: "system" } };
+const metadata = { type: "custom", customType: "metadata" };
+const emptyAssistant = { type: "message", message: { role: "assistant", content: [] } };
+const toolMessage = { type: "message", message: { role: "toolResult", toolName: "read", content: "result" } };
+const compacted = { type: "compaction", summary: "Earlier summary" };
+const branched = { type: "branch_summary", summary: "Other summary", fromId: "branch" };
+
+test("only a recorded conversation message ends startup", (t) => {
+	const { rows, render } = renderer(t);
+	for (const record of [choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata,
+		notice(true), choice.model("ready"), systemMessage, choice.effort("low"), compacted, choice.effort("minimal"),
+		branched, choice.model("final-startup"), user("assigned task")]) rows.append(record);
+	assert.match(strip(render()), /Notice[\s\S]*assigned task/u);
+	assert.doesNotMatch(render(), /^(Model|Effort):/mu);
+	assert.equal(rows.model, "provider/final-startup");
+	assert.equal(rows.effort, "minimal");
+	for (const first of [emptyAssistant, toolMessage]) {
+		const { rows, render } = renderer(t);
+		rows.append(first);
+		rows.append(choice.effort("high"));
+		assert.match(render(), /^Effort: high$/mu);
+	}
+});
+
+test("model and effort groups preserve effective choices across every file split", (t) => {
+	const entries = [
+		choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata, notice(true),
+		choice.effort("startup-policy"), user("assigned task"),
+		choice.effort("default-1"), choice.effort("policy-1"), emptyAssistant, choice.effort("after-empty"),
+		{ type: "message", message: { role: "assistant", content: [
+			{ type: "toolCall", id: "read-policy", name: "read", arguments: { path: "policy.txt" } },
+		] } },
+		choice.effort("default-2"), notice(false), systemMessage, metadata, choice.effort("policy-2"),
+		{ ...toolMessage, message: { ...toolMessage.message, toolCallId: "read-policy", content: "matched output" } },
+		choice.effort("after-tool"), choice.model("unused"), choice.model("used"), notice(true), choice.model("next"),
+		choice.effort("policy-3"), choice.model("latest"), compacted, choice.model("after-summary"),
+		branched, choice.model("after-branch"), user("next user message"), choice.model("final"), toolMessage, choice.model("final"),
+	].map(line);
+	const bytes = entries.join("");
+	const { cwd, file } = fixture(t);
+	const readAt = (split: number) => {
+		const { rows, render } = renderer(t);
+		const reader = new TranscriptReader();
+		const read = () => reader.read(cwd, ref, entry => rows.append(entry), false);
+		writeFileSync(file, bytes.slice(0, split));
+		read();
+		render();
+		appendFileSync(file, bytes.slice(split));
+		read();
+		return { text: strip(render()), model: rows.model, effort: rows.effort };
+	};
+	const whole = readAt(bytes.length);
+	const choices = whole.text.split("\n").filter(line => /^(Model|Effort):/u.test(line));
+	assert.deepEqual(choices, [
+		"Effort: policy-1", "Effort: after-empty", "Effort: policy-2", "Effort: after-tool", "Model: provider/used",
+		"Effort: policy-3", "Model: provider/latest", "Model: provider/after-summary", "Model: provider/after-branch",
+		"Model: provider/final", "Model: provider/final",
+	]);
+	assert.equal(whole.model, "provider/final");
+	assert.equal(whole.effort, "policy-3");
+	assert.match(whole.text, /matched output[\s\S]*Effort: policy-2[\s\S]*Effort: after-tool\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
+	assert.match(whole.text, /Model: provider\/final[\s\S]*Result for read: result/u);
+	let boundary = 0;
+	for (const entry of entries) {
+		assert.deepEqual(readAt(boundary), whole, "split at " + boundary);
+		boundary += entry.length;
+	}
+	assert.deepEqual(readAt(11), whole, "split inside a record");
 });
 
 test("recorded context, summaries, model changes and malformed parts stay ordered", (t) => {
@@ -461,8 +522,8 @@ test("recorded context, summaries, model changes and malformed parts stay ordere
 	f.rows.append({ type: "model_change", provider: "recorded", modelId: "after" });
 	assert.match(strip(f.render()), /Compacted from 100 tokens/);
 	const out = strip(f.render(true));
-	assert.match(out, /Model: recorded\/before[\s\S]*Effort: low[\s\S]*Prior result\.[\s\S]*assigned task[\s\S]*\[visible-note\][\s\S]*Recorded note[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
-	assert.doesNotMatch(out, /hidden instructions|opaque|slate-worker-reminder|Recorded reminder/);
+	assert.match(out, /Prior result\.[\s\S]*assigned task[\s\S]*\[visible-note\][\s\S]*Recorded note[\s\S]*Recorded compaction summary[\s\S]*Recorded branch summary[\s\S]*Image not shown[\s\S]*Recorded after[\s\S]*could not be drawn[\s\S]*Recorded unpaired result[\s\S]*Model: recorded\/after/);
+	assert.doesNotMatch(out, /hidden instructions|opaque|slate-worker-reminder|Recorded reminder|Model: recorded\/before|Effort: low/);
 	assert.equal(f.rows.damaged, true);
 	assert.equal(f.rows.model, "recorded/after");
 	assert.equal(f.rows.effort, "low");
@@ -762,7 +823,10 @@ test("a recorded single-line edit with many changed words takes the simple form"
 	assert.match(strip(f.render(true)), /old end[\s\S]*new end[\s\S]*Large part shown/);
 });
 
-function commands(t: TestContext) {
+function commands(t: TestContext, options: {
+	elapsed?: () => number;
+	onRender?: (dialog: TranscriptDialog) => void;
+} = {}) {
 	const { cwd, file } = fixture(t);
 	initTheme("dark", false);
 	const theme = { fg: (_color: string, text: string) => text } as Theme;
@@ -778,6 +842,7 @@ function commands(t: TestContext) {
 		inspectionThread: (id: string) => store.threads.get(id),
 		inspectionStatus: (record: ThreadRecord) => record.status === "queued" && record.id === "t3" ? "cancelled" : record.status,
 		inspectionTranscript: (record: ThreadRecord) => record.transcript ?? liveReference,
+		inspectionValues: () => ({ timeMs: options.elapsed?.() }),
 		inspectionWarnings: (record: ThreadRecord) => record.transcriptWarnings ?? [],
 	} as unknown as ThreadManager;
 	const editor = { setText() {}, getText: () => "draft", onSubmit() {} };
@@ -790,7 +855,7 @@ function commands(t: TestContext) {
 	let expanded = false;
 	const tui = {
 		mode: "fullscreen", terminal: { rows: 10 },
-		requestRender() {},
+		requestRender() { if (overlay) options.onRender?.(overlay); },
 		getFocusedComponent: () => focus,
 		showOverlay(dialog: TranscriptDialog) {
 			overlay = dialog; mounts++; focus = dialog; dialog.focused = true;
@@ -832,6 +897,51 @@ function commands(t: TestContext) {
 		reloadBox() { focus = {}; },
 	};
 }
+
+test("dialog scrolls from a replaced row and clears its new messages flag at the end", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(3);
+	appendFileSync(f.file, line(choice.effort("default")) + line(choice.model("current")));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	assert.equal(f.paint().split("\n")[1], "Model: provider/current");
+	dialog.handleInput("\x1b[A");
+	assert.equal(f.paint().split("\n")[1], "Effort: default");
+
+	appendFileSync(f.file, line(choice.effort("policy")) + line(user("after replacement")));
+	dialog.read();
+	let view = f.paint().split("\n");
+	assert.equal(view[1], "Model: provider/current");
+	assert.equal(view[0], "Slate thread t1 | Running");
+	assert.match(view[2]!, /^New messages/u);
+	dialog.handleInput("\x1b[B");
+	assert.equal(f.paint().split("\n")[1], "Effort: policy");
+	dialog.handleInput("G");
+	view = f.paint().split("\n");
+	assert.doesNotMatch(view[2]!, /New messages/u);
+	dialog.handleInput("g");
+	dialog.handleInput("\x1b[B");
+	assert.match(f.paint(), /assigned task/u);
+});
+
+test("replacement clears the new messages flag on the first frame at the end", { timeout: 2000 }, async (t) => {
+	const f = commands(t);
+	f.size(4);
+	appendFileSync(f.file, line(choice.effort("default ".repeat(14))) + line(choice.model("current")));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	f.paint();
+	dialog.handleInput("\x1b[A");
+	assert.match(f.paint().split("\n")[1]!, /^Effort: default/u);
+
+	appendFileSync(f.file, line(choice.effort("policy")));
+	dialog.read();
+	const view = f.paint().split("\n");
+	assert.deepEqual(view.slice(1, 3), ["Model: provider/current", "Effort: policy"]);
+	assert.doesNotMatch(view[3]!, /New messages/u);
+});
 
 test("questions before and during opening keep focus and the next command can open", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
@@ -989,7 +1099,7 @@ test("stored headers and warnings and entered notices clean distinct payloads", 
 	await f.send("t1");
 	await immediate();
 	const view = f.overlay!.render(160).join("\n");
-	assert.match(view, /Model: modelAmodelZ  end/);
+	assert.match(view, /^Slate thread t1 \| Running \| modelAmodelZ  end/u);
 	assert.match(view, /Warning: warningAwarningZ  end/);
 	assert.doesNotMatch(view, /DROP|[\x85\u2069]/u);
 });
@@ -1008,9 +1118,29 @@ test("header, warnings, command notices, list and completion use safe one-line t
 	assert.equal(f.notices.pop(), "Unknown thread leftright  end.");
 	await f.send("t1");
 	await immediate();
-	assert.match(f.paint(160), /Model: leftright  end \| Effort: max/);
+	assert.match(f.paint(160), /^Slate thread t1 \| Running \| leftright  end\/max/u);
 	assert.match(f.paint(160), /Warning: leftright  end/);
 	assert.doesNotMatch(f.paint(160), /drop|\u202e|\x00/);
+});
+
+test("dialog timer requests a new frame with the next second and transcript message", { timeout: 2000 }, async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 0 });
+	const frames: string[][] = [];
+	const f = commands(t, {
+		elapsed: () => Date.now(),
+		onRender: dialog => frames.push(dialog.render(80).map(strip)),
+	});
+	await f.send("t1");
+	await immediate();
+	t.mock.timers.tick(900);
+	assert.equal(frames.at(-1)?.[0], "Slate thread t1 | Running | 0:00", "The timer requested a frame before one second");
+	const before = frames.length;
+	appendFileSync(f.file, line(user("message after the first frame")));
+	t.mock.timers.tick(150);
+	assert.equal(frames.length, before + 1, "The next timer tick requested a frame");
+	const frame = frames.at(-1)!;
+	assert.equal(frame[0], "Slate thread t1 | Running | 0:01");
+	assert.match(frame.join("\n"), /message after the first frame/u, "The timer read the new transcript message");
 });
 
 test("unwritten running sessions and damaged files keep their useful context", { timeout: 2000 }, async (t) => {
@@ -1028,6 +1158,11 @@ test("unwritten running sessions and damaged files keep their useful context", {
 	assert.match(f.paint(), /damaged record/);
 	f.size(2);
 	assert.equal(f.paint().split("\n").length, 2);
+	const width = 12;
+	const narrow = f.paint(width).split("\n");
+	assert.equal(narrow.length, 2);
+	assert.ok(visibleWidth(narrow[0]!) <= width, "The header fits in a narrow two-row dialog");
+	assert.ok(visibleWidth(narrow[1]!) <= width, "The footer fits in a narrow two-row dialog");
 	rmSync(f.file);
 	await until(() => !f.overlay);
 	assert.equal(f.overlay, undefined);
@@ -1147,8 +1282,8 @@ test("a linked thread with no summary retains its warnings and link after restor
 test("forward keys and wheel move by exact screen lines, then follow", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.thread.task = "";
-	writeFileSync(f.file, hiddenNote() + line({ type: "model_change", provider: "test", modelId: "00" }));
-	for (let i = 1; i < 19; i++) appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: String(i).padStart(2, "0") }));
+	const model = (i: number) => line(emptyAssistant) + line(choice.model(String(i).padStart(2, "0")));
+	writeFileSync(f.file, hiddenNote() + Array.from({ length: 19 }, (_, i) => model(i)).join(""));
 	f.size(6);
 	await f.send("t1");
 	await immediate();
@@ -1169,7 +1304,7 @@ test("forward keys and wheel move by exact screen lines, then follow", { timeout
 	assert.deepEqual(paint(), ["14", "15", "16", "17"]);
 	dialog.handleInput("\x1b[B");
 	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
-	appendFileSync(f.file, line({ type: "model_change", provider: "test", modelId: "19" }));
+	appendFileSync(f.file, model(19));
 	dialog.read();
 	assert.deepEqual(paint(), ["16", "17", "18", "19"]);
 	assert.doesNotMatch(f.paint(), /New messages/);
@@ -1178,7 +1313,7 @@ test("forward keys and wheel move by exact screen lines, then follow", { timeout
 test("unpainted keys and wheel events move from the pending position", { timeout: 3000 }, async (t) => {
 	const f = commands(t);
 	f.thread.task = "";
-	const model = (i: number) => line({ type: "model_change", provider: "batch", modelId: String(i) });
+	const model = (i: number) => line(emptyAssistant) + line(choice.model(String(i)));
 	writeFileSync(f.file, hiddenNote() + Array.from({ length: 24 }, (_, i) => model(i)).join(""));
 	f.size(6);
 	await f.send("t1");
@@ -1212,7 +1347,7 @@ test("a click amid pending movements targets the row on screen", { timeout: 3000
 		{ type: "toolCall", name: "read", id, arguments: { path: `${id}.txt` } },
 	] } }) + line({ type: "custom", customType: "slate-transcript-tool", data: { toolName: "read", toolCallId: id } }) +
 		line({ type: "message", message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: `output ${id}` }] } });
-	writeFileSync(f.file, model(0) + reply("first") + reply("second") + Array.from({ length: 24 }, (_, i) => model(i + 1)).join(""));
+	writeFileSync(f.file, model(0) + reply("first") + reply("second") + Array.from({ length: 24 }, (_, i) => line(emptyAssistant) + model(i + 1)).join(""));
 	f.size(10);
 	await f.send("t1");
 	await immediate();
@@ -1269,7 +1404,7 @@ test("initial setup stays out of the body after drawing the provisional task", {
 	f.overlay!.read();
 	f.overlay!.handleInput("G");
 	const [header, ...body] = f.paint().split("\n");
-	assert.match(header!, /Model: saved\/chosen/u);
+	assert.equal(header, "Slate thread t1 | Running");
 	assert.doesNotMatch(body.join("\n"), /Model:|Effort:/u);
 });
 
@@ -1291,11 +1426,11 @@ test("saved setup and context do not move the reader inside the provisional task
 	writeFileSync(f.file, line({ type: "model_change", provider: "saved", modelId: "chosen" }) +
 		line({ type: "thinking_level_change", thinkingLevel: "high" }) + line(user(context + f.thread.task)));
 	f.overlay!.read();
-	assert.match(f.paint().split("\n")[0]!, /Effort: high/u);
+	assert.equal(f.paint().split("\n")[0], "Slate thread t1 | Running");
 	assert.deepEqual(body(), before);
 	assert.match(f.paint(), /New messages/);
 	f.overlay!.handleInput("g");
-	assert.match(f.paint(), /Model: saved\/chosen[\s\S]*Prior result/);
+	assert.match(f.paint(), /^Slate thread t1 \| Running[\s\S]*Prior result/u);
 });
 
 test("thread removal during opening reports its ID unless the session changes", { timeout: 2000 }, async t => {

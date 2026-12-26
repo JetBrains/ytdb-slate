@@ -65,14 +65,15 @@ function terminal(t: TestContext, width: number) {
 	};
 }
 
-for (const [width, count] of [[40, 2], [60, 4], [90, 6]] as const) {
+for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 	test("Pi routes each drawn panel entry at width " + width, (t) => {
 		const ui = terminal(t, width);
 		const main = new Text("conversation", 0, 0);
 		ui.screen.setLayoutRoot(main);
 		const running = Array.from({ length: count }, (_, i) =>
 			({ id: "t" + (i + 1), started: performance.now(), label: "界" }));
-		let current: ThreadOccupancy = { running, waiting: 1 };
+		const waiting = count === 9 ? 0 : 1;
+		let current: ThreadOccupancy = { running, waiting };
 		const hits: string[] = [];
 		let tick!: () => void;
 		t.mock.method(globalThis, "setInterval", (handler: () => void) => {
@@ -96,8 +97,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6]] as const) {
 			else ui.click(at);
 		}
 		assert.deepEqual(hits.splice(0), running.map(({ id }) => id));
-		const countCell = ui.cell(lines, count + " running");
-		ui.click(countCell);
+		if (waiting) ui.click(ui.cell(lines, count + " running"));
 		if (count > 2) {
 			const bar = ui.cell(lines, "|");
 			ui.click(bar);
@@ -334,12 +334,7 @@ test("Pi forwards clicks through repeated transcript opens without replacing ren
 	const thread: ThreadRecord = { id: "t17", sessionId, name: "click", description: "Read this thread",
 		status: "running", type: "general", createdAt: 1, updatedAt: 1, task: "Unique transcript task" };
 	store.threads.set(thread.id, thread);
-	const manager = {
-		inspectionThread: (id: string) => store.threads.get(id),
-		inspectionStatus: (record: ThreadRecord) => record.status,
-		inspectionTranscript: () => undefined,
-		inspectionWarnings: () => [],
-	} as unknown as ThreadManager;
+	const manager = new ThreadManager(store, {});
 	let send!: (id: string, ctx: ExtensionCommandContext) => Promise<void>;
 	const transcript = registerThreadTranscript({
 		registerCommand(name, { handler }) { if (name === "thread") send = handler; },

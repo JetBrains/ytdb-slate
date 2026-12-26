@@ -114,8 +114,7 @@ test("blocking and independent stopped waiters do not count or open", { timeout:
 	assert.equal(await first.start, "t1");
 	const entry = f.manager.occupancy().running[0]!;
 	assert.equal(entry.label, "Check the worker");
-	assert.equal(entry.model, "luna-6");
-	assert.equal(entry.effort, "max");
+	assert.equal(entry.finalTimeMs, undefined);
 	assert.ok(entry.started <= performance.now());
 	assert.equal(f.manager.occupancy().waiting, 0);
 
