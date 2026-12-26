@@ -341,8 +341,8 @@ test("action folders join shutdown and completion across terminal outcomes", { t
     try {
       if (mode === "cancel") controller.abort();
       let settled = false;
-      const action = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal)
-        .then((result) => { settled = true; return result; }, (error: Error) => { settled = true; return error; });
+      const dispatch = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      const action = dispatch.then((result) => { settled = true; return result; }, (error: Error) => { settled = true; return error; });
       if (mode !== "cancel") {
         await entered.promise;
         assert.ok(existsSync(temporary)); assert.equal(store.actionTemporaryOwners.size, 1);
@@ -353,21 +353,18 @@ test("action folders join shutdown and completion across terminal outcomes", { t
       }
       if (mode === "completion") {
         await removal.promise;
-        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined).catch((error: Error) => error);
-        try { await waitForAdmission(() => store.actionTemporaryOwners.size >= 2, "the queued action temporary folder"); }
-        catch (error) {
+        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined);
+        await waitForAdmission(() => store.actionTemporaryOwners.size >= 2, "the queued action temporary folder", () => {
           finishRemoval.resolve();
           release.resolve();
-          await settlesWithin(Promise.allSettled([action, queued]), "dispatch cleanup after temporary folder timeout");
-          throw error;
-        }
+        }, dispatch, queued);
         let disposed = false;
         const teardown = manager.disposeAll().then(() => { disposed = true; });
         await new Promise<void>((resolve) => setImmediate(resolve));
         assert.equal(opens, 1); assert.equal(disposed, false); assert.equal(settled, false);
         assert.throws(() => store.assertNoActionTemporaryOwners(), /cannot close/);
         finishRemoval.resolve();
-        await queued; await teardown;
+        await queued.catch((error: Error) => error); await teardown;
       }
       const result = await action;
       assert.equal(removalBeforeShutdown, false, mode);
@@ -1029,12 +1026,7 @@ test("queued initial routes revalidate registry and credentials before opening a
       const first = manager.dispatch({ model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
       await firstPrompt;
       const second = manager.dispatch({ model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
-      try { await waitForAdmission(() => store.threads.size >= 2, "the queued thread record"); }
-      catch (error) {
-        firstGate.resolve();
-        await settlesWithin(Promise.allSettled([first, second]), "dispatch cleanup after queue timeout");
-        throw error;
-      }
+      await waitForAdmission(() => store.threads.size >= 2, "the queued thread record", firstGate.resolve, first, second);
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
       firstGate.resolve();
@@ -1087,12 +1079,7 @@ test("manager teardown enrolls a semaphore-queued dispatch and waits for its ter
     try {
       await firstEntered.promise;
       second = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "second" }, ctx, undefined);
-      try { await waitForAdmission(() => internals.actionFinalizers.size >= 2, "the queued action finalizer"); }
-      catch (error) {
-        releaseFirst.resolve();
-        await settlesWithin(Promise.allSettled([first, second]), "dispatch cleanup after finalizer timeout");
-        throw error;
-      }
+      await waitForAdmission(() => internals.actionFinalizers.size >= 2, "the queued action finalizer", releaseFirst.resolve, first, second);
       assert.equal(store.threads.size, 2);
       assert.equal(innerCalls, 1);
       teardown = manager.disposeAll().then(() => { teardownSettled = true; });
@@ -2021,10 +2008,28 @@ async function settlesWithin<T>(promise: Promise<T>, label: string, ms = 1_000):
   }
 }
 
-async function waitForAdmission(ready: () => boolean, label: string): Promise<void> {
-  const end = performance.now() + 1000;
+async function waitForAdmission(
+  ready: () => boolean, label: string, releaseGates: () => void, ...dispatches: Promise<unknown>[]
+): Promise<void> {
+  const limitMs = 1_000;
+  const end = performance.now() + limitMs;
+  const failures: unknown[] = [];
+  for (const dispatch of dispatches) void dispatch.catch(error => failures.push(error));
+  const message = (error: unknown) => error instanceof Error ? error.message : String(error);
   while (!ready()) {
-    if (performance.now() >= end) throw new Error(`Timed out waiting for ${label}.`);
+    if (failures.length || performance.now() >= end) {
+      const reason = failures.length
+        ? `Dispatch failed: ${failures.map(message).join(" | ")}`
+        : `Timed out after ${limitMs} ms.`;
+      let failure = `Waiting for ${label} (limit ${limitMs} ms). ${reason}`;
+      releaseGates();
+      try {
+        await settlesWithin(Promise.allSettled(dispatches), "dispatch cleanup", limitMs);
+      } catch (error) {
+        failure += ` Cleanup failed (limit ${limitMs} ms): ${message(error)}`;
+      }
+      throw new Error(failure);
+    }
     await immediate();
   }
 }
