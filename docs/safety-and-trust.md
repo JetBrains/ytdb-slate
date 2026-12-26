@@ -45,6 +45,9 @@ The hard command accepts the four purpose options listed below.
 ### Replacement session
 
 With the setting off, a handoff replaces the main session and restores its threads and episodes.
+Slate restores the saved thinking level after it restores the model.
+If the saved level is missing or invalid, Slate uses the fixed thinking level that the model routing policy sets for that model.
+Slate warns if the saved level is invalid.
 Use `/slate handoff [--track-boundary|--post-check|--context-budget|--user-request] [focus]`.
 The leading option records the purpose separately from the focus and kickoff template.
 A bare new request means `user-request`.
@@ -60,8 +63,9 @@ A boundary during a context-budget pause names both causes.
 
 The snapshot's `pauseReason` is `context-budget` or `adoption`.
 Failed adoption keeps the kickoff pending and starts no model turn.
-Choose a permitted model and effort, then run `/slate resume`.
-For an adoption pause, resume validates both before saving an unpaused state and delivering the kickoff.
+Choose a permitted model, then run `/slate resume`.
+For an adoption pause, resume checks the model and accepts any thinking level.
+The resume command then saves the unpaused state and delivers the kickoff.
 Budget pauses and legacy pauses can resume on any model.
 Failed unpause persistence keeps the pause.
 The hidden `slate-kickoff-claimed` message claims delivery before the hidden `slate-kickoff` starts a turn.
