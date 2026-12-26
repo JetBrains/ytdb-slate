@@ -460,7 +460,7 @@ test("model and effort groups preserve effective choices across every file split
 	const entries = [
 		choice.model("startup"), choice.effort("xhigh"), notice(false), choice.effort("high"), metadata, notice(true),
 		choice.effort("startup-policy"), user("assigned task"),
-		choice.effort("default-1"), choice.effort("policy-1"), emptyAssistant,
+		choice.effort("default-1"), choice.effort("policy-1"), emptyAssistant, choice.effort("after-empty"),
 		{ type: "message", message: { role: "assistant", content: [
 			{ type: "toolCall", id: "read-policy", name: "read", arguments: { path: "policy.txt" } },
 		] } },
@@ -468,7 +468,7 @@ test("model and effort groups preserve effective choices across every file split
 		{ ...toolMessage, message: { ...toolMessage.message, toolCallId: "read-policy", content: "matched output" } },
 		choice.effort("after-tool"), choice.model("unused"), choice.model("used"), notice(true), choice.model("next"),
 		choice.effort("policy-3"), choice.model("latest"), compacted, choice.model("after-summary"),
-		branched, choice.model("after-branch"), user("next user message"), choice.model("final"), toolMessage,
+		branched, choice.model("after-branch"), user("next user message"), choice.model("final"), toolMessage, choice.model("final"),
 	].map(line);
 	const bytes = entries.join("");
 	const { cwd, file } = fixture(t);
@@ -486,8 +486,9 @@ test("model and effort groups preserve effective choices across every file split
 	const whole = readAt(bytes.length);
 	const choices = whole.text.split("\n").filter(line => /^(Model|Effort):/u.test(line));
 	assert.deepEqual(choices, [
-		"Effort: policy-1", "Effort: policy-2", "Effort: after-tool", "Model: provider/used", "Effort: policy-3",
-		"Model: provider/latest", "Model: provider/after-summary", "Model: provider/after-branch", "Model: provider/final",
+		"Effort: policy-1", "Effort: after-empty", "Effort: policy-2", "Effort: after-tool", "Model: provider/used",
+		"Effort: policy-3", "Model: provider/latest", "Model: provider/after-summary", "Model: provider/after-branch",
+		"Model: provider/final", "Model: provider/final",
 	]);
 	assert.equal(whole.model, "provider/final");
 	assert.equal(whole.effort, "policy-3");
