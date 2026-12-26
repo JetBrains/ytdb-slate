@@ -354,7 +354,13 @@ test("action folders join shutdown and completion across terminal outcomes", { t
       if (mode === "completion") {
         await removal.promise;
         const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined).catch((error: Error) => error);
-        while (store.actionTemporaryOwners.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
+        try { await waitForAdmission(() => store.actionTemporaryOwners.size >= 2, "the queued action temporary folder"); }
+        catch (error) {
+          finishRemoval.resolve();
+          release.resolve();
+          await settlesWithin(Promise.allSettled([action, queued]), "dispatch cleanup after temporary folder timeout");
+          throw error;
+        }
         let disposed = false;
         const teardown = manager.disposeAll().then(() => { disposed = true; });
         await new Promise<void>((resolve) => setImmediate(resolve));
