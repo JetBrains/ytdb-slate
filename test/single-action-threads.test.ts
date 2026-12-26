@@ -3467,7 +3467,7 @@ for (const scenario of ["success", "success with async scheduling", "success wit
 
 
 for (const [ending, status, cost, quote] of [
-  ["summary", "successful", "$0.0004", "│ Stored summary."],
+  ["summary", "successful", "$0.0602", "│ Stored summary."],
   ["fallback", "successful", "$0.0000", "│Worker answer."],
   ["failed episode", "failed", "$0.0400", "│ Stored summary."],
   ["fixed episode", "failed", undefined, undefined],
@@ -3508,7 +3508,7 @@ for (const [ending, status, cost, quote] of [
           return {
             role: "assistant", stopReason: ending === "compressor failure" ? "error" : "stop",
             errorMessage: ending === "compressor failure" ? "compressor fixture" : undefined,
-            usage: { cost: { total: ending === "summary" ? 0.00033 : 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
+            usage: { cost: { total: ending === "summary" ? 0.03013 : 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
           };
         } };
       },
@@ -3522,7 +3522,7 @@ for (const [ending, status, cost, quote] of [
     };
     f.prompt.run = async () => {
       if (ending === "summary") {
-        const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.00001 } } } };
+        const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.02001 } } } };
         f.emit(compact);
         f.emit(compact);
       }
@@ -3531,7 +3531,7 @@ for (const [ending, status, cost, quote] of [
           f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
             content: [], usage: { cost: { total: 0.01 } } } });
         } else {
-          f.answer("Worker answer.", undefined, ending === "summary" ? 0.00001 : ending === "fallback" ? 0 : billed ? 0.01 : undefined);
+          f.answer("Worker answer.", undefined, ending === "summary" ? 0.01001 : ending === "fallback" ? 0 : billed ? 0.01 : undefined);
         }
       }
       await gate.hold();
@@ -3559,7 +3559,7 @@ for (const [ending, status, cost, quote] of [
         now = 3000;
         t.mock.timers.tick(1000);
         row.updateResult({ ...updates.at(-1)!, isError: false }, true);
-        const liveCost = ending === "summary" || ending === "fallback" ? " $0.0000" :
+        const liveCost = ending === "summary" ? " $0.0300" : ending === "fallback" ? " $0.0000" :
           billed || ending === "running cancellation" ? " $0.0100" : "";
         assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.", `general fixture/off${liveCost}`, "⏳ running"]);
         now = 63_000;
@@ -3622,7 +3622,7 @@ for (const [ending, status, cost, quote] of [
       assert.ok(episode.endsWith("\n\nStored summary.\n"));
       assert.deepEqual(saved.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        "Cost: $0.0004 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
+        "Cost: $0.0602 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
         episode }]);
     } else if (storageFailure) assert.match(content,
       fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);

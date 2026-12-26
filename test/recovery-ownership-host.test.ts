@@ -4263,13 +4263,10 @@ for (const scenario of [
 		const { session } = host;
 		const errors: string[] = [];
 		t.after(() => {
-			try {
-				assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
-			} finally {
-				release.resolve();
-				settleRelease.resolve();
-				if (scenario !== "direct disposal") host.session.dispose();
-			}
+			release.resolve();
+			settleRelease.resolve();
+			if (scenario !== "direct disposal") host.session.dispose();
+			assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
 		});
 		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", onError: e => errors.push(e.event + ": " + e.error), uiContext: {
 			hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus() {},
