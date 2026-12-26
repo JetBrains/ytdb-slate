@@ -59,7 +59,7 @@ function spy(t: TestContext, name: "activity" | "retire" | "runStart" | "message
 }
 
 test("real factory routes automatic tmux selection in background without writing notification bytes to runner output", { timeout: 5000 }, async (t) => {
-	const f = host(t), environment = { PATH: process.env.PATH, TMUX_PANE: process.env.TMUX_PANE };
+	const f = host(t), environment = { PATH: process.env.PATH, TMUX_PANE: process.env.TMUX_PANE, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
 	const isTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 	const fixture = mkdtempSync(join(tmpdir(), "slate-tmux-factory-helper-")), bytes: Buffer[] = [];
 	t.after(() => rmSync(fixture, { recursive: true, force: true }));
@@ -81,8 +81,10 @@ test("real factory routes automatic tmux selection in background without writing
 		return Object.assign(new EventEmitter(), { unref() {}, stdin: { destroy() {} }, stdout: { unref() {} }, stderr: { unref() {} }, kill() {} });
 	}) as unknown as typeof childProcess.execFile);
 	mkdirSync(join(f.ctx.cwd, ".pi"));
-	writeFileSync(join(f.ctx.cwd, ".pi", "slate.json"), JSON.stringify({ notifications: { minimumDelayMs: 0 } }));
+	writeFileSync(join(f.ctx.cwd, ".pi", "slate.json"), JSON.stringify({ notifications: { minimumDelayMs: 0, native: false } }));
 	try {
+		process.env.PI_CODING_AGENT_DIR = join(fixture, "agent");
+		mkdirSync(process.env.PI_CODING_AGENT_DIR);
 		extension(f.pi); await f.emit("session_start"); await f.emit("ui_prompt_start");
 		assert.equal(execute.mock.callCount(), 0); assert.equal(bytes.length, 0, "event handling starts neither query nor write");
 		for (let i = 0; i < 100 && bytes.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -98,7 +100,7 @@ test("real factory routes automatic tmux selection in background without writing
 });
 
 test("real factory registers native by default with general text and respects project disable", { timeout: 5000 }, async (t) => {
-	if (process.platform !== "linux") return;
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("Requires the Linux or macOS native helper"); return; }
 	const f = host(t), helper = mkdtempSync(join(tmpdir(), "slate-native-factory-"));
 	const environment = Object.fromEntries(["PATH", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PI_CODING_AGENT_DIR"].map((key) => [key, process.env[key]]));
 	t.after(() => { for (const [key, value] of Object.entries(environment)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(helper, { recursive: true, force: true }); });
@@ -116,8 +118,14 @@ test("real factory registers native by default with general text and respects pr
 	for (let i = 0; i < 100 && spawn.mock.callCount() === 0; i++) await new Promise((done) => setTimeout(done, 5));
 	assert.equal(spawn.mock.callCount(), 1);
 	const call = spawn.mock.calls[0]!.arguments as unknown as [string, string[], childProcess.SpawnOptions];
-	assert.equal(call[0], join(helper, "notify-send"));
-	assert.deepEqual(call[1], ["--app-name=Slate", "--", "Input needed", `${f.ctx.cwd.split("/").at(-1)}: …agent &lt;&amp;&gt; $(code)`]);
+	const project = f.ctx.cwd.split("/").at(-1);
+	if (process.platform === "darwin") {
+		assert.equal(call[0], "/usr/bin/osascript");
+		assert.deepEqual(call[1], ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", "Input needed", `${project}: …agent <&> $(code)`]);
+	} else {
+		assert.equal(call[0], join(helper, "notify-send"));
+		assert.deepEqual(call[1], ["--app-name=Slate", "--", "Input needed", `${project}: …agent &lt;&amp;&gt; $(code)`]);
+	}
 	await f.emit("session_shutdown");
 	const disabled = host(t); mkdirSync(join(disabled.ctx.cwd, ".pi"));
 	writeFileSync(join(disabled.ctx.cwd, ".pi", "slate.json"), JSON.stringify({ notifications: { native: false } }));
@@ -126,7 +134,7 @@ test("real factory registers native by default with general text and respects pr
 });
 
 test("real factory stops accepted helpers at quit but not replacement or reload", { timeout: 10000 }, async (t) => {
-	if (process.platform !== "linux") { t.skip("real Linux helper lifecycle requires Linux"); return; }
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("Requires the Linux or macOS native helper"); return; }
 	const f = host(t), helper = mkdtempSync(join(tmpdir(), "slate-native-shutdown-"));
 	const environment = Object.fromEntries(["PATH", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "PI_CODING_AGENT_DIR"].map((key) => [key, process.env[key]]));
 	const children: childProcess.ChildProcess[] = [];
@@ -740,6 +748,10 @@ test("real failover registers before notification settlement and shares cancella
 	const error = { role: "assistant", stopReason: "error", errorMessage: "temporary timeout", content: [] };
 	const turn = async (message: unknown) => { await f.emit("message_end", { message }); await f.emit("turn_end", { message }); };
 	const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+	const waitForDelivery = async (count: number) => {
+		for (let i = 0; i < 200 && delivered.length < count; i++) await new Promise((done) => setTimeout(done, 5));
+		await pause();
+	};
 	const abort = new AbortController(); f.setSignal(abort.signal); await f.emit("agent_start"); await turn(error);
 	abort.abort(); f.setSignal(undefined);
 	await events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
@@ -751,13 +763,13 @@ test("real failover registers before notification settlement and shares cancella
 	assert.equal(failover.recovering(), true); await f.emit("agent_settled"); await pause(); assert.deepEqual(delivered, []);
 	release(); await settling; validationBlocked = false;
 	assert.equal(switches, 1); assert.equal(failover.recovering(), true); await pause(); assert.deepEqual(delivered, []);
-	await f.emit("agent_start"); await turn({ role: "assistant", stopReason: "stop", content: [] }); await f.emit("agent_settled"); await pause();
+	await f.emit("agent_start"); await turn({ role: "assistant", stopReason: "stop", content: [] }); await f.emit("agent_settled"); await waitForDelivery(1);
 	assert.equal(completed, 1); assert.deepEqual(delivered, ["Input needed"]);
 	// An overlapping settled observer resumes only when failed recovery releases ownership.
 	model = primary; await f.emit("agent_start"); await turn(error); validationBlocked = failSwitch = true; release = undefined as any;
 	const failing = f.emit("agent_settled"); for (let i = 0; i < 10 && !release; i++) await Promise.resolve();
 	await f.emit("agent_settled"); await pause(); assert.deepEqual(delivered, ["Input needed"]);
-	release(); await failing; await pause(); assert.equal(completed, 2); assert.deepEqual(delivered, ["Input needed", "Error"]);
+	release(); await failing; await waitForDelivery(2); assert.equal(completed, 2); assert.deepEqual(delivered, ["Input needed", "Error"]);
 	failSwitch = false;
 	// A stale transition cannot call the replacement session's completion callback.
 	model = primary; await f.emit("agent_start"); await turn(error); validationBlocked = true; release = undefined as any;

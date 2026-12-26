@@ -98,7 +98,7 @@ test("workflow deferred-issue prompt contains an unprintable fallback value", ()
 
 test("workflow deferred-issue prompt contains a deeply nested invalid value", () => {
   let value: Record<string, unknown> = {};
-  for (let depth = 0; depth < 5_000; depth += 1) value = { nested: value };
+  for (let depth = 0; depth < 100_000; depth += 1) value = { nested: value };
   const { result, warnings } = sanitize({ followUpIssues: value });
   assert.equal(result.followUpIssues, false);
   assert.deepEqual(warnings, [

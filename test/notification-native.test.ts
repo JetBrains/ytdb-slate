@@ -158,7 +158,7 @@ test("native preparation stops for missing desktop, unsupported platform, invali
 	}
 	const f = fixture(t);
 	for (const environment of [{ ...f.environment, DBUS_SESSION_BUS_ADDRESS: "", XDG_RUNTIME_DIR: "" }, { ...f.environment, PATH: "x".repeat(16385) }]) {
-		await (await createNativeNotificationChannel({ mode: "tui", projectDirectory: f.projectDirectory, environment }).prepare({ title: "T", body: "" }, new AbortController().signal))();
+		await (await createNativeNotificationChannel({ platform: "linux", mode: "tui", projectDirectory: f.projectDirectory, environment }).prepare({ title: "T", body: "" }, new AbortController().signal))();
 	}
 	for (const mode of ["rpc", "print"]) await (await createNativeNotificationChannel({ mode, projectDirectory: f.projectDirectory }).prepare({ title: "T", body: "" }, new AbortController().signal))();
 	assert.deepEqual(f.calls, []); assert.deepEqual(f.searches, []);
@@ -185,11 +185,11 @@ test("prepare abort settles promptly, holds the filesystem guard and blocks late
 	t.mock.method(fs, "realpath", (path: string) => new Promise<string>((done) => { release = () => done(path); }));
 	const controller = new AbortController(), pending = f.channel.prepare({ title: "T", body: "" }, controller.signal);
 	controller.abort(); await (await pending)();
-	for (let i = 0; i < 5; i++) await (await createNativeNotificationChannel({ mode: "tui", projectDirectory: `/another-${i}`, environment: f.environment }).prepare({ title: "T", body: "" }, new AbortController().signal))();
+	for (let i = 0; i < 5; i++) await (await createNativeNotificationChannel({ platform: "linux", mode: "tui", projectDirectory: `/another-${i}`, environment: f.environment }).prepare({ title: "T", body: "" }, new AbortController().signal))();
 	assert.equal(f.calls.length, 0); release("ignored"); await delay(10); assert.equal(f.calls.length, 0);
 	const already = new AbortController(); already.abort(); await (await f.channel.prepare({ title: "T", body: "" }, already.signal))();
 	t.mock.method(fs, "realpath", async (path: string) => path);
-	const fresh = createNativeNotificationChannel({ mode: "tui", projectDirectory: f.projectDirectory, environment: f.environment });
+	const fresh = createNativeNotificationChannel({ platform: "linux", mode: "tui", projectDirectory: f.projectDirectory, environment: f.environment });
 	const resumed = (await fresh.prepare({ title: "T", body: "" }, new AbortController().signal))();
 	assert.equal(f.calls.length, 1, "the resolver can search after the cancelled owner settles");
 	f.children[0]!.emit("spawn"); f.children[0]!.emit("exit", 0); await resumed;
@@ -348,7 +348,7 @@ test("separately evaluated native modules share one blocked filesystem search", 
 		let searches = 0, release; fs.realpath = path => { searches++; return new Promise(done => { release = () => done(path); }); };
 		cp.spawn = () => { throw new Error('unexpected spawn'); };
 		const deadline = setTimeout(() => { throw new Error('prepare did not settle'); }, 2000);
-		const options = {mode:'tui', projectDirectory:'/project', environment:{PATH:'/trusted', DISPLAY:':1', DBUS_SESSION_BUS_ADDRESS:'unix:path=/bus'}};
+		const options = {platform:'linux', mode:'tui', projectDirectory:'/project', environment:{PATH:'/trusted', DISPLAY:':1', DBUS_SESSION_BUS_ADDRESS:'unix:path=/bus'}};
 		const controller = new AbortController(); const pending = a.createNativeNotificationChannel(options).prepare({title:'T', body:''}, controller.signal);
 		controller.abort(); await (await pending)();
 		for (let i = 0; i < 5; i++) await (await b.createNativeNotificationChannel({...options, projectDirectory:'/other-'+i}).prepare({title:'T', body:''}, new AbortController().signal))();

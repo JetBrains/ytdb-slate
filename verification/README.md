@@ -70,8 +70,31 @@ Zero changed branches, zero line records, and uncommitted in-scope files produce
 
 ## Continuous integration
 
-The full suite runs on Linux under the stable `Node 22` and `Node 24` check names.
-Each Linux job has a 20-minute limit on the version-specific `ubuntu-24.04` runner label.
+Linux runs five checks under the stable `Node 22` and `Node 24` check names.
+macOS runs five checks under `macOS Node 22` and `macOS Node 24`.
+Both matrices use Node 22.23.1 and 24.18.0. Each job has a 20-minute limit.
+Linux uses `ubuntu-24.04`. macOS uses `macos-15` and Apple Bash 3.2.
+Only Linux runs the patch-coverage gate.
+
+On macOS, use the matching Node version and run these commands:
+
+```sh
+brew install coreutils tmux
+npm ci --ignore-scripts
+npm run typecheck
+/bin/bash verification/run-packaging-checks.sh --repo .
+/bin/bash verification/run-packaging-checks.sh --repo . --self-test
+/bin/bash verification/run-load-check.sh --repo .
+/bin/bash verification/run-resolver-checks.sh --repo . --strict
+npm test -- --no-gate
+```
+
+The Homebrew install is optional for local work. The load check uses
+`timeout` or `gtimeout` to limit each Pi session. It reports when neither
+command is available. The local tmux test reports a skip when tmux is missing.
+Use an unprivileged account with Python 3 and OpenSSH for the terminal tests.
+Hosted jobs require all terminal test prerequisites.
+
 The Linux prerequisite install includes `dbus`, `libnotify-bin`,
 `python3-dbus-next`, `openssh-client`, `openssh-server` and `tmux`.
 The Release `checks` job uses `ubuntu-24.04` and installs the same packages.
@@ -87,7 +110,9 @@ pseudoterminal. It checks all three explicit protocols, GNU screen envelope byte
 sanitation, default generic text, bell delivery and headless silence. It proves
 byte transport, not terminal interpretation or visible presentation.
 
-`test/notification-tmux-readback.test.ts` asserts the tmux 3.4 version series in CI.
+`test/notification-tmux-readback.test.ts` asserts the tmux 3.4 series in Linux CI.
+On macOS it reports the installed tmux version and uses a private directory
+under the physical `/tmp` directory to keep socket paths below 104 bytes.
 It owns a private server socket, configuration, home directory and client
 pseudoterminals. Client version replies identify all seven known terminals.
 Independent byte expectations check the production query match bits, automatic
@@ -98,10 +123,22 @@ unidentified clients, visible-window `on`, inactive-window `all`, inactive-windo
 Unit tests in `test/notification-tmux.test.ts` cover stalled queries, cancellation,
 nonblocking admission and process exit. The integration check proves byte
 transport, not terminal interpretation or visible presentation.
-All three Linux read-back tests fail on a missing prerequisite when `CI` is
+The desktop read-back stays on Linux because it needs D-Bus. SSH and tmux
+read-back run on both systems with the same byte expectations. The SSH
+cleanup uses a Linux process handle on Linux. On macOS it checks the full
+command with `/bin/ps` before sending a signal and then waits for the process
+to disappear. A macOS process number may be reused between the check and
+signal. The tmux cleanup checks that the server, panes and clients are gone.
+
+These read-back tests fail on a missing prerequisite when `CI` is
 `true`, `1`, `yes` or `on` after trimming whitespace and ignoring case. With any
 other value or an unset `CI`, a missing prerequisite causes a skip with a visible
 reason.
+
+The macOS suite reports skips for Linux D-Bus read-back, the Linux required
+case roster, and Windows toast read-back. Their claims require those operating
+systems. The macOS suite also skips startup cases that need file names with
+invalid UTF-8 bytes when the file system rejects those names.
 
 The narrow `macOS notification push` and `Windows notification push` jobs use
 `macos-15` (arm64) and `windows-2025` (x64). These version-specific labels fix the

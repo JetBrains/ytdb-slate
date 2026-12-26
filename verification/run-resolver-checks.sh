@@ -70,18 +70,20 @@ REPO="."
 STRICT=""
 EXCLUDE_ARGS=()
 ONLY_ARGS=()
+EXCLUDE_SET=0
+ONLY_SET=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--repo) [ "$#" -ge 2 ] || die "option '--repo' requires a value"; REPO="$2"; shift 2 ;;
 		--strict) STRICT="strict"; shift ;;
-		--exclude) [ "$#" -ge 2 ] || die "option '--exclude' requires a value"; [ "${#EXCLUDE_ARGS[@]}" -eq 0 ] || die "option '--exclude' may appear only once"; EXCLUDE_ARGS=(--exclude "$2"); shift 2 ;;
-		--only) [ "$#" -ge 2 ] || die "option '--only' requires a value"; [ "${#ONLY_ARGS[@]}" -eq 0 ] || die "option '--only' may appear only once"; [ -n "$2" ] && [[ "$2" != --* ]] || die "option '--only' requires a nonempty value"; ONLY_ARGS=(--only "$2"); shift 2 ;;
+		--exclude) [ "$#" -ge 2 ] || die "option '--exclude' requires a value"; [ "$EXCLUDE_SET" -eq 0 ] || die "option '--exclude' may appear only once"; EXCLUDE_SET=1; EXCLUDE_ARGS=(--exclude "$2"); shift 2 ;;
+		--only) [ "$#" -ge 2 ] || die "option '--only' requires a value"; [ "$ONLY_SET" -eq 0 ] || die "option '--only' may appear only once"; ONLY_SET=1; [ -n "$2" ] && [[ "$2" != --* ]] || die "option '--only' requires a nonempty value"; ONLY_ARGS=(--only "$2"); shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		*) die "unknown argument '$1' (try --help)" ;;
 	esac
 done
 
-[ "${#ONLY_ARGS[@]}" -eq 0 ] || [ "${#EXCLUDE_ARGS[@]}" -eq 0 ] || die "--only cannot combine with --exclude"
+[ "$ONLY_SET" -eq 0 ] || [ "$EXCLUDE_SET" -eq 0 ] || die "--only cannot combine with --exclude"
 
 # pi is NOT in this list: it is resolved below, from the checkout first. Looking
 # for it on PATH was the whole defect (BG3) — a CI runner has no global pi, so
@@ -91,7 +93,7 @@ for t in node mktemp; do
 	command -v "$t" >/dev/null 2>&1 || die "missing required tool: $t"
 done
 
-REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
+REPO="$(CDPATH= cd -- "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
 [ -f "$REPO/extension/worker-extensions.ts" ] || die "not a slate checkout: $REPO/extension/worker-extensions.ts is missing"
 
 # The logical-model import-edge guard parses actual import syntax. Resolve the
@@ -171,7 +173,9 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'rm -rf "$WORK"; exit 130' INT
 trap 'rm -rf "$WORK"; exit 143' TERM
 
-SLATE_ACTIVE_REPO="$REPO" SLATE_ACTIVE_PI="$PI" node --no-warnings "$(dirname "$0")/resolver-checks.mjs" "$REPO" "$JITI" "$WORK" "$STRICT" "${EXCLUDE_ARGS[@]}" "${ONLY_ARGS[@]}"
+physical_work="$(CDPATH= cd -- "$WORK" && pwd -P)" || die "cannot resolve the scratch directory"
+WORK="$physical_work"
+SLATE_ACTIVE_REPO="$REPO" SLATE_ACTIVE_PI="$PI" node --no-warnings "$(dirname "$0")/resolver-checks.mjs" "$REPO" "$JITI" "$WORK" "$STRICT" ${EXCLUDE_ARGS+"${EXCLUDE_ARGS[@]}"} ${ONLY_ARGS+"${ONLY_ARGS[@]}"}
 status=$?
 [ "$status" -ne 2 ] || die "resolver driver rejected options or prerequisites (see diagnostic above)"
 exit "$status"
