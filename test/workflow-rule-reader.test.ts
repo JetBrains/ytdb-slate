@@ -270,13 +270,13 @@ test("the checkout has the expected compact rules and no paired candidates", () 
 test("the separation principle and changed review rules match their exact text", () => {
   const { rules } = readWorkflowRules(process.cwd());
   const expected = {
-    "dp-separation-scope": "496901aa15262d80d842ad6e5812bbcabb3c61fb1d836a7d34ce405f6227194a",
+    "dp-separation-scope": "9741c8807a3765856d48e3a83bc2a32ab6c15a6b055366d65f530d0dedca5f5f",
     "dp-worker-instructions": "565ba98d615e12e8039adc763cb50a413dc6cc2e02b5dc3ad1446f161795c370",
-    "dp-rare-procedures": "c4fdd1954e3490465c79bbd1a046cd39371efc42bca114c8f7fabc9756141897",
+    "dp-rare-procedures": "29be97544fec38af52338c1b98257a735359d884095e22b90f4818392cfa0d3e",
     "dp-separation-safeguards": "a506039f16f3a5dcbb949305b48ee0b9acadfc03a5855e99a4e8af96552f4d8f",
-    "tw-worker-read": "cf3d7cd1f493bc556e3fb3e923101f813d5967192b590f84e9aa4cdc077f32bb",
+    "tw-worker-read": "4c43815b51dee363f94ad4ab7ef52d8245efeab6db085de2c3f6d9dfd6c46457",
     "ws-review-trigger": "939292c5b46f05ce27795086f207b902433bfffc69dcadb89e1f57f4d0f2d880",
-    "ws-review-scope": "a2fd72c7f4414bb9cf48ec081b9cda1929e477791d4ded926e8940bf65470c94",
+    "ws-review-scope": "92287a0809e8c7d0b220fbd7d1fb03e56fd023418cdbb73b2e4cf472d981e87e",
     "ws-review-criteria": "5ea79a7440469c0d866bc29838be0811ebe0cea2441ee5aa73567d2f5940e0d1",
   };
   for (const [id, digest] of Object.entries(expected)) {

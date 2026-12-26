@@ -33,7 +33,7 @@ test("both approval owners require the user before repair at every severity", ()
 
 test("access delegation and checker readers agree with role-limited map inputs", () => {
   const readerRules = [
-    "Read this reference only when assigned to write or compose a map or to check authorized map content.",
+    "Workers read this only when assigned to write or compose a map or to check authorized map content.",
     "Design adversaries check baseline facts after independent review.",
     "Reviewer I checks supplied implementation facts after independent range review.",
     "Agentic fix gates check only fixer-selected statements and related questions.",
@@ -93,9 +93,9 @@ test("fixer dispatch, response and coverage expose their duties", () => {
 
 test("all review dispatch routes preserve the input authority and unread checking reference", () => {
   for (const rule of [
-    "Manual reviews use this input contract, the common policy and applicable charter. Name [maps.md](maps.md) in authorized map-checking tasks without reading it.",
-    "Supply stage-authorized inputs under § Reviewer input contract. Name the map reference in authorized checking tasks without reading it.",
-    "diff and authorized designs and map statements under § Reviewer input contract. Name the map reference for checking without reading it.",
+    "Manual reviews use this input contract, the common policy and applicable charter. Name [maps.md](maps.md) in authorized map-checking tasks for the map format.",
+    "Supply stage-authorized inputs under § Reviewer input contract. Name the map reference in authorized checking tasks for the map format.",
+    "diff and authorized designs and map statements under § Reviewer input contract. Name the map reference in the gate task for map format.",
     "Supply applicable approved designs under § Reviewer input contract.",
   ]) assert.ok(once(reviews, rule), rule);
   assert.ok(once(workflow, "Stuck-fix consultation uses [review-rules.md](review-rules.md) § Reviewer input contract: applicable approved designs, intact episodes, no separate risk record or area proof."));

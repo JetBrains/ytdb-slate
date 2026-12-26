@@ -17,7 +17,7 @@ The record must cover all workflow changes in the current difference.
 
 ::ws-review-compose If a workflow change in the difference lacks the record that `workflow-structure.md::ws-review-evidence` requires, this review applies under the [project charter composition rule](../../docs/review-rules.md#reviewer-sets-merge-rule-and-charters).
 
-::ws-review-scope Review only the changed workflow text and tests, and the effects of a deletion or move.
+::ws-review-scope Review only the changed workflow documents, orchestrator instructions and tests, and the effects of a deletion or move.
 Read unchanged text only as evidence for a finding about the change.
 Do not report a defect that exists only in unchanged text.
 Judge the change only by `workflow-structure.md::ws-review-criteria`.
@@ -32,7 +32,7 @@ See the [reviewer input contract](../../docs/review-rules.md#reviewer-input-cont
 See the [design principles](../../docs/design-principles.md).
 Do not check the consistency record that `../../docs/design-principles.md::dp-workflow-consistency` requires.
 
-Reviewers have no access to the private research log.
+The [reviewer input contract](../../docs/review-rules.md#reviewer-input-contract) keeps that record from reviewers.
 
 ## Review boundary
 

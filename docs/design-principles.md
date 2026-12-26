@@ -273,8 +273,10 @@ A matching document hash and a passing rule reference check do not prove consist
 #### P19 — Separate worker instructions and rare procedures
 
 ::dp-separation-scope Apply P19 to each new rule and each existing rule that gains a duty, in Slate workflow documents and in orchestrator instructions.
+A rule gains a duty when it requires a new action or check, or requires an existing one in a new case.
+A condition that only narrows a duty adds no duty.
 Orchestrator instructions are all rule text that Slate adds to the orchestrator prompt, from any source file.
-Lists of models and tools are data, not rules.
+Lists of models, with their guidelines and cautions, and lists of tools are data, not rules.
 A wording correction requires no move.
 
 ::dp-worker-instructions Put instructions that only a worker needs into a separate worker-only document.
@@ -283,9 +285,10 @@ Keep the purpose of the action, the kind of worker, the information each task mu
 Make the main document tell the orchestrator to name the worker-only document in the task and to add the details of the action.
 `track-workflow.md::tw-worker-read` governs when the orchestrator reads a worker-only document.
 
-::dp-rare-procedures Put a procedure that applies only after a rare named event into a separate document.
+::dp-rare-procedures A rare procedure applies only after a named event outside the common case.
+Put a rare procedure into a separate document.
 Keep the event, the reader and a link in the main document.
-State there that the reader reads the procedure only when the event occurs.
+State there that, in routine work, only this reader reads the procedure, and only when the event occurs.
 Keep common cases in the main document.
 
 ::dp-separation-safeguards Preserve every action, decision and safeguard when you move text.

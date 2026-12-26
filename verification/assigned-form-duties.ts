@@ -76,10 +76,10 @@ export const assignedDutyGroups = {
     ["author-no-follow", "Reviewers never follow note paths."],
   ],
   "workflow-abstraction": [
-    ["shared-test", "Use the abstraction test to assess and triage designs."],
+    ["shared-test", "Use the abstraction test in design assessment and triage."],
     ["high-level", "High-level statements say what must hold and why under any reasonable implementation."],
     ["low-level", "Low-level statements say how the chosen implementation works."],
-    ["report-route", "Put low-level detail in the implementer report."],
+    ["report-route", "Keep low-level material in the implementer report."],
     ["exclude-detail", "Designs name no paths, method signatures or lines."],
   ],
   "workflow-form": [
@@ -166,7 +166,7 @@ export const assignedDutyGroups = {
     ["implementation-distinct-sources", "These sources are distinct."],
   ],
   "map-readers": [
-    ["map-authorized-read", "Read this reference only when assigned to write or compose a map or to check authorized map content."],
+    ["map-authorized-read", "Workers read this only when assigned to write or compose a map or to check authorized map content."],
     ["map-baseline-review-order", "Design adversaries check baseline facts after independent review."],
     ["map-implementation-review-order", "Reviewer I checks supplied implementation facts after independent range review."],
     ["map-fixer-selected-check", "Agentic fix gates check only fixer-selected statements and related questions."],
