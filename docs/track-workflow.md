@@ -36,7 +36,7 @@ The implementer produces the low-level design and implements it as one integrate
 Give design authors the summary, action type, decision inputs and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.
 
-::tw-worker-read In routine work, the orchestrator may read useful worker-only documents only to handle worker failures.
+::tw-worker-read The orchestrator may read a worker-only document only outside routine work or when a worker has failed.
 
 Use the abstraction test in design assessment and triage.
 High-level statements say what must hold and why under any reasonable implementation.

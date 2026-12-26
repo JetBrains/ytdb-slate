@@ -4990,7 +4990,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "75ee248f9b423c830a88ea5ff8e24626f25a62d9826f9558b88191399cc38a41";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "d38b6615dd110e20de7c8717873e1948e29ccc79e300475b7ad287351869bb50";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6041,7 +6041,7 @@ omitted and why.`);
 			const mapOutside = [workflow, readFileSync(paths.CONTEXT_BUDGET_DOC, "utf8"), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, { workflow: { draftPRs: true } })];
 			const acceptsMapOwnership = (reference, outside, rules = mapRules) =>
 				rules.every((rule) => normalizeText(reference).split(rule).length === 2 && outside.every((text) => !normalizeText(text).includes(rule)));
-			const workerReadRule = "::tw-worker-read In routine work, the orchestrator may read useful worker-only documents only to handle worker failures.";
+			const workerReadRule = "::tw-worker-read The orchestrator may read a worker-only document only outside routine work or when a worker has failed.";
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
 			const acceptsMapPointer = (text, pointer = mapPointer, noRead = workerReadRule) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;

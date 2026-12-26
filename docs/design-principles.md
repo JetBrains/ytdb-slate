@@ -288,7 +288,8 @@ Make the main document tell the orchestrator to name the worker-only document in
 ::dp-rare-procedures A rare procedure applies only after a named event outside the common case.
 Put a rare procedure into a separate document.
 Keep the event, the reader and a link in the main document.
-State there that, in routine work, only this reader reads the procedure, and only when the event occurs.
+State there that only this reader reads the procedure, and only when the event occurs.
+Checks and reviews of the procedure text and reads under `track-workflow.md::tw-worker-read` remain allowed.
 Keep common cases in the main document.
 
 ::dp-separation-safeguards Preserve every action, decision and safeguard when you move text.
