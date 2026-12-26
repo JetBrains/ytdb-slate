@@ -9,13 +9,13 @@ import test, { type TestContext } from "node:test";
 import { setImmediate as immediate, setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters as strip } from "node:util";
 import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
-import { createBashToolDefinition, createEditToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, initTheme, SessionManager, SettingsManager, ToolExecutionComponent, type ExtensionAPI, type ExtensionCommandContext, type ExtensionToolContext, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEditToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, initTheme, SessionManager, SettingsManager, ToolExecutionComponent, Theme, type ExtensionAPI, type ExtensionCommandContext, type ExtensionToolContext, type ThemeBg, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, KeybindingsManager, setCapabilityOverrides, setKeybindings, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SlateStore, type ThreadRecord } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { registerThreadTranscript, type TranscriptDialog } from "../extension/thread-transcript.ts";
 import { openTranscript, TranscriptReader, transcriptReference, type TranscriptEntry } from "../extension/transcript-file.ts";
-import { stepLines, TranscriptRows, transcriptText } from "../extension/transcript-rows.ts";
+import { stepLines, TranscriptRow, TranscriptRows, transcriptText } from "../extension/transcript-rows.ts";
 
 import { createWorkerStep } from "../extension/worker-step.ts";
 
@@ -97,7 +97,7 @@ test("every control class is removed from rendered messages and tool data", (t) 
 	const view = f.render(true, 180);
 	for (const index of completeControls.keys()) assert.equal(view.match(new RegExp(`left${index}right${index}\\b`, "g"))?.length, 3);
 	assert.doesNotMatch(view, /drop|\u202e|\x00/);
-	assert.equal(strip(view).match(/^ {3}indented$/gm)?.length, completeControls.length);
+	assert.equal(strip(view).match(/^ {4}indented {168}$/gm)?.length, completeControls.length);
 });
 
 test("owned Pi tool rows remove every recorded control class from arguments", async (t) => {
@@ -161,19 +161,26 @@ for (const [name, controls] of [["isolated C1", "\x80\x85\x8f\x91\x9a"], ["direc
 
 test("step reports span the width and keep every wrapped part", () => {
 	const lines = stepLines("Check the count tests", 12, text => "\x1b[32m" + text + "\x1b[0m");
-	assert.equal(lines[0], "");
-	assert.equal(lines.at(-1), "");
-	const body = lines.slice(1, -1);
-	assert(body.every(line => visibleWidth(line) === 12 && line.startsWith("\x1b[32m")));
-	assert.equal(body.map(line => strip(line).replaceAll("─", "").trim()).join(" "), "Check the count tests");
+	assert.equal(lines.length, 4);
+	assert(lines.every(line => visibleWidth(line) === 12 && line.startsWith("\x1b[32m")));
+	assert.equal(lines.map(line => strip(line).replaceAll("─", "").trim()).join(" "), "Check the count tests");
 });
 
-function renderer(t: TestContext) {
+const stateAnsi = { toolPendingBg: "100", toolSuccessBg: "42", toolErrorBg: "41" };
+const testTheme = (same = false) => ({
+	fg: (color: string, text: string) => color === "muted" ? "\x1b[90m" + text + "\x1b[39m" : text,
+	bg: (color: ThemeBg, text: string) => "\x1b[" + (same ? "49" : stateAnsi[color as keyof typeof stateAnsi]) + "m" + text + "\x1b[49m",
+	bold: (text: string) => "\x1b[1m" + text + "\x1b[22m",
+}) as Theme;
+
+function renderer(t: TestContext, same = false, pad: 0 | 1 = 1) {
 	const { cwd } = fixture(t);
 	initTheme("dark", false);
-	const colors = { fg: (_color: string, text: string) => text } as Theme;
+	const colors = testTheme(same);
 	const tui = { requestRender() {} } as unknown as TUI;
-	const rows = new TranscriptRows(tui, colors, cwd, SettingsManager.inMemory(), "assigned task");
+	const settings = SettingsManager.inMemory();
+	settings.setOutputPad(pad);
+	const rows = new TranscriptRows(tui, colors, cwd, settings, "assigned task");
 	const render = (expanded = false, width = 88) => {
 		const output: string[] = [];
 		for (let row = rows.first; row; row = row.next) output.push(...row.lines({ width, thinking: true, expanded, version: Number(expanded) }));
@@ -191,6 +198,196 @@ function renderer(t: TestContext) {
 	const result = (id: string, text: string, isError = false) => record(id, { content: [{ type: "text", text }], isError });
 	return { rows, render, call, result, record, cwd, colors };
 }
+
+
+function assertPaint(lines: string[], color: string, width: number, padding = true) {
+	assert(lines.length > 0);
+	for (const raw of lines) {
+		assert(raw.startsWith("\x1b[" + color + "m"), JSON.stringify(raw));
+		assert(raw.endsWith("\x1b[49m"), JSON.stringify(raw));
+		assert.doesNotMatch(raw.slice(color.length + 3, -5), /\x1b\[(?:0?|4\d|10[0-7]|48[;:][0-9;:]*)m/u);
+		assert.equal(visibleWidth(raw), width);
+	}
+	if (padding) {
+		assert.equal(strip(lines[0]!), " ".repeat(width));
+		assert.equal(strip(lines.at(-1)!), " ".repeat(width));
+	}
+}
+
+test("Pi and plain tool state paints every line including padding and hints", t => {
+	const f = renderer(t);
+	t.mock.method(Theme.prototype, "bold", testTheme().bold);
+	const width = 88;
+	const show = (expanded = false) => f.rows.last!.lines({ width, expanded, thinking: true, version: Number(expanded) });
+	f.call("bash", "shell", { command: "echo saved" });
+	assertPaint(show(), "100", width);
+	assert.match(show().join("\n"), /\x1b\[1m\$ echo saved\x1b\[22m/);
+	assert.doesNotMatch(strip(show().join("\n")), /Elapsed|\{"command"/);
+	f.result("shell", "saved");
+	assertPaint(show(), "42", width);
+	f.result("shell", "failed", true);
+	assertPaint(show(), "41", width);
+	assert.match(strip(show().join("\n")), /failed/);
+
+	f.call("read", "read", { path: "README.md" });
+	f.result("read", "recorded read");
+	assertPaint(show(), "42", width);
+	assert(show().at(-2)!.startsWith("\x1b[42m \x1b[90mMore output. Press o to show it."));
+	assert.equal(show().filter(raw => raw.includes("More output. Press o to show it.")).length, 1);
+	assert.doesNotMatch(strip(show().join("\n")), /recorded read/);
+	assertPaint(show(true), "42", width);
+	assert.match(strip(show(true).join("\n")), /recorded read/);
+
+	f.call("edit", "edit", { path: "saved.txt", edits: [{ oldText: "before", newText: "after" }] });
+	assertPaint(show(), "100", width);
+	f.result("edit", "saved edit failed", true);
+	assertPaint(show(), "41", width);
+	assert.match(strip(show().join("\n")), / edit saved\.txt +\n {88}\n {88}\n saved edit failed/);
+	assert.equal(strip(show().at(-2)!).trimEnd(), " saved edit failed");
+	f.result("edit", "saved success without difference");
+	assertPaint(show(), "42", width);
+	assert.match(show().join("\n"), /\x1b\[1medit\x1b\[22m \{"path"/);
+	assert.match(strip(show().join("\n")), /Result: saved success without difference/);
+
+	f.call("bash", "invalid", { command: 7 });
+	f.result("invalid", "saved invalid input", true);
+	assertPaint(show(), "41", width);
+	assert.match(strip(show().join("\n")), /bash \{"command":7\} +\n Error: saved invalid input/);
+	f.call("codemode", "large", { code: "x".repeat(12_000) });
+	f.result("large", "saved large result");
+	assertPaint(show(), "42", width);
+	assert.match(strip(show().join("\n")), /Result: saved large result[\s\S]*Large part shown as plain text/);
+});
+
+test("Pi tool notes use the output padding and wrap before the right padding", t => {
+	for (const pad of [0, 1] as const) {
+		const f = renderer(t, false, pad);
+		const width = 18;
+		const style = { width, thinking: true, expanded: false, version: 0 };
+		const showNote = (color: string, content: string[]) => {
+			const lines = f.rows.last!.lines(style);
+			assertPaint(lines, color, width);
+			assert.deepEqual(lines.slice(-content.length - 1, -1).map(raw => strip(raw).trimEnd()),
+				content.map(text => " ".repeat(pad) + text));
+			assert.notEqual(strip(lines.at(-content.length - 2)!).trim(), "");
+		};
+		f.call("read", "read", { path: "a.txt" });
+		f.result("read", "saved");
+		showNote("42", pad ? ["More output.", "Press o to show", "it."] : ["More output. Press", "o to show it."]);
+		f.call("bash", "missing", { command: "pwd" });
+		f.rows.setSettled(true);
+		showNote("41", pad ? ["No result", "recorded"] : ["No result recorded"]);
+	}
+});
+
+test("ordered pairs of visible rows have one gap across modes and hidden rows", t => {
+	const build = () => {
+		const f = renderer(t);
+		const add = (entry: TranscriptEntry) => f.rows.append(entry);
+		const message = (type: "text" | "thinking", text: string) =>
+			add({ type: "message", message: { role: "assistant", content: [{ type, [type]: text }] } });
+		const tool = (name: string, args: object, reply?: string, isError = false, own = true) => {
+			const id = String(++idCounter);
+			f.call(name, id, args, own);
+			if (reply) f.result(id, reply, isError);
+		};
+		let idCounter = 0;
+		const kinds = {
+			task: () => add(user("assigned task")),
+			user: () => add(user("another message")),
+			assistant: () => message("text", "answer text"),
+			thinking: () => message("thinking", "thinking text"),
+			piTool: () => tool("read", { path: "file.txt" }, "saved read"),
+			plainTool: () => tool("foreign", { input: "input" }, "reply", false, false),
+			failedEdit: () => tool("edit", { path: "file.txt", edits: [{ oldText: "old", newText: "new" }] }, "saved error", true),
+			step: () => tool("slate_step", { label: "first stage" }),
+			failedStep: () => tool("slate_step", { label: "second stage" }, "saved problem", true),
+			unmatched: () => f.result("absent", "unmatched reply"),
+			custom: () => add({ type: "custom_message", customType: "custom", content: "extra text" }),
+			compaction: () => add(compacted),
+			branch: () => add({ type: "branch_summary", summary: "branch text" }),
+			model: () => add({ type: "model_change", provider: "provider", modelId: "model" }),
+			effort: () => add({ type: "thinking_level_change", thinkingLevel: "high" }),
+		};
+		return Object.entries(kinds).map(([name, make]) => {
+			make();
+			return { name, row: f.rows.last! };
+		});
+	};
+	const left = build(), right = build();
+	const hidden = new TranscriptRow(() => ["hidden"]);
+	hidden.hide();
+	let version = 0;
+	for (const width of [60, 100]) for (const thinking of [false, true]) for (const expanded of [false, true]) {
+		const style = { width, thinking, expanded, version: ++version };
+		const standalone = ({ name, row }: typeof left[number]) => {
+			row.next = undefined;
+			const lines = row.lines(style);
+			assert(lines.length > 0 && lines[0] !== "" && lines.at(-1) !== "", name);
+			return { name, row, lines };
+		};
+		const first = left.map(standalone), last = right.map(standalone);
+		for (const a of first) for (const b of last) for (const between of [undefined, hidden]) {
+			a.row.next = between ?? b.row;
+			hidden.next = b.row;
+			const label = JSON.stringify({ a: a.name, b: b.name, hidden: !!between, width, thinking, expanded });
+			assert.deepEqual(a.row.lines(style), [...a.lines, ""], label);
+			assert.deepEqual(hidden.lines(style), [], label);
+			assert.deepEqual(b.row.lines(style), b.lines, label);
+		}
+	}
+});
+
+test("plain input and result have independent five-line limits", t => {
+	const f = renderer(t);
+	const width = 60;
+	const input = Array.from({ length: 7 }, (_, i) => "input " + i).join("\n");
+	const result = Array.from({ length: 7 }, (_, i) => "reply " + i).join("\n");
+	f.call("foreign", "long", { input }, false);
+	let lines = f.render(false, width).split("\n");
+	assertPaint(lines, "100", width);
+	assert.equal(lines.filter(raw => raw.includes("\x1b[90mMore output")).length, 1);
+	f.result("long", result, true);
+	lines = f.render(false, width).split("\n");
+	assertPaint(lines, "41", width);
+	assert.deepEqual(lines.map(raw => strip(raw).trim()), [
+		"", 'foreign {"input":"input 0', "input 1", "input 2", "input 3", "input 4",
+		"Error: reply 0", "reply 1", "reply 2", "reply 3", "reply 4", "More output. Press o to show it.", "",
+	]);
+	const full = f.render(true, width);
+	assert.doesNotMatch(full, /More output/);
+	assert.match(strip(full), /input 6[\s\S]*reply 6/);
+});
+
+test("a step report and a summary keep uncolored gaps beside colored padding", t => {
+	const f = renderer(t, true);
+	const width = 60;
+	f.rows.append(user("start"));
+	f.call("slate_step", "quiet", { label: "Quiet report" });
+	const quiet = f.rows.last!;
+	f.call("slate_step", "error", { label: "Reported issue" });
+	const error = f.rows.last!;
+	f.result("error", "saved report error", true);
+	f.rows.append(compacted);
+	const summary = f.rows.last!;
+	f.call("external", "unanswered", {}, false);
+	f.rows.setSettled(true);
+	for (const thinking of [true, false]) for (const expanded of [true, false]) {
+		const style = { width, thinking, expanded, version: Number(thinking) * 2 + Number(expanded) };
+		const quietLines = quiet.lines(style);
+		assert.deepEqual(quietLines, [stepLines("Quiet report", width, text => text)[0], ""]);
+		const errorLines = error.lines(style);
+		assert.equal(errorLines[0], stepLines("Reported issue", width, text => text)[0]);
+		assertPaint(errorLines.slice(1, -1), "49", width);
+		assert.match(strip(errorLines[2]!), /Error: saved report error/);
+		assert.equal(errorLines.at(-1), "");
+		assert.equal(strip(summary.lines(style)[0]!), " ".repeat(width));
+		assert.equal(strip(summary.lines(style)[1]!).trim(), "[compaction]");
+		assert.equal(summary.lines(style).at(-1), "");
+		assertPaint(f.rows.last!.lines(style), "49", width);
+		assert.match(strip(f.rows.last!.lines(style).join("\n")), /No result recorded/);
+	}
+});
 
 type TestTool = ToolDefinition<any, any, any>;
 
@@ -345,7 +542,7 @@ test("tool rows use recorded input and output only", { timeout: 2500 }, async (t
 	writeFileSync(join(f.cwd, "target.txt"), "CURRENT FILE SECRET");
 	f.call("edit", "failed", { path: "target.txt", oldText: "recorded before", newText: "recorded after" });
 	f.result("failed", "Recorded failure", true);
-	f.call("edit", "pending", { path: "target.txt", oldText: "missing result input" });
+	f.call("edit", "pending", { path: "pending.txt", oldText: "missing result input", newText: "not read" });
 	f.call("read", "foreign", { path: "foreign input" }, false);
 	f.result("foreign", "foreign output");
 	const step = stepTool();
@@ -365,9 +562,8 @@ test("tool rows use recorded input and output only", { timeout: 2500 }, async (t
 	assert.match(short, /More output\. Press o/);
 	assert.doesNotMatch(short, /recorded read output/);
 	assert.match(full, /recorded read output/);
-	assert.match(full, /recorded before.*recorded after/);
-	assert.match(full, /Recorded failure/);
-	assert.match(full, /missing result input/);
+	assert.match(full, / edit target\.txt +\n {88}\n {88}\n Recorded failure +\n {88}\n\n {88}\n edit pending\.txt/);
+	assert.doesNotMatch(full, /recorded before|recorded after|missing result input/);
 	assert.match(full, /read \{"path":"foreign input"\}\s+Result: foreign output/);
 	assert.match(full, /slate_step \{"label":"foreign report"\}\s+Result: Step received\./);
 	assert.match(full, /── recorded report ─/);
@@ -396,7 +592,13 @@ test("failed, pending and completed edit rows never touch the live target", { ti
 	f.call("edit", "pending", args);
 	f.call("edit", "done", args);
 	f.record("done", done);
-	assert.match(strip(f.render(true)), /recorded failure/);
+	const timer = t.mock.method(globalThis, "setInterval");
+	const painted = f.render(true);
+	assert.equal(timer.mock.callCount(), 0);
+	timer.mock.restore();
+	assert.match(strip(painted), /recorded failure/);
+	await immediate();
+	assert.deepEqual(accesses, []);
 	const component = new ToolExecutionComponent("edit", "positive", args, {}, createEditToolDefinition(f.cwd),
 		{ requestRender() {} } as unknown as TUI, f.cwd);
 	component.setArgsComplete();
@@ -423,7 +625,7 @@ test("initial choices update transcript state without rows across split reads", 
 	appendFileSync(file, JSON.stringify(user("assigned task")) + "\n");
 	appendFileSync(file, '{"type":"model_change","provider":"later","modelId":"worker"}\n{"type":"thinking_level_change","thinkingLevel":"high"}\n');
 	read();
-	assert.match(strip(render()), /assigned task[\s\S]*Model: later\/worker\nEffort: high/u);
+	assert.match(strip(render()), /assigned task[\s\S]*Model: later\/worker\n\nEffort: high/u);
 	assert.doesNotMatch(render(), /initial\/worker|Effort: low/u);
 });
 
@@ -492,8 +694,8 @@ test("model and effort groups preserve effective choices across every file split
 	]);
 	assert.equal(whole.model, "provider/final");
 	assert.equal(whole.effort, "policy-3");
-	assert.match(whole.text, /matched output[\s\S]*Effort: policy-2[\s\S]*Effort: after-tool\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
-	assert.match(whole.text, /Model: provider\/final[\s\S]*Result for read: result/u);
+	assert.match(whole.text, /matched output[\s\S]*Effort: policy-2[\s\S]*Effort: after-tool\n\nModel: provider\/used[\s\S]*Notice[\s\S]*Effort: policy-3/u);
+	assert.match(whole.text, /Model: provider\/final\n\n {88}\n read {83}\n Result: result {73}\n {88}\n\nModel: provider\/final/u);
 	let boundary = 0;
 	for (const entry of entries) {
 		assert.deepEqual(readAt(boundary), whole, "split at " + boundary);
@@ -541,7 +743,7 @@ test("large parts remain complete without rich rendering", { timeout: 1500 }, (t
 	assert.equal(full.match(/Ж/g)?.length, 50_000);
 	assert.equal(full.match(/Large part shown as plain text/g)?.length, 2);
 	assert.match(full, /finish/);
-	assert.match(full, /other side/);
+	assert.match(full, /other(?: |\s*\n +)side/);
 });
 
 for (const form of ["\x1b]", "\x9d", "\x1bP", "\x90", "\x1b_", "\x9f", "\x1b^", "\x9e", "\x1bX", "\x98", "\x1b[", "\x9b"]) {
@@ -589,7 +791,7 @@ test("foreign tool output starts with the input and expands without escaping lin
 	assert.match(strip(f.render()), /foreign.*first/);
 	assert.match(strip(f.render()), /More output\. Press o/);
 	assert.doesNotMatch(strip(f.render()), /result tail/);
-	assert.match(strip(f.render(true)), /first\n {3}indented[\s\S]*result tail/);
+	assert.match(strip(f.render(true)), /first +\n {4}indented"\} +\n Result: result head[\s\S]*result tail/);
 });
 
 test("emphasis-heavy Markdown parts take the plain form before the length limit", (t) => {
@@ -651,8 +853,8 @@ test("separator spacing merges only display spacers", (t) => {
 	f.call("slate_step", "third", { label: "third report" });
 	f.rows.append(user("A plain user message"));
 	const view = strip(f.render(true));
-	assert.match(view, /first report[^\n]*\n[^\S\n]*\n── second report[^\n]*\n[^\S\n]*\n[^\n]*target\.txt/);
-	assert.match(view, /recorded read[^\n]*\n[^\S\n]*\n[^\n]*last recorded line[^\n]*\n[^\S\n]*\n── third report[^\n]*\n[^\S\n]*\n[^\n]*A plain user message/);
+	assert.match(view, /first report[^\n]*\n\n── second report[^\n]*\n\n {88}\n read target\.txt/);
+	assert.match(view, /recorded read[^\n]*\n {88}\n[^\n]*last recorded line[^\n]*\n {88}\n\n── third report[^\n]*\n\n {88}\n A plain user message/);
 });
 
 test("ordinary recorded Pi tools keep Pi output in both forms", { timeout: 3000 }, async (t) => {
@@ -725,7 +927,7 @@ test("empty thinking rows do not separate neighbouring reports", (t) => {
 		f.rows.append({ type: "message", message: { role: "assistant", content: [{ type: "thinking", thinking: "" }] } });
 	}
 	f.rows.append(user("next message"));
-	assert.match(strip(f.render()), /^\n── first ─+\n\n── second ─+\n\n *next message/);
+	assert.match(strip(f.render()), /^── first ─+\n\n── second ─+\n\n {88}\n next message/);
 });
 
 for (const [stopReason, errorMessage, expected] of [
@@ -749,7 +951,7 @@ test("a simple row omits empty details and preserves the tool reply and duration
 	f.call("slate_step", "foreign", input, false);
 	f.record("foreign", { ...await execute(stepTool(), "foreign", input, f.cwd), isError: false, durationMs: 1200 });
 	const display = strip(f.render(true));
-	assert.match(display, /Result: Step received\.\nTook 1\.2s/);
+	assert.match(display, /Result: Step received\. +\n Took 1\.2s/);
 	assert.doesNotMatch(display, /^\{\}$/m);
 });
 
@@ -763,7 +965,7 @@ test("simple rows retain failure, tool duration, and compaction size", (t) => {
 	assert.doesNotMatch(short, /Large part shown|end of summary/);
 	const full = strip(f.render(true));
 	assert.match(full, /Error: boom[\s\S]*recorded detail[\s\S]*Took 1\.5s/);
-	assert.match(full, /Error for foreign: unpaired failure\nTook 0\.5s/);
+	assert.match(full, / foreign {80}\n Error: unpaired failure {64}\n Took 0\.5s {78}\n {88}\n\nCompaction summary/);
 	assert.match(full, /compacted from 1,234 tokens/i);
 	assert.match(full, /end of summary[\s\S]*Large part shown/);
 });
@@ -829,7 +1031,7 @@ function commands(t: TestContext, options: {
 } = {}) {
 	const { cwd, file } = fixture(t);
 	initTheme("dark", false);
-	const theme = { fg: (_color: string, text: string) => text } as Theme;
+	const theme = testTheme();
 	const store = { threads: new Map<string, ThreadRecord>() } as SlateStore;
 	const thread: ThreadRecord = { id: "t1", sessionId: "same", name: "one", description: "safe\nname",
 		status: "running", type: "general", createdAt: 1, updatedAt: 1, task: "assigned task", transcript: ref };
@@ -898,6 +1100,82 @@ function commands(t: TestContext, options: {
 	};
 }
 
+
+test("cached calls change state after live results, final reads and loss of the record link", { timeout: 2000 }, async t => {
+	for (const end of ["found", "missing", "unlinked"]) {
+		const f = commands(t);
+		f.size(30);
+		const call = (id: string) => line({ type: "message", message: { role: "assistant", content: [
+			{ type: "toolCall", id, name: "tool-" + id, arguments: {} },
+		] } });
+		const result = (id: string) => line({ type: "message", message: {
+			role: "toolResult", toolCallId: id, content: "result for " + id,
+		} });
+		appendFileSync(f.file, call("live") + call("last"));
+		await f.send("t1");
+		await immediate();
+		const dialog = f.overlay!;
+		const draw = () => dialog.render(60);
+		const toolLine = (frame: string[], text: string) => frame.find(row => row.includes(text))!;
+		const before = draw();
+		assertPaint([toolLine(before, "tool-live"), toolLine(before, "tool-last")], "100", 60, false);
+		assert.strictEqual(toolLine(draw(), "tool-last"), toolLine(before, "tool-last"));
+		appendFileSync(f.file, result("live"));
+		dialog.read();
+		assertPaint([toolLine(draw(), "tool-live")], "42", 60, false);
+		assertPaint([toolLine(draw(), "tool-last")], "100", 60, false);
+		if (end === "found") appendFileSync(f.file, result("last"));
+		if (end === "missing") appendFileSync(f.file, "{damaged}\n");
+		if (end === "unlinked") delete f.thread.transcript;
+		f.thread.status = "successful";
+		dialog.read();
+		const final = draw();
+		assertPaint([toolLine(final, "tool-live")], "42", 60, false);
+		assertPaint([toolLine(final, "tool-last")], end === "found" ? "42" : "41", 60, false);
+		if (end === "found") {
+			assertPaint([toolLine(final, "result for last")], "42", 60, false);
+			assert.doesNotMatch(f.paint(60), /No result recorded/);
+		} else {
+			assertPaint([toolLine(final, "No result recorded")], "41", 60, false);
+			if (end === "missing") {
+				const warning = final.findIndex(row => row.includes("damaged record"));
+				assert.equal(final[warning - 1], " ".repeat(60));
+				assert.equal(final[warning], "Warning: The transcript contains a damaged record.");
+			}
+		}
+	}
+});
+
+test("an unmatched result expands by itself and Output stays in the narrow footer", { timeout: 2000 }, async t => {
+	const keys = getKeybindings();
+	setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand" } }, {}));
+	t.after(() => setKeybindings(keys));
+	const f = commands(t);
+	f.size(22);
+	for (const name of ["first", "second"]) appendFileSync(f.file, line({ type: "message", message: {
+		role: "toolResult", toolName: name, content: Array.from({ length: 7 }, (_, i) => name + " " + i).join("\n"),
+	} }));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	let frame = dialog.render(60);
+	assert.match(strip(frame.at(-1)!), /^q Back  o\/[^ ]+ Output  t Thinking  ↑↓ Line/u);
+	const y = frame.findIndex(row => strip(row).trim() === "first") + 1;
+	assert(y > 1);
+	assertPaint(frame.slice(y - 2, y + 7), "42", 60);
+	assert.equal(dialog.handleMouse({ type: "click", button: "left", y } as TuiMouseEvent)?.handled, true);
+	assert.match(f.paint(60), /first 6/);
+	assert.doesNotMatch(f.paint(60), /second 6/);
+	dialog.handleInput("g");
+	f.size(9);
+	frame = dialog.render(60);
+	appendFileSync(f.file, line(user("late reply")));
+	dialog.read();
+	const next = dialog.render(60);
+	assert.equal(next[1], frame[1]);
+	assert.match(strip(next.at(-1)!), /^New messages \| q Back  o\/[^ ]+ Output  t Thinking/u);
+});
+
 test("dialog scrolls from a replaced row and clears its new messages flag at the end", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
 	f.size(3);
@@ -907,6 +1185,8 @@ test("dialog scrolls from a replaced row and clears its new messages flag at the
 	const dialog = f.overlay!;
 	assert.equal(f.paint().split("\n")[1], "Model: provider/current");
 	dialog.handleInput("\x1b[A");
+	assert.equal(f.paint().split("\n")[1], " ".repeat(100));
+	dialog.handleInput("\x1b[A");
 	assert.equal(f.paint().split("\n")[1], "Effort: default");
 
 	appendFileSync(f.file, line(choice.effort("policy")) + line(user("after replacement")));
@@ -915,6 +1195,8 @@ test("dialog scrolls from a replaced row and clears its new messages flag at the
 	assert.equal(view[1], "Model: provider/current");
 	assert.equal(view[0], "Slate thread t1 | Running");
 	assert.match(view[2]!, /^New messages/u);
+	dialog.handleInput("\x1b[B");
+	assert.equal(f.paint().split("\n")[1], " ".repeat(100));
 	dialog.handleInput("\x1b[B");
 	assert.equal(f.paint().split("\n")[1], "Effort: policy");
 	dialog.handleInput("G");
@@ -927,7 +1209,7 @@ test("dialog scrolls from a replaced row and clears its new messages flag at the
 
 test("replacement clears the new messages flag on the first frame at the end", { timeout: 2000 }, async (t) => {
 	const f = commands(t);
-	f.size(4);
+	f.size(5);
 	appendFileSync(f.file, line(choice.effort("default ".repeat(14))) + line(choice.model("current")));
 	await f.send("t1");
 	await immediate();
@@ -939,8 +1221,8 @@ test("replacement clears the new messages flag on the first frame at the end", {
 	appendFileSync(f.file, line(choice.effort("policy")));
 	dialog.read();
 	const view = f.paint().split("\n");
-	assert.deepEqual(view.slice(1, 3), ["Model: provider/current", "Effort: policy"]);
-	assert.doesNotMatch(view[3]!, /New messages/u);
+	assert.deepEqual(view.slice(1, 4), ["Model: provider/current", " ".repeat(100), "Effort: policy"]);
+	assert.doesNotMatch(view[4]!, /New messages/u);
 });
 
 test("questions before and during opening keep focus and the next command can open", { timeout: 2000 }, async (t) => {
@@ -1288,25 +1570,25 @@ test("forward keys and wheel move by exact screen lines, then follow", { timeout
 	await f.send("t1");
 	await immediate();
 	const dialog = f.overlay!;
-	const paint = () => f.paint().split("\n").slice(1, -1).map(text => text.slice(-2));
-	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
+	const paint = () => f.paint().split("\n").slice(1, -1).map(text => text.slice(-2).trim());
+	assert.deepEqual(paint(), ["", "17", "", "18"]);
 	dialog.handleInput("g");
-	assert.deepEqual(paint(), ["00", "01", "02", "03"]);
+	assert.deepEqual(paint(), ["00", "", "01", ""]);
 	dialog.handleInput("\x1b[B");
-	assert.deepEqual(paint(), ["01", "02", "03", "04"]);
+	assert.deepEqual(paint(), ["", "01", "", "02"]);
 	dialog.handleInput(" ");
-	assert.deepEqual(paint(), ["05", "06", "07", "08"]);
+	assert.deepEqual(paint(), ["", "03", "", "04"]);
 	dialog.handleInput("\x1b[6~");
-	assert.deepEqual(paint(), ["09", "10", "11", "12"]);
+	assert.deepEqual(paint(), ["", "05", "", "06"]);
 	dialog.handleMouse({ type: "wheel", wheelDelta: 3 } as TuiMouseEvent);
-	assert.deepEqual(paint(), ["10", "11", "12", "13"]);
-	dialog.handleInput("\x1b[6~");
-	assert.deepEqual(paint(), ["14", "15", "16", "17"]);
-	dialog.handleInput("\x1b[B");
-	assert.deepEqual(paint(), ["15", "16", "17", "18"]);
+	assert.deepEqual(paint(), ["05", "", "06", ""]);
+	for (let i = 0; i < 5; i++) dialog.handleInput("\x1b[6~");
+	assert.deepEqual(paint(), ["15", "", "16", ""]);
+	for (let i = 0; i < 3; i++) dialog.handleInput("\x1b[B");
+	assert.deepEqual(paint(), ["", "17", "", "18"]);
 	appendFileSync(f.file, model(19));
 	dialog.read();
-	assert.deepEqual(paint(), ["16", "17", "18", "19"]);
+	assert.deepEqual(paint(), ["", "18", "", "19"]);
 	assert.doesNotMatch(f.paint(), /New messages/);
 });
 
@@ -1321,22 +1603,22 @@ test("unpainted keys and wheel events move from the pending position", { timeout
 	const d = f.overlay!;
 	const keys = (...data: string[]) => data.forEach(key => d.handleInput(key));
 	const down = "\x1b[B", up = "\x1b[A", page = "\x1b[6~";
-	const top = () => f.paint().split("\n")[1]?.split("/").at(-1);
-	assert.equal(top(), "20");
-	keys("g", down, down, down);
-	assert.equal(top(), "3");
+	const top = () => f.paint().split("\n")[1]?.split("/").at(-1)?.trim();
+	assert.equal(top(), "");
+	keys("g", down, down);
+	assert.equal(top(), "1");
 	keys(page, page);
-	assert.equal(top(), "11");
+	assert.equal(top(), "5");
 	keys("G", up, "o", up, "t", down);
-	assert.equal(top(), "19");
+	assert.equal(top(), "21");
 	d.handleMouse({ type: "wheel", wheelDelta: -1 } as TuiMouseEvent);
 	keys(down, down, down);
 	appendFileSync(f.file, model(24));
 	d.read();
-	assert.equal(top(), "21");
+	assert.equal(top(), "");
 	assert.doesNotMatch(f.paint(), /New messages/);
-	keys("g", up, down, "G", up, up);
-	assert.equal(top(), "19");
+	keys("g", up, down, "G", up, up, up);
+	assert.equal(top(), "21");
 });
 
 test("a click amid pending movements targets the row on screen", { timeout: 3000 }, async t => {

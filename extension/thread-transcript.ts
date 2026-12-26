@@ -113,6 +113,7 @@ export class TranscriptDialog implements Component {
 				if (!isMissingTranscript(error) || this.fileSeen || thread.transcript) throw error;
 			}
 		}
+		this.rows.setSettled(!this.running && (!ref || !this.reader.pendingFinalRead));
 		this.task.next = this.rows.first;
 		if (this.rows.first) this.rows.first.prev = this.task;
 		if (this.rows.taskRow && this.position?.row === this.task) this.position.row = this.rows.taskRow;
@@ -224,8 +225,9 @@ export class TranscriptDialog implements Component {
 			this.move(Math.sign(event.wheelDelta ?? 0));
 			return { handled: true };
 		}
-		const row = this.painted[event.y - 1]?.row;
-		if (event.type === "click" && event.button === "left" && row?.tool) {
+		const target = this.painted[event.y - 1];
+		const row = target?.row;
+		if (event.type === "click" && event.button === "left" && target && row?.tool && this.lines(row)[target.line] !== "") {
 			row.expanded = !(row.expanded ?? this.expanded);
 			this.overrides.add(row);
 			row.refresh();
@@ -259,7 +261,7 @@ export class TranscriptDialog implements Component {
 					this.painted = this.tail();
 				}
 			}
-			const footer = `${this.unread ? "New messages | " : ""}q Back  ↑↓ Line  Space/b Page  g/G Start/End  t Thinking  o${keys ? "/" + keys : ""} Output`;
+			const footer = `${this.unread ? "New messages | " : ""}q Back  o${keys ? "/" + keys : ""} Output  t Thinking  ↑↓ Line  Space/b Page  g/G Start/End`;
 			if (height < 3) return [theme.fg("accent", limit(transcriptText(header, true))), limit(footer)].slice(0, height);
 			const body = this.painted.map(({ row, line }) => this.lines(row)[line] ?? "");
 			const fill = " ".repeat(width);

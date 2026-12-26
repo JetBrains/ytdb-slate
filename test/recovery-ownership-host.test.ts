@@ -2308,7 +2308,8 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		["codemode", "read", "slate_step"]);
 	initTheme("dark", false);
 	const rows = new TranscriptRows({ requestRender() {} } as unknown as TUI,
-		{ fg: (_color: string, text: string) => text } as Theme, project, SettingsManager.inMemory());
+		{ fg: (_color: string, text: string) => text, bg: (_color: string, text: string) => text,
+			bold: (text: string) => text } as Theme, project, SettingsManager.inMemory());
 	for (const entry of transcript) rows.append(entry);
 	const text: string[] = [];
 	for (let row = rows.first; row; row = row.next) text.push(...row.lines({ width: 100 + Buffer.byteLength(project), expanded: true, thinking: true, version: 0 }));
