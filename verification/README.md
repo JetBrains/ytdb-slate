@@ -1288,7 +1288,7 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 2,581-byte project read.
+The charter body is a separate 3,080-byte project read.
 The measurement does not bound tools from personal server settings.
 
 The canonical 15,013-character baseline uses all four default logical models,
@@ -1512,16 +1512,25 @@ The full doctrine may add 1,430 portable characters with same-session reset enab
 With same-session reset disabled, the allowance stays 1,397 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
+
+On 2026-12-26 the user approved these maximum limits for the separation principle.
+For ordinary work in phase 1, the maximum limits are 178,980 bytes with publishing off and 190,492 bytes with publishing on.
+In phases 2 to 4, the maximum limits are 215,089 bytes with publishing off and 226,601 bytes with publishing on.
+In phases 5 and 6, the maximum limits are 267,136 bytes with publishing off and 278,648 bytes with publishing on.
+The child research maximum limit is 178,980 bytes.
+The separation principle approval raises 38 maximum growth ceilings by 1,616 bytes each.
+The separation principle approval permits no other increase.
+
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 177,364 bytes with publishing off and 188,876 with publishing on.
-Publishing-off ordinary maximum limits are 213,473 bytes in phases 2–4 and 265,520 in phases 5–6.
-The nested research resume maxima are 222,525 bytes with publishing off and 234,037 with publishing on.
+Ordinary research maximum limits are 178,980 bytes with publishing off and 190,492 with publishing on.
+Publishing-off ordinary maximum limits are 215,089 bytes in phases 2–4 and 267,136 in phases 5–6.
+The nested research resume maxima are 224,141 bytes with publishing off and 235,653 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 224,985 bytes.
-Publishing-off ordinary research measures 93,588 required and 177,364 maximum bytes.
-The separate child research reservation limits are 93,588 required and 177,364 maximum bytes.
+The publishing-on ordinary maximum limits are 226,601 bytes in phases 2–4 and 278,648 in phases 5–6.
+Publishing-off ordinary research measures 93,588 required and 178,980 maximum bytes.
+The separate child research reservation limits are 93,588 required and 178,980 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1532,10 +1541,10 @@ Each saving applies only to its own read.
 Worker ceilings are 14,794 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
 Common plus narrow without maps is limited to 19,594 bytes.
 Common plus full without maps is limited to 28,784 bytes.
-The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
+The map reference measures 3,682 bytes. The design reference measures 3,900 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
 Map authors count 4,204 bytes with the shared rules.
-Design authors count 4,455 bytes with the shared rules.
+Design authors count 4,422 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
@@ -1589,7 +1598,7 @@ They check closing hashes in headings, hidden reference definitions, child
 section boundaries and duplicate owners in the assembled review prompt. They
 also check the workflow heading scan, both whole references, both literal
 readers, both word caps, model differences and rejection when diagnostics exist.
-Independent expectations check all 14 literal identifiers and 164 duty rows.
+Independent expectations check all 14 literal identifiers and 162 duty rows.
 
 Twelve accepted inputs check permitted forms. Eight more controls must apply
 the intended whitespace edits to exactly the expected documents. Each

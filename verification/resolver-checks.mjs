@@ -4990,7 +4990,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "276c36d255f719212de39c7c3092f786413465b18b45d386bbc6ce4f3f83af73";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "312fc0c579324e54cbd27d3ebe2b5ae01daec9ff2a9ab5e93f32795751408346";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -6041,9 +6041,9 @@ omitted and why.`);
 			const mapOutside = [workflow, readFileSync(paths.CONTEXT_BUDGET_DOC, "utf8"), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, { workflow: { draftPRs: true } })];
 			const acceptsMapOwnership = (reference, outside, rules = mapRules) =>
 				rules.every((rule) => normalizeText(reference).split(rule).length === 2 && outside.every((text) => !normalizeText(text).includes(rule)));
-			const mapNoRead = "Never read either, even on worker failure.";
+			const workerReadRule = "::tw-worker-read The orchestrator may read a useful worker-only document only when a worker fails.";
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
-			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
+			const acceptsMapPointer = (text, pointer = mapPointer, noRead = workerReadRule) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
 			const mapPresentationRules = [[0, 4], [5, 7], [7, 8]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
@@ -6171,9 +6171,15 @@ The mandatory phases run in this order:
 8. obtain blocking final acceptance.
 9. deliver.
 
-The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package. It applies and commits required user-review fixes whenever the user requests them. It verifies their range when one exists and marks the boundary. The implementer produces the low-level design and implements it as one integrated action.
+The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package.
+It applies and commits required user-review fixes whenever the user requests them.
+It verifies their range when one exists and marks the boundary.
+The implementer writes and implements the low-level design in one action.
 
-Give design authors the summary, action type, decision inputs and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
+Give design authors the summary, action type, decision inputs and task read limits.
+${mapPointer}
+
+${workerReadRule}
 
 ${dutyParagraph("workflow-abstraction")}
 
@@ -6256,7 +6262,7 @@ This document covers diagrams in user interactions, designs and maps.
 				: ownedFormProblems(source, heading, formSection(fixture, heading), groups, sentences);
 			const expectedModel = formBlocks(dutyParagraph("shared-model"));
 			const modelProblems = (docs, fixtures, expected) => {
-				const [workflowModel, designModel] = [["workflow", lifeHeading, 5], ["design", modelHeading, 0]]
+				const [workflowModel, designModel] = [["workflow", lifeHeading, 6], ["design", modelHeading, 0]]
 					.map(([file, owner, start]) => {
 						// The section checks pin all prefix and suffix blocks. Compare the
 						// full span between them, including any extra model paragraphs.
@@ -6301,7 +6307,7 @@ This document covers diagrams in user interactions, designs and maps.
 				...(model ? modelProblems(docs, fixtures, model) : []),
 			];
 			const acceptsAssignedForms = (docs, problems = assignedFormProblems(docs),
-				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = mapNoRead } = {}) =>
+				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = normalizeText(workerReadRule) } = {}) =>
 				problems.length === 0
 				&& hasOnce(sectionText(docs.design, modelHeading), credit)
 				&& hasOnce(normalizeText(Object.values(docs).join("\n")), credit)
@@ -6400,7 +6406,7 @@ This document covers diagrams in user interactions, designs and maps.
 			});
 			const judgeHeading = (heading) => judgeExample({ workflow: `${color}\n\n${heading}` });
 			const modelDocs = (workflowBody, designBody) => ({
-				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\n${workflowBody}\n\nEnd.`,
+				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\nSix.\n\n${workflowBody}\n\nEnd.`,
 				design: `${modelHeading}\n\n${designBody}`,
 			});
 			const sampleModel = "Red.\n\nRound.\n\nLarge.\n\nPale.";
@@ -6601,7 +6607,7 @@ This document covers diagrams in user interactions, designs and maps.
 				RG11GateRewrap: { design: "Follow the review contract. Reviewers\nnever follow note paths." },
 				RG11DesignReuse: { design: `${definition} Reuse\nmodels first.` },
 				RG11WorkflowReuse: { workflow: `${definition} Reuse\nmodels first.` },
-				RG11Abstraction: { workflow: " Use\nthe abstraction test in design assessment and triage." },
+				RG11Abstraction: { workflow: " Use\nthe abstraction test to assess and triage designs." },
 				RG11ModelDefinition: { workflow: ` A\n${definition.slice(2)}` },
 				RG11ReviewPrivacy: { implementation: dutySentence("implementation-no-notes").replace("Never ", " Never\n") },
 				RG11MapLength: { map: " Aim\nfor about 1,500 words." },
@@ -6694,13 +6700,13 @@ This document covers diagrams in user interactions, designs and maps.
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 164 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 164 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 162 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 162 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
 				["each sample presentation duty is required", presentationFailures.length === 0, presentationFailures],
-				["the workflow pointer names the worker task and its no-read duty", acceptsMapPointer(workflow), mapNoRead],
+				["the workflow names the worker task and states the worker-read rule", acceptsMapPointer(workflow), workerReadRule],
 				["sample pointer needs its no-read marker", acceptsMapPointer("Palette. Red.", "Palette.", "Red.") && !acceptsMapPointer("Palette.", "Palette.", "Red."), "Palette."],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md"), [...countDocuments.keys()]],
 				["a fabricated document set with no count passes", acceptsCountDocuments(sampleCountDocuments)],

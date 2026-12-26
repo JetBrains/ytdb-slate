@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -230,6 +231,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "dp-workflow-scope", "dp-rule-owner", "dp-rule-unit", "dp-rule-boundary", "dp-rule-rationale",
       "dp-rule-markers", "dp-rule-references", "dp-rule-concern", "dp-sentence-lines",
       "dp-workflow-tests", "dp-exact-tests", "dp-workflow-consistency",
+      "dp-separation-scope", "dp-worker-instructions", "dp-rare-procedures", "dp-separation-safeguards",
     ]],
     [".pi/review-perspectives/workflow-structure.md", [
       "ws-review-trigger", "ws-review-evidence", "ws-review-compose", "ws-review-scope",
@@ -241,7 +243,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "design-diagram-rules", "design-alternatives", "design-goal-boundary", "design-reader", "design-report-changes",
     ]],
     ["docs/track-workflow.md", [
-      "tw-forms", "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
+      "tw-worker-read", "tw-forms", "tw-diagram-rules", "tw-design-presentation", "tw-subject-explanation", "tw-subject-comparison",
       "tw-explanation-rule", "tw-candidate-replacement", "tw-user-request", "tw-record-disclosure", "tw-record-request", "tw-change-close", "tw-archive-offer", "tw-current-duties", "tw-current-writer-rules", "tw-boundary-route", "tw-boundary-gate", "tw-boundary-record", "tw-boundary-proof",
     ]],
     ["docs/change-records.md", ["records-lasting-write", "records-lasting-write-task", "records-lasting-write-privacy"]],
@@ -252,7 +254,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 59);
+  assert.equal(owners.length, 64);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
@@ -263,4 +265,24 @@ test("the checkout has the expected compact rules and no paired candidates", () 
   });
   assert.deepEqual(compactOwners.sort(), owners);
   assert.deepEqual([...rules].map(([id, { path }]) => `${path}::${id}`).sort(), owners);
+});
+
+test("the separation principle and changed review rules match their exact text", () => {
+  const { rules } = readWorkflowRules(process.cwd());
+  const expected = {
+    "dp-separation-scope": "496901aa15262d80d842ad6e5812bbcabb3c61fb1d836a7d34ce405f6227194a",
+    "dp-worker-instructions": "565ba98d615e12e8039adc763cb50a413dc6cc2e02b5dc3ad1446f161795c370",
+    "dp-rare-procedures": "c4fdd1954e3490465c79bbd1a046cd39371efc42bca114c8f7fabc9756141897",
+    "dp-separation-safeguards": "a506039f16f3a5dcbb949305b48ee0b9acadfc03a5855e99a4e8af96552f4d8f",
+    "tw-worker-read": "cf3d7cd1f493bc556e3fb3e923101f813d5967192b590f84e9aa4cdc077f32bb",
+    "ws-review-trigger": "939292c5b46f05ce27795086f207b902433bfffc69dcadb89e1f57f4d0f2d880",
+    "ws-review-scope": "a2fd72c7f4414bb9cf48ec081b9cda1929e477791d4ded926e8940bf65470c94",
+    "ws-review-criteria": "5ea79a7440469c0d866bc29838be0811ebe0cea2441ee5aa73567d2f5940e0d1",
+  };
+  for (const [id, digest] of Object.entries(expected)) {
+    const rule = rules.get(id);
+    assert.ok(rule, id);
+    const body = rule.body.toString("utf8").replaceAll("\r\n", "\n");
+    assert.equal(createHash("sha256").update(body).digest("hex"), digest, id);
+  }
 });

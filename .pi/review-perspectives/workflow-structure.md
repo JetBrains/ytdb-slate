@@ -5,7 +5,10 @@ A track is one reviewable unit of work within a change.
 The orchestrator is the agent that coordinates the change.
 Include every fix commit in that comparison.
 Check the difference again after fixes, including [closed-range corrections](../../docs/track-workflow.md#closed-range-corrections) requested during user review.
-A workflow change adds, edits, deletes, moves or renames a Slate workflow document, which `../../docs/design-principles.md::dp-workflow-scope` defines.
+A workflow change adds, edits, deletes, moves or renames a Slate workflow document, an orchestrator instruction or a test of a Slate workflow document.
+See `../../docs/design-principles.md::dp-workflow-scope` for the documents and `../../docs/design-principles.md::dp-separation-scope` for the instructions.
+A test of a Slate workflow document is any check that compares a Slate workflow document with expected content.
+A change to the expected data counts as a change to the test.
 Check both paths of a move or rename.
 
 ::ws-review-evidence For each track whose difference includes a workflow change, the orchestrator records either the review outcome or the user's explicit skip decision with its reason.
@@ -14,9 +17,10 @@ The record must cover all workflow changes in the current difference.
 
 ::ws-review-compose If a workflow change in the difference lacks the record that `workflow-structure.md::ws-review-evidence` requires, this review applies under the [project charter composition rule](../../docs/review-rules.md#reviewer-sets-merge-rule-and-charters).
 
-::ws-review-scope Review only the changed text and the structural effects of its deletion or move.
+::ws-review-scope Review only the changed workflow text and tests, and the effects of a deletion or move.
 Read unchanged text only as evidence for a finding about the change.
-Judge the changed text only by `workflow-structure.md::ws-review-criteria`.
+Do not report a defect that exists only in unchanged text.
+Judge the change only by `workflow-structure.md::ws-review-criteria`.
 
 See the [reviewer input contract](../../docs/review-rules.md#reviewer-input-contract) for the policy that applies to this review.
 
@@ -24,9 +28,13 @@ See the [reviewer input contract](../../docs/review-rules.md#reviewer-input-cont
 
 ## Review criteria
 
-::ws-review-criteria Use the [P17 rules](../../docs/design-principles.md#p17--structure-workflow-text) to judge the changed structure.
+::ws-review-criteria Judge the change by each applicable principle in this list: P11, P13, P14, P15, P16, P17, P18 and P19.
+See the [design principles](../../docs/design-principles.md).
+Do not check the consistency record that `../../docs/design-principles.md::dp-workflow-consistency` requires.
+
+Reviewers have no access to the private research log.
 
 ## Review boundary
 
-The [prose reviewer](../../docs/review-perspectives/pl.md) judges whether the reader can understand the text.
+The [prose reviewer](../../docs/review-perspectives/pl.md) judges whether the reader can understand the text under principle P12.
 The [governing-rule defect reviewer](../../docs/review-perspectives/gr.md) judges whether duties agree, apply and can be enforced.

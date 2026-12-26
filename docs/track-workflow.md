@@ -31,16 +31,17 @@ The track loop presents the approved high-level design when required, plans and 
 It then presents any changed high-level design when required and delivers the track package.
 It applies and commits required user-review fixes whenever the user requests them.
 It verifies their range when one exists and marks the boundary.
-The implementer produces the low-level design and implements it as one integrated action.
+The implementer writes and implements the low-level design in one action.
 
 Give design authors the summary, action type, decision inputs and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.
-Never read either, even on worker failure.
 
-Use the abstraction test in design assessment and triage.
+::tw-worker-read The orchestrator may read a useful worker-only document only when a worker fails.
+
+Use the abstraction test to assess and triage designs.
 High-level statements say what must hold and why under any reasonable implementation.
 Low-level statements say how the chosen implementation works.
-Keep low-level material in the implementer report.
+Put low-level detail in the implementer report.
 Designs name no paths, method signatures or lines.
 
 A model is a concept, abstraction, representation or rule set that describes the system.
@@ -74,7 +75,6 @@ Authors supply task notes before implementation.
 Designs and maps link to them.
 Implementers copy them into the report on entry.
 Follow the review contract.
-Never follow note paths in review.
 
 ::tw-design-presentation Present an approved high-level design before and after the track.
 Omit the before phase only when approval state covers the track design.

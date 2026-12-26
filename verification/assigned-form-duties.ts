@@ -5,7 +5,6 @@ export const assignedDutyGroups = {
   "design-readers": [
     ["author-only", "Read this when assigned to write a high-level design."],
     ["map-only", "A map-only assignment does not require it."],
-    ["author-no-orchestrator", "The orchestrator never reads it."],
   ],
   "design-purpose": [
     ["design-opening", "Start with Intention and summary."],
@@ -77,10 +76,10 @@ export const assignedDutyGroups = {
     ["author-no-follow", "Reviewers never follow note paths."],
   ],
   "workflow-abstraction": [
-    ["shared-test", "Use the abstraction test in design assessment and triage."],
+    ["shared-test", "Use the abstraction test to assess and triage designs."],
     ["high-level", "High-level statements say what must hold and why under any reasonable implementation."],
     ["low-level", "Low-level statements say how the chosen implementation works."],
-    ["report-route", "Keep low-level material in the implementer report."],
+    ["report-route", "Put low-level detail in the implementer report."],
     ["exclude-detail", "Designs name no paths, method signatures or lines."],
   ],
   "workflow-form": [
@@ -108,7 +107,6 @@ export const assignedDutyGroups = {
     ["workflow-note-links", "Designs and maps link to them."],
     ["notes-copy", "Implementers copy them into the report on entry."],
     ["workflow-review-pointer", "Follow the review contract."],
-    ["no-follow", "Never follow note paths in review."],
   ],
   "review-private": [
     ["common-separate-notes", "Reviewers never receive, read or seek status files, leftover record temporary files, research logs (early, ordinary or design-track), their references or extracts, implementer reports, task notes or extracts, separate note references, private triage or implementer reasoning."],
