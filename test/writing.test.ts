@@ -387,7 +387,7 @@ for (const reason of ["context-budget", "adoption", undefined] as const) {
     assert.ok(input);
     const expected = inSessionHandoff
       ? reason === "adoption"
-        ? "slate: input rejected during model adoption. Choose a permitted model and effort, then run /slate resume."
+        ? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
         : "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus]."
       : reason === "context-budget"
         ? "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff --context-budget [focus]."
