@@ -335,7 +335,7 @@ function threadTitle(details: Record<string, unknown>, args: unknown, finished: 
 }
 
 function threadFacts(details: Record<string, unknown>, waiting: boolean): string {
-	const model = short(details.displaySelectedModel);
+	const model = fullLine(details.displaySelectedModel);
 	const effort = short(details.displaySelectedEffort);
 	const saved = short(details.displayTotalCost);
 	const amount = waiting || saved === "≥$0.0000" ? "" : saved.replace(/^≥/u, "");

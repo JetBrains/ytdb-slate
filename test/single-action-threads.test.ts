@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import * as episodeModule from "../extension/episodes.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import test, { type TestContext } from "node:test";
+import nodeTest, { type TestContext, type TestOptions } from "node:test";
 import { CONFIG_DIR_NAME, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
@@ -29,6 +29,19 @@ import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 import { registerSlateHandoff } from "../extension/handoff.ts";
 import { createBaseModelTracker } from "../extension/base-model.ts";
 
+const gateCleanup = new WeakMap<TestContext, () => void>();
+
+function test(name: string, run: (t: TestContext) => void | Promise<void>): void;
+function test(name: string, options: TestOptions, run: (t: TestContext) => void | Promise<void>): void;
+function test(name: string, options: TestOptions | ((t: TestContext) => void | Promise<void>),
+  body?: (t: TestContext) => void | Promise<void>): void {
+  const run = typeof options === "function" ? options : body!;
+  void nodeTest(name, typeof options === "function" ? {} : options, async t => {
+    try { await run(t); }
+    finally { gateCleanup.get(t)?.(); }
+  });
+}
+
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   const promise = new Promise<T>((accept) => { resolve = accept; });
@@ -40,10 +53,14 @@ function fixtureRuntime() {
   return Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
 }
 
-function recoveryRuntime() {
+function recoveryRuntime(crossLogical = false) {
   return createLogicalRuntime({
     trusted: true,
-    projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "test", providers: { test: "worker", backup: "worker-2" } }] } } },
+    projectConfig: { router: { models: {
+      replace: [{ model: "luna-6", preferredProvider: "test", providers: crossLogical ? { test: "worker" } : { test: "worker", backup: "worker-2" } }],
+      ...(crossLogical ? { add: [{ model: "backup-choice", capabilityRating: 50, effort: "low", costRating: 50,
+        preferredProvider: "backup", providers: { backup: "worker-2" }, guidelines: [], cautions: [] }] } : {}),
+    } } },
   });
 }
 
@@ -975,6 +992,7 @@ test("logical worker recovery retains tool results and records logical and physi
 test("queued initial routes revalidate registry and credentials before opening a worker", { timeout: 3_000 }, async () => {
   for (const drift of ["registry", "auth"] as const) {
     const root = mkdtempSync(join(tmpdir(), `slate-queued-${drift}-`));
+    const firstGate = deferred();
     try {
       const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
       const runtime = recoveryRuntime();
@@ -982,8 +1000,6 @@ test("queued initial routes revalidate registry and credentials before opening a
       const state = { registry: true, auth: true };
       let opens = 0;
       let prompts = 0;
-      let releaseFirst!: () => void;
-      const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
       let firstPrompted!: () => void;
       const firstPrompt = new Promise<void>((resolve) => { firstPrompted = resolve; });
       const session = {
@@ -994,7 +1010,7 @@ test("queued initial routes revalidate registry and credentials before opening a
         async prompt() {
           prompts++;
           firstPrompted();
-          await firstGate;
+          await firstGate.promise;
           const message = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }], usage: {} };
           session.messages.push(message);
           session.listener?.({ type: "message_end", message });
@@ -1010,14 +1026,14 @@ test("queued initial routes revalidate registry and credentials before opening a
       while (store.threads.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
-      releaseFirst();
+      firstGate.resolve();
       await first;
       await assert.rejects(second, /startup stopped before billed work/);
       assert.equal(opens, 1, drift);
       assert.equal(prompts, 1, drift);
       assert.equal(store.threads.size, 1, drift);
       assert.equal(store.episodes.size, 1, drift);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { firstGate.resolve(); rmSync(root, { recursive: true, force: true }); }
   }
 });
 
@@ -1054,17 +1070,19 @@ test("manager teardown enrolls a semaphore-queued dispatch and waits for its ter
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, hasConfiguredAuth() { return true; }, async getAvailable() { return []; },
     } } as unknown as ExtensionContext;
     const first = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "first" }, ctx, undefined);
-    await firstEntered.promise;
-    const second = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "second" }, ctx, undefined);
-    while (internals.actionFinalizers.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(store.threads.size, 2);
-    assert.equal(innerCalls, 1);
-
     let teardownSettled = false;
-    const teardown = manager.disposeAll().then(() => { teardownSettled = true; });
-    await Promise.resolve();
-    assert.equal(teardownSettled, false, "teardown must join the active and queued action owners");
-    releaseFirst.resolve();
+    let second: Promise<DispatchResult>;
+    let teardown: Promise<void>;
+    try {
+      await firstEntered.promise;
+      second = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "second" }, ctx, undefined);
+      while (internals.actionFinalizers.size < 2) await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(store.threads.size, 2);
+      assert.equal(innerCalls, 1);
+      teardown = manager.disposeAll().then(() => { teardownSettled = true; });
+      await Promise.resolve();
+      assert.equal(teardownSettled, false, "teardown must join the active and queued action owners");
+    } finally { releaseFirst.resolve(); }
     await settlesWithin(first, "the active dispatch to release its semaphore", 1_000);
     await assert.rejects(
       settlesWithin(second, "the queued dispatch to roll back after teardown", 1_000),
@@ -1291,9 +1309,10 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       recoveryContext(root, state),
       undefined,
     );
-    await entered.promise;
-    state.auth = false;
-    release.resolve();
+    try {
+      await entered.promise;
+      state.auth = false;
+    } finally { release.resolve(); }
     await assert.rejects(dispatch, /startup stopped before billed work/);
     assert.equal(validations, 3);
     assert.equal(prompts, 0);
@@ -1357,12 +1376,13 @@ test("recovery validation failure, caller cancellation, and session replacement 
         recoveryContext(root, state),
         controller.signal,
       );
-      await entered.promise;
       let teardown: Promise<void> | undefined;
-      if (mode === "validation") state.auth = false;
-      else if (mode === "abort") controller.abort();
-      else teardown = manager.disposeAll();
-      release.resolve();
+      try {
+        await entered.promise;
+        if (mode === "validation") state.auth = false;
+        else if (mode === "abort") controller.abort();
+        else teardown = manager.disposeAll();
+      } finally { release.resolve(); }
       const result = await dispatch;
       await teardown;
       assert.equal(validations, 6, "five worker-route validations plus one compressor candidate validation");
@@ -2450,13 +2470,15 @@ test("a rejected worker opening keeps the accepted pair, both diagnostics, and t
 
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: boolean, maxConcurrent = 1, appendEntry = (_kind: string, _data: unknown) => {}) {
+function startFixture(t: TestContext, recovery: boolean | "cross-logical" = false, asyncThreadScheduling?: boolean, maxConcurrent = 1, appendEntry = (_kind: string, _data: unknown) => {}) {
   const root = mkdtempSync(join(tmpdir(), "slate-start-"));
   const gates: Array<ReturnType<typeof startGate>> = [];
   const gate = () => { const created = startGate(); gates.push(created); return created; };
+  const releaseGates = () => { for (const gate of gates) gate.release(); };
+  gateCleanup.set(t, releaseGates);
   const ctx = recoveryContext(root, { registry: true, auth: true });
   const store = new SlateStore({ appendEntry } as unknown as ExtensionAPI);
-  const base = recovery ? recoveryRuntime() : fixtureRuntime();
+  const base = recovery ? recoveryRuntime(recovery === "cross-logical") : fixtureRuntime();
   let validations = 0;
   const hooks = {
     opening: async (_observeAgain?: () => void) => {},
@@ -2569,7 +2591,7 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     return reports;
   };
   t.after(async () => {
-    for (const gate of gates) gate.release();
+    releaseGates();
     try { await settlesWithin(Promise.all([manager.disposeAll(), ...dispatches]), "start fixture cleanup"); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -2940,14 +2962,29 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
   test(`split dispatch settles no start before terminal: ${mode}`, { timeout: 2_000 }, async (t) => {
     const f = startFixture(t);
     if (mode === "invalid input") f.opts.task = "";
-    if (mode === "running save") f.store.save = () => {
-      if (f.store.threads.get("t1")?.status === "running") throw new Error("running save failed");
-    };
+    let now = 2000;
+    let errorDisplay: DisplayDetails | undefined;
+    if (mode === "running save" || mode === "route mismatch") {
+      t.mock.method(performance, "now", () => now);
+      Object.assign(f.opts, { onErrorDisplay(details: DisplayDetails) { errorDisplay = details; } });
+    }
+    if (mode === "running save") {
+      f.store.save = () => {
+        if (f.store.threads.get("t1")?.status === "running") {
+          now = 3200;
+          throw new Error("running save failed");
+        }
+      };
+    }
     if (mode === "startup failure") f.hooks.opening = async () => {
       f.answer("retained startup work");
       throw new Error("startup failed");
     };
-    if (mode === "route mismatch") f.hooks.validation = async () => { f.session.model.id = "wrong"; };
+    const close = f.gate();
+    if (mode === "route mismatch") {
+      f.hooks.closing = close.hold;
+      f.hooks.validation = async () => { now = 3200; f.session.model.id = "wrong"; };
+    }
     if (mode === "validator rejection") f.hooks.validation = async () => {
       assert.equal(f.session.model.id, "worker");
       assert.equal(f.session.thinkingLevel, "off");
@@ -2962,6 +2999,12 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
     const { start, terminal } = f.start();
     const decisions: Array<string | undefined> = [];
     void start.then((decision) => decisions.push(decision));
+    if (mode === "route mismatch") {
+      try {
+        await close.entered;
+        now = 9000;
+      } finally { close.release(); }
+    }
     if (mode === "startup failure") {
       const result = await terminal;
       assert.deepEqual(decisions, [undefined]);
@@ -2983,6 +3026,7 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
       });
       assert.equal(f.store.threads.size, 0);
     }
+    if (mode === "running save" || mode === "route mismatch") assert.equal(errorDisplay?.displayFinalTimeMs, 1200);
     assert.equal(await start, undefined);
     assert.equal(f.entries(), 0);
   });
@@ -3259,7 +3303,11 @@ test("split dispatch keeps its start report when the terminal save fails", { tim
 });
 
 test("split dispatch keeps the same start decision across recovery", { timeout: 2_000 }, async (t) => {
-  const f = startFixture(t, true);
+  const f = startFixture(t, "cross-logical");
+  initTheme(undefined, false);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const recovery = f.gate();
   const reports = f.countStartPublications();
   const stepResult = { role: "toolResult", toolName: "slate_step", toolCallId: "recover-step",
@@ -3288,17 +3336,42 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
       emit({ type: "auto_retry_end", success: false, attempt: 1 });
       f.answer("", "temporary timeout", 0.01);
     } else {
-      await recovery.hold();
       const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.02 } } } };
       emit(compact);
       emit(compact);
+      emit({ type: "tool_execution_start", toolName: "read", args: { path: "backup.txt" } });
+      await recovery.hold();
       f.answer("recovered", undefined, 0.03);
     }
   };
-  const { start, terminal } = f.start();
-  assert.equal(await start, "t1");
-  assert.equal(await Promise.race([recovery.entered.then(() => "entered backup"), terminal.then(() => "ended early")]), "entered backup");
-  recovery.release();
+  const updates: Array<Parameters<NonNullable<Parameters<ToolDefinition["execute"]>[3]>>[0]> = [];
+  let tool!: ToolDefinition;
+  let split!: ReturnType<ThreadManager["dispatchWithStart"]>;
+  f.manager.dispatch = (...args) => {
+    split = f.manager.dispatchWithStart(...args);
+    return split.terminal;
+  };
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+    f.store, () => f.manager);
+  const output = f.joinOnCleanup(Promise.resolve(tool.execute("row", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
+  const row = new ToolExecutionComponent("thread", "row", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+  const facts = () => row.render(80).map(line => stripTerminalSequences(line).trim()).find(line => line.startsWith("general "));
+  try {
+    const first = await Promise.race([recovery.entered.then(() => "entered backup"), output.then(() => "ended early")]);
+    assert.equal(first, "entered backup");
+    assert.equal(await split.start, "t1");
+    assert.equal(f.session.model.provider, "backup");
+    assert.equal(f.session.thinkingLevel, "low");
+    now = 1000;
+    t.mock.timers.tick(1000);
+    row.updateResult({ ...updates.at(-1)!, isError: false }, true);
+    assert.match(stripTerminalSequences(row.render(80).join("\n")), /Tool: read/u);
+    assert.equal(facts(), "general luna-6/max $0.0300");
+  } finally { recovery.release(); }
+  const saved = JSON.parse(JSON.stringify(await output));
+  row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
+  assert.equal(facts(), "general luna-6/max $0.0600");
+  const { start, terminal } = split;
   const result = await terminal;
   assert.equal(result.episode.status, "ok");
   assert.equal(result.episode.model, "backup/worker-2");
@@ -3394,7 +3467,7 @@ for (const scenario of ["success", "success with async scheduling", "success wit
 
 
 for (const [ending, status, cost, quote] of [
-  ["summary", "successful", "$0.0700", "│ Stored summary."],
+  ["summary", "successful", "$0.0004", "│ Stored summary."],
   ["fallback", "successful", "$0.0000", "│Worker answer."],
   ["failed episode", "failed", "$0.0400", "│ Stored summary."],
   ["fixed episode", "failed", undefined, undefined],
@@ -3435,7 +3508,7 @@ for (const [ending, status, cost, quote] of [
           return {
             role: "assistant", stopReason: ending === "compressor failure" ? "error" : "stop",
             errorMessage: ending === "compressor failure" ? "compressor fixture" : undefined,
-            usage: { cost: { total: 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
+            usage: { cost: { total: ending === "summary" ? 0.00033 : 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
           };
         } };
       },
@@ -3449,7 +3522,7 @@ for (const [ending, status, cost, quote] of [
     };
     f.prompt.run = async () => {
       if (ending === "summary") {
-        const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.03 } } } };
+        const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.00001 } } } };
         f.emit(compact);
         f.emit(compact);
       }
@@ -3458,7 +3531,7 @@ for (const [ending, status, cost, quote] of [
           f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
             content: [], usage: { cost: { total: 0.01 } } } });
         } else {
-          f.answer("Worker answer.", undefined, ending === "fallback" ? 0 : billed ? 0.01 : undefined);
+          f.answer("Worker answer.", undefined, ending === "summary" ? 0.00001 : ending === "fallback" ? 0 : billed ? 0.01 : undefined);
         }
       }
       await gate.hold();
@@ -3473,33 +3546,39 @@ for (const [ending, status, cost, quote] of [
     const result = f.joinOnCleanup(Promise.resolve(tool.execute("row", args, stop.signal, update => updates.push(update), f.ctx as ExtensionToolContext)));
     const row = new ToolExecutionComponent("thread", "row", args, {}, tool, { requestRender() {} } as never, "/tmp");
     const lines = () => row.render(80).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
-    assert.deepEqual(lines(), ["thread Run the task."]);
-    if (waiting) {
-      await nextTurn();
-      assert.equal(updates.length, 1);
-      row.updateResult({ ...updates[0]!, isError: false }, true);
-      assert.deepEqual(lines(), ["t1 Run the task.", "general fixture/off", "⏳ waiting"]);
-      now = 90_000;
-      stop.abort();
-      f.internals.semaphore.release();
-    } else if (!refused) {
-      await gate.entered;
-      now = 3000;
-      t.mock.timers.tick(1000);
-      row.updateResult({ ...updates.at(-1)!, isError: false }, true);
-      const liveCost = ending === "summary" ? " $0.0400" : ending === "fallback" ? " $0.0000" :
-        billed || ending === "running cancellation" ? " $0.0100" : "";
-      assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.", `general fixture/off${liveCost}`, "⏳ running"]);
-      now = 63_000;
-      if (ending === "running cancellation") stop.abort();
+    try {
+      assert.deepEqual(lines(), ["thread Run the task."]);
+      if (waiting) {
+        await nextTurn();
+        assert.equal(updates.length, 1);
+        row.updateResult({ ...updates[0]!, isError: false }, true);
+        assert.deepEqual(lines(), ["t1 Run the task.", "general fixture/off", "⏳ waiting"]);
+        now = 90_000;
+      } else if (!refused) {
+        await gate.entered;
+        now = 3000;
+        t.mock.timers.tick(1000);
+        row.updateResult({ ...updates.at(-1)!, isError: false }, true);
+        const liveCost = ending === "summary" || ending === "fallback" ? " $0.0000" :
+          billed || ending === "running cancellation" ? " $0.0100" : "";
+        assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.", `general fixture/off${liveCost}`, "⏳ running"]);
+        now = 63_000;
+        if (ending === "running cancellation") stop.abort();
+        gate.release();
+        await close.entered;
+        const sampledAt = now + 9000;
+        const occupancy = f.manager.occupancy();
+        assert.equal(occupancy.running[0]?.finalTimeMs, withCompressor ? 62_000 : 61_000);
+        assert.equal(renderThreadPanel(occupancy, sampledAt, 80, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
+          withCompressor ? "t1 1:02 Run the task." : "t1 1:01 Run the task.");
+        now = sampledAt;
+      }
+    } finally {
+      if (waiting) {
+        stop.abort();
+        f.internals.semaphore.release();
+      }
       gate.release();
-      await close.entered;
-      const sampledAt = now + 9000;
-      const occupancy = f.manager.occupancy();
-      assert.equal(occupancy.running[0]?.finalTimeMs, withCompressor ? 62_000 : 61_000);
-      assert.equal(renderThreadPanel(occupancy, sampledAt, 80, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
-        withCompressor ? "t1 1:02 Run the task." : "t1 1:01 Run the task.");
-      now = sampledAt;
       close.release();
     }
     const output = await result;
@@ -3510,7 +3589,8 @@ for (const [ending, status, cost, quote] of [
       [details.displayFinalTimeMs, details.displayTotalCost, details.displaySelectedModel, details.displaySelectedEffort, details.displaySummary],
       [elapsed, cost, refused ? undefined : "fixture", refused ? undefined : "off", storedSummary ? "Stored summary." : undefined],
     );
-    const done = updates.find(update => (update.details as DisplayDetails).done)?.details as DisplayDetails | undefined;
+    const firstDone = updates.find(update => (update.details as DisplayDetails).done);
+    const done = firstDone?.details as DisplayDetails | undefined;
     if (!refused && !waiting && ending !== "running cancellation") {
       assert.ok(done);
       for (const key of ["displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer"]) {
@@ -3520,8 +3600,7 @@ for (const [ending, status, cost, quote] of [
     const title = refused ? "thread Run the task." : waiting ? "t1 Run the task." :
       `t1 ${withCompressor ? "1:02" : "1:01"} Run the task.`;
     const resultStatus = status === "successful" ? "✓ successful" : `✗ ${status}`;
-    for (const expanded of [false, true]) {
-      row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
+    const checkRow = (expanded: boolean) => {
       row.setExpanded(expanded);
       const view = lines();
       assert.deepEqual(view.slice(0, refused ? 2 : 3), [title,
@@ -3530,12 +3609,21 @@ for (const [ending, status, cost, quote] of [
       assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
       assert.equal(view.includes("Last message of the worker:"), expanded && quote === "│Worker answer.");
       assert.doesNotMatch(view.join("\n"), /≥|t1\.e1.*total cost|Step:/u);
+    };
+    if (firstDone) {
+      row.updateResult({ ...firstDone, isError: false }, true);
+      for (const expanded of [false, true]) checkRow(expanded);
     }
+    row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
+    for (const expanded of [false, true]) checkRow(expanded);
     const content = saved.content[0]?.type === "text" ? saved.content[0].text : "";
     if (storedSummary && status === "successful") {
-      assert.equal(content.split("\n")[1],
-        "Cost: $0.0700 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off");
-      assert.ok(content.endsWith("\n\nStored summary.\n"));
+      const episode = readFileSync(f.store.episodes.get("t1.e1")!.file, "utf8");
+      assert.ok(episode.endsWith("\n\nStored summary.\n"));
+      assert.deepEqual(saved.content, [{ type: "text", text:
+        '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
+        "Cost: $0.0004 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
+        episode }]);
     } else if (storageFailure) assert.match(content,
       fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
     else if (ending === "fixed episode") assert.match(content, /before the worker produced a response/u);
@@ -3546,6 +3634,9 @@ for (const [ending, status, cost, quote] of [
 
 test("thread rows report a real wait and restore the saved description", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t);
+  let now = 2000;
+  t.mock.method(performance, "now", () => now);
+  f.prompt.run = async () => { now += 1000; f.answer("worker output"); };
   for (const full of [false, true]) {
     initTheme(undefined, false);
     let tool!: ToolDefinition;
@@ -3554,12 +3645,19 @@ test("thread rows report a real wait and restore the saved description", { timeo
     if (full) await f.internals.semaphore.acquire();
     const action = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
     if (full) {
-      await nextTurn();
-      assert.equal(f.internals.semaphore.waiters.length, 1);
-      f.internals.semaphore.release();
+      try {
+        await nextTurn();
+        assert.equal(f.internals.semaphore.waiters.length, 1);
+        now += 5000;
+      } finally { f.internals.semaphore.release(); }
     }
     const result = await action;
     assert.notEqual(result.isError, true);
+    assert.equal((result.details as DisplayDetails).displayFinalTimeMs, 1000);
+    const finished = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
+    finished.updateResult({ ...result, isError: false }, false);
+    assert.equal(stripTerminalSequences(finished.render(120).find(line => line.includes("Run the task.")) ?? "").trim(),
+      `${full ? "t2" : "t1"} 0:01 Run the task.`);
     const status = (update: typeof updates[number]) => (update.details as { displayStatus?: string }).displayStatus;
     assert.equal(status(updates[0]!), full ? "waiting" : "running");
     assert.equal(updates.map(status).includes("waiting"), full);
@@ -3744,12 +3842,14 @@ for (const finish of ["success", "stop", "teardown"] as const) {
       updates.push(update.details);
       if ((update.details as { displayStatus?: string }).displayStatus === "waiting") throw new Error("waiting output failed");
     }, f.ctx as ExtensionToolContext)));
-    await nextTurn();
-    assert.equal(f.internals.semaphore.waiters.length, 1);
-    assert.equal(timers.mock.calls.length, 0, "a waiting callback failure must not schedule a timer");
-    const teardown = finish === "teardown" ? f.manager.disposeAll() : undefined;
-    if (finish === "stop") controller.abort();
-    f.internals.semaphore.release();
+    let teardown: Promise<void> | undefined;
+    try {
+      await nextTurn();
+      assert.equal(f.internals.semaphore.waiters.length, 1);
+      assert.equal(timers.mock.calls.length, 0, "a waiting callback failure must not schedule a timer");
+      if (finish === "teardown") teardown = f.manager.disposeAll();
+      if (finish === "stop") controller.abort();
+    } finally { f.internals.semaphore.release(); }
     const output = await result;
     await teardown;
     t.mock.timers.tick(5000);
@@ -3802,12 +3902,13 @@ test("a running update still reports the same error text that a waiting update t
     errors.push(progress.displayStatus!);
     throw new Error("same error");
   }, f.ctx as ExtensionToolContext)));
-  await nextTurn();
-  f.internals.semaphore.release();
-  await held.entered;
-  now += 1000;
-  t.mock.timers.tick(1000);
-  held.release();
+  try { await nextTurn(); }
+  finally { f.internals.semaphore.release(); }
+  try {
+    await held.entered;
+    now += 1000;
+    t.mock.timers.tick(1000);
+  } finally { held.release(); }
   const output = await execution;
   assert.deepEqual(errors, ["waiting", "running"]);
   const warning = "slate: progress callback failed — same error";

@@ -792,10 +792,16 @@ test("Pi opens saved thread rows without inventing facts and exports only the ca
     }
   }
 
+  const names = ["b", "c"].map(end => "a".repeat(160) + end);
+  assert.deepEqual(names.map(displaySelectedModel => renderCompactResult("thread",
+    { details: { done: true, status: "ok", displaySelectedModel } }, { expanded: false }, theme).render(200)[0]?.trim()), names);
+
   const exporter = createToolHtmlRenderer({ getToolRenderers: name => registered.get(name), theme: piTheme, cwd: "/tmp", width: 80 });
   const call = exporter.renderCall("export", "thread", args);
   assert.ok(call);
-  assert.match(call, /thread[\s\S]*Inspect work\./u);
+  const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+  assert.equal(call.replace(/<[^>]*>/gu, "").replace(/&(amp|lt|gt|quot|#39);/gu, (_, entity: string) => entities[entity]!).trim(),
+    "thread Inspect work.");
   assert.doesNotMatch(call, /t8|1:00|not historical evidence/u);
   const result = exporter.renderResult("export", "thread", [{ type: "text", text: "Main session evidence" }], {
     threadId: "t8", done: true, status: "ok", displayFinalTimeMs: 60_000,

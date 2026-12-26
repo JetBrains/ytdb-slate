@@ -1113,7 +1113,7 @@ export class ThreadManager {
 		let compactionCostUsd: number | undefined;
 		const updateDisplayCost = (compressorCostUsd?: number) => {
 			if (workerCostUsd !== undefined || compactionCostUsd !== undefined || compressorCostUsd !== undefined) {
-				display.costUsd = (workerCostUsd ?? 0) + (compactionCostUsd ?? 0) + (compressorCostUsd ?? 0);
+				display.costUsd = (workerCostUsd ?? 0) + (compressorCostUsd ?? 0) + (compactionCostUsd ?? 0);
 			}
 		};
 		const seenCompactionEvents = new WeakSet<object>();

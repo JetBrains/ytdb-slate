@@ -42,7 +42,7 @@ import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
-import { CANCELLED_REASON, renderThreadResult } from "../extension/render.ts";
+import { CANCELLED_REASON, renderThreadCall, renderThreadResult } from "../extension/render.ts";
 import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
@@ -2159,12 +2159,15 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		}
 		let tool!: ToolDefinition;
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
-		const result = Promise.resolve(tool.execute("thread", {
+		const args = {
 			task: "Perform the fixture task.", description: "Run a fixture.", type: "general", model: "fixture", reason: "fixture",
-		}, stop.signal, undefined, ctx));
-		await within(entered.promise, phase);
-		stop.abort();
-		release.resolve();
+		};
+		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
+		try { await within(entered.promise, phase); }
+		finally {
+			stop.abort();
+			release.resolve();
+		}
 		const output = await within(result, "cancelled tool result");
 		assert.equal(requests, phase === "retry wait" ? 1 : 0);
 		assert.equal(output.isError, true);
@@ -2172,7 +2175,10 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		assert.equal(store.threads.get("t1")?.status, "cancelled");
 		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
 		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
-			const view = renderThreadResult(saved, { expanded }, theme).render(120);
+			const context = { args, expanded, state: {} };
+			const call = renderThreadCall(args, theme, context);
+			const view = renderThreadResult(saved, { expanded }, theme, context).render(120);
+			assert.match(call.render(120).join("\n").trim(), /^t1 (?:\d+:)?\d+:\d{2} Run a fixture\.$/u);
 			const status = view.findIndex(line => line.trim() === "✗ cancelled");
 			assert.notEqual(status, -1);
 			assert.equal(view[status + 1]!.trim(), CANCELLED_REASON);
@@ -4257,8 +4263,13 @@ for (const scenario of [
 		const { session } = host;
 		const errors: string[] = [];
 		t.after(() => {
-			if (scenario !== "direct disposal") host.session.dispose();
-			assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
+			try {
+				assert.deepEqual(errors, scenario === "continuation rejection" ? ["send_message: continuation preflight denied"] : []);
+			} finally {
+				release.resolve();
+				settleRelease.resolve();
+				if (scenario !== "direct disposal") host.session.dispose();
+			}
 		});
 		const bind = async (active: typeof session) => active.bindExtensions({ mode: "tui", onError: e => errors.push(e.event + ": " + e.error), uiContext: {
 			hasUI: true, notify: (text: string) => notices.push(text), setWidget() {}, setStatus() {},
