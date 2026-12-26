@@ -2311,7 +2311,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		{ fg: (_color: string, text: string) => text } as Theme, project, SettingsManager.inMemory());
 	for (const entry of transcript) rows.append(entry);
 	const text: string[] = [];
-	for (let row = rows.first; row; row = row.next) text.push(...row.lines({ width: 100, expanded: true, thinking: true, version: 0 }));
+	for (let row = rows.first; row; row = row.next) text.push(...row.lines({ width: 100 + Buffer.byteLength(project), expanded: true, thinking: true, version: 0 }));
 	const painted = stripVTControlCharacters(text.join("\n"));
 	assert.match(painted, /── Source fixture report ─/);
 	assert.match(painted, /read .*alpha\.txt/);

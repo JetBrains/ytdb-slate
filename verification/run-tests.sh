@@ -5,7 +5,7 @@
 set -euo pipefail
 
 fail() { printf 'run-tests: %s\n' "$*" >&2; exit 2; }
-repo="$(cd "$(dirname "$0")/.." && pwd -P)"
+repo="$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)"
 base=""
 gate=1
 line_threshold=85
@@ -32,12 +32,12 @@ for name in \
   GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_EXEC_PATH GIT_TEMPLATE_DIR \
   GIT_CONFIG GIT_CONFIG_PARAMETERS
  do
-  [[ -v "$name" ]] && unsafe_git_names+=("$name")
+  [[ ${!name+x} ]] && unsafe_git_names+=("$name")
 done
-[[ -v GIT_CONFIG_GLOBAL && "$GIT_CONFIG_GLOBAL" != /dev/null ]] && unsafe_git_names+=(GIT_CONFIG_GLOBAL)
-[[ -v GIT_CONFIG_SYSTEM && "$GIT_CONFIG_SYSTEM" != /dev/null ]] && unsafe_git_names+=(GIT_CONFIG_SYSTEM)
-[[ -v GIT_CONFIG_NOSYSTEM && "$GIT_CONFIG_NOSYSTEM" != 1 ]] && unsafe_git_names+=(GIT_CONFIG_NOSYSTEM)
-[[ -v GIT_CONFIG_COUNT && "$GIT_CONFIG_COUNT" != 0 ]] && unsafe_git_names+=(GIT_CONFIG_COUNT)
+[[ ${GIT_CONFIG_GLOBAL-/dev/null} != /dev/null ]] && unsafe_git_names+=(GIT_CONFIG_GLOBAL)
+[[ ${GIT_CONFIG_SYSTEM-/dev/null} != /dev/null ]] && unsafe_git_names+=(GIT_CONFIG_SYSTEM)
+[[ ${GIT_CONFIG_NOSYSTEM-1} != 1 ]] && unsafe_git_names+=(GIT_CONFIG_NOSYSTEM)
+[[ ${GIT_CONFIG_COUNT-0} != 0 ]] && unsafe_git_names+=(GIT_CONFIG_COUNT)
 while IFS= read -r name; do
   [ -n "$name" ] && unsafe_git_names+=("$name")
 done < <(compgen -A variable GIT_CONFIG_KEY_ || true)
@@ -70,7 +70,7 @@ command -v git >/dev/null 2>&1 || fail "git is required"
 # Resolve the caller-selected temporary root before mktemp can create anything.
 # A spelling outside the checkout can still be a symbolic-link alias into it.
 tmp_root="${TMPDIR:-/tmp}"
-physical_tmp_root="$(cd -- "$tmp_root" 2>/dev/null && pwd -P)" || fail "temporary root is not an accessible directory: $tmp_root"
+physical_tmp_root="$(CDPATH= cd -- "$tmp_root" 2>/dev/null && pwd -P)" || fail "temporary root is not an accessible directory: $tmp_root"
 case "$physical_tmp_root" in
   "$repo"|"$repo"/*) fail "temporary root must be outside physical checkout: $physical_tmp_root" ;;
 esac
@@ -108,8 +108,32 @@ mkdir -p "$native_tmp/jiti" "$host_tmp/jiti" "$work/native-agent" "$work/host-ag
 lcov="$work/lcov.info"
 host_lcov="$work/host-lcov.info"
 
-shopt -s globstar nullglob
-test_files=("$repo"/test/**/*.test.ts)
+# Visit linked directories and reject cycles before starting either suite.
+shopt -u dotglob failglob
+shopt -s nullglob
+discover_tests() {
+  local directory="$1" physical ancestor entry
+  shift
+  [ -r "$directory" ] && [ -x "$directory" ] || return 1
+  physical="$(CDPATH= cd -P -- "$directory" && printf '%s/' "$PWD")" || return 1
+  for ancestor in "$@"; do
+    [ "$physical" != "$ancestor" ] || return 1
+  done
+  for entry in "$directory"/*; do
+    case "$entry" in
+      *.test.ts) printf '%s\0' "$entry" || return 1 ;;
+    esac
+    if [ -d "$entry" ]; then
+      discover_tests "$entry" "$physical" "$@" || return 1
+    fi
+  done
+}
+roster="$work/roster"
+discover_tests "$repo/test" > "$roster" || fail "cannot discover test files"
+test_files=()
+while IFS= read -r -d '' file; do
+  test_files+=("$file")
+done < "$roster"
 [ "${#test_files[@]}" -gt 0 ] || fail "no test/**/*.test.ts files found"
 host_path="$repo/test/recovery-ownership-host.test.ts"
 native_files=()
@@ -120,10 +144,12 @@ for file in "${test_files[@]}"; do
   fi
 done
 [ "${#host_files[@]}" -eq 1 ] || fail "the real-Pi host test is missing from the discovered roster"
-declare -A roster_seen=()
-for file in "${native_files[@]}" "${host_files[@]}"; do
-  [ -z "${roster_seen[$file]+x}" ] || fail "native and host test rosters overlap or duplicate $file"
-  roster_seen[$file]=1
+roster_seen=()
+for file in ${native_files+"${native_files[@]}"} "${host_files[@]}"; do
+  for seen in ${roster_seen+"${roster_seen[@]}"}; do
+    [ "$seen" != "$file" ] || fail "native and host test rosters overlap or duplicate $file"
+  done
+  roster_seen+=("$file")
 done
 [ "$(( ${#native_files[@]} + ${#host_files[@]} ))" -eq "${#test_files[@]}" ] || fail "native and host test rosters are not exhaustive"
 
@@ -136,7 +162,7 @@ set +e
     --test-coverage-include='extension/**/*.ts' \
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=lcov --test-reporter-destination="$lcov" \
-    "${native_files[@]}"
+    ${native_files+"${native_files[@]}"}
 )
 native_status=$?
 set -e

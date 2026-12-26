@@ -1,4 +1,5 @@
 """Read real attached tmux client streams through test-owned terminal devices."""
+import errno
 import fcntl
 import json
 import os
@@ -37,6 +38,8 @@ class Server:
     def __init__(self, root):
         self.root = root
         self.socket = str(root / "socket")
+        if sys.platform == "darwin":
+            assert len(os.fsencode(self.socket + ".missing")) < 104, "tmux socket path is too long"
         self.clients = []
         self.process = None
         self.pane_groups = []
@@ -171,6 +174,27 @@ class Server:
         return subprocess.run(self.command + ["kill-server"], env=self.environment,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=2)
 
+    def wait_for_server_exit(self):
+        if sys.platform != "darwin":
+            self.process.wait(timeout=.5)
+            return
+        # A client can block while it writes terminal reset bytes during exit.
+        # Read those bytes after the case has checked the notification stream.
+        deadline = time.monotonic() + 2
+        fds = [c["fd"] for c in self.clients]
+        while self.process.poll() is None and fds and time.monotonic() < deadline:
+            ready = select.select(fds, [], [], .02)[0]
+            for fd in ready:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    chunk = b""
+                if not chunk:
+                    fds.remove(fd)
+        self.process.wait(timeout=max(0, deadline - time.monotonic()))
+
     def close(self):
         failure = None
         try:
@@ -178,7 +202,7 @@ class Server:
                 try:
                     result = self.kill_server()
                     assert result.returncode == 0, f"kill-server failed: {result.stderr!r}"
-                    self.process.wait(timeout=.5)
+                    self.wait_for_server_exit()
                 except Exception as error:
                     failure = error
                 finally:
@@ -197,10 +221,7 @@ class Server:
     def terminate_owned_processes(self):
         # Retained pane groups contain only this test's acknowledgment readers.
         for group in self.pane_groups:
-            try:
-                os.killpg(group, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            signal_pane_group(group, signal.SIGTERM)
         if self.process.poll() is None:
             self.process.terminate()
             try:
@@ -210,14 +231,40 @@ class Server:
                 self.process.wait(timeout=.5)
         assert self.process.poll() is not None, "private tmux server leaked"
         for group in self.pane_groups:
-            try:
-                os.killpg(group, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_pane_group(group, signal.SIGKILL)
         deadline = time.monotonic() + 1
-        while any(Path(f"/proc/{pid}").exists() for pid in self.pane_groups) and time.monotonic() < deadline:
+        while any(process_exists(pid) for pid in self.pane_groups) and time.monotonic() < deadline:
             time.sleep(.01)
-        assert not any(Path(f"/proc/{pid}").exists() for pid in self.pane_groups), "test pane process leaked"
+        assert not any(process_exists(pid) for pid in self.pane_groups), "test pane process leaked"
+
+
+def signal_pane_group(group, sig):
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError as error:
+        if sys.platform != "darwin" or error.errno != errno.EPERM:
+            raise
+        result = subprocess.run(["/bin/ps", "-axo", "pgid=,stat="], check=True,
+                                capture_output=True, timeout=1)
+        assert result.stdout.strip() and not result.stderr, "cannot read tmux process groups"
+        for row in result.stdout.splitlines():
+            pgid, state = row.split()
+            if int(pgid) == group and not state.startswith(b"Z"):
+                raise
+
+
+def process_exists(pid):
+    if sys.platform != "darwin":
+        return Path(f"/proc/{pid}").exists()
+    result = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)],
+                            capture_output=True, timeout=1)
+    if result.returncode == 1 and not result.stdout and not result.stderr:
+        return False
+    result.check_returncode()
+    assert result.stdout.strip() and not result.stderr, "cannot read tmux process state"
+    return True
 
 
 def restorations(client, final=False):
@@ -382,9 +429,9 @@ def cleanup_case(root, mode):
         else:
             raise AssertionError("unsuccessful kill-server was not reported")
         assert server.process.poll() is not None
-        assert not Path(f"/proc/{server.process.pid}").exists(), "cleanup left a server process"
-        assert all(not Path(f"/proc/{pid}").exists() for pid in server.pane_groups), "cleanup left a pane process"
-        assert all(not Path(f"/proc/{c['pid']}").exists() for c in server.clients), "cleanup left an attached client"
+        assert not process_exists(server.process.pid), "cleanup left a server process"
+        assert all(not process_exists(pid) for pid in server.pane_groups), "cleanup left a pane process"
+        assert all(not process_exists(c["pid"]) for c in server.clients), "cleanup left an attached client"
     finally:
         if server.process is not None and server.process.poll() is None:
             server.close()
@@ -395,7 +442,8 @@ def cleanup_case(root, mode):
 
 def main():
     start = time.monotonic()
-    temporary = Path(tempfile.gettempdir()).resolve()
+    # The nested test directory can exceed the macOS local socket path limit.
+    temporary = Path("/tmp" if sys.platform == "darwin" else tempfile.gettempdir()).resolve()
     checkout = Path(repo).resolve()
     assert temporary != checkout and checkout not in temporary.parents, "tmux scratch root is inside checkout"
     timings = {}

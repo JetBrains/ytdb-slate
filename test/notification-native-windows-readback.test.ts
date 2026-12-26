@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -122,8 +123,8 @@ const historyScript = diagnosticSource + String.raw`
 const diagnosticScript = diagnosticSource + "\n    $result.ok = $true\n" + framingSource;
 type History = { appId: string; toasts: { texts: string[] }[]; diagnostics: { startAppSelection: "exact-name" | "identity" } };
 
-// Other platforms register no native case. The required roster selects win32 only.
-if (process.platform === "win32") requiredCase(caseName, { timeout: caseLimitMs }, async (t, complete) => {
+if (process.platform !== "win32") test(caseName, { skip: "Requires the Windows toast notification store" }, () => {});
+else if (process.platform === "win32") requiredCase(caseName, { timeout: caseLimitMs }, async (t, complete) => {
 	const childErrors: string[] = [];
 	const timings: Partial<Record<"first cold read" | "last poll read" | "metadata read", ReadTiming>> = {};
 	const reads: { kind: keyof typeof timings; timing: ReadTiming }[] = [];

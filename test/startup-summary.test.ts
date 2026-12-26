@@ -1466,7 +1466,7 @@ for (const target of ["working directory", "gitdir pointer", "common directory"]
 		let reason = join(realpathSync.native(cwd), ".git");
 		if (target === "working directory") {
 			start = join(f.root, "working-link");
-			symlinkSync(raw, start, "dir");
+			if (!makeRawFixture(t, () => symlinkSync(raw, start, "dir"))) return;
 			reason = start;
 		} else if (target === "gitdir pointer") {
 			writeFileSync(marker, Buffer.concat([Buffer.from("gitdir: ../"), rawName("raw"), Buffer.from("\n")]));
@@ -1499,7 +1499,7 @@ for (const level of ["agent directory", "store file"] as const) {
 			actual = Buffer.concat([raw, Buffer.from("/slate-preferences.json")]);
 			decoy = preferencePath(shadow);
 		} else mkdirSync(f.agent);
-		symlinkSync(raw, link, level === "agent directory" ? "dir" : "file");
+		if (!makeRawFixture(t, () => symlinkSync(raw, link, level === "agent directory" ? "dir" : "file"))) return;
 		const key = realpathSync.native(f.project);
 		const bytes = JSON.stringify({ startupSummary: false, projectModels: { [key]: projectModel } });
 		const shadowBytes = JSON.stringify({ startupSummary: false, projectModels: { [key]: { ...projectModel, model: "provider/shadow" } } });
@@ -1569,7 +1569,7 @@ for (const command of ["summary on", "model save"]) {
 			const prefix = join(f.root, "raw");
 			const raw = rawName(prefix);
 			if (!makeRawFixture(t, () => mkdirSync(raw))) return;
-			symlinkSync(raw, f.agent, "dir");
+			if (!makeRawFixture(t, () => symlinkSync(raw, f.agent, "dir"))) return;
 			const shadow = prefix + "\uFFFD";
 			if (form !== "link alone") mkdirSync(shadow);
 			if (form === "missing agent below link") process.env.PI_CODING_AGENT_DIR = join(f.agent, "missing");
@@ -1599,7 +1599,7 @@ test("RG2 process cwd: commands refuse a lossy working directory", {
 	mkdirSync(shadow);
 	const key = realpathSync.native(shadow);
 	const alias = join(f.root, "working-link");
-	symlinkSync(raw, alias, "dir");
+	if (!makeRawFixture(t, () => symlinkSync(raw, alias, "dir"))) return;
 	const previous = process.cwd();
 	try {
 		process.chdir(alias);
