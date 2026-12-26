@@ -270,6 +270,31 @@ The Markdown document hash check in `npm test` fails when a tracked Markdown doc
 No automated check can decide whether workflow rules agree.
 A matching document hash and a passing rule reference check do not prove consistency.
 
+#### P19 — Separate worker instructions and rare procedures
+
+::dp-separation-scope Apply P19 to each new rule and each existing rule that gains a duty, in Slate workflow documents and in orchestrator instructions.
+A rule gains a duty when it requires a new action or check, or requires an existing one in a new case.
+A condition that only narrows a duty adds no duty.
+Orchestrator instructions are all rule text that Slate adds to the orchestrator prompt, from any source file.
+Lists of models, with their guidelines and cautions, and lists of tools are data, not rules.
+A wording correction requires no move.
+
+::dp-worker-instructions Put instructions that only a worker needs into a separate worker-only document.
+The main document is the text that the orchestrator reads in routine work.
+Keep the purpose of the action, the kind of worker, the information each task must supply and the decisions that follow each result in the main document.
+Make the main document tell the orchestrator to name the worker-only document in the task and to add the details of the action.
+`track-workflow.md::tw-worker-read` governs when the orchestrator reads a worker-only document.
+
+::dp-rare-procedures A rare procedure applies only after a named event outside the common case.
+Put a rare procedure into a separate document.
+Keep the event, the reader and a link in the main document.
+State there that only this reader reads the procedure, and only when the event occurs.
+Checks and reviews of the procedure text and reads under `track-workflow.md::tw-worker-read` remain allowed.
+Keep common cases in the main document.
+
+::dp-separation-safeguards Preserve every action, decision and safeguard when you move text.
+A move gives no reader new access to private evidence, which only authorized readers may see.
+
 ### Built-in focus-area authoring
 
 - **P13 — Research and define built-in focus areas by risk.**
@@ -333,6 +358,7 @@ A matching document hash and a passing rule reference check do not prove consist
 | P16 current information need | The lifecycle comparison rule governs later presentations. |
 | P17 workflow structure | The [structuring principle](#p17--structure-workflow-text) governs authors. |
 | P18 workflow tests | The [test principle](#p18--keep-exact-match-workflow-tests) governs test authors. |
+| P19 text separation | The [separation principle](#p19--separate-worker-instructions-and-rare-procedures) governs authors of workflow text and orchestrator instructions. |
 | P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |
 
 Repo-local note (not from the report): `maxConcurrent` defaults to 8.

@@ -9,7 +9,7 @@ An implementation map describes delivered behavior at a named source commit.
 
 ## Worker readers and access
 
-Read this reference only when assigned to write or compose a map or to check authorized map content.
+Workers read this only when assigned to write or compose a map or to check authorized map content.
 Design adversaries check baseline facts after independent review.
 Reviewer I checks supplied implementation facts after independent range review.
 Agentic fix gates check only fixer-selected statements and related questions.

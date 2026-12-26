@@ -1,6 +1,6 @@
 9a05a985c1a87ec14d29548ac78a59592de2bb726143fd7a93fed9c66d428a2c  .pi/issue-workflow.md
 
-0e9f07184e2d85c7fc94b85665e02ef0beb1c55a6fa999e6967b694b35ff4dad  .pi/review-perspectives/workflow-structure.md
+6441b16e117b2ba0fc66d095b0365a28463f093f07deb9db481a9eaf0cb72fc1  .pi/review-perspectives/workflow-structure.md
 
 766f8daf65b7969419236d12e5ad0dcd6d88013961ee9a40f43f3640c5f814c3  .pi/sub-issue-split.md
 
@@ -22,17 +22,17 @@ fa42a491b0a03e9a03c8b69ea08e193e6d0d4cd0f92a573a875cb0a4e6a4f5d6  README-GUIDELI
 
 8272adf94da5b1ebddcea3b99533da07da30a59277574dbef209dba3d93bcc25  docs/configuration.md
 
-1c451dffb8f918b1c234275d4310ebdf7b209c388cdc193db7e4419afbb79056  docs/context-budget.md
+bb23669d824d5461f5005d1f324d0e7a6eff60353f82d9ac2b51052765822b57  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
-94ed5a67b3b102ed4dfae95774b7138f085ff00369a403a78d3876991f783610  docs/design-format.md
+dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-format.md
 
-9c9e3e2e670fdeef4d25c2e8258168a6d197c6041736b6bd35812459a83cc8a9  docs/design-principles.md
+a50d37b4946845a8f668c413ea1e71e90ec4f633e1d3ff52a0f65c1bfe138f69  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
-28ddb41d5d2dbab3b08e8760aecfee686758c4f1a10e914f573d294458187a22  docs/maps.md
+6bd983c57774223aa56b05bddd6c8ad94812ed1f7dbe2c1bce53e9e3847082dd  docs/maps.md
 
 62d63146f4385c8d0caaf204366b46346ae189f5fc45a17e0d01999172b9e699  docs/model-routing.md
 
@@ -70,7 +70,7 @@ feb33b26eee88e91848879e955bef680f3357476efcc3a0d82b050dc525d8ee9  docs/review-pe
 
 d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-perspectives/uf.md
 
-6c3190096bb388a7d8ed8b599dbece9558d33ac7c53803b4314983915ae6e298  docs/review-rules.md
+3b90792809b4158902fb3246e4b46e6e2f154ee714bf884452b389d9a5a166a2  docs/review-rules.md
 
 19ad4e42347938088096c40184608d8dfc7a99cd5d7501eee70bcba270c77a40  docs/review-write-scope.md
 
@@ -80,7 +80,7 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 
 14ab23f82c91882bad7698503e8099bcdb92e8494517c057431c16c80346d837  docs/safety-and-trust.md
 
-851cfc39fadeaec34bc6fe9c488f277398764ca35b232181db874cc3ba070441  docs/track-workflow.md
+5f8302fae22bb7a06465e3864ad30ca69e9724fd80e98b677e6cf66edf0bb277  docs/track-workflow.md
 
 150541bec07231953af096a6a23c2877dfcb9fa8da0b7be4983d61d3c99bad85  docs/user-notes.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-a241381bbeacd7335a88acd2e33228dda753d83dd598e506b78a6051cea7631a  verification/README.md
+aca1f0958f5e4df78f08a9dfa985c0a78047652393ae981b1486d1f94b7c3dd8  verification/README.md

@@ -5,7 +5,6 @@ export const assignedDutyGroups = {
   "design-readers": [
     ["author-only", "Read this when assigned to write a high-level design."],
     ["map-only", "A map-only assignment does not require it."],
-    ["author-no-orchestrator", "The orchestrator never reads it."],
   ],
   "design-purpose": [
     ["design-opening", "Start with Intention and summary."],
@@ -108,7 +107,6 @@ export const assignedDutyGroups = {
     ["workflow-note-links", "Designs and maps link to them."],
     ["notes-copy", "Implementers copy them into the report on entry."],
     ["workflow-review-pointer", "Follow the review contract."],
-    ["no-follow", "Never follow note paths in review."],
   ],
   "review-private": [
     ["common-separate-notes", "Reviewers never receive, read or seek status files, leftover record temporary files, research logs (early, ordinary or design-track), their references or extracts, implementer reports, task notes or extracts, separate note references, private triage or implementer reasoning."],
@@ -168,7 +166,7 @@ export const assignedDutyGroups = {
     ["implementation-distinct-sources", "These sources are distinct."],
   ],
   "map-readers": [
-    ["map-authorized-read", "Read this reference only when assigned to write or compose a map or to check authorized map content."],
+    ["map-authorized-read", "Workers read this only when assigned to write or compose a map or to check authorized map content."],
     ["map-baseline-review-order", "Design adversaries check baseline facts after independent review."],
     ["map-implementation-review-order", "Reviewer I checks supplied implementation facts after independent range review."],
     ["map-fixer-selected-check", "Agentic fix gates check only fixer-selected statements and related questions."],

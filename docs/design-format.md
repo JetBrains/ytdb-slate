@@ -4,7 +4,6 @@
 
 Read this when assigned to write a high-level design.
 A map-only assignment does not require it.
-The orchestrator never reads it.
 
 ## Purpose and form
 

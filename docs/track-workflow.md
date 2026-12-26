@@ -35,7 +35,8 @@ The implementer produces the low-level design and implements it as one integrate
 
 Give design authors the summary, action type, decision inputs and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.
-Never read either, even on worker failure.
+
+::tw-worker-read The orchestrator may read a worker-only document only outside routine work or when a worker has failed.
 
 Use the abstraction test in design assessment and triage.
 High-level statements say what must hold and why under any reasonable implementation.
@@ -74,7 +75,6 @@ Authors supply task notes before implementation.
 Designs and maps link to them.
 Implementers copy them into the report on entry.
 Follow the review contract.
-Never follow note paths in review.
 
 ::tw-design-presentation Present an approved high-level design before and after the track.
 Omit the before phase only when approval state covers the track design.
@@ -813,7 +813,6 @@ Use the two-part Intent and Deviation-delta body in [blast-radius.md](blast-radi
 ### Closed-range corrections
 
 Commit each fix requested during user review separately.
-Preserve the exact state the user reviewed.
 Present each fix's status in one batch acceptance question.
 Let the user accept or reject each fix separately.
 Keep one commit per fix.
