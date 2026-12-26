@@ -51,7 +51,7 @@ export class TranscriptDialog implements Component {
 	private reader = new TranscriptReader();
 	private rows: TranscriptRows;
 	private task: TranscriptRow;
-	private position?: Cursor;
+	private position?: Cursor & { fromEnd?: number };
 	private painted: Cursor[] = [];
 	private noticeText = "";
 	private notice = new TranscriptRow(({ width }) => this.noticeText ? wrapTranscript(this.noticeText, width) : []);
@@ -145,9 +145,11 @@ export class TranscriptDialog implements Component {
 		clearInterval(this.timer);
 	}
 
-	private lines(row: TranscriptRow): string[] {
-		return row.lines({ width: this.width, thinking: this.thinking, expanded: this.expanded, version: this.version });
+	private get drawStyle() {
+		return { width: this.width, thinking: this.thinking, expanded: this.expanded, version: this.version };
 	}
+
+	private lines(row: TranscriptRow): string[] { return row.lines(this.drawStyle); }
 
 	private collect(start: Cursor, amount: number): Cursor[] {
 		const result: Cursor[] = [];
@@ -181,15 +183,21 @@ export class TranscriptDialog implements Component {
 	private pending(amount: number): Cursor[] | undefined {
 		const cursor = this.position;
 		if (!cursor) return undefined;
-		const line = Math.min(cursor.line, Math.max(0, this.lines(cursor.row).length - 1));
+		const index = cursor.fromEnd === undefined ? cursor.line : cursor.row.content(this.drawStyle).lines.length - cursor.fromEnd;
+		const line = Math.max(0, Math.min(index, this.lines(cursor.row).length - 1));
 		return this.collect({ row: cursor.row, line }, amount);
 	}
 
 	private remember(cursor: Cursor | undefined): void {
-		// A separator follows the last content line even when the row changes height.
-		const lines = cursor && this.lines(cursor.row);
-		this.position = lines?.at(-1) === "" && cursor?.line === lines.length - 1 ?
-			{ row: cursor.row, line: Infinity } : cursor;
+		const content = cursor?.row.content(this.drawStyle);
+		this.position = cursor && content && cursor.line >= content.textEnd ?
+			{ ...cursor, fromEnd: content.lines.length - cursor.line } : cursor;
+	}
+
+	private keepNoteIndex(row?: TranscriptRow): void {
+		if (this.position?.fromEnd === undefined || (row && row !== this.position.row)) return;
+		const top = this.pending(1)?.[0];
+		if (top?.row === this.position.row && transcriptText(this.lines(top.row)[top.line] ?? "").trim()) this.position = top;
 	}
 
 	private move(delta: number): void {
@@ -218,6 +226,7 @@ export class TranscriptDialog implements Component {
 		else if (matchesKey(data, "shift+g") || data === "G") { this.position = undefined; this.unread = false; }
 		else if (matchesKey(data, "t")) { this.thinking = !this.thinking; this.invalidate(); }
 		else if (matchesKey(data, "o") || this.keys.matches(data, "app.tools.expand")) {
+			this.keepNoteIndex();
 			this.expanded = !this.expanded;
 			for (const row of this.overrides) row.expanded = undefined;
 			this.overrides.clear();
@@ -235,6 +244,7 @@ export class TranscriptDialog implements Component {
 		const target = this.painted[event.y - 1];
 		const row = target?.row;
 		if (event.type === "click" && event.button === "left" && target && row?.tool && this.lines(row)[target.line] !== "") {
+			this.keepNoteIndex(row);
 			row.expanded = !(row.expanded ?? this.expanded);
 			this.overrides.add(row);
 			row.refresh();

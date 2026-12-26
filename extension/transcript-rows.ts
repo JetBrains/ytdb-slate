@@ -280,6 +280,7 @@ interface Draw {
 	thinking: boolean;
 	expanded: boolean;
 	version: number;
+	trailing?: number;
 }
 
 const blankLine = /^(?:\x1b\[[0-9;:]*m| )*$/u;
@@ -292,7 +293,7 @@ export class TranscriptRow {
 	next?: TranscriptRow;
 	tool = false;
 	expanded?: boolean;
-	private cache?: { width: number; version: number; lines: string[]; separated: string[] };
+	private cache?: { width: number; version: number; lines: string[]; separated: string[]; textEnd: number };
 	private draw: (style: Draw) => readonly string[];
 	constructor(draw: (style: Draw) => readonly string[]) { this.draw = draw; }
 	refresh(): void { this.cache = undefined; }
@@ -301,25 +302,28 @@ export class TranscriptRow {
 		this.refresh();
 	}
 	lines(style: Draw): string[] {
-		const { lines, separated } = this.cachedLines(style);
+		const { lines, separated } = this.content(style);
 		if (!lines.length) return lines;
 		// The separator follows the row so its content keeps the same line indexes.
 		let next = this.next;
-		while (next && !next.cachedLines(style).lines.length) next = next.next;
+		while (next && !next.content(style).lines.length) next = next.next;
 		return next ? separated : lines;
 	}
-	private cachedLines(style: Draw): NonNullable<TranscriptRow["cache"]> {
+	content(style: Draw): NonNullable<TranscriptRow["cache"]> {
 		if (this.cache?.width === style.width && this.cache.version === style.version) return this.cache;
 		let lines: string[];
+		const draw: Draw = { ...style, expanded: this.expanded ?? style.expanded };
 		try {
-			lines = this.draw({ ...style, expanded: this.expanded ?? style.expanded })
+			lines = this.draw(draw)
 				.map(line => line.replace(/^(?:\x1b\]133;[^\x07\x1b]*(?:\x07|\x1b\\))+/u, ""));
 		} catch { lines = wrap("[This transcript part could not be drawn]", style.width); }
 		let start = 0, end = lines.length;
 		while (start < end && outerBlank(lines[start]!)) start++;
 		while (end > start && outerBlank(lines[end - 1]!)) end--;
+		let textEnd = Math.min(end, lines.length - (draw.trailing ?? 0));
+		while (textEnd > start && blankLine.test(lines[textEnd - 1]!)) textEnd--;
 		lines = lines.slice(start, end);
-		return this.cache = { width: style.width, version: style.version, lines, separated: [...lines, ""] };
+		return this.cache = { width: style.width, version: style.version, lines, separated: [...lines, ""], textEnd: Math.max(0, textEnd - start) };
 	}
 }
 
@@ -424,9 +428,9 @@ export class TranscriptRows {
 		const output = reply ? wrap(reply, width - pad * 2) : [];
 		const cut = !expanded && (input.length > 5 || output.length > 5);
 		const lines = ["", ...(expanded ? input : input.slice(0, 5)), ...(expanded ? output : output.slice(0, 5))];
-		if (large) lines.push(...wrap(largeNote, width - pad * 2));
-		if (cut) lines.push(...this.hint(width - pad * 2));
-		lines.push("");
+		const notes = [...(large ? wrap(largeNote, width - pad * 2) : []), ...(cut ? this.hint(width - pad * 2) : [])];
+		style.trailing = notes.length + 1;
+		lines.push(...notes, "");
 		return this.paint(lines.map(line => " ".repeat(pad) + line), width, result);
 	}
 

@@ -1294,6 +1294,103 @@ for (const kind of ["plain result", "Pi result", "missing result"] as const) {
 	});
 }
 
+const waitingCall = (name: string, args: ToolCall["arguments"]) =>
+	line({ type: "message", message: { role: "assistant", content: [
+		{ type: "toolCall", id: "call", name, arguments: args },
+	] } }) + line({ type: "custom", customType: "slate-transcript-tool", data: { toolCallId: "call", toolName: name } });
+const waitingResult = (isError: boolean) => line({ type: "message", message: {
+	role: "toolResult", toolCallId: "call", isError,
+	content: [{ type: "text", text: Array.from({ length: 12 }, (_, i) => `saved ${i}`).join("\n") }],
+} });
+const readingLine = (text: string) => strip(text).trim();
+const scrollLine = (dialog: TranscriptDialog, wheelDelta: number) =>
+	dialog.handleMouse({ type: "wheel", wheelDelta } as TuiMouseEvent);
+const followingRows = line(choice.effort("next row")) + ["two", "three", "four", "five"].map(text => line(user(text))).join("") +
+	line(choice.effort("last"));
+const readingState = (dialog: TranscriptDialog) =>
+	dialog as unknown as { position?: { row: TranscriptRow; line: number; fromEnd?: number } };
+
+for (const [kind, name, args] of [
+	["plain", "foreign", { command: "pwd" }],
+	["hint", "foreign", { text: "one\ntwo\nthree\nfour\n.\nsix\nseven" }],
+	["blank", "foreign", { text: "one\ntwo\nthree\nfour\n\nsix\nseven" }],
+	["large", "codemode", { code: "x".repeat(12_000) }],
+	["Pi", "bash", { command: "pwd" }],
+] as const) {
+	test(`every reading position in a waiting ${kind} call`, { timeout: 30_000 }, async t => {
+		for (const width of [60, 16]) for (const height of [3, 7]) for (const full of [false, true])
+		for (const next of ["present", "last", "late"]) for (const event of ["result", "error", "end"]) {
+			if (next === "late" && event === "end") continue;
+			const f = commands(t);
+			f.size(height);
+			f.setExpanded(full);
+			appendFileSync(f.file, waitingCall(name, args) +
+				(next === "present" ? followingRows : ""));
+			await f.send("t1");
+			await immediate();
+			const dialog = f.overlay!;
+			const state = readingState(dialog);
+			const view = () => dialog.render(width).slice(1, -1).map(readingLine);
+			// Replay positions after one read so every line uses the same saved result.
+			const positions: { start: NonNullable<typeof state.position>; index: number; text: string }[] = [];
+			const seen = new Map<TranscriptRow, Set<number>>();
+			view();
+			for (;;) {
+				const previous = state.position;
+				scrollLine(dialog, -1);
+				const start: typeof state.position = state.position;
+				if (!start || previous === start) break;
+				const indexes = seen.get(start.row) ?? new Set<number>();
+				assert(!indexes.has(start.line), "Scroll must move to an earlier line");
+				indexes.add(start.line);
+				seen.set(start.row, indexes);
+				const body = view();
+				const index = body.findIndex(Boolean);
+				if (index >= 0) positions.push({ start, index, text: body[index]! });
+			}
+			if (event === "end") f.thread.status = "failed";
+			else appendFileSync(f.file, waitingResult(event === "error") +
+				(next === "late" ? line(choice.effort("late row")) : ""));
+			dialog.read();
+			for (const { start, index, text } of positions) {
+				state.position = start;
+				assert.equal(view()[index], text, `${kind} ${width}x${height} ${full} ${next} ${event} line ${start.line}`);
+			}
+			state.position = undefined;
+			const tail = view();
+			if (next === "late") assert(tail.includes("Effort: late row"));
+			else if (next === "present") assert(tail.includes("Effort: last"));
+			f.emit("session_shutdown");
+		}
+	});
+}
+
+for (const via of ["key", "click", "padding"]) {
+	test(`switching tool output from the ${via} position`, { timeout: 2000 }, async t => {
+		const f = commands(t);
+		f.size(5);
+		appendFileSync(f.file, waitingCall("foreign", { text: "one\ntwo\nthree\nfour\nfive\nsix\nseven" }) +
+			followingRows);
+		await f.send("t1");
+		await immediate();
+		const dialog = f.overlay!;
+		const view = () => dialog.render(60).slice(1, -1).map(readingLine);
+		let frame = view();
+		for (let i = 0; i < 20 && !frame[0]?.startsWith("More output."); i++) {
+			scrollLine(dialog, -1);
+			frame = view();
+		}
+		assert.match(frame[0]!, /^More output\./u);
+		if (via === "padding") {
+			scrollLine(dialog, 1);
+			assert.deepEqual(view(), ["", "", "Effort: next row"]);
+		}
+		if (via === "click") assert(dialog.handleMouse({ type: "click", button: "left", y: 2 } as TuiMouseEvent)?.handled);
+		else dialog.handleInput("o");
+		assert.deepEqual(view(), via === "padding" ? ["", "", "Effort: next row"] : ["six", 'seven"}', ""]);
+	});
+}
+
 test("an unmatched result expands by itself and Output stays in the narrow footer", { timeout: 2000 }, async t => {
 	const keys = getKeybindings();
 	setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand" } }, {}));
