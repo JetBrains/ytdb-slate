@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI, type TuiMouseEvent, Container, VStack, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { type createTranscriptClick, prepareRowLine, protectDisplay } from "./render.ts";
+import { type createTranscriptClick, formatThreadTime, prepareRowLine, protectDisplay } from "./render.ts";
 import type { ThreadOccupancy } from "./threads.ts";
 
 export const THREAD_PANEL_WIDGET = "slate-thread-panel";
@@ -56,13 +56,6 @@ function label(value: string | undefined): string {
 	return splitSpacing(text);
 }
 
-function duration(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	const minutes = Math.floor(seconds / 60);
-	const ss = String(seconds % 60).padStart(2, "0");
-	return minutes < 60 ? `${minutes}:${ss}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${ss}`;
-}
-
 type PanelTarget = { row: number; start: number; end: number; id: string };
 
 export function renderThreadPanel(state: ThreadOccupancy, now: number, width: number, rows: number, dim = plain,
@@ -82,7 +75,7 @@ function renderPanelContent(state: ThreadOccupancy, now: number, width: number, 
 	if (!state.running.length && !state.waiting) return [dim(cut(EMPTY, width))];
 	const count = `${state.running.length} running${state.waiting ? `, ${state.waiting} waiting` : ""}`;
 	const summary = () => [dim(cut(count, width))];
-	const entries = state.running.map(({ id, label, started }) => ({ id, label, time: duration(now - started) }));
+	const entries = state.running.map(({ id, label, started, finalTimeMs }) => ({ id, label, time: formatThreadTime(finalTimeMs ?? now - started) }));
 	const maxColumns = width >= 78 ? 3 : width >= 51 ? 2 : 1;
 	let best: { width: number; lines: number; entries: PanelEntry[]; withCount: boolean } | undefined;
 	for (let columns = 1; columns <= maxColumns; columns++) {

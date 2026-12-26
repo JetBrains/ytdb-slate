@@ -158,7 +158,7 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 	const fields = { threadName: "thread name" + hostile + joined, displayStatus: "failed", done: true,
 		displayReason: "reason" + hostile + "forged reason " + joined, displayAnswer: "answer\n⚠ forged answer\n" + joined + hostile,
 		warnings: ["warn" + hostile + "forged warning " + joined, "other warning"], threadId: "t1" + hostile + joined,
-		type: "reviewer" + hostile + joined, episodeId: "e1" + hostile + joined,
+		type: "reviewer", episodeId: "e1" + hostile + joined,
 		displaySelectedModel: "model" + hostile + joined, displayTotalCost: "≥$1" + hostile + joined };
 	const row = renderThreadResult({ details: JSON.parse(JSON.stringify(fields)) }, { expanded: true }, theme);
 	for (const width of [40, 80, 1, 2]) {
@@ -170,29 +170,33 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 		if (width === 1) assert.ok(lines.filter(line => line.startsWith("│")).every(line => line === "│"));
 	}
 	const wide = row.render(1000).map(line => line.trimEnd());
-	assert.match(wide[1]!, /^  reason +\]52;forged reason /);
-	assert.equal(wide[3], "│⚠ forged answer");
-	assert.match(wide.at(-1)!, /^thread ID: t1.*type: reviewer.*selected model: model.*episode ID: e1.*total cost: ≥\$1/u);
+	assert.match(wide[0]!, /^reviewer model.* \$1/u);
+	assert.match(wide[2]!, /^  reason +\]52;forged reason /u);
+	assert.deepEqual(wide.slice(3, 6), ["Last message of the worker:", "│answer", "│⚠ forged answer"]);
+	assert.match(wide.at(-1)!, /^⚠ other warning/u);
+	assert.doesNotMatch(wide.join("\n"), /thread ID:|selected model:|episode ID:|total cost:|≥/u);
 	const legacy = renderThreadResult({ details: { done: true, status: "ok", ranModel: "physical", episodeId: "e1" } }, { expanded: true }, theme);
-	assert.deepEqual(legacy.render(100).map(line => line.trimEnd()), ["✓ thread successful", "episode ID: e1"]);
+	assert.deepEqual(legacy.render(100).map(line => line.trimEnd()), ["✓ successful"]);
 	const noAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "" } }, { expanded: true }, theme);
 	assert.equal(noAnswer.render(100)[1]?.trimEnd(), "The worker gave no final answer.");
 	const sameAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "The worker gave no final answer." } }, { expanded: true }, theme);
-	assert.equal(sameAnswer.render(100)[1]?.trimEnd(), "│The worker gave no final answer.");
+	assert.deepEqual(sameAnswer.render(100).map(line => line.trimEnd()), [
+		"✓ successful", "Last message of the worker:", "│The worker gave no final answer.",
+	]);
 });
 
 test("a failed expanded row uses the failed tool or a plain fallback", () => {
 	for (const displayFailure of ["Tool failed: read", undefined]) {
 		const result = { details: { displayStatus: "failed", displayReason: "", displayFailure } };
 		const view = renderThreadResult(result, { expanded: true }, theme).render(80);
-		assert.deepEqual(view.map(line => line.trim()), ["✗ thread failed", displayFailure ?? "Action failed."]);
+		assert.deepEqual(view.map(line => line.trim()), ["✗ failed", displayFailure ?? "Action failed."]);
 	}
 });
 
 test("a cancelled row with two explicit reasons keeps both", () => {
 	const result = { details: { displayStatus: "cancelled", displayStatusReason: "first reason", displayReason: "second reason" } };
 	const view = renderThreadResult(result, { expanded: true }, theme).render(80);
-	assert.deepEqual(view.map(line => line.trim()), ["✗ thread cancelled",
+	assert.deepEqual(view.map(line => line.trim()), ["✗ cancelled",
 		"Stopped by the user or by the end of the session.", "first reason", "second reason"]);
 });
 

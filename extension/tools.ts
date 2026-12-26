@@ -420,13 +420,11 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		catch (error) {
 			const text = error instanceof Error ? error.message : String(error);
 			const name = args[1]?.name;
-			const episode = typeof errorDisplay.episodeId === "string" ? store.episodes.get(errorDisplay.episodeId) : undefined;
 			return { content: [{ type: "text", text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
 				displayFailureReason: text,
 				displayAnswer: "",
 				...errorDisplay,
-				...(episode ? { displayTotalCost: dispatchCost(episode).total } : {}),
 				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
 			} satisfies DisplayDetails };
 		}
@@ -495,7 +493,6 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Presentation fields are internal display metadata, not a supported consumer contract.
 			const onProgress = onUpdate && ((p: DispatchProgress) => {
 				const episodeId = p.done ? store.threads.get(p.threadId)?.episodeId : undefined;
-				const episode = episodeId === undefined ? undefined : store.episodes.get(episodeId);
 				onUpdate({
 					content: [
 						{
@@ -504,28 +501,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 						},
 					],
 					details: {
-						threadId: p.threadId,
-						threadName: p.threadName,
+						...p,
 						type: displayedType(p.threadId),
-						lines: p.lines,
-						usage: p.usage,
-						done: p.done,
-						status: p.status,
-						...(p.displayStatus === undefined ? {} : { displayStatus: p.displayStatus }),
-						...(p.displayStatusReason === undefined ? {} : { displayStatusReason: p.displayStatusReason }),
-						displayActivity: p.displayActivity,
-						...(!p.done && p.displayStep ? { displayStep: p.displayStep } : {}),
-						displayFailure: p.displayFailure,
-						displayWarning: p.displayWarning,
-						displayFailureReason: p.displayFailureReason,
-						displayWarningSummary: p.displayWarningSummary,
-						...(p.displayWaitingWarning === undefined ? {} : { displayWaitingWarning: p.displayWaitingWarning }),
-						...(p.displayPreview === undefined ? {} : { displayPreview: p.displayPreview }),
-						...(p.done && p.displayAnswer !== undefined ? { displayAnswer: p.displayAnswer } : {}),
-						...(p.done && p.displayReason !== undefined ? { displayReason: p.displayReason } : {}),
-						...(p.done ? { displaySelectedModel: params.model } : {}),
-						...(episode ? { episodeId, displayTotalCost: dispatchCost(episode).total } : {}),
-						warnings: p.warnings,
+						...(episodeId === undefined ? {} : { episodeId }),
 					} satisfies DisplayDetails,
 				});
 			});
@@ -607,8 +585,6 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					ranEffort: result.episode.effort,
 					ranEffortUnmeasured: result.episode.effortUnmeasured,
 					...result.display,
-					displaySelectedModel: result.episode.logicalModel,
-					displayTotalCost: cost.total,
 					warnings: result.warnings,
 					usage: result.usage,
 					done: true,

@@ -2173,8 +2173,9 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
 		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
 			const view = renderThreadResult(saved, { expanded }, theme).render(120);
-			assert.equal(view[0]!.trim(), "✗ t1 cancelled");
-			assert.equal(view[1]!.trim(), CANCELLED_REASON);
+			const status = view.findIndex(line => line.trim() === "✗ cancelled");
+			assert.notEqual(status, -1);
+			assert.equal(view[status + 1]!.trim(), CANCELLED_REASON);
 		}
 	});
 }

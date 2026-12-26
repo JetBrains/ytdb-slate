@@ -15,7 +15,8 @@ import { CONFIG_DIR_NAME, SessionManager, type ExtensionAPI, type ExtensionComma
 import { NO_SESSION_BASELINE, createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { REVIEW_WRITE_SCOPE_DOC } from "../extension/paths.ts";
 import { createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
-import { renderCompactResult } from "../extension/render.ts";
+import { renderCompactResult, type DisplayDetails } from "../extension/render.ts";
+import { renderThreadPanel } from "../extension/thread-panel.ts";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
 import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import { setImmediate as immediate } from "node:timers/promises";
@@ -2463,10 +2464,15 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
     validation: async (): Promise<void | { ok: false; kind: "unavailable"; reason: string }> => {},
     closing: async (_report?: (operation: "worker extension shutdown" | "worker session disposal", error: unknown) => void) => {},
     route: async (_candidate: { provider: string }) => {},
+    compress: false,
   };
   const workflow = asyncThreadScheduling === undefined ? undefined : { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling };
   const manager = new ThreadManager(store, { maxConcurrent, workflow }, undefined, {
     ...base,
+    planCompressor(snapshot) {
+      const route = hooks.compress ? base.startRoute(recovery ? "luna-6" : "fixture", snapshot) : undefined;
+      return route ? [route] : base.planCompressor(snapshot);
+    },
     async validateRoute(ctx, candidate) {
       if (++validations === 3) {
         const rejection = await hooks.validation();
@@ -2478,8 +2484,9 @@ function startFixture(t: TestContext, recovery = false, asyncThreadScheduling?: 
   }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file));
   const listeners = new Set<(event: Record<string, unknown>) => void>();
   const messages: unknown[] = [];
-  const answer = (text: string, errorMessage?: string) => {
-    const message = { role: "assistant", stopReason: errorMessage ? "error" : "stop", errorMessage, content: [{ type: "text", text }] };
+  const answer = (text: string, errorMessage?: string, cost?: number) => {
+    const message = { role: "assistant", stopReason: errorMessage ? "error" : "stop", errorMessage, content: [{ type: "text", text }],
+      ...(cost === undefined ? {} : { usage: { cost: { total: cost } } }) };
     messages.push(message);
     for (const listener of listeners) listener({ type: "message_end", message });
   };
@@ -3279,10 +3286,13 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
       emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: "temporary timeout" });
       emit({ type: "agent_end", willRetry: false });
       emit({ type: "auto_retry_end", success: false, attempt: 1 });
-      f.answer("", "temporary timeout");
+      f.answer("", "temporary timeout", 0.01);
     } else {
       await recovery.hold();
-      f.answer("recovered");
+      const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.02 } } } };
+      emit(compact);
+      emit(compact);
+      f.answer("recovered", undefined, 0.03);
     }
   };
   const { start, terminal } = f.start();
@@ -3292,6 +3302,11 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   const result = await terminal;
   assert.equal(result.episode.status, "ok");
   assert.equal(result.episode.model, "backup/worker-2");
+  assert.partialDeepStrictEqual(result.display, {
+    displaySelectedModel: "luna-6", displaySelectedEffort: "max", displayTotalCost: "$0.0600",
+  });
+  assert.equal(result.episode.workerCostUsd, 0.04);
+  assert.equal(result.episode.compactionCostUsd, 0.02);
   assert.equal(f.entries(), 2);
   assert.equal(await start, result.thread.id);
   assert.deepEqual(reports, [result.thread.id]);
@@ -3352,7 +3367,9 @@ for (const scenario of ["success", "success with async scheduling", "success wit
       const body = output.content[0]?.type === "text" ? output.content[0].text : "";
       const cost = /^Cost: (≥?\$[0-9.]+) /m.exec(body)?.[1];
       assert.ok(cost);
-      assert.partialDeepStrictEqual(output.details, { displayTotalCost: cost, displaySelectedModel: f.opts.model });
+      assert.equal(cost, "≥$0.0000");
+      assert.partialDeepStrictEqual(output.details, { displaySelectedModel: f.opts.model, displaySelectedEffort: "off" });
+      assert.equal((output.details as DisplayDetails).displayTotalCost, undefined);
       assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
         mode === "success" ? /STATUS: OK[\s\S]*worker output/ : /STATUS: FAILED[\s\S]*worker refused the task/);
       if (hasRetainedWork) {
@@ -3372,6 +3389,158 @@ for (const scenario of ["success", "success with async scheduling", "success wit
       assert.partialDeepStrictEqual(output.details, { displayStatus: "cancelled" });
       assert.equal(f.entries(), mode === "abort before" ? 0 : 1);
     }
+  });
+}
+
+
+for (const [ending, status, cost, quote] of [
+  ["summary", "successful", "$0.0700", "│ Stored summary."],
+  ["fallback", "successful", "$0.0000", "│Worker answer."],
+  ["failed episode", "failed", "$0.0400", "│ Stored summary."],
+  ["fixed episode", "failed", undefined, undefined],
+  ["waiting cancellation", "cancelled", undefined, undefined],
+  ["running cancellation", "cancelled", "$0.0100", undefined],
+  ["refusal", "failed", undefined, undefined],
+  ["compressor failure", "successful", "$0.0400", "│Worker answer."],
+  ["write failure with cost", "failed", "$0.0400", "│Worker answer."],
+  ["write failure without cost", "failed", undefined, "│Worker answer."],
+  ["fixed episode write failure", "failed", undefined, undefined],
+  ["save failure", "failed", "$0.0400", "│ Stored summary."],
+  ["close failure", "failed", "$0.0400", "│ Stored summary."],
+] as const) {
+  test(`row ending: ${ending}`, { timeout: 3000 }, async t => {
+    initTheme(undefined, false);
+    const f = startFixture(t, false, undefined, 1, (_kind, data) => {
+      if (ending === "save failure" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "successful") {
+        throw new Error("save fixture");
+      }
+    });
+    const stop = new AbortController();
+    const gate = f.gate(), close = f.gate();
+    const waiting = ending === "waiting cancellation";
+    const refused = ending === "refusal";
+    const billed = cost !== undefined && ending !== "running cancellation" && ending !== "fallback";
+    const storedSummary = quote === "│ Stored summary.";
+    const fixed = ending.startsWith("fixed episode");
+    const storageFailure = ending.includes("write failure");
+    const withCompressor = billed;
+    let now = 2000;
+    t.mock.method(performance, "now", () => now);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    f.hooks.compress = withCompressor;
+    Object.assign(f.ctx.modelRegistry, {
+      streamSimple() {
+        return { async result() {
+          now = 64_000;
+          return {
+            role: "assistant", stopReason: ending === "compressor failure" ? "error" : "stop",
+            errorMessage: ending === "compressor failure" ? "compressor fixture" : undefined,
+            usage: { cost: { total: 0.03 } }, content: [{ type: "text", text: "Stored summary." }],
+          };
+        } };
+      },
+    });
+    if (storageFailure) {
+      mkdirSync(join(f.ctx.cwd, ".pi", "slate", f.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    }
+    f.hooks.closing = async () => {
+      await close.hold();
+      if (ending === "close failure") throw new Error("close fixture");
+    };
+    f.prompt.run = async () => {
+      if (ending === "summary") {
+        const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.03 } } } };
+        f.emit(compact);
+        f.emit(compact);
+      }
+      if (!fixed) {
+        if (ending === "running cancellation") {
+          f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
+            content: [], usage: { cost: { total: 0.01 } } } });
+        } else {
+          f.answer("Worker answer.", undefined, ending === "fallback" ? 0 : billed ? 0.01 : undefined);
+        }
+      }
+      await gate.hold();
+      if (fixed || ending === "failed episode") f.answer("", "worker fixture");
+    };
+    let tool!: ToolDefinition;
+    registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+      f.store, () => f.manager);
+    const args = refused ? { ...f.opts, model: "not-in-policy" } : f.opts;
+    const updates: Array<Parameters<NonNullable<Parameters<ToolDefinition["execute"]>[3]>>[0]> = [];
+    if (waiting) await f.internals.semaphore.acquire();
+    const result = f.joinOnCleanup(Promise.resolve(tool.execute("row", args, stop.signal, update => updates.push(update), f.ctx as ExtensionToolContext)));
+    const row = new ToolExecutionComponent("thread", "row", args, {}, tool, { requestRender() {} } as never, "/tmp");
+    const lines = () => row.render(80).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+    assert.deepEqual(lines(), ["thread Run the task."]);
+    if (waiting) {
+      await nextTurn();
+      assert.equal(updates.length, 1);
+      row.updateResult({ ...updates[0]!, isError: false }, true);
+      assert.deepEqual(lines(), ["t1 Run the task.", "general fixture/off", "⏳ waiting"]);
+      now = 90_000;
+      stop.abort();
+      f.internals.semaphore.release();
+    } else if (!refused) {
+      await gate.entered;
+      now = 3000;
+      t.mock.timers.tick(1000);
+      row.updateResult({ ...updates.at(-1)!, isError: false }, true);
+      const liveCost = ending === "summary" ? " $0.0400" : ending === "fallback" ? " $0.0000" :
+        billed || ending === "running cancellation" ? " $0.0100" : "";
+      assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.", `general fixture/off${liveCost}`, "⏳ running"]);
+      now = 63_000;
+      if (ending === "running cancellation") stop.abort();
+      gate.release();
+      await close.entered;
+      const sampledAt = now + 9000;
+      const occupancy = f.manager.occupancy();
+      assert.equal(occupancy.running[0]?.finalTimeMs, withCompressor ? 62_000 : 61_000);
+      assert.equal(renderThreadPanel(occupancy, sampledAt, 80, 15)[0]?.replace(/[\u2066\u2069]/gu, ""),
+        withCompressor ? "t1 1:02 Run the task." : "t1 1:01 Run the task.");
+      now = sampledAt;
+      close.release();
+    }
+    const output = await result;
+    const saved = JSON.parse(JSON.stringify(output)) as typeof output;
+    const details = saved.details as DisplayDetails;
+    const elapsed = refused || waiting ? undefined : withCompressor ? 62_000 : 61_000;
+    assert.deepEqual(
+      [details.displayFinalTimeMs, details.displayTotalCost, details.displaySelectedModel, details.displaySelectedEffort, details.displaySummary],
+      [elapsed, cost, refused ? undefined : "fixture", refused ? undefined : "off", storedSummary ? "Stored summary." : undefined],
+    );
+    const done = updates.find(update => (update.details as DisplayDetails).done)?.details as DisplayDetails | undefined;
+    if (!refused && !waiting && ending !== "running cancellation") {
+      assert.ok(done);
+      for (const key of ["displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer"]) {
+        assert.equal(done[key], details[key], key);
+      }
+    }
+    const title = refused ? "thread Run the task." : waiting ? "t1 Run the task." :
+      `t1 ${withCompressor ? "1:02" : "1:01"} Run the task.`;
+    const resultStatus = status === "successful" ? "✓ successful" : `✗ ${status}`;
+    for (const expanded of [false, true]) {
+      row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
+      row.setExpanded(expanded);
+      const view = lines();
+      assert.deepEqual(view.slice(0, refused ? 2 : 3), [title,
+        ...(!refused ? [`general fixture/off${cost ? " " + cost : ""}`] : []), resultStatus]);
+      assert.deepEqual(view.filter(line => line.includes("Run the task.")), [title]);
+      assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
+      assert.equal(view.includes("Last message of the worker:"), expanded && quote === "│Worker answer.");
+      assert.doesNotMatch(view.join("\n"), /≥|t1\.e1.*total cost|Step:/u);
+    }
+    const content = saved.content[0]?.type === "text" ? saved.content[0].text : "";
+    if (storedSummary && status === "successful") {
+      assert.equal(content.split("\n")[1],
+        "Cost: $0.0700 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off");
+      assert.ok(content.endsWith("\n\nStored summary.\n"));
+    } else if (storageFailure) assert.match(content,
+      fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
+    else if (ending === "fixed episode") assert.match(content, /before the worker produced a response/u);
+    else if (ending === "compressor failure" || ending === "fallback") assert.match(content, /Raw final worker output follows\./u);
+    assert.equal(f.manager.occupancy().running.length, 0);
   });
 }
 
@@ -3778,9 +3947,9 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       assert.partialDeepStrictEqual(saved.details, { displayStatus: expected });
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
-      assert.equal(view[0]!.trimEnd().split(" ").at(-1), expected);
-      assert.equal(view[1]!.trim(), reason);
-      if (scenario === "settled included operation" && expanded) assert.equal(view[2]!.trim(), "cancelled by the caller");
+      assert.equal(view[1]!.trim(), `✗ ${expected}`);
+      assert.equal(view[2]!.trim(), reason);
+      if (scenario === "settled included operation" && expanded) assert.equal(view[3]!.trim(), "cancelled by the caller");
     }
   });
 }
@@ -3817,10 +3986,11 @@ for (const ending of ["plain", "retained work", "save", "episode store", "teardo
     else if (ending !== "retained work") assert.deepEqual(output.content, [{ type: "text", text: `Thread t1 was ${reason}. No episode was recorded.` }]);
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(160);
-      assert.equal(view[1]!.trim(), "Stopped by the user or by the end of the session.");
+      assert.equal(view[1]!.trim(), "✗ cancelled");
+      assert.equal(view[2]!.trim(), "Stopped by the user or by the end of the session.");
       assert.doesNotMatch(view.join("\n"), /No episode was recorded|aborted by orchestrator|^\s*cancelled by the caller\s*$/mu);
-      if (expanded && ending === "save") assert.equal(view[2]!.trim(), saveError);
-      else if (expanded && ending === "episode store") assert.match(view[2]!, storageError);
+      if (expanded && ending === "save") assert.equal(view[3]!.trim(), saveError);
+      else if (expanded && ending === "episode store") assert.match(view[3]!, storageError);
       else assert.doesNotMatch(view.join("\n"), /disk full|could not store episode|cancelled during session teardown/u);
     }
   });
@@ -3852,22 +4022,21 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     if (ending === "partial") assert.equal(f.store.threads.get("t1")?.status, "failed");
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
-      assert.match(view[0]!.trimEnd(), new RegExp(` ${expected}$`));
+      assert.equal(view[1]!.trim(), `✗ ${expected}`);
       const reason = cancelled ? "Stopped by the user or by the end of the session." :
         ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
       if (ending === "startup") {
-        const reasons = view.slice(1).map(line => line.trim()).filter(Boolean)
-          .filter(line => !line.startsWith("thread ID:"));
-        assert.deepEqual(reasons, [reason]);
+        assert.deepEqual(view.slice(2).map(line => line.trim()).filter(Boolean), [reason]);
       } else if (ending === "storage" && !expanded) {
-        assert.deepEqual(view.slice(1, 3).map(line => line.trim()), ["Tool failed: read", reason]);
-      } else assert.equal(view[1]!.trim(), reason);
+        assert.deepEqual(view.slice(2, 4).map(line => line.trim()), ["Tool failed: read", reason]);
+      } else assert.equal(view[2]!.trim(), reason);
       if (ending === "separate failure" && expanded) {
         const fullReason = output.content[0]?.type === "text" ? output.content[0].text : "";
         assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason));
       }
       if (ending === "storage" && expanded) {
-        assert.match(view.join("\n"), /thread ID: t1 · type: general · selected model: fixture · episode ID: t1\.e1 · total cost:/u);
+        assert.equal(view[0]!.trim(), "general fixture/off");
+        assert.doesNotMatch(view.join("\n"), /thread ID:|episode ID:|total cost:/u);
         assert.match(view.join("\n"), /completed tool calls failed: read/u);
       }
     }
@@ -3908,9 +4077,10 @@ test("live steps use the row timer, normalize labels, and disappear at the end",
     row.setExpanded(expanded);
     row.updateResult({ ...updates[1]!, isError: false }, true);
     const lines = row.render(300).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
-    assert.match(lines[0]!, /^thread Run the task\./u);
+    assert.equal(lines[0], "t1 Run the task.");
     assert.equal(lines[1], `Step: ${first}`);
-    assert.match(lines[2]!, /running$/u);
+    assert.equal(lines[2], "general fixture/off");
+    assert.equal(lines[3], "⏳ running");
   }
   f.step("Read\nfiles");
   f.step("\u200b".repeat(100_000) + "not scanned");
@@ -4027,8 +4197,8 @@ for (const status of ["successful", "failed", "cancelled"] as const) {
     const stopped = { details: display, isError: true };
     for (const saved of [stopped, JSON.parse(JSON.stringify(stopped))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
-      assert.equal(view[0]!.trimEnd().split(" ").at(-1), "cancelled");
-      assert.equal(view[1]!.trim(), "Stopped by the user or by the end of the session.");
+      assert.equal(view[1]!.trim(), "✗ cancelled");
+      assert.equal(view[2]!.trim(), "Stopped by the user or by the end of the session.");
     }
     assert.equal(await waiting.start, undefined);
     for (const read of [lookup.status, lookup.result]) {
