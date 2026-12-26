@@ -50,6 +50,29 @@ def stop_fixture(path):
     if not record.exists():
         return
     pid = int(record.read_text())
+    if sys.platform == "darwin":
+        assert pid > 1, "invalid remote fixture process number"
+        command = subprocess.run(["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)],
+                                 capture_output=True, timeout=2)
+        if command.returncode == 1 and not command.stdout and not command.stderr:
+            return
+        command.check_returncode()
+        expected = [node, "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", fixture, str(path)]
+        assert command.stdout.rstrip(b"\n") == os.fsencode(" ".join(expected)), "remote process identity changed"
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + 2
+        while (remaining := deadline - time.monotonic()) > 0:
+            state = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)],
+                                   capture_output=True, timeout=remaining)
+            if state.returncode == 1 and not state.stdout and not state.stderr:
+                return
+            state.check_returncode()
+            assert state.stdout.strip() and not state.stderr, "cannot read remote fixture process state"
+            time.sleep(.01)
+        raise AssertionError("remote fixture did not terminate")
     try:
         fd = os.pidfd_open(pid)
     except ProcessLookupError:
@@ -148,7 +171,7 @@ def expected(config, captured):
 def run_case(root, base, config, environment):
     start = time.monotonic()
     deadline = start + CASE_SECONDS
-    path = root / "case.json"
+    path = root / (f"case-{config['nonce']}.json" if sys.platform == "darwin" else "case.json")
     path.write_text(json.dumps(config), encoding="utf8")
     Path(str(path) + ".pid").unlink(missing_ok=True)
     command = shlex.join(["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}", "LANG=C.UTF-8",

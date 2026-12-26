@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import http from "node:http";
 import net, { type Socket } from "node:net";
-import type { LookupOptions } from "node:dns";
+import dns, { type LookupOptions } from "node:dns";
 import { resolveNotificationSettings } from "../extension/notification-config.ts";
 import { NotificationDispatcher } from "../extension/notification-dispatcher.ts";
 import { createPushNotificationChannel, PUSH_ATTEMPT_TIMEOUT_MS } from "../extension/notification-push.ts";
@@ -183,7 +183,7 @@ test("system resolution keeps hosts-file entries and gives the child only a mini
 	const addresses = await resolvePushAddresses("localhost", controller.signal, 1000, options);
 	assert.ok(selectPushAddress(addresses, true));
 	assert.equal(checked, true); gone(f.children[0]!);
-	if (process.platform === "linux") assert.match(readFileSync("/etc/hosts", "utf8"), /localhost/);
+	if (process.platform === "linux" || process.platform === "darwin") assert.match(readFileSync("/etc/hosts", "utf8"), /localhost/);
 	const oldRoot = process.env.SystemRoot;
 	process.env.SystemRoot = "resolution-test-root";
 	t.after(() => { if (oldRoot === undefined) delete process.env.SystemRoot; else process.env.SystemRoot = oldRoot; });
@@ -307,18 +307,20 @@ test("one resolution and one connection keep the original Host and IP literals s
 	const connections: Socket[] = [], hosts: string[] = [];
 	const server = http.createServer((request, response) => { hosts.push(request.headers.host!); request.resume(); response.end(); });
 	server.on("connection", (socket) => connections.push(socket));
-	await new Promise<void>((done) => server.listen(0, "127.0.0.2", done));
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 	t.after(async () => { server.closeAllConnections(); await new Promise<void>((done) => server.close(() => done())); });
 	const address = server.address(); assert.ok(address && typeof address !== "string");
-	const f = resolver(t, `console.log('[{"address":"127.0.0.2","family":4},{"address":"127.0.0.1","family":4}]')`);
+	const lookup = t.mock.method(dns, "lookup", () => { throw new Error("connection must not resolve again"); });
+	const f = resolver(t, `console.log('[{"address":"127.0.0.1","family":4},{"address":"127.0.0.2","family":4}]')`);
 	const channel = createPushNotificationChannel({ mode: "tui", settings: settings(`http://localhost:${address.port}`), resolver: f.options });
 	const prepared = await channel.prepare(text, new AbortController().signal);
 	assert.equal(f.children.length, 0, "prepare must not resolve");
 	await prepared();
 	assert.equal(f.children.length, 1); assert.equal(connections.length, 1);
 	assert.deepEqual(hosts, [`localhost:${address.port}`]); gone(f.children[0]!);
-	await send(f.options, new AbortController().signal, `http://127.0.0.2:${address.port}`);
+	await send(f.options, new AbortController().signal, `http://127.0.0.1:${address.port}`);
 	assert.equal(f.children.length, 1); assert.equal(connections.length, 2);
+	assert.equal(lookup.mock.callCount(), 0);
 });
 
 test("resolution failures remain silent and abort before resolution starts spawns nothing", { timeout: 3000 }, async (t) => {
@@ -406,7 +408,13 @@ test("pending localhost and stalled resolution do not delay host exit and orphan
 			await delay(PUSH_ATTEMPT_TIMEOUT_MS + 200);
 			// An orphan can briefly remain a zombie until the operating system reaps it.
 			if (process.platform === "linux" && existsSync(`/proc/${pid}/stat`)) assert.match(readFileSync(`/proc/${pid}/stat`, "utf8"), /^\d+ \(.+\) Z /);
-			else assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+			else if (process.platform === "darwin") {
+				const ps = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 });
+				assert.ifError(ps.error);
+				assert.equal(ps.stderr, "");
+				if (ps.status === 0) assert.match(ps.stdout.trim(), /^Z/);
+				else { assert.equal(ps.status, 1); assert.equal(ps.stdout, ""); }
+			} else assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 		}
 	}
 	assert.equal(connections.length, 1, "localhost must use one connection, not address racing");

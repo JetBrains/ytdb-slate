@@ -362,11 +362,27 @@ process.on('SIGTERM',()=>{}); setInterval(()=>{},1000);`);
 }
 
 function running(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    // A killed orphan can remain as a zombie until the system reaps it.
-    return !readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2]?.includes("Z");
-  } catch { return false; }
+  try { process.kill(pid, 0); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+  // A killed orphan can remain as a zombie until the system reaps it.
+  if (process.platform === "darwin") {
+    const ps = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 1000 });
+    assert.ifError(ps.error);
+    assert.equal(ps.stderr, "");
+    if (ps.status === 1 && ps.stdout === "") return false;
+    assert.equal(ps.status, 0);
+    assert.ok(ps.stdout.trim());
+    return !ps.stdout.trim().startsWith("Z");
+  }
+  if (process.platform !== "linux") return true;
+  try { return !readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2]?.includes("Z"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 for (const cause of ["timeout", "shutdown"] as const) {

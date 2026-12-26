@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 // Python owns both terminal ends and enforces a deadline for each SSH case.
-test("Linux SSH client receives sanitized terminal requests and bell, but no headless bytes", { timeout: 90000 }, (t) => {
-	if (process.platform !== "linux") { t.skip("SSH terminal read-back requires Linux"); return; }
+test("SSH client receives sanitized terminal requests and bell, but no headless bytes", { timeout: 90000 }, (t) => {
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("SSH terminal read-back requires Linux or macOS"); return; }
 	const unavailable = (message: string) => {
 		if (/^(true|1|yes|on)$/i.test(process.env.CI?.trim() ?? "")) assert.fail(`${message} in CI`);
 		t.skip(message);
