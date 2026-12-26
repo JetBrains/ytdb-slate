@@ -380,7 +380,8 @@ function running(pid: number): boolean {
   if (process.platform !== "linux") return true;
   try { return !readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2]?.includes("Z"); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ESRCH") return false;
     throw error;
   }
 }

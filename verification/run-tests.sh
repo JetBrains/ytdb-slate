@@ -5,7 +5,7 @@
 set -euo pipefail
 
 fail() { printf 'run-tests: %s\n' "$*" >&2; exit 2; }
-repo="$(cd "$(dirname "$0")/.." && pwd -P)"
+repo="$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)"
 base=""
 gate=1
 line_threshold=85
@@ -70,7 +70,7 @@ command -v git >/dev/null 2>&1 || fail "git is required"
 # Resolve the caller-selected temporary root before mktemp can create anything.
 # A spelling outside the checkout can still be a symbolic-link alias into it.
 tmp_root="${TMPDIR:-/tmp}"
-physical_tmp_root="$(cd -- "$tmp_root" 2>/dev/null && pwd -P)" || fail "temporary root is not an accessible directory: $tmp_root"
+physical_tmp_root="$(CDPATH= cd -- "$tmp_root" 2>/dev/null && pwd -P)" || fail "temporary root is not an accessible directory: $tmp_root"
 case "$physical_tmp_root" in
   "$repo"|"$repo"/*) fail "temporary root must be outside physical checkout: $physical_tmp_root" ;;
 esac
@@ -108,8 +108,28 @@ mkdir -p "$native_tmp/jiti" "$host_tmp/jiti" "$work/native-agent" "$work/host-ag
 lcov="$work/lcov.info"
 host_lcov="$work/host-lcov.info"
 
+# Visit linked directories and reject cycles before starting either suite.
+shopt -u dotglob failglob
+shopt -s nullglob
+discover_tests() {
+  local directory="$1" physical ancestor entry
+  shift
+  [ -r "$directory" ] && [ -x "$directory" ] || return 1
+  physical="$(CDPATH= cd -P -- "$directory" && printf '%s/' "$PWD")" || return 1
+  for ancestor in "$@"; do
+    [ "$physical" != "$ancestor" ] || return 1
+  done
+  for entry in "$directory"/*; do
+    case "$entry" in
+      *.test.ts) printf '%s\0' "$entry" || return 1 ;;
+    esac
+    if [ -d "$entry" ]; then
+      discover_tests "$entry" "$physical" "$@" || return 1
+    fi
+  done
+}
 roster="$work/roster"
-find "$repo/test" ! -name '.*' \( -type d -o -name '*.test.ts' -print0 \) -o \( -name '.*' -prune \) > "$roster" || fail "cannot discover test files"
+discover_tests "$repo/test" > "$roster" || fail "cannot discover test files"
 test_files=()
 while IFS= read -r -d '' file; do
   test_files+=("$file")

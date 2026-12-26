@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import http from "node:http";
 import net, { type Socket } from "node:net";
 import dns, { type LookupOptions } from "node:dns";
+import { syncBuiltinESMExports } from "node:module";
 import { resolveNotificationSettings } from "../extension/notification-config.ts";
 import { NotificationDispatcher } from "../extension/notification-dispatcher.ts";
 import { createPushNotificationChannel, PUSH_ATTEMPT_TIMEOUT_MS } from "../extension/notification-push.ts";
@@ -307,19 +308,48 @@ test("one resolution and one connection keep the original Host and IP literals s
 	const connections: Socket[] = [], hosts: string[] = [];
 	const server = http.createServer((request, response) => { hosts.push(request.headers.host!); request.resume(); response.end(); });
 	server.on("connection", (socket) => connections.push(socket));
-	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	const first = process.platform === "linux" ? "127.0.0.2" : "127.0.0.1";
+	const second = first === "127.0.0.1" ? "127.0.0.2" : "127.0.0.1";
+	await new Promise<void>((done, reject) => {
+		server.once("error", reject);
+		server.listen(0, first, done);
+	});
 	t.after(async () => { server.closeAllConnections(); await new Promise<void>((done) => server.close(() => done())); });
 	const address = server.address(); assert.ok(address && typeof address !== "string");
 	const lookup = t.mock.method(dns, "lookup", () => { throw new Error("connection must not resolve again"); });
-	const f = resolver(t, `console.log('[{"address":"127.0.0.1","family":4},{"address":"127.0.0.2","family":4}]')`);
+	syncBuiltinESMExports();
+	t.after(() => { lookup.mock.restore(); syncBuiltinESMExports(); });
+	const answers = (a: string, b: string) => `console.log('${JSON.stringify([{ address: a, family: 4 }, { address: b, family: 4 }])}')`;
+	const f = resolver(t, answers(first, second));
 	const channel = createPushNotificationChannel({ mode: "tui", settings: settings(`http://localhost:${address.port}`), resolver: f.options });
 	const prepared = await channel.prepare(text, new AbortController().signal);
 	assert.equal(f.children.length, 0, "prepare must not resolve");
 	await prepared();
 	assert.equal(f.children.length, 1); assert.equal(connections.length, 1);
 	assert.deepEqual(hosts, [`localhost:${address.port}`]); gone(f.children[0]!);
-	await send(f.options, new AbortController().signal, `http://127.0.0.1:${address.port}`);
+	await send(f.options, new AbortController().signal, `http://${first}:${address.port}`);
 	assert.equal(f.children.length, 1); assert.equal(connections.length, 2);
+	if (process.platform === "darwin") {
+		const attempted: unknown[] = [];
+		const request = http.request;
+		const observe = t.mock.method(http, "request", (url: URL, options: http.RequestOptions, listener: (response: http.IncomingMessage) => void) =>
+			request(url, { ...options, lookup(host, hints, callback) {
+				options.lookup!(host, hints, (error, selected, family) => {
+					attempted.push([selected, family]);
+					// Refuse the unbound address without waiting for the network.
+					if (!error && selected === second && family === 4) {
+						callback(Object.assign(new Error("unbound test address"), { code: "ECONNREFUSED" }), "", 4);
+					} else callback(error, selected, family);
+				});
+			} }, listener));
+		const unreachableFirst = resolver(t, answers(second, first));
+		await send(unreachableFirst.options, new AbortController().signal, `http://localhost:${address.port}`);
+		observe.mock.restore();
+		assert.equal(unreachableFirst.children.length, 1);
+		gone(unreachableFirst.children[0]!);
+		assert.deepEqual(attempted, [[second, 4]], "the connection must use the first answer");
+		assert.equal(connections.length, 2, "must not connect to the second answer");
+	}
 	assert.equal(lookup.mock.callCount(), 0);
 });
 

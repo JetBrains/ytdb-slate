@@ -221,10 +221,7 @@ class Server:
     def terminate_owned_processes(self):
         # Retained pane groups contain only this test's acknowledgment readers.
         for group in self.pane_groups:
-            try:
-                os.killpg(group, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            signal_pane_group(group, signal.SIGTERM)
         if self.process.poll() is None:
             self.process.terminate()
             try:
@@ -234,14 +231,28 @@ class Server:
                 self.process.wait(timeout=.5)
         assert self.process.poll() is not None, "private tmux server leaked"
         for group in self.pane_groups:
-            try:
-                os.killpg(group, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_pane_group(group, signal.SIGKILL)
         deadline = time.monotonic() + 1
         while any(process_exists(pid) for pid in self.pane_groups) and time.monotonic() < deadline:
             time.sleep(.01)
         assert not any(process_exists(pid) for pid in self.pane_groups), "test pane process leaked"
+
+
+def signal_pane_group(group, sig):
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError as error:
+        if sys.platform != "darwin" or error.errno != errno.EPERM:
+            raise
+        result = subprocess.run(["/bin/ps", "-axo", "pgid=,stat="], check=True,
+                                capture_output=True, timeout=1)
+        assert result.stdout.strip() and not result.stderr, "cannot read tmux process groups"
+        for row in result.stdout.splitlines():
+            pgid, state = row.split()
+            if int(pgid) == group and not state.startswith(b"Z"):
+                raise
 
 
 def process_exists(pid):

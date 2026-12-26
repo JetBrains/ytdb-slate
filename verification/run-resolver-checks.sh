@@ -93,7 +93,7 @@ for t in node mktemp; do
 	command -v "$t" >/dev/null 2>&1 || die "missing required tool: $t"
 done
 
-REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
+REPO="$(CDPATH= cd -- "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
 [ -f "$REPO/extension/worker-extensions.ts" ] || die "not a slate checkout: $REPO/extension/worker-extensions.ts is missing"
 
 # The logical-model import-edge guard parses actual import syntax. Resolve the
@@ -173,7 +173,7 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'rm -rf "$WORK"; exit 130' INT
 trap 'rm -rf "$WORK"; exit 143' TERM
 
-physical_work="$(cd "$WORK" && pwd -P)" || die "cannot resolve the scratch directory"
+physical_work="$(CDPATH= cd -- "$WORK" && pwd -P)" || die "cannot resolve the scratch directory"
 WORK="$physical_work"
 SLATE_ACTIVE_REPO="$REPO" SLATE_ACTIVE_PI="$PI" node --no-warnings "$(dirname "$0")/resolver-checks.mjs" "$REPO" "$JITI" "$WORK" "$STRICT" ${EXCLUDE_ARGS+"${EXCLUDE_ARGS[@]}"} ${ONLY_ARGS+"${ONLY_ARGS[@]}"}
 status=$?

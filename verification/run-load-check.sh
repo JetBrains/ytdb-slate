@@ -172,7 +172,7 @@ if [ -n "$ONLY" ]; then
        (use --list-checks)"
 fi
 
-REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
+REPO="$(CDPATH= cd -- "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
 [ -f "$REPO/extension/index.ts" ] || die "the extension entry point is missing: $REPO/extension/index.ts
        If this IS a slate checkout, that is the defect, not a usage error: pi
        filters a nonexistent entry out of package.json's pi.extensions without
@@ -232,7 +232,7 @@ case "$TMP_ROOT" in
 	/*) ;;
 	*) die "the scratch directory root '$TMP_ROOT' is not an absolute path" ;;
 esac
-TMP_ROOT="$(cd -- "$TMP_ROOT" && pwd -P)" || die "cannot resolve the scratch directory root"
+TMP_ROOT="$(CDPATH= cd -- "$TMP_ROOT" && pwd -P)" || die "cannot resolve the scratch directory root"
 case "$TMP_ROOT" in
 	"$REPO"|"$REPO"/*) die "the scratch directory root '$TMP_ROOT' is inside the checkout under test
        (TMPDIR points into $REPO) — pi must write nothing there." ;;

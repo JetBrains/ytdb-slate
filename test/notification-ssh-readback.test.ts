@@ -28,7 +28,8 @@ test("SSH client receives sanitized terminal requests and bell, but no headless 
 	assert.equal(result.error, undefined, result.stderr);
 	assert.equal(result.status, 0, result.stderr);
 	const measured = JSON.parse(result.stdout) as { cases_ms: Record<string, number>; wall_ms: number };
-	assert.equal(Object.keys(measured.cases_ms).length, 19, "every explicit protocol, payload shape, envelope and headless case ran");
+	assert.equal(Object.keys(measured.cases_ms).length, 20, "every protocol, payload shape, envelope, headless and live cleanup case ran");
+	assert.ok(Object.hasOwn(measured.cases_ms, "live-cleanup"), "the live remote fixture cleanup case ran");
 	for (const [name, milliseconds] of Object.entries(measured.cases_ms)) {
 		assert.ok(milliseconds < 15000, `${name} exceeded its per-case bound`);
 		t.diagnostic(`${name}: ${milliseconds} ms`);
