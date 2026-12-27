@@ -40,6 +40,7 @@ import {
 	WRITING_GUIDANCE_DOC,
 } from "./paths.ts";
 import { permitsSlateConfig } from "./config.ts";
+import { warnLowContextWindows } from "./context-window-check.ts";
 import { classifyRunOutcome } from "./run-outcome.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
 import {
@@ -459,7 +460,7 @@ export function registerSlateMode(
 	lookupTools?: ThreadLookupTools,
 	handoffTool?: ThreadLookupTools,
 	panelMode?: (on: boolean, ctx: ExtensionContext) => void,
-): void {
+): () => void {
 	let savedTools: string[] | undefined;
 	let uiCtx: ExtensionContext | undefined;
 	const writingCounters = createWritingCounters();
@@ -470,13 +471,26 @@ export function registerSlateMode(
 	let previousTurnHadTools = false;
 	let summaryVisible = false;
 	let statusStyleWarningShown = false;
+	// Undefined while startup can switch the model before the final check.
+	let listedContextWindows: Set<string> | undefined;
 
 	const warnSummary = (ctx: ExtensionContext, message: string) => {
 		try {
 			if (ctx.hasUI) { ctx.ui.notify(message, "warning"); return; }
 		} catch { /* stale UI: use the console */ }
-		console.warn(message);
+		try { console.warn(message); } catch { /* Reporting is best effort. */ }
 	};
+
+	const checkContextWindows = (ctx: ExtensionContext, model: ExtensionContext["model"], includeWorkers: boolean) => {
+		try {
+			if (!listedContextWindows || ctx.mode !== "tui" || !store.orchestratorMode ||
+				getConfig().contextWindowCheck === false) return;
+			warnLowContextWindows(ctx, model, listedContextWindows, includeWorkers ? getRuntime()?.policy?.ordinary : undefined);
+		} catch {
+			warnSummary(ctx, "slate: Could not show the context window notice.");
+		}
+	};
+	pi.on("model_select", (event, ctx) => checkContextWindows(ctx, event.model, false));
 
 	const writingIsActive = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
 	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && writingIsActive(ctx) && getConfig().writing?.showStatus === true;
@@ -814,6 +828,7 @@ export function registerSlateMode(
 			}
 			const target = arg === "on" ? true : arg === "off" ? false : !store.orchestratorMode;
 			if (!target && hooks.refuseDuringReset?.(ctx)) return;
+			const enabling = target && !store.orchestratorMode;
 			setMode(target, true);
 			if (ctx.hasUI) {
 				ctx.ui.notify(
@@ -825,6 +840,7 @@ export function registerSlateMode(
 			}
 			if (target) showAutomaticSummary(ctx);
 			else clearSummary(ctx);
+			if (enabling) checkContextWindows(ctx, ctx.model, true);
 		},
 	});
 
@@ -1083,5 +1099,9 @@ export function registerSlateMode(
 				if (carriedVisibility) displaySummary(ctx);
 			}
 		} catch (error) { warnSummary(ctx, `slate: could not show the workflow summary: ${String(error)}`); }
+		listedContextWindows = new Set();
+		checkContextWindows(ctx, ctx.model, true);
 	});
+
+	return () => { listedContextWindows = undefined; };
 }

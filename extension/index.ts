@@ -55,6 +55,7 @@ import { createTerminalNotificationChannels } from "./notification-terminal.ts";
 import { createPushNotificationChannel } from "./notification-push.ts";
 import {
 	sanitizeCacheKeyEnabled,
+	sanitizeContextWindowCheck,
 	sanitizeThreadDevMode,
 	sanitizeWorkflowConfig,
 	SlateStore,
@@ -134,6 +135,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		resetContextWindowCheck();
 		transcript.shutdown();
 		panel?.shutdown();
 		panel = undefined;
@@ -162,6 +164,7 @@ export default function (pi: ExtensionAPI) {
 		config.contextBudget = sanitizeContextBudget(config.contextBudget, warn);
 		config.workerExtensions = sanitizeWorkerExtensions(config.workerExtensions, warn);
 		config.cacheKeyEnabled = sanitizeCacheKeyEnabled(config.cacheKeyEnabled, warn);
+		config.contextWindowCheck = sanitizeContextWindowCheck(config.contextWindowCheck, warn);
 		config.threadDevMode = sanitizeThreadDevMode(config.threadDevMode, warn);
 		warnRemovedCacheKeyShards(config.cacheKeyShards, warn);
 		warnRemovedRequestThrottle(config.requestThrottle, warn);
@@ -299,7 +302,7 @@ export default function (pi: ExtensionAPI) {
 	recovering = failover.recovering;
 	notifications.registerSettlement();
 
-	registerSlateMode(
+	const resetContextWindowCheck = registerSlateMode(
 		pi,
 		store,
 		handoff,

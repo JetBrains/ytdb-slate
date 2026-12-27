@@ -391,6 +391,14 @@ export function sanitizeCacheKeyEnabled(raw: unknown, warn: (msg: string) => voi
 	return true;
 }
 
+/** Validate the context window notice switch. */
+export function sanitizeContextWindowCheck(raw: unknown, warn: (msg: string) => void): boolean {
+	if (raw === undefined) return true;
+	if (typeof raw === "boolean") return raw;
+	warn(`slate: ignoring contextWindowCheck ${quotedWorkflowValue(raw)} — expected a boolean. Using true.`);
+	return true;
+}
+
 /**
  * Report the REMOVED cache-key partitioning setting and ignore it.
  *
@@ -889,6 +897,7 @@ export interface SlateConfig {
 	workerTools?: string[];
 	workerExtensions?: string[]; // regex patterns selecting which of the HOST session's pi extensions worker threads may load (default [] = none); see worker-extensions.ts
 	cacheKeyEnabled?: boolean; // set false to disable prompt cache keys entirely (default true)
+	contextWindowCheck?: boolean; // default true
 	cacheKeyShards?: number; // REMOVED partitioning setting: accepted, reported once at session load, and ignored
 	requestThrottle?: unknown; // accepted and ignored
 	maxConcurrent?: number; // per-manager action cap, validated as a positive safe integer with fallback 8. See docs/design-principles.md §5.

@@ -19,7 +19,36 @@ Home preferences also apply in untrusted projects. Without a home file, existing
 
 Paths in `orchestratorPromptDocs`, `workerPromptDocs`, `doctrineExtraPath`, and `reviewPerspectivesPath` belong to the file that supplies the value. Relative home paths start at the agent directory. Relative project paths start at the project root, not `.pi`. Absolute paths stay absolute. See [Safety and trust](safety-and-trust.md) for the security boundary.
 
-Pi can refresh a prompt cache by sending background requests. Slate disables those requests in every worker because they bypass its request limits. This does not disable prompt caching for ordinary worker requests. The main session and saved pi settings stay unchanged.
+Pi can refresh a prompt cache by sending background requests. Slate disables those requests in every worker. Ordinary worker requests can still use prompt caching. The main session and saved Pi settings stay unchanged.
+
+## Context window notice
+
+The context window is the total number of tokens that a model accepts for its input and output.
+The check requires an interactive terminal session with orchestrator mode on.
+Slate checks the registered window at session start and when you turn orchestrator mode on.
+The check covers the main model and permitted worker models with configured credentials.
+When you select a different main model, Slate checks only that model.
+Each affected model appears in a notice at most once per session start.
+
+Slate reports windows below 922,000 tokens for `gpt-6-luna`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`.
+The notice requires Pi's `openai` provider at `https://api.openai.com`.
+Slate skips other models, other providers and other addresses.
+Slate also skips routes used only for episode compression, which summarizes worker results.
+
+With a low window, Pi summarizes older worker messages earlier.
+Slate can also pause the main session earlier.
+The [context budget](context-budget.md) explains the separate limit for a Slate pause.
+
+Add the JavaScript Object Notation (JSON) from the notice to `models.json` at the path it shows.
+Merge it into the file if the file exists.
+Restart Pi to use the new window.
+You can also open `/model`, wait for the list to refresh and select the model again.
+Above 272,000 input tokens, OpenAI charges 2 times the input rate and 1.5 times the output rate for the whole request.
+Slate changes no settings.
+To stop the notice, set `"contextWindowCheck": false` in `slate.json` in Pi's agent directory.
+The notice shows the exact path.
+You can also set the key in `.pi/slate.json` of a trusted project.
+Start a new session to apply the setting.
 
 ## Startup workflow summary
 
@@ -228,6 +257,7 @@ Slate does not save the live preview.
 | Key | Type | Default | Semantics |
 | --- | --- | --- | --- |
 | `orchestratorModeDefault` | boolean | `false` | Start fresh interactive sessions with orchestrator mode ON. |
+| `contextWindowCheck` | boolean | `true` | Show the [context window notice](#context-window-notice). An invalid value warns and uses `true`. |
 | `threadDevMode` | boolean | `false` | With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
 | `notifications.terminal`, `notifications.native`, `notifications.bell` | boolean | `true` | Channel permissions. A trusted project can turn a channel off but cannot enable a home-disabled channel. Configuration validation does not send notifications. |
 | `notifications.push.enabled` | boolean | `false` | Home permission for phone push. A trusted project can disable it but cannot enable it. Configuration validation does not contact a server. |

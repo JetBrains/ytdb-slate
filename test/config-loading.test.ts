@@ -234,7 +234,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   api.getAllTools = () => registrations.map(({ name, parameters }) => ({ name, parameters }));
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
     isIdle: () => true,
-    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: { find: () => undefined }, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
   } as unknown as ExtensionContext;
   slateExtension(api as unknown as ExtensionAPI);
@@ -490,7 +490,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   const statuses: string[] = [];
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => false,
     isIdle: () => true,
-    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: { find: () => undefined }, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus: (_key: string, value: string) => statuses.push(value), theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
   } as unknown as ExtensionContext;
   slateExtension(api as unknown as ExtensionAPI);
