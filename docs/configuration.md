@@ -372,6 +372,8 @@ Cancellation records its cause and keeps partial output once.
 Nested calls of a cancelled script keep their actual outcomes in the record without marking the calls as failed in the thread row.
 Slate adds the cost that each worker tool reports when its call ends.
 Slate records a reported zero. If no tool reports a valid cost, Slate leaves the tool cost absent and does not mark the total as partial.
+For the worker model, episode compression and history compaction, Slate counts zero cost and tokens when it knows the source made no model call.
+Otherwise, Slate marks any missing cost or token count as partial.
 Tool cost has its own episode field, separate from model cost and worker token counts.
 Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
 A process group is a set of processes that receive one signal together. Processes outside that group can survive.

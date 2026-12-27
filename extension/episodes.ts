@@ -476,6 +476,7 @@ export interface CompressedEpisode {
 	text: string; // full episode markdown (header + body) as returned to the orchestrator
 	file: string;
 	compressor: string; // model used, or "(uncompressed fallback)"
+	requestStarted: boolean;
 	/** Sum of reported compression-call costs. Absent means no attempt reported cost. */
 	costUsd?: number;
 	compressorUsage?: EpisodeUsage;
@@ -529,6 +530,7 @@ async function attemptCompression(
 	policy: CompressorRetryPolicy | undefined,
 	signal: AbortSignal | undefined,
 	onMeasured: (response: unknown) => void,
+	onRequest: () => void,
 	stopWithoutRequest?: boolean,
 ) {
 	const model = findModel(ctx, { provider: candidate.provider, id: candidate.model });
@@ -545,6 +547,7 @@ async function attemptCompression(
 		final = await retryAssistantCall(
 			async () => {
 				if (stopWithoutRequest) signal?.throwIfAborted();
+				onRequest();
 				const response = await ctx.modelRegistry.streamSimple(requestModel, {
 					messages: [{ role: "user", content: [{ type: "text", text: promptText }], timestamp: Date.now() }],
 				}, {
@@ -622,7 +625,7 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 	].join("\n");
 	try {
 		const written = writeSlateArtifact({ cwd: opts.ctx.cwd, kind: "episodes", id: opts.episodeId, content: text, folder: opts.runtimeFolder });
-		return { text, file: written.absolutePath, compressor: "(fixed failed-action episode)" };
+		return { text, file: written.absolutePath, compressor: "(fixed failed-action episode)", requestStarted: false };
 	} catch (error) {
 		throw new EpisodePersistenceError(undefined, error);
 	}
@@ -634,6 +637,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 	let body: string | undefined;
 	let compressor = "(uncompressed fallback)";
 	let costUsd: number | undefined;
+	let requestStarted = false;
 	const compressorUsage: EpisodeUsage = {};
 	let boundedCompleted = opts.completedFacts?.text;
 	if (boundedCompleted === undefined) {
@@ -668,7 +672,8 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			validateSwitch: (candidate) => stopped()
 				? { ok: false, kind: "unsupported", reason: "Compression stopped." }
 				: opts.logicalRuntime.validateRoute(ctx, candidate),
-			attempt: ({ candidate }) => attemptCompression(ctx, candidate, promptText, opts.retryPolicy, opts.signal, measured, opts.stopWithoutRequest),
+			attempt: ({ candidate }) => attemptCompression(ctx, candidate, promptText, opts.retryPolicy, opts.signal,
+				measured, () => { requestStarted = true; }, opts.stopWithoutRequest),
 		});
 		if (stopped() || recovery.kind === "cancelled") {
 			failureNotice = "Compression was cancelled. The bounded completed result was retained.";
@@ -756,6 +761,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			text,
 			file: written.absolutePath,
 			compressor,
+			requestStarted,
 			...(summary === undefined ? {} : { summary }),
 			...(costUsd !== undefined ? { costUsd } : {}),
 			...(Object.keys(compressorUsage).length > 0 ? { compressorUsage } : {}),

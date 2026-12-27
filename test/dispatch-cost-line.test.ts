@@ -3,7 +3,7 @@ const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { EpisodeRecord, SlateStore, ThreadRecord } from "../extension/state.ts";
+import { sanitizeEpisodeRecord, type EpisodeRecord, type SlateStore, type ThreadRecord } from "../extension/state.ts";
 import type { DispatchOptions, DispatchResult, ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 
@@ -164,8 +164,8 @@ test("dispatch cost distinguishes a reported zero from absent usage and keeps a 
   assert.doesNotMatch(line, /reported calls|≥|\| warm/);
 });
 
-test("dispatch cost stays readable when whole usage sources and the ending route are unknown", { timeout: 1000 }, async () => {
-  const unknown = episode({
+test("dispatch cost stays partial for a restored legacy episode with unknown sources and ending route", { timeout: 1000 }, async () => {
+  const unknown = sanitizeEpisodeRecord(episode({
     cacheRead: 0,
     compressorUsage: undefined,
     compactionUsage: undefined,
@@ -175,7 +175,10 @@ test("dispatch cost stays readable when whole usage sources and the ending route
     compactionCostUsd: undefined,
     model: undefined,
     effort: undefined,
-  });
+  }), []);
+  assert.ok(unknown);
+  assert.equal(Object.hasOwn(unknown, "compactionUsage"), false);
+  assert.equal(Object.hasOwn(unknown, "compressorCostUsd"), false);
   const line = await renderedCostLine(unknown);
 
   assert.equal(

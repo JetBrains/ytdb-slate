@@ -259,6 +259,7 @@ export interface WorkerRequestContract {
 	readonly ownerSignal?: AbortSignal;
 	expect(candidate: Pick<RecoveryCandidate, "provider" | "model" | "effort">): void;
 	invalidate(): void;
+	requestStarted(): boolean;
 	latestAccepted(): { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
 	/**
 	 * The refusal message of this action, when one attempted request was refused.
@@ -281,12 +282,13 @@ export interface WorkerRequestContract {
 	): T;
 }
 
-/** One action-local request owner. It stores only the latest accepted pair. */
+/** One action-local request owner. It stores request start and the latest accepted pair. */
 export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
 	let refused: string | undefined;
+	let requestStarted = false;
 	const invalidation = new AbortController();
 	const fail = (): never => { throw new Error(WORKER_REQUEST_CONTRACT_ERROR); };
 	// One attempted request was blocked here. The message is constant, so a later
@@ -309,6 +311,9 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 			expected = undefined;
 			invalidation.abort();
 		},
+		requestStarted() {
+			return requestStarted;
+		},
 		latestAccepted() {
 			return latest === undefined ? undefined : { model: { ...latest.model }, effort: latest.effort };
 		},
@@ -327,6 +332,7 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 			if (refused !== undefined) return fail();
 			if (!active || current === undefined) return refuse();
 			if (model.provider !== current.provider || model.id !== current.model || actualEffort !== current.effort) return refuse();
+			requestStarted = true;
 			const value = handoff();
 			latest = {
 				model: { provider: current.provider, id: current.model },

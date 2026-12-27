@@ -1145,6 +1145,7 @@ export class ThreadManager {
 			if (value === undefined) return;
 			episodeUsage[field] = (episodeUsage[field] ?? 0) + value;
 		};
+		let compactionAttempted = false;
 		const compactionUsage: EpisodeUsage = {};
 		let compactionCostUsd: number | undefined;
 		let toolCostUsd: number | undefined;
@@ -1411,8 +1412,11 @@ export class ThreadManager {
 				retryingCandidate = terminalCandidates.at(-1) === latestAssistant ? latestAssistant : undefined;
 			} else if (event.type === "auto_retry_end") {
 				retryingCandidate = undefined;
+			} else if (event.type === "compaction_start") {
+				compactionAttempted = true;
 			} else if (event.type === "compaction_end") {
 				if (event.result !== undefined && event.aborted !== true) actionCompacted = true;
+				compactionAttempted = true;
 				if (event.reason === "overflow" && event.willRetry === true && event.result !== undefined &&
 					terminalCandidates.at(-1) === latestAssistant) {
 					overflowContinuation = latestAssistant;
@@ -1955,6 +1959,16 @@ export class ThreadManager {
 			toolCostUsd !== undefined ||
 			compactionCostUsd !== undefined ||
 			Object.values(compactionUsage).some((quantity) => quantity > 0);
+		// Zeros for unused sources belong in the episode, not the billing evidence.
+		const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+		const workerAndCompactionAccounting = {
+			...(!requestContract.requestStarted() ? { ...zeroUsage, workerCostUsd: 0 } : {}),
+			...episodeUsage,
+			...(workerCostUsd !== undefined ? { workerCostUsd } : {}),
+			...(!compactionAttempted ? { compactionUsage: zeroUsage, compactionCostUsd: 0 } : {}),
+			...(Object.keys(compactionUsage).length > 0 ? { compactionUsage } : {}),
+			...(compactionCostUsd !== undefined ? { compactionCostUsd } : {}),
+		};
 		if (status === "failed" && !frozenCompletedFacts?.hasFacts && !actionHasBillingEvidence) {
 			captureErrorAnswer();
 			const reason = diagnostics ?? "the worker action failed";
@@ -1990,11 +2004,10 @@ export class ThreadManager {
 				reason: opts.reason!, logicalModel: opts.model!,
 				...(initialRoute ? { requestedModel: `${initialRoute.provider}/${initialRoute.model}`, requestedEffort: initialRoute.effort } : {}),
 				...(actualModel ? { model: actualModel } : {}),
-				...(actualEffort ? { effort: actualEffort } : {}), ...episodeUsage,
+				...(actualEffort ? { effort: actualEffort } : {}),
+				...workerAndCompactionAccounting,
 				...(reportedContextTokens !== undefined ? { contextTokens: reportedContextTokens } : {}),
-				...(workerCostUsd !== undefined ? { workerCostUsd } : {}),
-				...(Object.keys(compactionUsage).length > 0 ? { compactionUsage } : {}),
-				...(compactionCostUsd !== undefined ? { compactionCostUsd } : {}), createdAt: Date.now(),
+				compressorUsage: zeroUsage, compressorCostUsd: 0, createdAt: Date.now(),
 			};
 			this.store.episodes.set(episodeId, episode);
 			thread.episodeId = episodeId;
@@ -2176,14 +2189,12 @@ export class ThreadManager {
 			...(actualModel ? { model: actualModel } : {}),
 			...(actualEffort ? { effort: actualEffort } : {}),
 			observations: durableObservations,
-			...episodeUsage,
+			...workerAndCompactionAccounting,
 			...(reportedContextTokens !== undefined ? { contextTokens: reportedContextTokens } : {}),
-			...(workerCostUsd !== undefined ? { workerCostUsd } : {}),
 			...(toolCostUsd !== undefined ? { toolCostUsd } : {}),
+			...(!compressed.requestStarted ? { compressorUsage: zeroUsage, compressorCostUsd: 0 } : {}),
 			...(compressed.compressorUsage ? { compressorUsage: compressed.compressorUsage } : {}),
 			...(compressed.costUsd !== undefined ? { compressorCostUsd: compressed.costUsd } : {}),
-			...(Object.keys(compactionUsage).length > 0 ? { compactionUsage } : {}),
-			...(compactionCostUsd !== undefined ? { compactionCostUsd } : {}),
 			createdAt: Date.now(),
 		};
 		this.store.episodes.set(episodeId, episode);

@@ -683,6 +683,9 @@ test("failed actions without a worker response write one fixed episode without c
   const episode = internalStore.episodes.get("t1.e1");
   assert.equal(compressionCalls, 0);
   assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(result.episode.compressorCostUsd, 0);
+  assert.deepEqual(result.episode.compressorUsage, noModelTokens);
   assert.equal(result.episodeText, readFileSync(result.episode.file, "utf8"));
   assert.equal(episode?.status, "failed");
   assert.equal(episode?.reason, TEST_ROUTE.reason);
@@ -2141,6 +2144,120 @@ test("compressor cost stays absent when the call reports usage without dollars",
   assert.equal(result.episode.compressorCostUsd, undefined);
 });
 
+async function runThreadTool(cwd: string, sharedStore: InstanceType<typeof SlateStore>, manager: InstanceType<typeof ThreadManager>, ctx = context(cwd, [model("test", "compressor")])) {
+  let threadTool: import("@earendil-works/pi-coding-agent").ToolDefinition | undefined;
+  registerSlateTools(
+    { registerTool(tool: import("@earendil-works/pi-coding-agent").ToolDefinition) { if (tool.name === "thread") threadTool = tool; } } as ExtensionAPI,
+    sharedStore,
+    () => manager,
+  );
+  assert.ok(threadTool);
+  return await threadTool.execute("call", { ...TEST_ROUTE, task: "usage report", description: "Read usage", type: "general" }, undefined, undefined, ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+}
+
+const fullWorkerUsage = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: { total: 0.125 } };
+const fullCompressorUsage = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.25 } };
+
+test("dispatch reports complete model usage when history does not compact", { timeout: 1000 }, async (t) => {
+  const cwd = temporaryProject(t);
+  const sharedStore = store();
+  const manager = managerWithSessions([fakeSession(successfulPrompt([fullWorkerUsage]))], {}, fixtureRuntime(), sharedStore);
+  t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+  const output = await runThreadTool(cwd, sharedStore, manager);
+  assert.ok(output.content[0]?.type === "text");
+  assert.equal(output.content[0].text.split("\n")[1],
+    "Cost: $0.3750 across all calls and models | tokens: input 11, output 22, cache read 33, cache write 44 | ended test/worker @off | warm", output.content[0].text);
+});
+
+for (const [label, event, expectedCost, expectedUsage] of [
+  ["reported compaction", { type: "compaction_end", result: { usage: fullCompressorUsage } }, 0.25, { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
+  ["compaction without usage", { type: "compaction_end", result: { summary: "reduced" } }, undefined, undefined],
+  ["failed compaction", { type: "compaction_end", errorMessage: "failed" }, undefined, undefined],
+  ["aborted compaction", { type: "compaction_end", aborted: true }, undefined, undefined],
+  ["compaction without an end event", { type: "compaction_start" }, undefined, undefined],
+] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(current => {
+      current.emit(event);
+      successfulPrompt([fullWorkerUsage])(current, "");
+    });
+    t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager);
+    const episode = sharedStore.episodes.get("t1.e1");
+    assert.ok(episode);
+    assert.equal(episode.compactionCostUsd, expectedCost);
+    assert.deepEqual(episode.compactionUsage, expectedUsage);
+    assert.ok(result.content[0]?.type === "text");
+    assert.equal(result.content[0].text.split("\n")[1], expectedCost === undefined
+      ? "Cost: ≥$0.3750 across reported calls and models. Some cost was not reported | tokens: input ≥11, output ≥22, cache read ≥33, cache write ≥44 | ended test/worker @off | warm"
+      : "Cost: $0.6250 across all calls and models | tokens: input 12, output 24, cache read 36, cache write 48 | ended test/worker @off | warm");
+  });
+}
+
+for (const label of ["no compressor candidate", "compression request without usage", "worker response without cost"] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const { cost: _cost, ...workerTokens } = fullWorkerUsage;
+    const workerUsage = label === "worker response without cost" ? workerTokens : fullWorkerUsage;
+    const complete = t.mock.method(compressorStub, "complete", async () =>
+      label === "compression request without usage"
+        ? { stopReason: "stop", content: [{ type: "text", text: "compressed" }] }
+        : completeResponse(fullCompressorUsage));
+    const noCandidate = label === "no compressor candidate";
+    const manager = managerWithSessions([fakeSession(successfulPrompt([workerUsage]))], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager, noCandidate ? context(cwd) : undefined);
+    assert.equal(complete.mock.callCount(), noCandidate ? 0 : 1);
+    assert.ok(result.content[0]?.type === "text");
+    const candidateLine = label === "compression request without usage"
+      ? "Cost: ≥$0.1250 across reported calls and models. Some cost was not reported | tokens: input ≥10, output ≥20, cache read ≥30, cache write ≥40"
+      : "Cost: ≥$0.2500 across reported calls and models. Some cost was not reported | tokens: input 11, output 22, cache read 33, cache write 44";
+    assert.equal(result.content[0].text.split("\n")[1],
+      (noCandidate ? "Cost: $0.1250 across all calls and models | tokens: input 10, output 20, cache read 30, cache write 40" : candidateLine) +
+      " | ended test/worker @off | warm");
+  });
+}
+
+const noModelTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+for (const ending of ["failure", "cancel"] as const) {
+  test(`startup accounting: ${ending}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(() => assert.fail("worker must not receive a task"));
+    const config = { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } };
+    const manager = managerWithSessions([session], config, fixtureRuntime(), sharedStore);
+    const internals = manager as unknown as { openWorkerFor(args: unknown): Promise<unknown> };
+    const open = internals.openWorkerFor.bind(internals);
+    internals.openWorkerFor = async args => {
+      if (ending === "failure") throw new Error("startup failed");
+      const opened = await open(args);
+      manager.stopIndependent("t1");
+      return opened;
+    };
+    const complete = t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "stop at startup", type: "general" },
+      context(cwd, [model("test", "compressor")]));
+    const run = action.terminal;
+    if (ending === "cancel") {
+      await assert.rejects(run, /cancelled.*No episode was recorded/i);
+      assert.equal(sharedStore.episodes.size, 0);
+    } else {
+      const { episode, episodeText } = await run;
+      assert.equal(episode.status, "failed");
+      assert.match(episodeText, /failed before the worker produced a response/);
+      assert.deepEqual({ input: episode.input, output: episode.output, cacheRead: episode.cacheRead, cacheWrite: episode.cacheWrite }, noModelTokens);
+      assert.deepEqual(episode.compactionUsage, noModelTokens);
+      assert.deepEqual(episode.compressorUsage, noModelTokens);
+      assert.equal(episode.workerCostUsd, 0);
+      assert.equal(episode.compactionCostUsd, 0);
+      assert.equal(episode.compressorCostUsd, 0);
+    }
+    assert.equal(complete.mock.callCount(), 0);
+    assert.equal(sharedStore.workerCostUsd, 0);
+  });
+}
+
 test("compaction usage counts one event once and does not contaminate the next dispatch", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const compactionEvent = {
@@ -2160,9 +2277,8 @@ test("compaction usage counts one event once and does not contaminate the next d
 
   assert.deepEqual(firstResult.episode.compactionUsage, { input: 2, output: 3, cacheRead: 5, cacheWrite: 7 });
   assert.equal(firstResult.episode.compactionCostUsd, 0.25);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionUsage"), false);
-  assert.equal(secondResult.episode.compactionUsage, undefined);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionCostUsd"), false);
+  assert.deepEqual(secondResult.episode.compactionUsage, noModelTokens);
+  assert.equal(secondResult.episode.compactionCostUsd, 0);
 });
 
 test("dispatch subscriptions are removed after normal completion and error", { timeout: 1000 }, async (t) => {
@@ -3222,6 +3338,8 @@ for (const boundary of ["primary credentials", "same-route retry"] as const) {
     const result = await action.terminal;
     assert.equal(stopped, true);
     assert.equal(calls, boundary === "primary credentials" ? 0 : 1);
+    assert.equal(result.episode.compressorCostUsd, boundary === "primary credentials" ? 0 : undefined);
+    assert.deepEqual(result.episode.compressorUsage, boundary === "primary credentials" ? noModelTokens : { input: 1 });
     assert.equal(result.thread.status, "successful");
     assert.match(result.episodeText, /Compression was cancelled/);
     assert.match(result.episodeText, /turn 1/);
