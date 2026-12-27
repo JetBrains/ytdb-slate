@@ -13,7 +13,7 @@ import { WORKER_NESTED_CLOSED_REASON } from "../extension/worker-nested-lifecycl
 import { renderCompactResult } from "../extension/render.ts";
 import { renderThreadPanel } from "../extension/thread-panel.ts";
 import { messagesForCompression, ThreadManager, type DispatchProgress } from "../extension/threads.ts";
-import { SCRIPT_HEARTBEAT_TYPE, type HeartbeatClock } from "../extension/worker-heartbeat.ts";
+import { heartbeatCall, heartbeatClock, scheduleHeartbeat, SCRIPT_HEARTBEAT_TYPE, type HeartbeatClock } from "../extension/worker-heartbeat.ts";
 import { WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 import { SlateStore } from "../extension/state.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -179,7 +179,7 @@ test('Pi receives an object declaration and refuses raw heartbeat values before 
     assert.deepEqual(parameters.properties.heartbeatMinutes, {
       type: 'integer', minimum: 1, maximum: 15, description: 'Whole minutes between progress messages for this script.',
     });
-    assert.match(await script(session, 'text(await tools.leaf({}));'), /leaf/);
+    assert.match(await call(session, 'codemode', { code: 'text(await tools.leaf({}));', heartbeatMinutes: 15 }), /leaf/);
     assert.equal(readFileSync(join(root, 'executed'), 'utf8'), 'leaf\n');
     let owner = '';
     await (session as WorkerSession).workerScripts!.submit(async id => { owner = id; return scriptReply('done'); });
@@ -194,6 +194,53 @@ test('heartbeat timer does not keep Node alive', () => {
      scheduleHeartbeat(1, heartbeatClock, () => { throw Error("unexpected tick"); });`], { timeout: 2000 });
   assert.equal(child.error, undefined);
   assert.equal(child.status, 0, child.stderr.toString());
+});
+
+test('heartbeat clock ignores wall time and rearms after an early callback', t => {
+  t.mock.method(Date, 'now', () => -1);
+  const before = performance.now();
+  const sample = heartbeatClock.now();
+  assert.ok(sample >= before && sample <= performance.now());
+  const { clock, timers, advance } = manualHeartbeatClock();
+  let wakes = 0;
+  const timer = scheduleHeartbeat(1, clock, () => wakes++);
+  const early = [...timers.keys()][0]!;
+  timers.delete(early);
+  early();
+  assert.equal(timer.due(), false);
+  assert.equal(wakes, 0);
+  assert.deepEqual([...timers.values()], [60_000]);
+  advance(60_000);
+  assert.equal(wakes, 1);
+  assert.equal(timer.take(), '60 s');
+  timer.stop();
+});
+
+test('heartbeat renders bounded labels and counts omitted output characters', () => {
+  const { clock, advance } = manualHeartbeatClock();
+  const call = heartbeatCall('x'.repeat(98) + '😀tail', { huge: Array.from({ length: 20 }, () => 'a'.repeat(120)) }, clock);
+  const part = (text: string) => ({ type: 'text', text });
+  call.update({ content: [part('drop\nstay\nthird'), part('fourth\nlast\u2028\u2029')] });
+  const first = call.describe();
+  assert.match(first, /^x{98}… .*…\n/);
+  assert.match(first, /\nstay\nthird\nfourth\nlast\\u\{2028\}\\u\{2029\}\n\[5 output characters omitted\]$/);
+  assert.doesNotMatch(first, /drop|\u2028|\u2029|\uD83D(?!\uDE00)/u);
+  advance(5_000);
+  call.update({ content: [{ type: 'image' }, part('') ] });
+  assert.match(call.describe(), /Last output 5 s ago/);
+  call.update({ content: [part('😀'.repeat(600))] });
+  assert.match(call.describe(), /\n😀{512}\n\[88 output characters omitted\]$/u);
+});
+
+test('blank output updates only the output age and keeps recent lines', () => {
+  const { clock, advance } = manualHeartbeatClock();
+  const call = heartbeatCall('hold', {}, clock);
+  const update = (text: string) => call.update({ content: [{ type: 'text', text }] });
+  update('previous\nlast');
+  advance(10_000);
+  update(' \n\t');
+  advance(12_000);
+  assert.match(call.describe(), /Last output 2 s ago. Last line unchanged for 12 s.\nprevious\nlast$/);
 });
 
 test('heartbeat schedules coalesce on the submission grid and stop at each terminal transition', { timeout: 2000 }, async () => {
@@ -284,11 +331,16 @@ test('heartbeat rechecks runner return, drops failed sends, and samples current 
   unreadable.closed();
   unreadable.end();
   const fail = () => { throw Error('failed send'); };
-  for (const due of [240_000, 300_000]) {
-    advance(due);
-    assert.equal(await scripts.deliverHeartbeats(fail), false);
-    assert.equal(scripts.deliverHeartbeats(fail), false);
-  }
+  advance(240_000);
+  const now = clock.now;
+  let reads = 0, sends = 0;
+  clock.now = () => { if (++reads === 3) throw Error('Cannot describe output'); return now(); };
+  try { assert.equal(await scripts.deliverHeartbeats(() => { sends++; }), false); }
+  finally { clock.now = now; }
+  assert.deepEqual([reads, sends, warnings.length], [3, 0, 1]);
+  advance(300_000);
+  assert.equal(await scripts.deliverHeartbeats(fail), false);
+  assert.equal(scripts.deliverHeartbeats(fail), false);
   assert.equal(warnings.length, 1);
   advance(360_000);
   const returned = scripts.wait();
@@ -398,8 +450,232 @@ for (const mode of ['join', 'wake', 'retry', 'compaction', 'send failure'] as co
           assert.match(JSON.stringify(msg.content), /Last output 60 s ago.*HEARTBEAT-ONLY/s);
           assert.ok(!JSON.stringify(messagesForCompression(session.messages)).includes('HEARTBEAT-ONLY'));
           assert.ok(!reports.some(report => report.includes('heartbeat')));
-        } finally { off(); release.resolve(); await prompt; }
+        } finally { off(); release.resolve(); await within(prompt, 'heartbeat prompt cleanup'); }
       }, false, undefined, false, fn => { expire = fn; return () => {}; }, ['read', 'hold'], undefined, clock);
+    } finally { delete globals[key]; }
+  });
+}
+
+for (const mode of ['slow handler', 'throwing forwarder'] as const) {
+  test(`Pi nested updates: ${mode}`, { timeout: 12000 }, async () => {
+    const entered = gate(), release = gate();
+    const events: string[] = [];
+    const key = Symbol.for('slate-test-nested-updates');
+    const globals = globalThis as Record<symbol, unknown>;
+    globals[key] = { entered: entered.resolve, release: release.promise, events };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-nested-updates')];
+        register('update', { execute: async (_id, _args, _signal, update) => {
+          const result = {content: [{type: 'text', text: 'partial'}], details: undefined};
+          update(result);
+          return result;
+        } });
+        register('bridge', { execute: async (_id, _args, _signal, _update, ctx) => {
+          try {
+            return (await ctx.executeTool('update', {}, { onUpdate() { throw Error('FORWARDER-FAULT'); } })).result;
+          } catch (error) {
+            return { content: [{ type: 'text', text: 'Caught: ' + error.message }], details: undefined };
+          }
+        } });
+        pi.on('tool_execution_update', async event => {
+          if (event.toolName !== 'update') return;
+          state.entered();
+          await state.release;
+          state.events.push('update');
+        });
+        pi.on('tool_execution_end', event => {
+          if (event.toolName === 'update') state.events.push('end');
+        });`, async session => {
+        if (mode === 'throwing forwarder') {
+          assert.match(await script(session, 'text(await tools.bridge({}));'), /Caught: FORWARDER-FAULT/);
+          return;
+        }
+        const run = script(session, 'text(await tools.update({}));').then(result => { events.push('prompt'); return result; });
+        try {
+          await within(entered.promise, 'nested update starts');
+          await new Promise<void>(resolve => setImmediate(resolve));
+          assert.deepEqual(events, []);
+        } finally {
+          release.resolve();
+          await within(run, 'nested update cleanup');
+        }
+        assert.deepEqual(events, ['update', 'end', 'prompt']);
+      }, false, undefined, false, undefined, ['read', 'update', 'bridge']);
+    } finally { delete globals[key]; }
+  });
+}
+
+for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort', 'batch', 'retry send'] as const) {
+  test(`heartbeat dispatch: ${mode}`, { timeout: 12000 }, async t => {
+    const entered = gate(), held = gate(), waits = [gate(), gate(), gate()], unpark = gate(), secondDone = gate();
+    const { clock, advance } = manualHeartbeatClock();
+    const controller = new AbortController();
+    const key = Symbol.for('slate-heartbeat-dispatch');
+    const globals = globalThis as Record<symbol, unknown>;
+    globals[key] = { enter: entered.resolve, held: held.promise };
+    const sentinel = 'HEARTBEAT-DISPATCH-ONLY';
+    const resultType = 'slate-worker-script-result';
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-heartbeat-dispatch')];
+        register('leaf');
+        register('hold', { execute: async (_id, _args, _signal, update) => {
+          update({content: [{type: 'text', text: 'one\\ntwo\\nthree\\nfour\\n${sentinel}'}], details: undefined});
+          state.enter(); await state.held;
+          return { content: [], details: undefined };
+        } });`, async (_raw, _root, requests, _reports, ctx, path, next) => {
+        const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+          models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] }],
+            replace: [{ model: 'claude-sonnet-5.5', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'compressor' } }] },
+          compressor: { models: [{ model: 'claude-sonnet-5.5', effort: 'off' }] },
+        } } });
+        const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+        const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+          thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
+          observeSession?: (session: WorkerSession) => void;
+          recordScript: (fact: ScriptFact) => void;
+          recordScriptNested: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScriptNested']>;
+          recordScriptToolFailure: NonNullable<Parameters<typeof openWorkerSession>[0]['recordScriptToolFailure']>;
+          report(message: string): void;
+        }): Promise<{ session: WorkerSession }> };
+        let session!: WorkerSession, expire!: () => void, waitIndex = 0, heartbeatSends = 0;
+        const facts: ScriptFact[] = [];
+        const types: string[] = [];
+        let wait!: NonNullable<WorkerSession['workerScripts']>['wait'];
+        let heartbeatDecision: string | undefined;
+        internals.openWorkerFor = async args => {
+          session = await openWorkerSession({ ctx, tools: ['read'], extensionPaths: [path], report: args.report,
+            requestContract: args.requestContract, onCreated: args.observeSession, recordScriptNested: args.recordScriptNested,
+            recordScriptToolFailure: args.recordScriptToolFailure,
+            recordScript: fact => { facts.push(fact); args.recordScript(fact); }, testOnlyHeartbeatClock: clock,
+            testOnlyScriptSchedule: fire => { expire = fire; return () => {}; } });
+          internals.live.set(args.thread.id, session);
+          const steer = session.agent.steer.bind(session.agent);
+          session.agent.steer = message => { if (!isWorkerReminderMessage(message)) steer(message); };
+          const scripts = session.workerScripts!;
+          wait = scripts.wait;
+          scripts.wait = async signal => {
+            const index = waitIndex++;
+            const work = wait(signal);
+            waits[index]?.resolve();
+            if (index === 0 && (mode === 'batch' || mode === 'heartbeat abort')) await unpark.promise;
+            await work;
+          };
+          type Draft = { customType: string; content: ReturnType<typeof scriptReply>['content'] };
+          const host = session as unknown as { _commitBoundaryDrafts(drafts: Draft[]): Promise<void> };
+          const commit = host._commitBoundaryDrafts.bind(host);
+          host._commitBoundaryDrafts = async drafts => {
+            const type = drafts[0]?.customType;
+            if (type) types.push(type);
+            if (type === SCRIPT_HEARTBEAT_TYPE && ++heartbeatSends === 1 && mode === 'retry send') throw Error('Cannot send');
+            await commit(drafts);
+            if ((type === resultType && mode === 'worker abort') ||
+                (type === SCRIPT_HEARTBEAT_TYPE && mode === 'heartbeat abort')) {
+              session.agent.abort();
+              setImmediate(() => { held.resolve(); secondDone.resolve(); });
+            }
+            if (type === resultType && mode === 'caller stop') controller.abort();
+          };
+          if (mode === 'heartbeat abort') {
+            const finish = session.agent.finishTurn!;
+            session.agent.finishTurn = async (turn, signal) => {
+              const before = heartbeatSends;
+              const decision = (await finish.call(session.agent, turn, signal)) ?? undefined;
+              if (heartbeatSends !== before) heartbeatDecision = decision?.action;
+              return decision;
+            };
+          }
+          return { session };
+        };
+        next([{ type: 'toolCall', id: 's', name: 'codemode', arguments: {
+          heartbeatMinutes: 1, code: 'await tools.leaf({}); await tools.hold({}); text("FINAL-SCRIPT-RESULT");',
+        } }]);
+        const run = manager.dispatch({ model: 'fixture', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
+        try {
+          await within(entered.promise, 'script is running');
+          next([{ type: 'text', text: 'WAITING' }]);
+          expire();
+          await within(waits[0]!.promise, 'worker is waiting');
+          if (mode === 'batch' || mode === 'heartbeat abort') {
+            const scripts = session.workerScripts!;
+            const second = scripts.submit(async () => {
+              await secondDone.promise;
+              return scriptReply('READY-SECOND-RESULT');
+            }, undefined, undefined, 1);
+            expire();
+            await within(second, 'second script is pending');
+            if (mode === 'batch') {
+              const ready = wait();
+              secondDone.resolve();
+              await within(ready, 'second script result is ready');
+            }
+            advance(60_000);
+            unpark.resolve();
+          } else if (mode === 'retry send') {
+            advance(60_000);
+            await within(waits[1]!.promise, 'failed heartbeat returns to wait');
+            assert.equal(heartbeatSends, 1);
+            assert.equal(requests.length, 2);
+            advance(120_000);
+          } else held.resolve();
+          if (mode === 'batch' || mode === 'retry send') {
+            await within(waits[mode === 'batch' ? 1 : 2]!.promise, 'worker waits after the heartbeat request');
+            held.resolve();
+          }
+          const result = await within(run, 'heartbeat dispatch completes');
+          const modelRequests = requests.filter(request => !JSON.stringify(request).includes('Transcript:'));
+          const saved = readFileSync(result.episode.file, 'utf8');
+          if (mode === 'heartbeat abort') {
+            assert.deepEqual(types, [SCRIPT_HEARTBEAT_TYPE]);
+            assert.equal(modelRequests.length, 2);
+            assert.notEqual(heartbeatDecision, 'continue');
+          } else if (mode === 'worker abort' || mode === 'caller stop') {
+            assert.equal(result.episode.status, 'failed');
+            if (mode === 'worker abort') assert.equal(result.thread.outcomeReason, 'worker action was cancelled');
+            else assert.equal(result.display?.displayStatus, 'cancelled');
+            assert.deepEqual(types, [resultType]);
+            assert.equal(saved.split('FINAL-SCRIPT-RESULT').length - 1, 1);
+            assert.equal(modelRequests.length, 2);
+          } else {
+            assert.equal(result.episode.status, 'ok', saved);
+            assert.equal(result.display?.displayAnswer, 'complete');
+            if (mode === 'success') {
+              assert.deepEqual(types, [resultType]);
+              assert.match(JSON.stringify(modelRequests[2]), /FINAL-SCRIPT-RESULT/);
+              return;
+            }
+            const request = modelRequests[2]!.messages;
+            const heartbeatIndex = request.findIndex(message => JSON.stringify(message).includes(sentinel));
+            assert.ok(heartbeatIndex >= 0);
+            if (mode === 'batch') {
+              const resultIndex = request.findIndex(message => JSON.stringify(message).includes('READY-SECOND-RESULT'));
+              assert.ok(resultIndex >= 0 && resultIndex < heartbeatIndex);
+              assert.deepEqual(types, [resultType, SCRIPT_HEARTBEAT_TYPE, resultType]);
+            } else {
+              assert.equal(heartbeatSends, 2);
+              assert.equal(result.warnings.filter(warning => warning.includes('could not deliver a worker script heartbeat')).length, 1);
+            }
+            const heartbeat = session.sessionManager.getEntries().find(entry => entry.type === 'custom_message' && entry.customType === SCRIPT_HEARTBEAT_TYPE);
+            assert.ok(heartbeat?.type === 'custom_message' && Array.isArray(heartbeat.content));
+            const sample = heartbeatText(heartbeat.content);
+            assert.doesNotMatch(sample, /\nleaf /);
+            assert.match(sample, /\[4 output characters omitted\]/);
+            if (mode === 'batch') t.diagnostic(sample);
+            const compressor = requests.find(item => JSON.stringify(item).includes('Transcript:'));
+            assert.ok(compressor);
+            assert.match(JSON.stringify(compressor), /FINAL-SCRIPT-RESULT/);
+            if (mode === 'batch') assert.match(saved, /compressor: codemode-offline\/compressor/);
+            else {
+              assert.match(saved, /FINAL-SCRIPT-RESULT/);
+              assert.doesNotMatch(saved, /compressor: codemode-offline\/compressor/);
+            }
+            assert.equal(facts.length, mode === 'batch' ? 2 : 1);
+            for (const text of [JSON.stringify(facts), JSON.stringify(compressor), saved, result.display.displayAnswer]) assert.doesNotMatch(text, new RegExp(sentinel));
+          }
+        } finally {
+          held.resolve(); secondDone.resolve(); unpark.resolve(); controller.abort();
+          try { await within(run, 'heartbeat dispatch cleanup'); } finally { await manager.disposeAll(); }
+        }
+      }, false, undefined, mode === 'batch');
     } finally { delete globals[key]; }
   });
 }

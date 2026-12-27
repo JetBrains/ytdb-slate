@@ -53,12 +53,22 @@ function snippet(text: string, start: number, end: number): string {
 	return text.slice(start, end);
 }
 
+function shortLabel(text: string, max: number): string {
+	return visible(text.length <= max ? text : snippet(text, 0, max - 1) + "…");
+}
+
+function characters(text: string): number {
+	let count = 0;
+	for (const _ of text) count++;
+	return count;
+}
+
 export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock) {
-	let argumentText: string;
+	let label = "[Call label unavailable]";
 	try {
-		argumentText = inspect(args, { depth: 1, maxArrayLength: 5, maxStringLength: 120, getters: false, customInspect: false, breakLength: Infinity });
-	} catch { argumentText = "[Arguments unavailable]"; }
-	const label = `${visible(snippet(name, 0, 100))} ${visible(snippet(argumentText, 0, 300))}`;
+		const argumentText = inspect(args, { depth: 1, maxArrayLength: 5, maxStringLength: 120, getters: false, customInspect: false, breakLength: Infinity });
+		label = `${shortLabel(name, 100)} ${shortLabel(argumentText, 300)}`;
+	} catch { /* Keep the neutral label. */ }
 	let lastOutput: number | undefined;
 	let lineSince = 0;
 	let line: string | undefined;
@@ -69,10 +79,13 @@ export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock
 				const content = (result as { content?: unknown } | null)?.content;
 				if (!Array.isArray(content)) return;
 				let tail = "";
+				let total = 0;
 				let lastLine: string | undefined;
 				for (const part of content) {
 					if (part?.type !== "text" || typeof part.text !== "string") continue;
 					const text = part.text;
+					if (!text) continue;
+					total += characters(text) + Number(total > 0);
 					const lastNonspace = text.trimEnd().length;
 					if (!lastNonspace) continue;
 					const start = text.lastIndexOf("\n", lastNonspace - 1) + 1;
@@ -82,18 +95,22 @@ export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock
 					const combined = (tail ? tail + "\n" : "") + snippet(text, Math.max(0, end - 1024), end);
 					tail = snippet(combined, Math.max(0, combined.length - 1024), combined.length);
 				}
+				if (!total) return;
+				const now = clock.now();
+				lastOutput = now;
 				if (lastLine === undefined) return;
 				const digest = createHash("sha256").update(lastLine).digest("hex");
-				const now = clock.now();
 				if (digest !== line) { line = digest; lineSince = now; }
-				lastOutput = now;
-				recent = "\n" + visible(tail.split("\n").slice(-4).join("\n"));
+				const lines = tail.split("\n").slice(-4).join("\n");
+				const omitted = total - characters(lines);
+				recent = "\n" + visible(lines) + (omitted > 0 ? `\n[${omitted} output characters omitted]` : "");
 			} catch { recent = "\n[Output unavailable]"; }
 		},
 		describe() {
 			const now = clock.now();
 			const age = lastOutput === undefined ? "No output yet." :
-				`Last output ${seconds(now - lastOutput)} ago. Last line unchanged for ${seconds(now - lineSince)}.`;
+				`Last output ${seconds(now - lastOutput)} ago.` +
+				(line === undefined ? "" : ` Last line unchanged for ${seconds(now - lineSince)}.`);
 			return `${label}\n${age}${recent}`;
 		},
 	};

@@ -371,7 +371,13 @@ If compaction leaves no worker response for a nested tool call, the call waits f
 The hidden message enters the model context but not the normal terminal view.
 For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
 The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
-Each worker `codemode` call requires `heartbeatMinutes`, a whole number from 1 to 15.
+Each worker `codemode` call takes an object with the script body in `code` and a whole number from 1 to 15 in `heartbeatMinutes`.
+
+```json
+{"code":"text(await tools.read({path: 'README.md'}))","heartbeatMinutes":5}
+```
+
+Pi's codemode guide describes the script body, not the form of the worker call.
 Slate refuses a missing or invalid interval before starting a script.
 There is no default or setting for the interval.
 
@@ -380,7 +386,11 @@ The heartbeat shows the script number and elapsed time.
 It lists the running tool calls with short arguments and recent output.
 For each call, the heartbeat shows the time since the last output and how long the last line has stayed the same.
 
-Extensions can read the `slate-worker-script-heartbeat` message in Pi's `context` event.
+A heartbeat shows partial output from a tool before an extension's `tool_result` handler runs.
+That handler does not change the sampled output.
+An extension can change the heartbeat message that the model receives in Pi's `context` event.
+Identify the message by its role `custom` and its `customType` value `slate-worker-script-heartbeat`.
+Do not rely on the message text.
 When a heartbeat wakes a waiting worker, it adds a model request and its cost.
 
 Nested tool events use a parent identifier that differs from the `codemode` call identifier.

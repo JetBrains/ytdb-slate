@@ -101,7 +101,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 				const observe = record?.scriptCall?.open(call.arguments);
 				return await runNested(call, parent, signal, observe ? partial => {
 					observe(partial);
-					update?.(partial);
+					return update?.(partial);
 				} : update);
 			} finally {
 				record?.scriptCall?.closed();
@@ -288,8 +288,9 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			const resultSent = delivery !== false && await delivery;
 			const heartbeats = scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal);
 			const heartbeatSent = heartbeats !== false && await heartbeats;
+			if (resultSent) return { action: "continue" };
 			if (signal?.aborted || scripts.stopped()) break;
-			if (resultSent || heartbeatSent) return { action: "continue" };
+			if (heartbeatSent) return { action: "continue" };
 			if (delivery !== false || heartbeats !== false) continue;
 			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
 			if (delayed > 0 && !canRunNested()) return { action: "continue" };

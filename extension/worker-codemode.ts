@@ -33,7 +33,7 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 				prepareArguments(raw) {
 					const minutes = (raw as { heartbeatMinutes?: unknown } | null)?.heartbeatMinutes;
 					if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 15) {
-						throw new Error("Set heartbeatMinutes to a whole number from 1 to 15.");
+						throw new Error("Send an object with code and heartbeatMinutes. Set heartbeatMinutes to a whole number from 1 to 15.");
 					}
 					return raw as { code: string; heartbeatMinutes: number };
 				},

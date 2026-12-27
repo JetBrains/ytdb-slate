@@ -20,7 +20,7 @@ fe1bd57951487f65dd180317348750ce119cf77b64f17f7f5c06f21e79710609  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-36e3201c6e108869eb8b65a9b51a7cf6b2eff4b5f583e35289f8b4b1f0a27618  docs/configuration.md
+39c51bd824b8c2cd0cef14e65bd63eee83b1ae9d33cecfe73746c7ed5348efb7  docs/configuration.md
 
 108a7d46ee19b230dcbfbb0234d4843ae2892a3855e8e5030b2e417a70f220e3  docs/context-budget.md
 
@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-158ef6a99ffffde02f43c249afc509482abc2865362ffbe64f7a5bb9f1ec2ac2  docs/safety-and-trust.md
+15a71d1c0ef5ac9d51d95f86d9cd6c430dbbde72a9d7530a283ccf99ca271878  docs/safety-and-trust.md
 
 5f8302fae22bb7a06465e3864ad30ca69e9724fd80e98b677e6cf66edf0bb277  docs/track-workflow.md
 

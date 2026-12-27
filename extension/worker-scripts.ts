@@ -263,17 +263,17 @@ export function createWorkerScripts(
 				for (const script of ready) {
 					if (stopped || signal?.aborted) break;
 					if (script.result || script.cause) continue;
-					const elapsed = script.heartbeat?.take();
-					if (elapsed === undefined) continue;
-					const header = `Script ${script.number} heartbeat. Elapsed: ${elapsed}.\n`;
-					const data = [...script.running].map(call => call.describe()).join("\n\n");
-					const framed = frameScriptText([{ type: "text", text: data }]);
-					const footer = `\n${REPORT_RULE}`;
-					const noCalls = data ? "" : "No nested calls are running.\n";
-					const frameBytes = framed.reduce((size, part, index) =>
-						size + (index !== 1 && part.type === "text" ? Buffer.byteLength(part.text) : 0), 0);
-					framed[1] = { type: "text", text: limitHeartbeatData(data, 4096 - frameBytes - Buffer.byteLength(header + footer + noCalls)) };
 					try {
+						const elapsed = script.heartbeat?.take();
+						if (elapsed === undefined) continue;
+						const header = `Script ${script.number} heartbeat. Elapsed: ${elapsed}.\n`;
+						const data = [...script.running].map(call => call.describe()).join("\n\n");
+						const framed = frameScriptText([{ type: "text", text: data }]);
+						const footer = `\n${REPORT_RULE}`;
+						const noCalls = data ? "" : "No nested calls are running.\n";
+						const frameBytes = framed.reduce((size, part, index) =>
+							size + (index !== 1 && part.type === "text" ? Buffer.byteLength(part.text) : 0), 0);
+						framed[1] = { type: "text", text: limitHeartbeatData(data, 4096 - frameBytes - Buffer.byteLength(header + footer + noCalls)) };
 						await send([{ type: "text", text: header + noCalls }, ...framed, { type: "text", text: footer }]);
 						sent = true;
 					} catch {

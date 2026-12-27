@@ -100,7 +100,8 @@ A heartbeat shows the names, short arguments and recent output lines of the scri
 The script might have removed that text from its result.
 Slate does not remove credentials or other private text from a heartbeat.
 Slate marks the text as data and limits each heartbeat to 4,096 bytes.
-The worker transcript keeps heartbeats. Slate leaves them out of the text that it summarizes into an episode.
+The worker transcript keeps heartbeats. Slate leaves heartbeat messages out of the text that it summarizes into an episode.
+When Pi compacts the worker history, its summary can still repeat their content.
 On Linux and macOS, Pi cancels a shell command by signalling its process group. A process group is a set of processes that receive one signal together. A process outside the group can survive. Do not leave processes running with `&`. Use the `timeout` parameter of `bash` instead of the `timeout` command.
 
 A script run by Slate's `codemode` tool can itself call only active tools. Another tool it calls, such as a Model Context Protocol (MCP) gateway, may forward to a deferred tool.
