@@ -4496,7 +4496,15 @@ for (const setting of [undefined, false, true]) {
     const f = startFixture(t, false, setting);
     f.manager.getConfig().workflow = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: !setting };
     if (setting) await assert.rejects(f.independent({ ...f.opts, task: "" }), /task must be a non-empty string/);
-    else await assert.rejects(f.independent(), /asyncThreadScheduling/);
+    else {
+      await assert.rejects(f.independent(), /asyncThreadScheduling/);
+      const stop = new AbortController();
+      const listen = t.mock.method(stop.signal, "addEventListener");
+      f.manager.observeMainExecution(stop.signal);
+      stop.abort();
+      f.manager.settleMainRun(true);
+      assert.equal(listen.mock.callCount(), 0);
+    }
     assert.equal(f.store.threads.size, 0);
     assert.equal(f.internals.semaphore.waiters.length, 0);
     assert.equal(f.internals.live.size, 0);
@@ -4680,6 +4688,87 @@ test("stopping all independent actions removes an admitted waiter before slot tr
   await assert.rejects(running.terminal, /cancelled by the session owner/);
   assert.equal(f.entries(), 1);
   assert.equal(openings, 1);
+});
+
+for (const boundary of ["already aborted", "settlement without signal", "admission before settlement"] as const) {
+  test(`main abort stops only its independent actions: ${boundary}`, { timeout: 3_000 }, async t => {
+    const f = startFixture(t, false, true), other = startFixture(t, false, true);
+    const work = f.gate(), otherWork = other.gate();
+    const signal = new AbortController();
+    const action = await f.independent();
+    const unaffected = await other.independent();
+    f.prompt.run = work.hold;
+    other.prompt.run = async () => {
+      await otherWork.hold();
+      other.answer("other session finished");
+    };
+    await Promise.all([work.entered, otherWork.entered]);
+    if (boundary === "already aborted") {
+      signal.abort();
+      f.manager.observeMainExecution(signal.signal);
+    } else if (boundary === "settlement without signal") {
+      f.manager.observeMainExecution();
+      f.manager.settleMainRun(true);
+    } else {
+      f.manager.observeMainExecution(signal.signal);
+      signal.abort();
+      const late = await f.independent();
+      assert.equal(f.store.threads.get(late.id)?.status, "queued");
+      f.manager.settleMainRun(true);
+      await assert.rejects(late.terminal, /the main run was aborted/);
+    }
+    f.manager.settleMainRun(true);
+    f.manager.stopAllIndependent();
+    work.release();
+    otherWork.release();
+    await assert.rejects(action.terminal, /the main run was aborted/);
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, "the main run was aborted");
+    assert.equal((await unaffected.terminal).thread.status, "successful");
+  });
+}
+
+test("normal settlement leaves independent work active and releases the signal listener", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), work = f.gate();
+  const signal = new AbortController();
+  f.manager.observeMainExecution(signal.signal);
+  f.prompt.run = async () => { await work.hold(); f.answer("finished"); };
+  const action = await f.independent();
+  await work.entered;
+  f.manager.settleMainRun(false);
+  signal.abort();
+  work.release();
+  assert.equal((await action.terminal).thread.status, "successful");
+});
+
+test("main abort preserves an outcome chosen before cleanup", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), close = f.gate();
+  f.hooks.closing = close.hold;
+  f.prompt.run = async () => { f.answer("finished"); };
+  const action = await f.independent();
+  await close.entered;
+  assert.equal(f.store.threads.get(action.id)?.status, "successful");
+  f.manager.settleMainRun(true);
+  close.release();
+  assert.equal((await action.terminal).thread.status, "successful");
+});
+
+test("main abort warnings reach standard error only when shutdown is quit", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), work = f.gate();
+  const stderr = t.mock.method(console, "warn", () => {});
+  const notify = t.mock.fn();
+  Object.assign(f.ctx, { hasUI: true, ui: { notify } });
+  f.prompt.run = work.hold;
+  f.hooks.closing = async () => { throw new Error("fixture close fault"); };
+  const action = await f.independent();
+  await work.entered;
+  f.manager.settleMainRun(true);
+  work.release();
+  await assert.rejects(action.terminal, /fixture close fault/);
+  assert.equal(notify.mock.callCount(), 1);
+  assert.equal(stderr.mock.callCount(), 0);
+  await f.manager.disposeAll("quit");
+  assert.equal(stderr.mock.callCount(), 1);
+  assert.match(String(stderr.mock.calls[0]!.arguments[0]), /close worker failed: fixture close fault/);
 });
 
 test("initiating context abort does not stop admitted independent work", { timeout: 3_000 }, async (t) => {

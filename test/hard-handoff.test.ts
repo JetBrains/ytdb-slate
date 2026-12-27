@@ -8,7 +8,7 @@ import { registerSlateHandoff } from "../extension/handoff.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
 
-function fixture(t: TestContext, enabled = true) {
+function fixture(t: TestContext, enabled = true, occupancy?: () => { running: unknown[]; waiting: number }) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-hard-reset-"));
 	const agent = join(cwd, "agent");
 	mkdirSync(agent);
@@ -74,9 +74,9 @@ function fixture(t: TestContext, enabled = true) {
 	store.orchestratorMode = true;
 	store.paused = true;
 	store.pauseReason = "context-budget";
-	const config = { workflow: { inSessionHandoff: enabled } };
+	const config: { workflow: { inSessionHandoff: boolean; asyncThreadScheduling?: boolean } } = { workflow: { inSessionHandoff: enabled } };
 	let readConfig = () => config;
-	const handoff = registerSlateHandoff(pi, store, () => readConfig(), assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; },
+	const handoff = registerSlateHandoff(pi, store, () => readConfig(), assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; }, occupancy,
 	);
 	registerSlateMode(pi, store, handoff, () => readConfig(), assert.fail);
 	const ctx = {
@@ -152,6 +152,61 @@ function fixture(t: TestContext, enabled = true) {
 }
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+
+for (const kind of ["normal", "hard"] as const) {
+	for (const [setting, count] of [[true, 0], [true, 2], [false, 0], [undefined, 0], [true, -1], [true, -2]] as const) {
+		test(`${kind} reset uses the stored thread count: ${setting}/${count}`, { timeout: 2000 }, async t => {
+			let reads = 0;
+			let waiting = 3;
+			const f = fixture(t, true, count === -2 ? undefined : () => {
+				reads++;
+				if (count < 0) throw new Error("fixture counts unavailable");
+				return { running: count === 2 ? [{}] : [], waiting };
+			});
+			t.after(() => f.endReset());
+			f.config(() => ({ workflow: { inSessionHandoff: true, asyncThreadScheduling: setting } }));
+			let done: Promise<unknown>;
+			if (kind === "normal") {
+				f.accept("fixture brief");
+				await f.event("agent_settled");
+				done = Promise.resolve(f.marker());
+				await tick();
+			} else {
+				const reset = await f.start();
+				done = reset.done();
+			}
+			assert.equal(reads, 0);
+			waiting = count === 2 ? 1 : 0;
+			const options = f.pending()!;
+			const result = await f.compact("manual", options.customInstructions);
+			assert.equal(reads, setting === true && count !== -2 ? 1 : 0);
+			if (count < 0) {
+				assert.deepEqual(result, { cancel: true });
+				options.onError!(new Error("Compaction cancelled"));
+				await done;
+				assert.match(f.notices.join("\n") + JSON.stringify(f.messages), /could not prepare.*(fixture counts unavailable|could not read live thread counts)/);
+				assert.equal(f.store.paused, true);
+				return;
+			}
+			const prefix = kind === "normal" ? "A normal handoff reset the conversation in this same session." :
+				"A hard handoff reset the conversation in this session. This is an abnormal situation.";
+			const rest = kind === "normal" ? "Handoff purpose: context-budget.\n\nHandoff brief:\nfixture brief" :
+				"Handoff purpose: user-request.\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nNo brief exists.";
+			const summary = prefix + (setting === true ? `\n\nThreads still in progress: ${count}.` : "") + "\n\n" + rest;
+			assert.equal(result.compaction.summary, summary);
+			await f.finish(result);
+			await done;
+			assert.equal(f.entries.find(row => row.type === "compaction")?.summary, summary);
+			if (kind === "normal") {
+				await tick();
+				await f.marker();
+				await tick();
+			}
+			assert.ok(f.messages.some(item => item.customType === `slate-${kind}-handoff` && item.triggerTurn === true));
+			assert.equal(f.store.paused, false);
+		});
+	}
+}
 
 for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first", "preparation", "unverified", "replaced", "newer", "already ran", "ran before verification", "save failures", "send failure", "defer failure", "shutdown", "replacement", "pi refuses"] as const) {
 	test(`normal handoff owner: ${scenario}`, { timeout: 2000 }, async t => {

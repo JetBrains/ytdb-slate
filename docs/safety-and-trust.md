@@ -24,6 +24,9 @@ Tool acceptance does not verify a reset.
 Only a verified reset transfers the work.
 The brief starts the new conversation in model input.
 The same session keeps its model, history and Slate records.
+Background workers continue through the reset.
+With `workflow.asyncThreadScheduling` set to `true`, the first message also states how many threads were in progress when Slate prepared the reset.
+See [Background workers](configuration.md#background-workers).
 An abort or new user input that reaches the accepting run after the tool call cancels the pending reset.
 If Pi refuses the reset because the history is short, Slate reports the refusal and starts no run.
 See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for proof and the short-history exception.
