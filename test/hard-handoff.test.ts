@@ -206,6 +206,45 @@ for (const kind of ["normal", "hard"] as const) {
 			assert.equal(f.store.paused, false);
 		});
 	}
+	for (const when of ["before verification", "after verification"] as const) {
+		test(`${kind} reset rejects a changed thread count ${when}`, { timeout: 2000 }, async t => {
+			const f = fixture(t, true, () => ({ running: [{}], waiting: 0 }));
+			t.after(() => f.endReset());
+			f.config(() => ({ workflow: { inSessionHandoff: true, asyncThreadScheduling: true } }));
+			let done: Promise<unknown>;
+			if (kind === "normal") {
+				f.accept("fixture brief");
+				await f.event("agent_settled");
+				done = Promise.resolve(f.marker());
+				await tick();
+			} else {
+				const reset = await f.start();
+				done = reset.done();
+			}
+			const options = f.pending()!;
+			const result = await f.compact("manual", options.customInstructions);
+			const summary: string = result.compaction.summary;
+			assert.match(summary, /Threads still in progress: 1\./);
+			const changed = summary.replace("Threads still in progress: 1.", "Threads still in progress: 2.");
+			const stored = { type: "compaction", id: "fresh", firstKeptEntryId: "fresh", tokensBefore: 70,
+				summary: when === "before verification" ? changed : summary };
+			f.entries.push(stored);
+			await f.event("session_compact", { reason: "manual", compactionEntry: stored });
+			assert.equal(f.store.paused, when === "before verification", "pause after first verification");
+			stored.summary = changed;
+			options.onComplete!({ summary, firstKeptEntryId: stored.id, tokensBefore: 70 });
+			await done;
+			if (kind === "normal") {
+				await tick();
+				await f.marker();
+				await tick();
+			}
+			assert.equal(f.messages.some(item => item.triggerTurn === true), false, "no continuation requested");
+			assert.match(f.notices.join("\n"), when === "after verification"
+				? /reset is no longer in effect on the current branch\. Slate did not request a run/
+				: kind === "normal" ? /could not verify the stored compaction/ : /stored a replacement compaction/);
+		});
+	}
 }
 
 for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first", "preparation", "unverified", "replaced", "newer", "already ran", "ran before verification", "save failures", "send failure", "defer failure", "shutdown", "replacement", "pi refuses"] as const) {

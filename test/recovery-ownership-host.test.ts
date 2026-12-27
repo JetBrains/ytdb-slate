@@ -3143,10 +3143,10 @@ export default (pi: any) => {
         releaseTool.resolve();
         await within(change, "settlement joins the late admission");
         assert.ok(late);
-        await assert.rejects(late.terminal, /the main run was aborted/);
+        await assert.rejects(late.terminal, /cancelled because the main run was aborted/);
         assert.deepEqual(mainSettlements, [true]);
         workerExit.resolve();
-        await assert.rejects(running.terminal, /the main run was aborted/);
+        await assert.rejects(running.terminal, /cancelled because the main run was aborted/);
         return;
       }
       if (survives) {
@@ -3199,8 +3199,8 @@ export default (pi: any) => {
         await within(stopped.promise, "main abort to stop the independent worker before shutdown");
         assert.equal(shutdown, false);
         if (waiting) {
-          await assert.rejects(waiting.terminal, /the main run was aborted/);
-          assert.equal(records.store.threads.get(waiting.id)?.outcomeReason, "the main run was aborted");
+          await assert.rejects(waiting.terminal, /cancelled because the main run was aborted/);
+          assert.equal(records.store.threads.get(waiting.id)?.outcomeReason, "cancelled because the main run was aborted");
         }
         workerExit.resolve();
         mainExit.resolve();
@@ -3209,8 +3209,8 @@ export default (pi: any) => {
         assert.equal(shutdown, false);
         closeExit.resolve();
         await within(change, "active quit or abort to finish");
-        await assert.rejects(running.terminal, /the main run was aborted/);
-        assert.equal(records.store.threads.get(running.id)?.outcomeReason, "the main run was aborted");
+        await assert.rejects(running.terminal, /cancelled because the main run was aborted/);
+        assert.equal(records.store.threads.get(running.id)?.outcomeReason, "cancelled because the main run was aborted");
         if (activeQuit) assert.equal(shutdown, true);
         if (scenario === "active quit with save failure") assert.match(warnings.join(""), /save cancelled state failed: active quit save fault/);
         if (scenario === "active quit with cleanup failure") assert.match(warnings.join(""), /worker extension shutdown failed: active quit cleanup fault/);
@@ -4129,7 +4129,7 @@ for (const scenario of [
 	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
 	"retry stopped with queued input", "retry stopped then continued", "retry completed with queued input",
 	"null brief", "numeric brief", "invalid second call", "slow input", "run during compaction",
-	"state save alone", "purpose write alone", "second normal reset", "second hard reset", "counted resets",
+	"state save alone", "purpose write alone", "second normal reset", "second hard reset", "counted resets", "counted resets with executing worker",
 	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
 	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
 	"redacted marker after abort", "redacted marker on success", "reload flag off", "direct disposal",
@@ -4165,12 +4165,16 @@ for (const scenario of [
 		const userRetry = scenario === "retry stopped with steer" || scenario === "retry stopped with follow-up";
 		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay";
 		const saveFailure = scenario === "save failures" || scenario === "state save alone" || scenario === "purpose write alone";
-		const counted = scenario === "counted resets";
+		const executing = scenario === "counted resets with executing worker";
+		const counted = scenario === "counted resets" || executing;
 		const secondReset = scenario === "second normal reset" || scenario === "second hard reset" || scenario === "run from storage hook" || scenario === "start spans storage";
 		const workerRelease = [deferred(), deferred()];
 		const workerEntered = [deferred(), deferred()];
 		const closeEntered = deferred(), closeRelease = deferred();
-		const workerResults: Awaited<ReturnType<ThreadManager["dispatchIndependent"]>>[] = [];
+		type IndependentAction = Awaited<ReturnType<ThreadManager["dispatchIndependent"]>>;
+		const workerResults: IndependentAction[] = [];
+		let stoppedWaiter: IndependentAction | undefined;
+		let waitingAtReset: number | undefined;
 		const countedState: { manager?: ThreadManager; ctx?: ExtensionToolContext; tools: Map<string, ToolDefinition> } = { tools: new Map() };
 		const key = Symbol.for("slate-counted-resets");
 		const capture = join(root, "capture.ts");
@@ -4224,7 +4228,7 @@ export default (pi: any) => {
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: scenario === "retry live delay" ? { ...retry, baseDelayMs: 500 } : scenario === "live retry disabled foreign edit" ? { ...retry, enabled: true } : retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
 			workflow: { inSessionHandoff: scenario !== "disabled", asyncThreadScheduling: counted || undefined },
-			...(counted ? { maxConcurrent: 2, router: { models: { include: [], add: [{
+			...(counted ? { maxConcurrent: executing ? 1 : 2, router: { models: { include: [], add: [{
 				model: "counted-worker", capabilityRating: 50, costRating: 50, effort: "off", guidelines: [], cautions: [],
 				preferredProvider: "counted-worker", providers: { "counted-worker": "worker" },
 			}] } } } : {}),
@@ -4386,7 +4390,7 @@ export default (pi: any) => {
 					});
 					pi.on("tool_result", async (event, ctx) => {
 						if (event.toolName !== "handoff" || event.isError) return;
-						if (counted) {
+						if (counted && !executing) {
 							workerRelease[0]!.resolve();
 							await within(workerResults[0]!.terminal, "worker completes after acceptance and before storage");
 						}
@@ -4518,23 +4522,37 @@ export default (pi: any) => {
 		if (counted) {
 			const { manager, ctx } = countedState;
 			assert.ok(manager && ctx);
-			for (let index = 0; index < 2; index++) {
+			for (let index = 0; index < (executing ? 1 : 2); index++) {
 				workerResults.push(await manager.dispatchIndependent({ task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
 				await within(workerEntered[index]!.promise, "independent worker starts");
 			}
 			const waiter = await manager.dispatchIndependent({ task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
 			assert.equal(manager.occupancy().waiting, 1);
-			manager.stopIndependent(waiter.id);
-			await assert.rejects(waiter.terminal, /cancelled by the session owner/);
-			const owned = manager as unknown as { closeWorker(id: string, worker: unknown): Promise<void> };
-			const close = owned.closeWorker.bind(manager);
-			t.mock.method(owned, "closeWorker", async (id: string, worker: unknown) => {
-				if (id === workerResults[1]!.id) {
-					closeEntered.resolve();
-					await closeRelease.promise;
-				}
-				await close(id, worker);
-			});
+			if (executing) {
+				stoppedWaiter = waiter;
+				const occupancy = manager.occupancy.bind(manager);
+				const { slotWaiters } = manager as unknown as { slotWaiters: Map<string, AbortSignal> };
+				t.mock.method(manager, "occupancy", () => {
+					if (waitingAtReset !== undefined) return occupancy();
+					manager.stopIndependent(waiter.id);
+					assert.equal(slotWaiters.get(waiter.id)?.aborted, true, "the stopped waiter is still registered");
+					const count = occupancy();
+					waitingAtReset = count.waiting;
+					return count;
+				});
+			} else {
+				manager.stopIndependent(waiter.id);
+				await assert.rejects(waiter.terminal, /cancelled by the session owner/);
+				const owned = manager as unknown as { closeWorker(id: string, worker: unknown): Promise<void> };
+				const close = owned.closeWorker.bind(manager);
+				t.mock.method(owned, "closeWorker", async (id: string, worker: unknown) => {
+					if (id === workerResults[1]!.id) {
+						closeEntered.resolve();
+						await closeRelease.promise;
+					}
+					await close(id, worker);
+				});
+			}
 		}
 		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
 		let retryStarts = 0;
@@ -4929,8 +4947,13 @@ export default (pi: any) => {
 		if (counted) {
 			await waitUntil(() => requests.length === 2, "the normal reset continues");
 			await within(session.waitForIdle(), "the normal reset continuation settles");
-			workerRelease[1]!.resolve();
-			await within(closeEntered.promise, "the finished worker still holds a slot");
+			if (executing) {
+				assert.equal(waitingAtReset, 0, "the reset count excludes a stopped waiter before its finalizer");
+				await assert.rejects(stoppedWaiter!.terminal, /cancelled by the session owner/);
+			} else {
+				workerRelease[1]!.resolve();
+				await within(closeEntered.promise, "the finished worker still holds a slot");
+			}
 			for (let i = 0; i < 3; i++) {
 				sessionManager.appendMessage({ role: "user", content: `history for hard reset ${i}`, timestamp: Date.now() });
 			}
@@ -4944,6 +4967,15 @@ export default (pi: any) => {
 				assert.ok(requests[index + 1]![0]?.includes(JSON.stringify(stored[index]!.summary).slice(1, -1)));
 			}
 			assert.equal(countedState.manager!.occupancy().running.length, 1);
+			if (executing) {
+				const pending = workerResults[0]!;
+				assert.equal(countedState.manager!.inspectionThread(pending.id)?.status, "running");
+				workerRelease[0]!.resolve();
+				const result = await within(pending.terminal, "executing worker completes after hard reset");
+				assert.equal(result.thread.status, "successful");
+				assert.match(result.episodeText, /Worker finished after admission/);
+				return;
+			}
 			const pending = workerResults[1]!;
 			const record = countedState.manager!.inspectionThread(pending.id);
 			assert.equal(record?.status, "successful");

@@ -294,7 +294,7 @@ const FAILOVER_NUDGE =
 	"and partial changes may exist — verify the current state, then complete the original action.";
 
 const OWNER_STOP_REASON = "cancelled by the session owner";
-const MAIN_ABORT_REASON = "the main run was aborted";
+const MAIN_ABORT_REASON = "cancelled because the main run was aborted";
 const TEARDOWN_STOP_REASON = "cancelled during session teardown";
 
 export interface RunningThread {
@@ -366,7 +366,7 @@ export class ThreadManager {
 	private readonly independentStops = new Map<string, AbortController>();
 	private quitting = false;
 	private removeMainAbortListener?: () => void;
-	private readonly mainAbortNotices: string[] = [];
+	private readonly independentNotices: string[] = [];
 	private finalWarnings = new WeakMap<ThreadRecord, string[]>();
 	private transcriptPaths = new WeakMap<ThreadRecord, string>();
 	private transcriptLinkWarnings = new WeakSet<ThreadRecord>();
@@ -556,7 +556,6 @@ export class ThreadManager {
 		if (!this.independentEnabled || this.teardownStarted) return;
 		this.removeMainAbortListener?.();
 		this.removeMainAbortListener = undefined;
-		this.mainAbortNotices.length = 0;
 		if (signal?.aborted) this.stopForMainAbort();
 		else if (signal) {
 			const stop = () => this.stopForMainAbort();
@@ -582,8 +581,8 @@ export class ThreadManager {
 		if (!this.quitting && ctx.hasUI) {
 			try {
 				ctx.ui.notify(message, "warning");
-				// Quit can close the interface before Pi sends the shutdown event.
-				if (this.independentStops.get(thread.id)?.signal.reason === MAIN_ABORT_REASON) this.mainAbortNotices.push(message);
+				// Keep independent notices for quit, which can close the interface before shutdown.
+				if (!this.teardownStarted && this.independentStops.has(thread.id)) this.independentNotices.push(message);
 				return;
 			} catch { /* Use standard error when the notice fails. */ }
 		}
@@ -2161,9 +2160,9 @@ export class ThreadManager {
 	async disposeAll(reason?: string): Promise<void> {
 		if (reason === "quit") {
 			this.quitting = true;
-			for (const message of this.mainAbortNotices) console.warn(message);
+			for (const message of this.independentNotices) console.warn(message);
 		}
-		this.mainAbortNotices.length = 0;
+		this.independentNotices.length = 0;
 		this.removeMainAbortListener?.();
 		this.removeMainAbortListener = undefined;
 		if (this.teardownPromise !== undefined) return this.teardownPromise;
