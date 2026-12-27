@@ -526,14 +526,16 @@ OpenAI accepts at most 922,000 input tokens for `gpt-6.1-sol`.
 Pi registers `openai/gpt-6.1-sol` with a 272,000-token window and a maximum output of 128,000 tokens.
 The registered window equals the long-context pricing boundary.
 
-By default, Pi compacts 16,384 tokens below the registered window.
-A 1,050,000-token window would delay compaction until 1,033,616 tokens, above the input limit.
-Use 922,000 so Pi compacts at 905,616 tokens with the default reserve.
+Pi replaces older messages with a summary during compaction.
+Pi compacts when the token count is above the registered window minus the reserve.
+The default reserve is 16,384 tokens.
+With a 1,050,000-token window, Pi compacts above 1,033,616 tokens.
+That threshold exceeds the input limit.
+Use a 922,000-token window so Pi compacts above 905,616 tokens with the default reserve.
 
-Set `modelOverrides` in `models.json` in Pi's agent directory, normally `~/.pi/agent/models.json`.
+First, set `modelOverrides` in `models.json` in Pi's agent directory, normally `~/.pi/agent/models.json`.
 Merge this block into the file if it exists.
 The [context window notice](configuration.md#context-window-notice) shows the path and the settings for affected models.
-Restart Pi or select the model again.
 
 ```json
 {
@@ -547,7 +549,8 @@ Restart Pi or select the model again.
 }
 ```
 
-Second, raise the Slate budget with an override in `.pi/slate.json`.
+Second, if you also want a higher Slate pause budget, add the override below.
+Use `slate.json` in Pi's agent directory or `.pi/slate.json` in a trusted project.
 Keep the full nested form shown below.
 A bare `{"match": …, "tokens": …}` used as the `contextBudget` value sets
 a global token budget. Slate drops its `match`.
@@ -562,6 +565,9 @@ Slate reports a warning about the unknown key.
   }
 }
 ```
+
+Then restart Pi to apply both edits in a new session.
+If you edited only `models.json`, you can also open `/model`, wait for the list to refresh and select the model again.
 
 With the default 16,384-token compaction reserve, Slate caps the budget at 872,848 tokens for this window.
 The configured 850,000-token budget is below that cap.

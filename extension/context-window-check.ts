@@ -47,11 +47,12 @@ export function warnLowContextWindows(
 	const json = JSON.stringify({ providers: { openai: { modelOverrides } } });
 	ctx.ui.notify([
 		...models,
-		`Add this to ${join(getAgentDir(), "models.json")}. Merge it into the file if it exists.`,
+		"With the low value, Pi summarizes older worker messages earlier, and Slate can pause the main session earlier.",
+		`To raise the value, add this to ${join(getAgentDir(), "models.json")}. Merge it into the file if it exists.`,
 		json,
-		"Restart Pi or select the model again.",
+		"Then restart Pi. You can also open /model, wait for the list to refresh and select the model again.",
 		"Above 272,000 input tokens, OpenAI charges 2 times the input rate and 1.5 times the output rate for the whole request.",
-		'To stop this notice, set "contextWindowCheck": false in slate.json.',
+		`To stop this notice, set "contextWindowCheck": false in ${join(getAgentDir(), "slate.json")}, or in .pi/slate.json of a trusted project. Then start a new session.`,
 	].join("\n"), "warning");
 	for (const id of affected.keys()) listed.add(id);
 }

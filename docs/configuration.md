@@ -24,7 +24,8 @@ Pi can refresh a prompt cache by sending background requests. Slate disables tho
 ## Context window notice
 
 The context window is the total number of tokens that a model accepts for its input and output.
-Slate checks the registered window at interactive session start and when you turn orchestrator mode on.
+The check requires an interactive terminal session with orchestrator mode on.
+Slate checks the registered window at session start and when you turn orchestrator mode on.
 The check covers the main model and permitted worker models with configured credentials.
 When you select a different main model, Slate checks only that model.
 Each affected model appears in a notice at most once per session start.
@@ -34,11 +35,20 @@ The notice requires Pi's `openai` provider at `https://api.openai.com`.
 Slate skips other models, other providers and other addresses.
 Slate also skips routes used only for episode compression, which summarizes worker results.
 
-Merge the notice's JSON into `models.json` at the path it shows.
-Restart Pi or select the model again.
+With a low window, Pi summarizes older worker messages earlier.
+Slate can also pause the main session earlier.
+The [context budget](context-budget.md) explains the separate limit for a Slate pause.
+
+Add the JavaScript Object Notation (JSON) from the notice to `models.json` at the path it shows.
+Merge it into the file if the file exists.
+Restart Pi to use the new window.
+You can also open `/model`, wait for the list to refresh and select the model again.
 Above 272,000 input tokens, OpenAI charges 2 times the input rate and 1.5 times the output rate for the whole request.
 Slate changes no settings.
-To stop the notice, set `"contextWindowCheck": false` in `slate.json`.
+To stop the notice, set `"contextWindowCheck": false` in `slate.json` in Pi's agent directory.
+The notice shows the exact path.
+You can also set the key in `.pi/slate.json` of a trusted project.
+Start a new session to apply the setting.
 
 ## Startup workflow summary
 

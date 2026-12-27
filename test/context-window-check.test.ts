@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { CONFIRMED_OPENAI_MODELS } from "../extension/context-window-check.ts";
 import slateExtension from "../extension/index.ts";
 import { SHIPPED_LOGICAL_MODELS } from "../extension/logical-model-definitions.ts";
+import { SLATE_STATE_FORMAT } from "../extension/state.ts";
 import { writeProjectModel } from "../extension/startup-summary.ts";
 
 const sol = "gpt-6.2-sol";
@@ -116,6 +117,17 @@ test("home switch, trusted project override, invalid switch and untrusted projec
 	assert.ok(f.notices.some(msg => /ignoring contextWindowCheck.*expected a boolean.*Using true/.test(msg)));
 });
 
+test("an invalid switch warns once even if string conversion throws", { timeout: 10000 }, async t => {
+	const f = fixture(t);
+	f.setConfig({}, false);
+	f.setConfig({ orchestratorModeDefault: true, contextWindowCheck: { toString: false } }, true);
+	await f.start();
+	assert.deepEqual(f.notices.filter(msg => msg.includes("ignoring contextWindowCheck")), [
+		'slate: ignoring contextWindowCheck {"toString":false} — expected a boolean. Using true.',
+	]);
+	assert.equal(f.windows().length, 1);
+});
+
 test("mode activation checks the main and worker models once", { timeout: 10000 }, async t => {
 	const f = fixture(t);
 	f.setConfig({});
@@ -127,15 +139,40 @@ test("mode activation checks the main and worker models once", { timeout: 10000 
 	await f.command("on");
 	assert.equal(f.windows().length, 1);
 	assert.match(f.windows()[0]!, /gpt-6-luna/);
+	assert.match(f.windows()[0]!, /gpt-6\.2-sol/);
 	await f.command("on");
 	await f.command("");
 	await f.command("");
 	assert.equal(f.windows().length, 1);
-	// The empty command must also check when it enables mode with no prior notice.
-	f.setConfig({});
+});
+
+for (const arg of ["on", ""]) {
+	test(`mode activation with ${JSON.stringify(arg)} checks a main model with no worker models`, { timeout: 10000 }, async t => {
+		const f = fixture(t);
+		f.setConfig({});
+		await f.start();
+		assert.deepEqual(f.windows(), []);
+		await f.command(arg);
+		assert.equal(f.windows().length, 1);
+		assert.ok(f.windows()[0]!.includes(`openai/${sol}`));
+	});
+}
+
+test("a restored context budget pause does not suppress the notice", { timeout: 10000 }, async t => {
+	const f = fixture(t);
+	const branch = [{
+		type: "custom", customType: "slate-state",
+		data: { format: SLATE_STATE_FORMAT, orchestratorMode: true, paused: true, pauseReason: "context-budget", threads: [], episodes: [] },
+	}];
+	Object.assign(f.ctx.sessionManager, { getBranch: () => branch });
 	await f.start();
-	await f.command("");
+	assert.equal(f.windows().length, 1);
+	await f.select(model(luna));
 	assert.equal(f.windows().length, 2);
+	assert.ok(f.windows()[1]!.includes(`openai/${luna}`));
+	await f.emit("input", { type: "input", source: "interactive", text: "hello" });
+	assert.ok(f.notices.some(msg => msg.includes("paused for handoff")));
+	assert.deepEqual(f.messages, []);
 });
 
 test("scripted mode stays silent even when the command enables orchestrator mode", { timeout: 10000 }, async t => {
@@ -178,9 +215,10 @@ test("startup combines eligible routes in one warning with one valid JSON block"
 	});
 	assert.ok(text.includes(join(f.agent, "models.json")));
 	assert.match(text, /Merge it into the file if it exists/);
-	assert.match(text, /Restart Pi or select the model again/);
+	assert.ok(text.includes("With the low value, Pi summarizes older worker messages earlier, and Slate can pause the main session earlier."));
+	assert.ok(text.includes("Then restart Pi. You can also open /model, wait for the list to refresh and select the model again."));
 	assert.match(text, /272,000 input tokens.*2 times the input rate.*1\.5 times the output rate.*whole request/);
-	assert.match(text, /"contextWindowCheck": false in slate\.json/);
+	assert.ok(text.includes(`To stop this notice, set "contextWindowCheck": false in ${join(f.agent, "slate.json")}, or in .pi/slate.json of a trusted project. Then start a new session.`));
 });
 
 test("a blocked policy still checks the main model, but not workers", { timeout: 10000 }, async t => {

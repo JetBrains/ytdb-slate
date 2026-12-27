@@ -398,7 +398,7 @@ export function sanitizeCacheKeyEnabled(raw: unknown, warn: (msg: string) => voi
 export function sanitizeContextWindowCheck(raw: unknown, warn: (msg: string) => void): boolean {
 	if (raw === undefined) return true;
 	if (typeof raw === "boolean") return raw;
-	warn(`slate: ignoring contextWindowCheck ${sanitizeForNotify(String(raw))} — expected a boolean. Using true.`);
+	warn(`slate: ignoring contextWindowCheck ${quotedWorkflowValue(raw)} — expected a boolean. Using true.`);
 	return true;
 }
 
