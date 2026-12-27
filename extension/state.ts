@@ -727,6 +727,9 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		outcomeReason = "the stored successful action has no valid episode id";
 		repairs.push(`thread ${id}: normalized successful action without a valid episode id to failed`);
 	}
+	const actionUsedMs = keep("actionUsedMs", t.actionUsedMs, t.actionUsedMs === null ? null : nonnegativeNumber(t.actionUsedMs));
+	const dropUsedTime = timeLimitMinutes === undefined || status === "queued" || status === "running";
+	if (dropUsedTime && actionUsedMs !== undefined) refused.add("actionUsedMs");
 	const now = Date.now();
 	const built: ThreadRecord = {
 		id,
@@ -750,9 +753,7 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
 		...(timeLimitMinutes === undefined ? {} : { timeLimitMinutes }),
 		...(actionLimitReached === undefined ? {} : { actionLimitReached }),
-		...(timeLimitMinutes === undefined || status === "queued" || status === "running" || t.actionUsedMs === undefined ? {} : {
-			actionUsedMs: keep("actionUsedMs", t.actionUsedMs, t.actionUsedMs === null ? null : nonnegativeNumber(t.actionUsedMs)),
-		}),
+		...(dropUsedTime || actionUsedMs === undefined ? {} : { actionUsedMs }),
 		...(t.finalTimeMs === undefined ? {} : { finalTimeMs: keep("finalTimeMs", t.finalTimeMs, nonnegativeNumber(t.finalTimeMs)) }),
 		...(t.finalCostUsd === undefined ? {} : { finalCostUsd: keep("finalCostUsd", t.finalCostUsd, nonnegativeNumber(t.finalCostUsd)) }),
 		...(t.finalContextTokens === undefined ? {} : { finalContextTokens: keep("finalContextTokens", t.finalContextTokens, tokenQuantity(t.finalContextTokens)) }),

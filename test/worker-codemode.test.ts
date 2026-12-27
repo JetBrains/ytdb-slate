@@ -3329,6 +3329,194 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
   } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
 });
 
+
+for (const point of ["waiting tool", "after normal end", "finish turn", "stream entry", "script submit", "slash command"] as const) {
+  test(`real Pi action timing at ${point}`, { timeout: 10000 }, async () => {
+    let now = 0, expire: (() => void) | undefined;
+    let directAbort = false, deliveries = 0, compactions = 0, registryClosed = false;
+    const toolEntered = gate(), releaseTool = gate();
+    const key = Symbol.for("slate-test-action-timing");
+    const globals = globalThis as Record<symbol, unknown>;
+    const control = {
+      point, toolEntered: toolEntered.resolve, releaseTool: releaseTool.promise,
+      advance: () => { now = 61_000; },
+      compact: () => { compactions++; now = 90_000; },
+      sendSlashTask: async () => {},
+    };
+    globals[key] = control;
+    try {
+      await worker(`const state = globalThis[Symbol.for("slate-test-action-timing")];
+        register("hold", { execute: async (_id, _args, signal) => {
+          await Promise.race([state.releaseTool, new Promise(resolve => {
+            signal.addEventListener("abort", () => { state.directAbort = true; resolve(); }, { once: true });
+            state.toolEntered();
+          })]);
+          return { content: [], details: undefined };
+        } });
+        pi.registerCommand("timed", { handler: async () => {
+          await state.sendSlashTask();
+        } });
+        pi.on("turn_end", () => { if (state.point === "finish turn") state.advance(); });
+        pi.on("session_before_compact", event => {
+          if (state.point !== "after normal end") return;
+          state.compact();
+          return { compaction: { summary: "Recorded compaction", firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
+        });`, async (_raw, _root, requests, _reports, ctx, path, next) => {
+        const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
+          { model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+            providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [] },
+        ] } } } });
+        const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+        const manager = new ThreadManager(store, {}, undefined, runtime, undefined, {}, undefined, {
+          now: () => now,
+          schedule(callback) { expire = callback; return () => { expire = undefined; }; },
+        });
+        const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+          thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
+          observeSession?: (session: WorkerSession) => void;
+        }): Promise<{ session: WorkerSession }> };
+        let opened: WorkerSession | undefined;
+        internals.openWorkerFor = async args => {
+          const session = opened = await openWorkerSession({ ctx, tools: ["read"], extensionPaths: [path],
+            requestContract: args.requestContract, onCreated: args.observeSession });
+          internals.live.set(args.thread.id, session);
+          control.sendSlashTask = async () => { await session.sendUserMessage("Slash task request"); };
+          const scripts = session.workerScripts!;
+          if (point === "finish turn") {
+            const deliver = scripts.deliver;
+            scripts.deliver = (...args) => { deliveries++; return deliver(...args); };
+          }
+          if (point === "script submit") {
+            const submit = scripts.submit;
+            scripts.submit = (...args) => {
+              now = 61_000;
+              const reply = submit(...args);
+              registryClosed = scripts.stopped();
+              return reply;
+            };
+          }
+          session.subscribe(event => {
+            if (point === "stream entry" && event.type === "turn_start") now = 61_000;
+            if (point === "after normal end" && event.type === "message_end" &&
+              event.message.role === "assistant" && event.message.stopReason === "stop") {
+              now = 45_000;
+              session.settingsManager.getCompactionSettings = () => ({ enabled: true, reserveTokens: 99_999, keepRecentTokens: 1 });
+            }
+          });
+          return { session };
+        };
+        if (point === "waiting tool" || point === "after normal end") {
+          if (point === "after normal end") releaseTool.resolve();
+          next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
+        } else if (point === "script submit") {
+          next([{ type: "toolCall", id: "script", name: "codemode", arguments: { code: "text('worked')", heartbeatMinutes: 1 } }]);
+        } else next([{ type: "text", text: "complete report" }]);
+        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
+          task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, undefined);
+        try {
+          if (point === "waiting tool") {
+            await within(toolEntered.promise, "direct tool starts");
+            now = 60_000;
+            assert.ok(expire, "deadline is armed");
+            expire();
+          }
+          const result = await within(run, "timed dispatch settles");
+          if (point === "waiting tool") {
+            directAbort = (globals[key] as { directAbort?: boolean }).directAbort === true;
+            assert.equal(directAbort, true);
+            assert.doesNotMatch(result.warnings.join("\\n"), /completed tool calls failed/);
+          }
+          if (point === "after normal end") {
+            assert.equal(compactions, 1);
+            assert.ok(opened?.sessionManager.getBranch().some(entry => entry.type === "compaction"));
+            assert.equal(result.thread.actionUsedMs, 45_000);
+            assert.equal(result.episode.status, "ok");
+          } else if (point === "slash command") {
+            assert.equal(result.episode.status, "ok", result.episodeText);
+            assert.match(JSON.stringify(requests[0]), /Time limit: 1 minute\. Slate stops this action when the limit is reached\./);
+            assert.match(JSON.stringify(requests[0]), /Slash task request/);
+          } else {
+            assert.equal(result.episode.status, "failed");
+            assert.equal(result.thread.actionLimitReached, true);
+            if (point === "finish turn") assert.equal(deliveries, 0);
+            if (point === "stream entry") assert.equal(requests.length, 0);
+            if (point === "script submit") assert.equal(registryClosed, true);
+          }
+        } finally {
+          releaseTool.resolve();
+          await within(manager.disposeAll(), "timed dispatch cleanup");
+          await Promise.allSettled([run]);
+        }
+      });
+    } finally { delete globals[key]; }
+  });
+}
+
+
+for (const startup of ["queued validation", "opening", "applied validation"] as const) {
+  for (const stop of ["caller", "teardown", "owner", "independent teardown"] as const) {
+    test(`real Pi ${stop} during ${startup} retains the startup outcome`, { timeout: 10000 }, async () => {
+      const held = gate(), release = gate();
+      const key = Symbol.for("slate-test-timing-startup");
+      const globals = globalThis as Record<symbol, unknown>;
+      const control = { pause: false, hold: async () => { held.resolve(); await release.promise; } };
+      globals[key] = control;
+      try {
+        await worker(`pi.on("session_start", async () => {
+          const control = globalThis[Symbol.for("slate-test-timing-startup")];
+          if (control.pause) await control.hold();
+        });`, async (_raw, _root, requests, _reports, ctx, path) => {
+          const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
+            { model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+              providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [] },
+          ] } } } });
+          let validations = 0;
+          const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+          const manager = new ThreadManager(store, { workflow: { asyncThreadScheduling: true } },
+            () => ({ units: [], paths: [path], toolNames: [] }), {
+              ...runtime,
+              async validateRoute(ctx, candidate) {
+                validations++;
+                if (startup === "queued validation" && validations === 2 ||
+                    startup === "applied validation" && validations === 3) await control.hold();
+                return runtime.validateRoute(ctx, candidate);
+              },
+            });
+          control.pause = startup === "opening";
+          const caller = new AbortController();
+          const opts = { timeLimitMinutes: 1, model: "fixture", reason: "check startup stop", task: "worker task", type: "general" as const };
+          const independent = stop === "owner" || stop === "independent teardown" ? await manager.dispatchIndependent(opts, ctx) : undefined;
+          const run = independent?.terminal ?? manager.dispatch(opts, ctx, caller.signal);
+          const outcome = run.then(result => ({ result }), (error: Error) => ({ error }));
+          try {
+            await within(held.promise, "startup wait enters");
+            if (stop.includes("teardown")) void manager.disposeAll();
+            else if (independent) manager.stopIndependent(independent.id);
+            else caller.abort();
+            release.resolve();
+            const settled = await within(outcome, "startup dispatch ends");
+            assert.equal(requests.length, 0);
+            if (stop === "caller" && startup === "applied validation") {
+              assert.ok("result" in settled);
+              assert.equal(settled.result.thread.outcomeReason, "aborted before worker start");
+              assert.match(settled.result.episodeText, /The action clock did not start/);
+            } else {
+              assert.ok("error" in settled, JSON.stringify(settled));
+              assert.match(settled.error.message, /cancel|stop|teardown/i);
+              assert.match(settled.error.message, /The action clock did not start/);
+              assert.equal(store.episodes.size, 0);
+            }
+          } finally {
+            release.resolve();
+            await within(manager.disposeAll(), "startup dispatch cleanup");
+            await outcome;
+          }
+        });
+      } finally { delete globals[key]; }
+    });
+  }
+}
+
 test('a repeated direct identifier does not strand an open holder (RG3)', { timeout: 10000 }, async () => {
   const entered = gate(), escape = gate();
   const key = Symbol.for('slate-test-repeat-child');

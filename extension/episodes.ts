@@ -760,7 +760,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		"",
 	].join("\n");
 
-	const report = opts.report === undefined ? "" : `\n## Worker report\n\n${opts.report.slice(0, COMPLETED_FACT_MAX_CHARS)}\n`;
+	const report = !opts.report?.trim() ? "" : `\n## ${opts.noCompleteReport ? "Last worker text" : "Worker report"}\n\n${opts.report.slice(0, COMPLETED_FACT_MAX_CHARS)}\n`;
 	const text = `${header}${body}\n${report}`;
 	// The directory is now created HERE rather than before the compression call.
 	// Nothing reads it in between, and the write itself keeps its historical

@@ -310,7 +310,7 @@ The clock starts when Slate sends the task. Slot waits and worker startup do not
 
 At the limit, Slate stops the action and its scripts. The action fails even when it has no response. Slate saves the limit fact at the stop decision. It measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
 
-The result and episode show used time and the limit. If scripts ran, Slate uses the last complete report, which can precede the final response. A complete report is a text response without tool calls, running scripts or results waiting for delivery.
+The result and episode show used time and the limit. If scripts ran or the action did not end normally, Slate uses the last complete report. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 
 ## Thread lookup tools
 

@@ -134,6 +134,7 @@ export function createWorkerScripts(
 		owns: (parent: string) => parent.startsWith(prefix),
 		direct: (parent: string) => parent.startsWith(prefix) && !parent.includes("/"),
 		canReport: () => !stopped && !factsAwaitingReply.size && ![...scripts.values()].some(s => (!s.cause && !s.result) || s.channel !== "closed"),
+		recordedFailure: () => failure,
 		failure: () => failure ?? ([...scripts.values()].some(unsettled) ? "worker script is unsettled" : waiting() || factsAwaitingReply.size ? "worker script result is undelivered" : undefined),
 		wait(signal?: AbortSignal): Promise<void> {
 			if (signal?.aborted || stopped) return Promise.resolve();
