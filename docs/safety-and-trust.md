@@ -25,6 +25,8 @@ Only a verified reset transfers the work.
 The brief starts the new conversation in model input.
 The same session keeps its model, history and Slate records.
 Background workers continue through the reset.
+The first message explains how to find threads and episodes from before the reset.
+By default, the `threads` tool lists threads in the current session since the latest reset.
 With `workflow.asyncThreadScheduling` set to `true`, the first message also states how many threads were in progress when Slate prepared the reset.
 See [Background workers](configuration.md#background-workers).
 An abort or new user input that reaches the accepting run after the tool call cancels the pending reset.

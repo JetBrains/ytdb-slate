@@ -6,8 +6,10 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { AgentTool, runToolCall as RunToolCall } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { sanitizeEpisodeRecord, sanitizeThreadRecord, SlateStore, type EpisodeRecord, type ThreadRecord } from "../extension/state.ts";
+import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createBaseModelTracker } from "../extension/base-model.ts";
+import { registerSlateHandoff } from "../extension/handoff.ts";
+import { sanitizeEpisodeRecord, sanitizeThreadRecord, SlateStore, type EpisodeRecord, type SlateSnapshot, type ThreadRecord } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 
@@ -16,9 +18,15 @@ const coreManifestUrl = pathToFileURL(requireFromPi.resolve("@earendil-works/pi-
 const coreExports = JSON.parse(readFileSync(coreManifestUrl, "utf8")).exports;
 const { runToolCall } = await import(new URL(coreExports["."].import, coreManifestUrl).href) as { runToolCall: typeof RunToolCall };
 
-function fixture(failover?: (id: string) => string | undefined, cwd = "") {
+function fixture(failover?: (id: string) => string | undefined, cwd = "", session = SessionManager.inMemory(cwd)) {
   const registered = new Map<string, ToolDefinition>();
-  const pi = { registerTool: (tool: ToolDefinition) => registered.set(tool.name, tool) } as unknown as ExtensionAPI;
+  const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
+  const pi = {
+    registerTool: (tool: ToolDefinition) => registered.set(tool.name, tool),
+    on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void>) => handlers.set(name, handler),
+    appendEntry: (name: string, data: unknown) => session.appendCustomEntry(name, data),
+    sendMessage() {},
+  } as unknown as ExtensionAPI;
   const store = new SlateStore(pi);
   let liveReads = 0;
   const manager = {
@@ -29,7 +37,7 @@ function fixture(failover?: (id: string) => string | undefined, cwd = "") {
   } as unknown as ThreadManager;
   registerSlateTools(pi, store, () => manager);
 
-  const ctx = { cwd, sessionManager: { getSessionId: () => "current" } } as ExtensionToolContext;
+  const ctx = { cwd, sessionManager: session } as unknown as ExtensionToolContext;
   const threadExecutions: unknown[] = [];
   const tools: AgentTool[] = [...registered.values()].map((definition) => ({
     ...definition,
@@ -63,7 +71,7 @@ function fixture(failover?: (id: string) => string | undefined, cwd = "") {
   function add(ordinal: number | string, overrides: Partial<ThreadRecord> = {}) {
     const id = `t${ordinal}`;
     const record: ThreadRecord = {
-      id, sessionId: "current", name: "survey", status: "successful", type: "researcher",
+      id, sessionId: session.getSessionId(), name: "survey", status: "successful", type: "researcher",
       episodeId: `${id}.e1`, createdAt: 1, updatedAt: 1, ...overrides,
     };
     store.threads.set(id, record);
@@ -71,7 +79,7 @@ function fixture(failover?: (id: string) => string | undefined, cwd = "") {
   }
 
   const executeThreads = (args: object) => registered.get("threads")!.execute("lookup", args, undefined, undefined, ctx);
-  return { invoke, executeThreads, fetch, page, add, store, threadExecutions, liveReads: () => liveReads };
+  return { invoke, executeThreads, fetch, page, add, store, pi, ctx, handlers, sessionId: session.getSessionId(), threadExecutions, liveReads: () => liveReads };
 }
 
 test("lookup pages use exclusive decimal boundaries, even when a cursor row is absent", { timeout: 5000 }, async () => {
@@ -114,7 +122,7 @@ test("lookup pages use exclusive decimal boundaries, even when a cursor row is a
 
 test("invalid thread cursors produce a fixed error before argument conversion and at execution", { timeout: 5000 }, async () => {
   const { invoke, executeThreads } = fixture();
-  const message = 'Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to list the current session.';
+  const message = 'Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to use the default list.';
   for (const before of ["", "t0", "t01", "t-1", "t1\n", "t1.2", "t9007199254740993", "x".repeat(50_000), 9, null]) {
     const result = await invoke("threads", { before });
     assert.equal(result.isError, true);
@@ -166,7 +174,7 @@ test("Pi rejects accessors and faulty argument inspection before threads execute
   assert.equal(getterReads, 0);
 
   for (const [key, message] of [
-    ["before", 'Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to list the current session.'],
+    ["before", 'Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to use the default list.'],
     ["detail", "Invalid detail value. Use true or false."],
     ["parentSession", "Invalid parentSession value. Use true or false."],
   ] as const) {
@@ -374,6 +382,99 @@ function project(t: TestContext) {
   mkdirSync(episodes, { recursive: true });
   return { cwd, episodes };
 }
+
+test("two resets list separate groups with whole-session totals", { timeout: 5000 }, async () => {
+  const f = fixture();
+  const check = async (args: Parameters<typeof f.page>[0], label: string, ids: string[], current: number) => {
+    const page = await f.page(args);
+    assert.equal(page.mode, `Listing: ${label}.`);
+    assert.deepEqual(page.lines.map(line => line.split(" ")[0]), ids);
+    assert.ok(page.summary?.endsWith(`Current session: ${current}.`));
+  };
+  f.add(1, { sessionId: "parent" });
+  await check({ parentSession: true }, "parent session, 1 thread", ["t1"], 0);
+  f.store.recordResetBoundary("parent");
+  f.add(2, { sessionId: "parent" });
+  await check({ parentSession: true }, "part of the parent session, 1 thread", ["t2"], 0);
+  f.add(3);
+  f.add(4);
+  f.store.recordResetBoundary(f.sessionId);
+  f.add(5);
+  f.store.recordResetBoundary(f.sessionId);
+  f.store.recordResetBoundary(f.sessionId);
+  f.add(6, { status: "running" });
+  await check({}, "current session since the latest reset, 1 thread", ["t6"], 4);
+  await check({ parentSession: true }, "earlier part of the current session, 1 thread", ["t5"], 4);
+  await check({ before: "t5" }, "all sessions, threads older than t5", ["t4", "t3", "t2", "t1"], 4);
+  assert.deepEqual(f.store.resetBoundaries.get(f.sessionId), [4, 5]);
+});
+
+test("restore keeps valid reset boundaries above the counter and clears absent boundaries", { timeout: 5000 }, async t => {
+  const { cwd } = project(t);
+  const session = SessionManager.inMemory(cwd);
+  const f = fixture(undefined, cwd, session);
+  const warn = t.mock.method(console, "warn", () => {});
+  f.add(1, { status: "failed", episodeId: undefined });
+  const valid: SlateSnapshot["resetBoundaries"] = [[f.sessionId, 1], [f.sessionId, 5], ["empty", 0]];
+  const older = f.store.snapshot();
+  session.appendCustomEntry("slate-state", { ...older, resetBoundaries: [valid[1], valid[0], valid[2], ["", 1], [f.sessionId, -1], [f.sessionId, 1.2], [f.sessionId, Number.MAX_SAFE_INTEGER + 1], null] });
+  f.store.restore(f.ctx);
+  f.store.save();
+  assert.equal(f.store.snapshot().threadSeq, 1);
+  const saved = session.getBranch().at(-1);
+  assert.equal(saved?.type, "custom");
+  assert.deepEqual((saved.data as SlateSnapshot).resetBoundaries, valid);
+  assert.equal((await f.page()).mode, "Listing: current session since the latest reset, 0 threads.");
+  assert.equal((await f.page({ parentSession: true })).mode, "Listing: earlier part of the current session, 1 thread.");
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /dropped or repaired stale records:\nreset boundary/);
+  session.appendCustomEntry("slate-state", older);
+  f.store.restore(f.ctx);
+  assert.equal(f.store.snapshot().resetBoundaries, undefined);
+  assert.equal((await f.page()).mode, "Listing: current session, 1 thread.");
+  assert.equal((await f.page({ parentSession: true })).mode, "Listing: parent session, 0 threads.");
+});
+
+test("branch save and replacement keep reset parts without transferring the reserved ordinal", { timeout: 5000 }, async t => {
+  const { cwd } = project(t);
+  const parent = SessionManager.inMemory(cwd);
+  const successor = SessionManager.inMemory(cwd);
+  const f = fixture(undefined, cwd, parent);
+  const add = (ordinal: number) => f.add(ordinal, { status: "failed", episodeId: undefined });
+  add(1);
+  f.store.recordResetBoundary(f.sessionId);
+  add(2);
+  f.store.save();
+  const beforeReset = parent.getLeafId()!;
+  add(4);
+  f.store.save();
+  parent.branch(beforeReset);
+  f.store.restore(f.ctx);
+  f.store.recordResetBoundary(f.sessionId);
+  assert.deepEqual(f.store.resetBoundaries.get(f.sessionId), [1, 4]);
+  f.store.save();
+  parent.branch(beforeReset);
+  assert.equal((await f.page()).lines.length, 0);
+  f.store.save();
+  f.store.restore(f.ctx);
+  assert.equal((await f.page()).mode, "Listing: current session since the latest reset, 0 threads.");
+
+  const tracker = () => createBaseModelTracker({ warn() {} });
+  const handoff = registerSlateHandoff(f.pi, f.store, () => ({}), tracker);
+  await handoff.startHandoff({ ...f.ctx, isProjectTrusted: () => false, waitForIdle: async () => {},
+    newSession: async (options) => { await options?.setup?.(successor); return { cancelled: false }; },
+  } satisfies Partial<Parameters<typeof handoff.startHandoff>[0]> as unknown as Parameters<typeof handoff.startHandoff>[0]);
+  const fresh = fixture(undefined, cwd, successor);
+  registerSlateHandoff(fresh.pi, fresh.store, () => ({}), tracker);
+  t.mock.method(console, "warn", () => {});
+  await fresh.handlers.get("session_start")!({}, fresh.ctx);
+  assert.equal((await fresh.page()).mode, "Listing: current session, 0 threads.");
+  const earlier = await fresh.page({ parentSession: true });
+  assert.equal(earlier.mode, "Listing: part of the parent session, 1 thread.");
+  assert.deepEqual(earlier.lines.map(line => line.split(" ")[0]), ["t2"]);
+  assert.equal(fresh.store.claimNextThreadId(), "t3");
+  fresh.add(3);
+  assert.deepEqual((await fresh.page()).lines.map(line => line.split(" ")[0]), ["t3"]);
+});
 
 type RoutingFields = Omit<Partial<EpisodeRecord>, "effort"> & { effort?: string };
 

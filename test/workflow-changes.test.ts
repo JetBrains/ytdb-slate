@@ -551,7 +551,7 @@ test("folder grammar rejects malformed, calendar-invalid, traversal and runtime 
   assert.equal(isChangeFolder(generated), true);
   for (const candidate of ["../other", "change-20260230T123456Z-" + "a".repeat(32), "change-20260101T123456Z-" + "G".repeat(32), "runtime-20260101T123456Z-" + "a".repeat(32), generated + "/log"])
     assert.equal(isChangeFolder(candidate), false, candidate);
-  assert.deepEqual(Object.keys(ADOPTED_SNAPSHOT_FIELDS), ["format", "threads", "episodes", "threadSeq", "currentChange", "changeOwnerSessionId", "sourceChange", "orchestratorMode", "paused", "pauseReason", "workerCostUsd", "carriedCostUsd"]);
+  assert.deepEqual(Object.keys(ADOPTED_SNAPSHOT_FIELDS), ["format", "threads", "episodes", "threadSeq", "resetBoundaries", "currentChange", "changeOwnerSessionId", "sourceChange", "orchestratorMode", "paused", "pauseReason", "workerCostUsd", "carriedCostUsd"]);
 });
 
 const reportMethodGroups = [
