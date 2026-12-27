@@ -6,11 +6,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { ThreadManager } from "../extension/threads.ts";
 import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
 import slateExtension from "../extension/index.ts";
+import { registerSlateHandoff } from "../extension/handoff.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
@@ -285,6 +286,13 @@ function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 				...(savedState ? [{ type: "custom", customType: "slate-state", data: savedState }] : [])];
 		},
 		successorEntry: () => successorEntry,
+		async startReplacement() {
+			const replacementApi = { ...api, on() {} } as unknown as ExtensionAPI;
+			const store = new SlateStore(replacementApi);
+			store.restore(ctx);
+			const hooks = registerSlateHandoff(replacementApi, store, () => ({}), assert.fail);
+			await hooks.startHandoff(ctx as ExtensionCommandContext, undefined, widgets.has(SUMMARY_WIDGET_KEY));
+		},
 		mode(value: string, ui = true) { mode = value; hasUI = ui; },
 		session(value: string) { sessionId = value; },
 		failNextSave() { failNextSave = true; },
@@ -425,7 +433,7 @@ test("a visible parent panel stays visible through handoff even with the saved p
 	await parent.command("summary off");
 	await parent.command("summary");
 	assert.deepEqual(parent.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL);
-	await parent.command("handoff");
+	await parent.startReplacement();
 	const entry = parent.successorEntry()!;
 	assert.equal(entry.summaryVisible, true);
 	assert.equal((entry.snapshot as SlateSnapshot).format, snapshot().format);
@@ -445,7 +453,7 @@ test("an interactive prompt hides the panel in the successor despite automatic d
 	await parent.start();
 	await parent.submit("Hide this panel.");
 	assert.equal(parent.widgets.has(SUMMARY_WIDGET_KEY), false);
-	await parent.command("handoff");
+	await parent.startReplacement();
 	const entry = parent.successorEntry()!;
 	assert.equal(entry.summaryVisible, false);
 	const successor = harness(t);

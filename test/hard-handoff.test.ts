@@ -130,6 +130,7 @@ function fixture(t: TestContext, enabled = true, occupancy?: () => { running: un
 	};
 	return {
 		store, ctx, entries, notices, operations, event, compact, start, finish, accept, messages,
+		startReplacement: (focus?: string, purpose?: Parameters<typeof handoff.startHandoff>[3]) => handoff.startHandoff(ctx, focus, undefined, purpose),
 		deferredMarkers,
 		marker: (text = deferredMarkers.shift()) => {
 			return text && event("input", { text, source: "extension" });
@@ -450,11 +451,9 @@ for (const scenario of ["hard pending", "replacement pending", "adoption", "no c
 			const wait = new Promise<void>(resolve => { allow = resolve; });
 			f.wait(() => wait);
 			if (scenario === "replacement pending") {
-				f.config(() => ({ workflow: { inSessionHandoff: false } }));
 				f.replace(request => request());
 			}
-			pending = f.command(scenario === "hard pending" ? "handoff --hard" : "handoff");
-			f.config(() => ({ workflow: { inSessionHandoff: true } }));
+			pending = scenario === "hard pending" ? f.command("handoff --hard") : f.startReplacement();
 		}
 		if (scenario === "adoption") f.store.pauseReason = "adoption";
 		if (scenario === "write denied") f.broken("slate-handoff-purpose");
@@ -493,7 +492,7 @@ test("plain handoff accepts a budget purpose for replacement and refuses other p
 	for (const enabled of [false, true]) {
 		const f = fixture(t, enabled);
 		if (!enabled) {
-			await assert.rejects(f.command("handoff --context-budget Focus"), /test replacement boundary/);
+			await assert.rejects(f.startReplacement("Focus", "context-budget"), /test replacement boundary/);
 			assert.deepEqual(f.operations, ["replace"]);
 			continue;
 		}
@@ -538,10 +537,8 @@ test("a request is refused during either reset, replacement or adoption", { time
 	f.store.pauseReason = "context-budget";
 	let reject!: (error: Error) => void;
 	f.replace(() => new Promise((_resolve, fail) => { reject = fail; }));
-	f.config(() => ({ workflow: { inSessionHandoff: false } }));
-	const replacing = assert.rejects(f.command("handoff"), /stop replacement/);
+	const replacing = assert.rejects(f.startReplacement(), /stop replacement/);
 	try {
-		f.config(() => ({ workflow: { inSessionHandoff: true } }));
 		await f.command("handoff");
 		assert.match(f.notices.at(-1)!, /replacement session is in progress/);
 		assert.deepEqual(f.messages, []);
@@ -852,8 +849,7 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 			f.store.save();
 			assert.deepEqual((f.entries.at(-1)?.data as SlateSnapshot).resetBoundaries, [["main", 0]]);
 		}
-		f.config(() => ({ workflow: { inSessionHandoff: false } }));
-		await assert.rejects(f.command("handoff"), /test replacement boundary/);
+		await assert.rejects(f.startReplacement(), /test replacement boundary/);
 		assert.equal(f.operations.at(-1), "replace");
 		await f.command("resume");
 		assert.equal(f.store.paused, false);
@@ -884,9 +880,7 @@ for (const exit of ["return", "cancel", "fail", "shutdown"] as const) {
 		f.wait(() => idle);
 		f.replace(request => request());
 		if (exit === "cancel") f.broken("cancel successor");
-		f.config(() => ({ workflow: { inSessionHandoff: false } }));
-		const plain = f.command("handoff").catch(error => error);
-		f.config(() => ({ workflow: { inSessionHandoff: true } }));
+		const plain = f.startReplacement().catch(error => error);
 		try {
 			assert.equal(await Promise.race([f.command("handoff --hard").then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
 			assert.match(f.notices.join("\n"), /a handoff is in progress/);

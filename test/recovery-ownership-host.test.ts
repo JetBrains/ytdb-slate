@@ -3831,16 +3831,12 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		let kickoffRequests = 0;
 		let admissionBeforeStorage: string | undefined;
 		const fixture = join(root, "slate.ts");
-		const replacementFlag = join(root, "allow-replacement");
-		writeFileSync(fixture, `import slate from ${JSON.stringify(resolve("extension/index.ts"))};
-import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
-import { existsSync } from "node:fs";
-const getConfig = ThreadManager.prototype.getConfig;
-ThreadManager.prototype.getConfig = function () {
-  const config = getConfig.call(this);
-  return existsSync(${JSON.stringify(replacementFlag)}) ? { ...config, workflow: { ...config.workflow, inSessionHandoff: false } } : config;
-};
-export default (pi: any) => slate(pi);`);
+		// Register a test command beside the production reset on the same handoff owner.
+		const index = readFileSync(resolve("extension/index.ts"), "utf8");
+		const seam = "const handoffTool = createHandoffTool";
+		assert.equal(index.split(seam).length, 2);
+		writeFileSync(fixture, index.replace(/from "(\.\/[^"]+)"/g, (_match, path: string) => `from ${JSON.stringify(resolve("extension", path))}`)
+			.replace(seam, `pi.registerCommand("fixture-replacement", { handler: async (_args, ctx) => handoff.startHandoff(ctx) });\n\t${seam}`));
 		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const services = await createAgentSessionServices({
 				cwd, agentDir, modelRuntime,
@@ -4052,10 +4048,8 @@ export default (pi: any) => slate(pi);`);
 			if (scenario === "plain waiting") {
 				const running = session.prompt("Hold this run", { streamingBehavior: "followUp" });
 				await within(providerEntered.promise, "provider holds the run");
-				writeFileSync(replacementFlag, "");
-				const plain = session.prompt("/slate handoff");
+				const plain = session.prompt("/fixture-replacement");
 				await within(plainIdleWait.promise, "plain handoff waits for idle");
-				rmSync(replacementFlag);
 				const hard = session.prompt("/slate handoff --hard");
 				try {
 					assert.equal(await Promise.race([hard.then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
@@ -4298,8 +4292,7 @@ export default (pi: any) => slate(pi);`);
 					await session.prompt("/slate handoff --hard");
 					await session.waitForIdle();
 					assert.equal(kickoffRequests, 2);
-					writeFileSync(replacementFlag, "");
-					await session.prompt("/slate handoff");
+					await session.prompt("/fixture-replacement");
 					assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
 					assert.doesNotMatch(notices.join("\n"), /in progress/);
 					return;
