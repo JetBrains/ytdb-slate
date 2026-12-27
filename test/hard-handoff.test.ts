@@ -790,7 +790,8 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 		if (scenario === "sync error") f.broken("compact");
 		if (scenario === "idle error") f.wait(() => Promise.reject(new Error("idle denied")));
 		if (scenario === "shutdown idle") f.wait(() => new Promise(() => {}));
-		if (scenario === "both saves fail") f.broken("slate-state", "slate-handoff-purpose");
+		const warn = scenario === "both saves fail" ? t.mock.method(console, "warn", () => {}) : undefined;
+		if (warn) f.broken("slate-state", "slate-handoff-purpose");
 		if (scenario === "send fails") f.broken("send");
 		const run = f.command("handoff --hard --track-boundary Inspect records");
 		if (scenario !== "sync error" && scenario !== "idle error") {
@@ -814,7 +815,12 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 			else if (scenario === "compaction error") options.onError!(new Error("compaction write denied"));
 			else if (scenario === "cancel") options.onError!(new Error("Compaction cancelled"));
 			else if (scenario === "no entry") options.onComplete!(own.compaction);
-			else {
+			else if (warn) {
+				f.entries.push({ type: "compaction", id: "fresh", firstKeptEntryId: "fresh", summary: own.compaction.summary, tokensBefore: 70 });
+				await f.event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
+				assert.match(warn.mock.calls.map(call => call.arguments[0]).join("\n"), /could not save its state.*write denied/, "Expected the console warning before the callback");
+				options.onComplete!({ ...own.compaction, firstKeptEntryId: "fresh" });
+			} else {
 				if (scenario === "moved") f.branch(() => []);
 				await f.finish(own, scenario === "kept" ? "old" : "fresh", scenario === "other text" ? "Other" : undefined);
 			}
@@ -964,7 +970,8 @@ for (const scenario of ["overlap", "replacement", "hidden send failure", "warnin
 		const warn = t.mock.method(console, "warn", () => {});
 		const { done, options, compaction } = await prepareNoticeReset(f, "normal");
 		if (scenario === "hidden send failure") f.broken("send");
-		if (scenario !== "replacement") f.countRun();
+		if (scenario === "replacement") f.store.paused = true;
+		else f.countRun();
 		f.entries.push({ type: "compaction", id: "fresh", firstKeptEntryId: "fresh",
 			summary: scenario === "replacement" ? "Another summary" : compaction.summary });
 		await f.event("session_compact", { reason: "manual" });
@@ -983,6 +990,10 @@ for (const scenario of ["overlap", "replacement", "hidden send failure", "warnin
 		await done;
 		await tick();
 		assert.equal(f.notices.filter(message => report.test(message)).length, notify ? 0 : 1);
+		if (scenario === "replacement") {
+			assert.equal(f.store.paused, true);
+			assert.match(f.notices.find(message => report.test(message))!, /Run \/slate handoff .* or \/slate resume/);
+		}
 		if (notify) {
 			assert.equal(notify.mock.callCount(), 2);
 			assert.equal(f.messages.length, 1);
@@ -1041,16 +1052,16 @@ for (const kind of ["normal", "hard"] as const) {
 		});
 	}
 
-	for (const paused of [false, true]) for (const failure of ["cancel", "error"] as const) {
-		test(`${kind} reset ${failure} choices with pause ${paused}`, { timeout: 2000 }, async t => {
+	for (const paused of [false, true]) {
+		test(`${kind} reset callback error choices with pause ${paused}`, { timeout: 2000 }, async t => {
 			const f = fixture(t);
 			f.store.paused = paused;
 			const { done, options } = await prepareNoticeReset(f, kind);
-			options.onError!(new Error(failure === "cancel" ? "Compaction cancelled" : "Compaction failed"));
+			options.onError!(new Error("Compaction failed"));
 			await done;
 			assert.equal(f.store.paused, paused);
 			assert.equal(f.notices.length, 1);
-			const original = `slate: ${kind === "normal" ? "Pi" : "pi"} reported a ${kind} handoff compaction error: Error: Compaction ${failure === "cancel" ? "cancelled" : "failed"}`;
+			const original = `slate: ${kind === "normal" ? "Pi" : "pi"} reported a ${kind} handoff compaction error: Error: Compaction failed`;
 			const choices = ". Run /slate handoff to try again or /slate resume to continue without a handoff.";
 			assert.equal(f.notices[0], original + (paused ? choices : ""));
 			if (kind === "normal") assert.equal(f.messages[0]?.content, f.notices[0]);

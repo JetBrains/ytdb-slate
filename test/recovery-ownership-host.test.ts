@@ -3516,11 +3516,13 @@ export default (pi: any) => {
   });
 }
 
-for (const terminalCase of ["original", "equivalent result without details", "manual abort", "hard screen", "normal screen"] as const)
+for (const terminalCase of ["original", "equivalent result without details", "manual abort", "hard screen", "normal screen", "overlap screen", "replacement screen"] as const)
 test(terminalCase.endsWith("screen") ? `real Pi reset notice on the active screen: ${terminalCase}` :
-	`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 15_000 }, t => {
-	const screen = terminalCase === "hard screen" || terminalCase === "normal screen";
-	const kind = terminalCase === "normal screen" ? "normal" : "hard";
+	`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 22_000 }, t => {
+	const screen = terminalCase.endsWith("screen");
+	const overlap = terminalCase === "overlap screen";
+	const replacement = terminalCase === "replacement screen";
+	const kind = terminalCase === "normal screen" || overlap ? "normal" : "hard";
 	let tmux: string | undefined;
 	if (screen) {
 		if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("tmux screen checks require Linux or macOS"); return; }
@@ -3554,6 +3556,7 @@ test(terminalCase.endsWith("screen") ? `real Pi reset notice on the active scree
 import { watch, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createAssistantMessageEventStream } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
 export default (pi) => {
+  let overlapStarted;
   pi.registerProvider("queue-test", { baseUrl: "http://127.0.0.1:9", api: "queue-api", apiKey: "fixture",
     models: [{ id: "fixture", name: "Queue fixture", reasoning: false, input: ["text"], contextWindow: 100000,
       maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
@@ -3561,17 +3564,19 @@ export default (pi) => {
       const input = JSON.stringify(ctx.messages.filter(m => m.role !== "system").map(m => m.content));
       appendFileSync("requests.jsonl", input + "\\n");
       const stream = createAssistantMessageEventStream();
-      const brief = ${kind === "normal"} && input.includes("The user requested a handoff") && !input.includes("fixture brief");
+      const overlapInput = ${overlap} && input.includes("TERMINAL_OVERLAP_INPUT");
+      const brief = ${kind === "normal"} && !overlapInput && input.includes("The user requested a handoff") && !input.includes("fixture brief");
       const reply = { role: "assistant", provider: model.provider, model: model.id, api: model.api,
         content: brief ? [{ type: "toolCall", id: "fixture-handoff", name: "handoff", arguments: { brief: "fixture brief" } }]
-          : [{ type: "text", text: "Terminal reply" }],
+          : [{ type: "text", text: overlapInput ? "Overlap reply" : "Terminal reply" }],
         stopReason: brief ? "toolUse" : "stop", timestamp: Date.now(), usage: ${JSON.stringify(usage)} };
       const send = () => { stream.push({ type: "done", reason: reply.stopReason, message: reply }); stream.end(); };
-      if (${screen} && input.includes("The conversation history before this point was compacted")) {
+      if (overlapInput || (${screen && !overlap} && input.includes("The conversation history before this point was compacted"))) {
         const watcher = watch(".", (_kind, file) => {
           if (file === "reply") { watcher.close(); send(); }
         });
         writeFileSync("next-run", "");
+        if (overlapInput) overlapStarted();
       } else queueMicrotask(send);
       return stream;
     }
@@ -3593,6 +3598,16 @@ export default (pi) => {
       if (${screen}) writeFileSync("hold", "");
       else process.stderr.write("HOLD_FOR_QUEUE\\n");
     });
+    if (${overlap}) {
+      await new Promise(resolve => {
+        overlapStarted = resolve;
+        pi.sendMessage({ customType: "fixture-overlap", content: "TERMINAL_OVERLAP_INPUT", display: false }, { triggerTurn: true });
+      });
+    }
+    if (${replacement}) return { compaction: {
+      summary: "Terminal replacement compaction",
+      firstKeptEntryId: null, tokensBefore: event.preparation.tokensBefore,
+    } };
     if (${terminalCase === "hard screen"}) {
       const sm = ctx.sessionManager;
       const save = sm.appendCustomEntry;
@@ -3669,18 +3684,28 @@ finally:
 	const piArgs = [process.execPath, resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"),
 		"-e", fixture, "--model", "queue-test/fixture", "--session", file];
 	const result = spawnSync("python3", [...(screen
-		? [resolve("test/fixtures/reset-notice-screen.py"), tmux!, kind]
+		? [resolve("test/fixtures/reset-notice-screen.py"), tmux!, terminalCase]
 		: ["-c", controller, terminalCase]), ...piArgs], {
-		cwd: root, encoding: "utf8", timeout: 12_000,
+		cwd: root, encoding: "utf8", timeout: 17_000,
 		env: { ...(screen ? { PATH: process.env.PATH, LANG: "C.UTF-8" } : process.env),
 			HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
 	});
 	assert.equal(result.status, 0, `${result.error ?? ""} ${result.stderr}`);
 	if (screen) {
 		const rows = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n");
-		assert.match(rows.at(-1)!, new RegExp(`A ${kind} handoff reset`));
-		assert.doesNotMatch(rows.at(-1)!, /EARLIER_TERMINAL_/);
-		if (kind === "hard") assert.match(rows.at(-1)!, /TERMINAL_QUEUE_INPUT/);
+		if (overlap) {
+			assert.match(rows[1]!, /TERMINAL_OVERLAP_INPUT/);
+			assert.match(rows[1]!, /EARLIER_TERMINAL_/);
+			assert.doesNotMatch(rows[1]!, /A normal handoff reset/);
+		} else {
+			assert.match(rows.at(-1)!, replacement ? /Terminal replacement compaction/ : new RegExp(`A ${kind} handoff reset`));
+			assert.doesNotMatch(rows.at(-1)!, /EARLIER_TERMINAL_/);
+			if (terminalCase === "hard screen") assert.match(rows.at(-1)!, /TERMINAL_QUEUE_INPUT/);
+			if (replacement) {
+				assert.equal(rows.length, 1);
+				assert.match(rows[0]!, /TERMINAL_AFTER_REPLACEMENT/);
+			}
+		}
 		return;
 	}
 	if (terminalCase === "manual abort") {
@@ -4479,7 +4504,7 @@ export default (pi: any) => {
 		}));
 		const brief = scenario === "blank brief" ? " \n " : scenario === "maximum brief" ? "🪵".repeat(6000)
 			: scenario === "oversize brief" ? "🪵".repeat(6001) : " \nExact brief: 🪵\n ";
-		const paused = scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary";
+		const paused = scenario === "context budget" || scenario === "paused explicit" || saveFailure || scenario === "replaced summary" || scenario === "cancelled purpose reused";
 		const notices: string[] = [];
 		const requests: string[][] = [];
 		const providers: string[] = [];
@@ -5297,6 +5322,7 @@ export default (pi: any) => {
 		}
 		if (scenario === "cancelled purpose reused") {
 			await waitUntil(() => notices.some(text => /accepting run stopped/.test(text)), "the normal cancellation is reported");
+			assert.match(notices.find(text => /accepting run stopped/.test(text))!, /Run \/slate handoff .* or \/slate resume/);
 			await session.prompt("/slate handoff --hard");
 			await session.waitForIdle();
 			assert.match(notices.join("\n"), /hard handoff reset complete. Purpose: post-check/);

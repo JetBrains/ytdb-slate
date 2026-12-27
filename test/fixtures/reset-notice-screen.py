@@ -13,7 +13,9 @@ def interrupted(_signal, _frame):
 
 
 signal.signal(signal.SIGTERM, interrupted)
-tmux, kind, *pi = sys.argv[1:]
+tmux, scenario, *pi = sys.argv[1:]
+kind = "normal" if scenario in ("normal screen", "overlap screen") else "hard"
+replacement = scenario == "replacement screen"
 deadline = time.monotonic() + 9
 
 # Keep the socket path short on macOS.
@@ -27,8 +29,8 @@ with tempfile.TemporaryDirectory(prefix="slate-screen-", dir="/tmp") as socket_d
     def screen():
         return run("capture-pane", "-p", "-t", "reset")
 
-    def wait_for(condition, label, until=deadline):
-        while time.monotonic() < until:
+    def wait_for(condition, label):
+        while time.monotonic() < deadline:
             if condition():
                 return
             time.sleep(.025)
@@ -38,17 +40,32 @@ with tempfile.TemporaryDirectory(prefix="slate-screen-", dir="/tmp") as socket_d
         run("send-keys", "-t", "reset", "-l", text)
         run("send-keys", "-t", "reset", "Enter")
 
-    def check_screen(stage):
-        notice = f"slate: {kind} handoff reset complete."
-        wait_for(lambda: notice in screen(),
-                 f"Expected one visible {kind} completion notice {stage}",
-                 min(deadline, time.monotonic() + 1.5))
-        pane = screen()
-        assert pane.count(notice) == 1, pane
-        assert "EARLIER_TERMINAL_" not in pane, pane
-        if kind == "hard":
-            warning = "Warning: slate: the reset is in effect, but Slate could not save its state: Error: SCREEN_SAVE_FAULT"
-            assert pane.count(warning) == 1, pane
+    expected = [] if replacement else [f"slate: {kind} handoff reset complete."]
+    if scenario == "hard screen":
+        expected.append("Warning: slate: the reset is in effect, but Slate could not save its state: Error: SCREEN_SAVE_FAULT")
+    elif scenario == "overlap screen":
+        expected.append("Warning: slate: a run started before Pi stored the reset.")
+    elif replacement:
+        expected.append("Warning: slate: pi stored a replacement compaction.")
+
+    def check_screen(stage, replied=False):
+        def complete():
+            pane = screen()
+            if "Compacted from " not in pane or "EARLIER_TERMINAL_" in pane:
+                return False
+            reply = "Overlap reply" if scenario == "overlap screen" else "Terminal reply"
+            if replied and reply not in pane:
+                return False
+            if any(pane.count(notice) != 1 for notice in expected):
+                return False
+            if replacement:
+                warning = pane.split(expected[0], 1)[1].split("\n\n", 1)[0]
+                return (replied or "PAUSED" in pane) and all(
+                    choice in warning for choice in ("/slate handoff", "/slate resume"))
+            return True
+
+        wait_for(complete, f"Expected each notice exactly once {stage}: {expected}"
+                 + (" with both recovery commands" if replacement else ""))
 
     try:
         run("new-session", "-d", "-s", "reset", "-x", "160", "-y", "32",
@@ -56,14 +73,20 @@ with tempfile.TemporaryDirectory(prefix="slate-screen-", dir="/tmp") as socket_d
         wait_for(lambda: "PAUSED" in screen(), "Pi did not show the starting pause")
         submit("/slate handoff --hard" if kind == "hard" else "/slate handoff")
         wait_for(lambda: Path("hold").exists(), "Pi did not start the reset")
-        if kind == "hard":
+        if scenario == "hard screen":
             submit("TERMINAL_QUEUE_INPUT")
             wait_for(lambda: "Queued message for after compaction" in screen(), "Pi did not queue the input")
         Path("release").touch()
+        if replacement:
+            check_screen("after the redraw")
+            assert not Path("next-run").exists(), "The replacement started a run"
+            submit("/slate resume")
+            wait_for(lambda: "PAUSED" not in screen(), "Pi did not clear the pause")
+            submit("TERMINAL_AFTER_REPLACEMENT")
         wait_for(lambda: Path("next-run").exists(), "Pi did not start the next run")
-        check_screen("after the redraw")
+        if not replacement:
+            check_screen("after the redraw")
         Path("reply").touch()
-        wait_for(lambda: "Terminal reply" in screen(), "Pi did not show the next reply")
-        check_screen("after the next run")
+        check_screen("after the next run", replied=True)
     finally:
         run("kill-server", check=False)
