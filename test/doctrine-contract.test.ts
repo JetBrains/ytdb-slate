@@ -1168,7 +1168,7 @@ test("entry configuration reports either ignored writing key through the shared 
   assert.match((await run("writing-percent-retired", { remindPercent: 10 }))[0] ?? "", /token share to a turn count/);
 });
 
-test("entry configuration validates request pacing and reports the removed shard setting once", { timeout: 5000 }, async () => {
+test("entry configuration reports the ignored shard setting once", { timeout: 5000 }, async () => {
   const run = async (name: string, config: unknown): Promise<string[]> => {
     const cwd = join(scratch, name);
     mkdirSync(join(cwd, ".pi"), { recursive: true });
@@ -1183,10 +1183,6 @@ test("entry configuration validates request pacing and reports the removed shard
     return warnings;
   };
 
-  assert.deepEqual(await run("valid-throttle", { requestThrottle: { enabled: false, maxRequestsPerMinute: 3, baseWaitMs: 1, jitterMs: 0 } }), []);
-  const invalid = await run("invalid-throttle", { requestThrottle: { maxRequestsPerMinute: 0, baseWaitMs: 0 } });
-  assert.equal(invalid.length, 2);
-  assert.match(invalid.join("\n"), /maxRequestsPerMinute[\s\S]*baseWaitMs/);
   const removed = await run("removed-shards", { cacheKeyShards: 3 });
   assert.equal(removed.length, 1);
   assert.match(removed[0] ?? "", /cacheKeyShards 3 is a removed setting and has no effect/);

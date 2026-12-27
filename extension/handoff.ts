@@ -73,6 +73,7 @@ const BRIEF_HEADROOM_TOKENS = 32_768;
 /** Used when the merged settings cannot be read (mirrors pi's own default). */
 const FALLBACK_RESERVE_TOKENS = 16_384;
 const BRIEF_MAX_CHARS = 6000;
+const resetThreadLookup = "Call `threads({parentSession: true})` to list the newest earlier threads. To list threads further back, call `threads` with `before` set to the oldest thread identifier shown. To read a report, pass its episode identifier from the list to `episode`.";
 
 // pi-coding-agent does not re-export ThinkingLevel (it lives in the transitive
 // pi-agent-core package, which is not one of our peer deps) — derive it.
@@ -640,6 +641,7 @@ export function registerSlateHandoff(
 		};
 		store.paused = false;
 		store.pauseReason = undefined;
+		store.recordResetBoundary(owner.sessionId);
 		try {
 			store.appendSnapshot();
 		} catch (error) {
@@ -726,7 +728,7 @@ export function registerSlateHandoff(
 			},
 			request: {
 				marker: `slate-normal-handoff:${randomUUID()}`,
-				text: `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.${focus}\n\nHandoff brief:\n${brief}`,
+				text: `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.${focus}\n\n${resetThreadLookup}\n\nHandoff brief:\n${brief}`,
 				purpose, hasBrief: true,
 			},
 		};
@@ -912,6 +914,7 @@ export function registerSlateHandoff(
 					`Handoff purpose: ${selected}.`,
 					...(focus ? [`Focus: ${focus}`] : []),
 					"Check your Slate records before continuing. The records may be incomplete.",
+					resetThreadLookup,
 					brief ? `Handoff brief:\n${brief}` : "No brief exists.",
 				].join("\n\n"),
 				purpose: selected,

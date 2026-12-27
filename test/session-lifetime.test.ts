@@ -7,7 +7,6 @@ import { join } from "node:path";
 import test from "node:test";
 import "../verification/test-hooks.mjs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createRequestThrottle, type RequestThrottle } from "../extension/request-throttle.ts";
 import type { SlateConfig } from "../extension/state.ts";
 import type { ThreadSessionScope } from "../extension/threads.ts";
 
@@ -87,7 +86,7 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
   };
 }
 
-test("session scope gives distinct workers one shared key and throttle", { timeout: 2000 }, async () => {
+test("session scope gives distinct workers one shared key", { timeout: 2000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), "slate-session-scope-"));
   const opened: ReturnType<typeof session>[] = [];
   const counter = { disposed: 0 };
@@ -97,18 +96,10 @@ test("session scope gives distinct workers one shared key and throttle", { timeo
     opened.push(created);
     return { session: created };
   };
-  let admissions = 0;
-  const throttle: RequestThrottle = {
-    settings: { enabled: true, maxRequestsPerMinute: 12, baseWaitMs: 1000, jitterMs: 1000 },
-    async admit() { admissions++; },
-    async accept<T>(_model: unknown, _signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> { admissions++; return await handoff() as Awaited<T>; },
-    inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
-  };
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "test", providers: { test: "worker" } }] } } } });
   const manager = new ThreadManager(store, {}, undefined, runtime, undefined, {
     promptCacheKey: "slate-session-shared",
-    requestThrottle: throttle,
   });
   const ctx = {
     sessionManager: { getSessionId: () => "session-lifetime" },
@@ -129,14 +120,14 @@ test("session scope gives distinct workers one shared key and throttle", { timeo
       assert.equal(payload.prompt_cache_key, "slate-session-shared");
     }
     assert.equal(opened.length, 2);
-    assert.equal(admissions, 2);
+    assert.deepEqual(opened.map((worker) => worker.delegatedRequests), [1, 1]);
   } finally {
     codingAgentStub.createAgentSession = originalCreateAgentSession;
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test("the cache key and request pacing are two independent switches", { timeout: 2000 }, async (t) => {
+test("the request contract works with the cache key on or off", { timeout: 2000 }, async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "slate-two-switches-"));
   const opened: Array<{ worker: ReturnType<typeof session>; rawStream: unknown }> = [];
   const counter = { disposed: 0 };
@@ -149,7 +140,7 @@ test("the cache key and request pacing are two independent switches", { timeout:
     const created = session(counter, gate);
     (created as { model?: unknown }).model = options.model;
     // The raw stream function, taken BEFORE slate can wrap it. A later identity
-    // comparison therefore shows whether the throttle wrapper was installed.
+    // comparison shows whether Slate installed the request contract.
     opened.push({ worker: created, rawStream: created.agent.streamFunction });
     return { session: created };
   };
@@ -179,54 +170,36 @@ test("the cache key and request pacing are two independent switches", { timeout:
     return payload.prompt_cache_key;
   };
   try {
-    // SWITCH ONE OFF: no cache key, and pacing still reaches the worker.
-    let admissions = 0;
-    const counting: RequestThrottle = {
-      settings: { enabled: true, maxRequestsPerMinute: 12, baseWaitMs: 1000, jitterMs: 1000 },
-      async admit() { admissions++; },
-      async accept<T>(_model: unknown, _signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> { admissions++; return await handoff() as Awaited<T>; },
-      inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
-    };
-    const pacingOnly = managerWith(
-      { cacheKeyEnabled: false },
-      { promptCacheKey: "slate-session-withheld", requestThrottle: counting },
-    );
-    await pacingOnly.dispatch({ ...TEST_ROUTE, task: "pacing only", type: "general" }, ctx, t.signal);
+    const noKey = managerWith({ cacheKeyEnabled: false }, { promptCacheKey: "slate-session-withheld" });
+    await noKey.dispatch({ ...TEST_ROUTE, task: "without key", type: "general" }, ctx, t.signal);
     const first = opened[0]!;
     assert.equal(await payloadKey(first.worker), undefined, "a disabled cache key must not reach the payload");
-    assert.notStrictEqual(first.worker.agent.streamFunction, first.rawStream, "pacing must be installed with the cache key off");
-    assert.equal(admissions, 1, "the dispatch request must pass the limiter with the cache key off");
+    assert.notStrictEqual(first.worker.agent.streamFunction, first.rawStream, "the request contract works without a cache key");
 
-    // SWITCH TWO ABSENT: the cache key without any limiter.
     const keyOnly = managerWith({}, { promptCacheKey: "slate-session-key-only" });
     await keyOnly.dispatch({ ...TEST_ROUTE, task: "key only", type: "general" }, ctx, t.signal);
     const second = opened[1]!;
     assert.equal(await payloadKey(second.worker), "slate-session-key-only");
-    assert.notStrictEqual(second.worker.agent.streamFunction, second.rawStream, "the request contract remains installed without a limiter");
-    assert.equal(admissions, 1, "a worker without a limiter must not reach another session's limiter");
+    assert.notStrictEqual(second.worker.agent.streamFunction, second.rawStream);
 
-    // BOTH ON, PACING DISABLED BY ITS OWN SETTING: the key still reaches the
-    // payload, requests never wait, and the limiter keeps no state.
-    const disabled = createRequestThrottle({ enabled: false, maxRequestsPerMinute: 1, baseWaitMs: 1000, jitterMs: 1000 });
-    const both = managerWith({}, { promptCacheKey: "slate-session-both", requestThrottle: disabled });
-    const bothDispatch = both.dispatch({ ...TEST_ROUTE, task: "both", type: "general" }, ctx, t.signal);
+    const busy = managerWith({}, { promptCacheKey: "slate-session-both" });
+    const busyDispatch = busy.dispatch({ ...TEST_ROUTE, task: "many requests", type: "general" }, ctx, t.signal);
     await disabledPromptEntered.promise;
     const third = opened[2]!;
     assert.equal(await payloadKey(third.worker), "slate-session-both");
     assert.notStrictEqual(third.worker.agent.streamFunction, third.rawStream);
-    assert.deepEqual(disabled.inspect(), { models: 0, timestamps: 0, waiters: 0 });
 
     const before = third.worker.delegatedRequests;
-    for (let i = 0; i < 5; i++) {
-      await third.worker.agent.streamFunction(openaiModel, {}, {
+    for (let i = 0; i < 16; i++) {
+      const result = third.worker.agent.streamFunction(openaiModel, {}, {
         signal: t.signal,
         reasoning: third.worker.thinkingLevel === "off" ? undefined : third.worker.thinkingLevel,
       });
+      assert.equal(third.worker.delegatedRequests, before + i + 1, "each request reaches the stream before yielding");
+      await result;
     }
-    assert.equal(third.worker.delegatedRequests, before + 5, "all five disabled-throttle requests must reach the underlying handoff");
-    assert.deepEqual(disabled.inspect(), { models: 0, timestamps: 0, waiters: 0 });
     disabledPromptRelease.resolve();
-    await bothDispatch;
+    await busyDispatch;
   } finally {
     disabledPromptRelease.resolve();
     codingAgentStub.createAgentSession = originalCreateAgentSession;

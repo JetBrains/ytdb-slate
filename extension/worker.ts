@@ -50,7 +50,6 @@ import { REVIEW_WRITE_SCOPE_DOC } from "./paths.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
 import type { LogicalModelEffort } from "./logical-model-definitions.ts";
 import type { RecoveryCandidate } from "./logical-model-recovery.ts";
-import { RequestThrottleAbort, type RequestThrottle } from "./request-throttle.ts";
 import { createWorkerReminderRuntime } from "./worker-reminder.ts";
 import { createWorkerStep, WORKER_STEP_COMPONENT, WORKER_STEP_SOURCE, WORKER_STEP_TOOL } from "./worker-step.ts";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
@@ -252,10 +251,11 @@ function installPromptCacheKey(session: WorkerSession, promptCacheKey?: string):
 type WorkerStreamFunction = WorkerSession["agent"]["streamFunction"];
 
 export const WORKER_REQUEST_CONTRACT_ERROR = "Slate route contract violation.";
+export const WORKER_REQUEST_STOP_ERROR = "Slate did not send the request because it was cancelled or its action had ended.";
 const WORKER_LIFECYCLE_CLOSED_ERROR = "Slate worker lifecycle is closed.";
 
 export interface WorkerRequestContract {
-	/** Aborted exactly once when lifecycle ownership ends. Pacing waits observe it. */
+	/** Aborted exactly once when lifecycle ownership ends. */
 	readonly invalidationSignal: AbortSignal;
 	readonly ownerSignal?: AbortSignal;
 	expect(candidate: Pick<RecoveryCandidate, "provider" | "model" | "effort">): void;
@@ -353,70 +353,23 @@ function workerRequestOptions(
 }
 
 /**
- * Put the session's request throttle in front of every provider request.
+ * Check every worker request at Pi's stream function. The stream options carry
+ * the request signal. The onPayload callback does not receive that signal, and
+ * history compaction and branch summaries call the stream function without that callback.
  *
- * WHY THE STREAM FUNCTION, and not `onPayload`:
- *  · the stream function receives the run's ABORT SIGNAL in its options, so the
- *    wait can be cancelled; `onPayload` receives only a payload and a model
- *    (pi-ai types.d.ts), so a wait there could not be cancelled;
- *  · pi's history compaction and branch summarization call
- *    `this.agent.streamFunction` directly (pi-coding-agent
- *    dist/core/agent-session.js lines 2305 and 3443) and their options are built
- *    WITHOUT `onPayload` (dist/core/compaction/compaction.js
- *    createSummarizationOptions, lines 463–469), so a throttle on `onPayload` would miss every
- *    worker history summary, which the approved design includes;
- *  · the wait happens BEFORE the SDK converts the conversation into a provider
- *    payload, so a waiting request holds no converted copy (PF5).
- *
- * In pi 1.10.0, createAgentSession marks its installed stream function through
- * markRuntimeStreamFunction (dist/core/sdk.js:290).
- * AgentSession._getSummarizationRequestAuth skips credential pre-resolution
- * only for a marked function (dist/core/agent-session.js).
- * Slate replaces that function without carrying its mark. Worker summaries
- * take the fallback branch and receive the resolved credential as an explicit
- * apiKey. Issue #591 tracks the repair.
- * The strict branch still tests agent.streamFunction === streamSimple.
- * Fresh workers use a different function. test/request-throttle-worker.test.ts
- * checks that identity, not preservation of runtime-owned authentication.
- *
- * A THROWN admission error is NOT swallowed. A cancelled wait rejects, pi turns
- * the rejection into the same aborted or errored assistant outcome it produces
- * for a provider failure (pi-agent-core dist/agent.js:368 handleRunFailure), and no
- * request is sent.
+ * Pi marks its runtime stream function so summaries can skip credential
+ * resolution. This wrapper does not carry the mark. Pi resolves the summary
+ * credential and passes it as apiKey. Issue #591 tracks this behavior.
  */
-export function installRequestThrottle(
-	session: WorkerSession,
-	throttle: RequestThrottle,
-	contract?: WorkerRequestContract,
-): void {
-	const previous: WorkerStreamFunction = session.agent.streamFunction;
-	const handoff = (model: Parameters<WorkerStreamFunction>[0], context: Parameters<WorkerStreamFunction>[1], options: Parameters<WorkerStreamFunction>[2]) =>
-		contract === undefined
-			? previous(model, context, options)
-			: contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
-	session.agent.streamFunction = (model, context, options) => {
-		const requestSignal = options?.signal;
-		const waitSignal = contract === undefined
-			? requestSignal
-			: requestSignal === undefined
-				? contract.invalidationSignal
-				: AbortSignal.any([requestSignal, contract.invalidationSignal]);
-		const pending = throttle.accept(model, waitSignal, () => handoff(model, context, options));
-		if (contract === undefined) return pending;
-		return pending.catch((error: unknown) => {
-			// Lifecycle invalidation owns this wake-up. Keep Pi's caller abort distinct.
-			if (error instanceof RequestThrottleAbort && contract.invalidationSignal.aborted && requestSignal?.aborted !== true) {
-				throw new Error(WORKER_REQUEST_CONTRACT_ERROR);
-			}
-			throw error;
-		});
-	};
-}
-
 export function installWorkerRequestContract(session: WorkerSession, contract: WorkerRequestContract): void {
 	const previous: WorkerStreamFunction = session.agent.streamFunction;
-	session.agent.streamFunction = (model, context, options) =>
-		contract.accept(model, options?.reasoning, options?.signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
+	session.agent.streamFunction = (model, context, options) => {
+		const signal = options?.signal;
+		if (signal?.aborted === true || contract.ownerSignal?.aborted === true || contract.invalidationSignal.aborted) {
+			throw new Error(WORKER_REQUEST_STOP_ERROR);
+		}
+		return contract.accept(model, options?.reasoning, signal, () => previous(model, context, workerRequestOptions(options, contract.ownerSignal)));
+	};
 }
 
 /**
@@ -519,7 +472,6 @@ export async function openWorkerSession(opts: {
 	reviewGuidance?: string; // complete selected implementation instructions, loaded before thread creation
 	changeGuidance?: string; // immutable captured change-level rules, without an action path
 	promptCacheKey?: string; // the main session's shared OpenAI Responses cache-routing key
-	requestThrottle?: RequestThrottle; // the main session's shared per-model request throttle
 	requestContract?: WorkerRequestContract; // action-local expected pair and accepted attribution
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
@@ -950,10 +902,7 @@ export async function openWorkerSession(opts: {
 			trackManaged(() => originalSendCustomMessage(...args))) as typeof session.sendCustomMessage;
 	}
 	if (opts.promptCacheKey !== undefined) installPromptCacheKey(workerSession, opts.promptCacheKey);
-	// Installed INDEPENDENTLY of the cache key above: the two switches are
-	// separate, so a project may keep either one without the other.
-	if (opts.requestThrottle !== undefined) installRequestThrottle(workerSession, opts.requestThrottle, opts.requestContract);
-	else if (opts.requestContract !== undefined) installWorkerRequestContract(workerSession, opts.requestContract);
+	if (opts.requestContract !== undefined) installWorkerRequestContract(workerSession, opts.requestContract);
 
 	// bindExtensions has not installed its listener yet. Keep cleanup errors
 	// visible if provider inheritance fails in this partial-startup window.

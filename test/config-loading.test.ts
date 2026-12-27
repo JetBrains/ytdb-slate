@@ -11,7 +11,6 @@ import { loadPromptDocs } from "../extension/prompt-docs.ts";
 import { TRACK_WORKFLOW_DOC } from "../extension/paths.ts";
 import { sanitizeCacheKeyEnabled, sanitizeWorkflowConfig, warnRemovedCacheKeyShards, type SlateSnapshot } from "../extension/state.ts";
 import { ThreadManager } from "../extension/threads.ts";
-import { sanitizeRequestThrottle, REQUEST_THROTTLE_DEFAULTS } from "../extension/request-throttle.ts";
 
 function fixture(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), "slate-config-"));
@@ -235,7 +234,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
   api.getAllTools = () => registrations.map(({ name, parameters }) => ({ name, parameters }));
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => true,
     isIdle: () => true,
-    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: { find: () => undefined }, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {} },
   } as unknown as ExtensionContext;
   slateExtension(api as unknown as ExtensionAPI);
@@ -409,9 +408,7 @@ test("restart and handoff load complete results without separate warnings", { ti
 test("invalid object settings warn and complete real entry startup through either permitted source", { timeout: 10000 }, async (t) => {
   const cases = [
     { cacheKeyEnabled: {} }, { cacheKeyShards: {} },
-    { requestThrottle: { enabled: {} } }, { requestThrottle: { maxRequestsPerMinute: {} } },
-    { requestThrottle: { baseWaitMs: {} } }, { requestThrottle: { jitterMs: {} } },
-    { requestThrottle: [{}] }, { workflow: { asyncThreadScheduling: "true" } },
+    { workflow: { asyncThreadScheduling: "true" } },
   ];
   for (const trusted of [true, false]) {
     for (const invalid of cases) {
@@ -423,7 +420,6 @@ test("invalid object settings warn and complete real entry startup through eithe
         const parsed = JSON.parse(JSON.stringify(invalid));
         assert.equal(sanitizeCacheKeyEnabled(parsed.cacheKeyEnabled, warn), true);
         warnRemovedCacheKeyShards(parsed.cacheKeyShards, warn);
-        assert.deepEqual(sanitizeRequestThrottle(parsed.requestThrottle, warn), REQUEST_THROTTLE_DEFAULTS);
         sanitizeWorkflowConfig(parsed.workflow, warn);
         const api = new Api();
         const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
@@ -438,7 +434,6 @@ test("invalid object settings warn and complete real entry startup through eithe
           assert.deepEqual(f.warnings, expectedWarnings);
           const loaded = f.load(trusted);
           assert.equal(sanitizeCacheKeyEnabled(loaded.cacheKeyEnabled, () => {}), true);
-          assert.deepEqual(sanitizeRequestThrottle(loaded.requestThrottle, () => {}), REQUEST_THROTTLE_DEFAULTS);
           await api.commands.get("slate").handler("effective", ctx);
           assert.match(f.warnings.at(-1)!, /sol-6\.2/);
           assert.doesNotMatch(f.warnings.at(-1)!, /Status: blocked|No parent-session runtime/);
@@ -495,7 +490,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   const statuses: string[] = [];
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => false,
     isIdle: () => true,
-    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+    sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: { find: () => undefined }, getContextUsage: () => undefined,
     ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus: (_key: string, value: string) => statuses.push(value), theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
   } as unknown as ExtensionContext;
   slateExtension(api as unknown as ExtensionAPI);

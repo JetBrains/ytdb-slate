@@ -14,9 +14,6 @@ import { isLogicalModelName, type LogicalModelEffort } from "./logical-model-def
 /** Compatibility name for Pi's complete thinking-level vocabulary. */
 export type ThinkingLevel = LogicalModelEffort;
 import type { ObservationRecord } from "./observations.ts";
-// TYPE-ONLY, like the effort vocabulary above: the request-throttle module owns
-// its own config shape and sanitizer, and this import is erased at load time.
-import type { RequestThrottleConfig, SanitizedRequestThrottle } from "./request-throttle.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import { isTranscriptReference, openTranscript } from "./transcript-file.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
@@ -209,6 +206,7 @@ export interface SlateSnapshot {
 	episodes: EpisodeRecord[];
 	/** Highest allocated generated thread ordinal. Absent snapshots derive it from records. */
 	threadSeq?: number;
+	resetBoundaries?: [sessionId: string, ordinal: number][];
 	/** Current visible workflow folder, if a change is open. */
 	currentChange?: string;
 	/** Session that may write to the current change. */
@@ -395,6 +393,14 @@ export function sanitizeCacheKeyEnabled(raw: unknown, warn: (msg: string) => voi
 	return true;
 }
 
+/** Validate the context window notice switch. */
+export function sanitizeContextWindowCheck(raw: unknown, warn: (msg: string) => void): boolean {
+	if (raw === undefined) return true;
+	if (typeof raw === "boolean") return raw;
+	warn(`slate: ignoring contextWindowCheck ${quotedWorkflowValue(raw)} — expected a boolean. Using true.`);
+	return true;
+}
+
 /**
  * Report the REMOVED cache-key partitioning setting and ignore it.
  *
@@ -408,6 +414,11 @@ export function warnRemovedCacheKeyShards(raw: unknown, warn: (msg: string) => v
 	warn(
 		`slate: cacheKeyShards ${sanitizeForNotify(String(raw))} is a removed setting and has no effect. Remove it from slate.json. Slate uses one prompt cache key for each main session.`,
 	);
+}
+
+export function warnRemovedRequestThrottle(raw: unknown, warn: (msg: string) => void): void {
+	if (raw === undefined) return;
+	warn("slate: requestThrottle is a removed setting and has no effect. Remove it from slate.json. Slate does not limit the rate of worker requests.");
 }
 
 /**
@@ -536,6 +547,7 @@ export const ADOPTED_SNAPSHOT_FIELDS = {
 	threads: true,
 	episodes: true,
 	threadSeq: true,
+	resetBoundaries: true,
 	currentChange: true,
 	changeOwnerSessionId: true,
 	sourceChange: true,
@@ -900,8 +912,9 @@ export interface SlateConfig {
 	workerTools?: string[];
 	workerExtensions?: string[]; // regex patterns selecting which of the HOST session's pi extensions worker threads may load (default [] = none); see worker-extensions.ts
 	cacheKeyEnabled?: boolean; // set false to disable prompt cache keys entirely (default true)
+	contextWindowCheck?: boolean; // default true
 	cacheKeyShards?: number; // REMOVED partitioning setting: accepted, reported once at session load, and ignored
-	requestThrottle?: RequestThrottleConfig | SanitizedRequestThrottle; // raw or session-sanitized per-model worker request pacing — see request-throttle.ts
+	requestThrottle?: unknown; // accepted and ignored
 	maxConcurrent?: number; // per-manager action cap, validated as a positive safe integer with fallback 8. See docs/design-principles.md §5.
 	pauseThresholdPercent?: number; // DEPRECATED: legacy percent-based auto-pause (default 40); applies only when set AND contextBudget is absent or entirely invalid (invalid sanitizes to absent — a partially invalid object stays budget mode)
 	contextBudget?: number | ContextBudgetObject; // A number sets the token budget. An empty object uses the 400,000-token default.
@@ -922,6 +935,7 @@ export class SlateStore {
 	episodes = new Map<string, EpisodeRecord>();
 	private threadSeq = 0;
 	private reservedThreadSeq = 0;
+	readonly resetBoundaries = new Map<string, number[]>();
 	currentChange?: string;
 	changeOwnerSessionId?: string;
 	sourceChange?: string;
@@ -959,12 +973,24 @@ export class SlateStore {
 		this.pi = pi;
 	}
 
-	nextThreadId(): string {
+	private highestThreadOrdinal(): number {
 		let max = Math.max(this.threadSeq, this.reservedThreadSeq);
 		for (const id of this.threads.keys()) {
 			const ordinal = canonicalThreadOrdinal(id);
 			if (ordinal !== undefined) max = Math.max(max, ordinal);
 		}
+		return max;
+	}
+
+	recordResetBoundary(sessionId: string): void {
+		const ordinal = this.highestThreadOrdinal();
+		const boundaries = this.resetBoundaries.get(sessionId);
+		if (!boundaries) this.resetBoundaries.set(sessionId, [ordinal]);
+		else if (ordinal > boundaries.at(-1)!) boundaries.push(ordinal);
+	}
+
+	nextThreadId(): string {
+		const max = this.highestThreadOrdinal();
 		if (max === Number.MAX_SAFE_INTEGER) throw new Error("Slate has no unused thread IDs in this session.");
 		return `t${max + 1}`;
 	}
@@ -985,6 +1011,9 @@ export class SlateStore {
 			}),
 			episodes: [...this.episodes.values()],
 			threadSeq: this.threadSeq,
+			...(this.resetBoundaries.size ? {
+				resetBoundaries: [...this.resetBoundaries].flatMap(([id, ordinals]) => ordinals.map((ordinal): [string, number] => [id, ordinal])),
+			} : {}),
 			...(this.currentChange ? { currentChange: this.currentChange, changeOwnerSessionId: this.changeOwnerSessionId, sourceChange: this.sourceChange } : {}),
 			orchestratorMode: this.orchestratorMode,
 			paused: this.paused,
@@ -1068,6 +1097,7 @@ export class SlateStore {
 		this.threads.clear();
 		this.episodes.clear();
 		this.threadSeq = 0;
+		this.resetBoundaries.clear();
 		this.currentChange = undefined;
 		this.changeOwnerSessionId = undefined;
 		this.sourceChange = undefined;
@@ -1086,6 +1116,21 @@ export class SlateStore {
 		this.carriedCostUsd = latest.carriedCostUsd ?? 0;
 		this.threadSeq = counter(latest.threadSeq) ?? 0;
 		const dropped: string[] = [];
+		if (latest.resetBoundaries !== undefined) {
+			const entries: unknown[] = Array.isArray(latest.resetBoundaries) ? latest.resetBoundaries : [latest.resetBoundaries];
+			for (const entry of entries) {
+				const [id, raw] = Array.isArray(entry) && entry.length === 2 ? entry : [];
+				const ordinal = counter(raw);
+				if (typeof id !== "string" || !id || ordinal === undefined) {
+					dropped.push("reset boundary: ignoring invalid session identifier or ordinal");
+					continue;
+				}
+				const boundaries = this.resetBoundaries.get(id);
+				if (boundaries) boundaries.push(ordinal);
+				else this.resetBoundaries.set(id, [ordinal]);
+			}
+			for (const boundaries of this.resetBoundaries.values()) boundaries.sort((a, b) => a - b);
+		}
 		if (latest.currentChange !== undefined) {
 			if (isChangeFolder(latest.currentChange)) this.currentChange = latest.currentChange;
 			else dropped.push("change: ignoring invalid currentChange folder name");

@@ -29,7 +29,7 @@
  * logical names. `router.compressor.models` is an
  * independent ordered list. Legacy physical router, episodeModel, and
  * modelFailover keys are reported and ignored without migration. Context-budget,
- * worker-extension, workflow, prompt, cache, request-throttle, and writing
+ * worker-extension, workflow, prompt, cache, and writing
  * settings remain independent.
  */
 
@@ -55,12 +55,13 @@ import { createTerminalNotificationChannels } from "./notification-terminal.ts";
 import { createPushNotificationChannel } from "./notification-push.ts";
 import {
 	sanitizeCacheKeyEnabled,
+	sanitizeContextWindowCheck,
 	sanitizeThreadDevMode,
 	sanitizeWorkflowConfig,
 	SlateStore,
 	warnRemovedCacheKeyShards,
+	warnRemovedRequestThrottle,
 } from "./state.ts";
-import { createRequestThrottle, sanitizeRequestThrottle } from "./request-throttle.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
 import { defaultRow } from "./render.ts";
@@ -108,10 +109,9 @@ export default function (pi: ExtensionAPI) {
 		],
 	});
 
-	// One prompt-cache key and one request throttle belong to this main session.
+	// One prompt-cache key belongs to this main session.
 	let sessionScope: ThreadSessionScope = {
 		promptCacheKey: createSessionPromptCacheKey(),
-		requestThrottle: createRequestThrottle(),
 	};
 
 	let panel: ReturnType<typeof createThreadPanelSession> | undefined;
@@ -135,6 +135,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		resetContextWindowCheck();
 		transcript.shutdown();
 		panel?.shutdown();
 		panel = undefined;
@@ -163,11 +164,10 @@ export default function (pi: ExtensionAPI) {
 		config.contextBudget = sanitizeContextBudget(config.contextBudget, warn);
 		config.workerExtensions = sanitizeWorkerExtensions(config.workerExtensions, warn);
 		config.cacheKeyEnabled = sanitizeCacheKeyEnabled(config.cacheKeyEnabled, warn);
+		config.contextWindowCheck = sanitizeContextWindowCheck(config.contextWindowCheck, warn);
 		config.threadDevMode = sanitizeThreadDevMode(config.threadDevMode, warn);
-		// Cache-key partitioning is removed. Keep request pacing independent of key injection.
 		warnRemovedCacheKeyShards(config.cacheKeyShards, warn);
-		const requestThrottleSettings = sanitizeRequestThrottle(config.requestThrottle, warn);
-		config.requestThrottle = requestThrottleSettings;
+		warnRemovedRequestThrottle(config.requestThrottle, warn);
 		config.writing = sanitizeWritingConfig(config.writing, warn);
 		config.workflow = sanitizeWorkflowConfig(config.workflow, warn);
 		if (config.contextBudget !== undefined && config.pauseThresholdPercent !== undefined) {
@@ -219,10 +219,9 @@ export default function (pi: ExtensionAPI) {
 		// tracker even if a later session_start replaces the module variables above — a
 		// manager orphaned by a session swap must not start answering with a newer
 		// session's frozen candidate list or a newer base model.
-		// Fresh cache key and request budget for this parent session.
+		// Fresh cache key for this parent session.
 		sessionScope = {
 			promptCacheKey: createSessionPromptCacheKey(),
-			requestThrottle: createRequestThrottle(requestThrottleSettings),
 		};
 		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
 		commitCodemodeLimit(BigInt(config.maxConcurrent) * BigInt(WORKER_SCRIPT_SLOTS));
@@ -303,7 +302,7 @@ export default function (pi: ExtensionAPI) {
 	recovering = failover.recovering;
 	notifications.registerSettlement();
 
-	registerSlateMode(
+	const resetContextWindowCheck = registerSlateMode(
 		pi,
 		store,
 		handoff,

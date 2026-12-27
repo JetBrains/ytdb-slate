@@ -520,29 +520,37 @@ The separate principle-table row contains 145 bytes without its final line feed.
 A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.
 The complete design-principles.md document adds 606 bytes for P14.
 
-## Using GPT-6.1 Sol's full 1.05M window
+## Using a larger window for GPT-6.1 Sol
 
-OpenAI documents a 1,050,000-token context window for `gpt-6.1-sol`.
-Pi registers `openai/gpt-6.1-sol` with a 272,000-token window and a maximum
-output of 128,000 tokens.
+OpenAI accepts at most 922,000 input tokens for `gpt-6.1-sol`.
+Pi registers `openai/gpt-6.1-sol` with a 272,000-token window and a maximum output of 128,000 tokens.
 The registered window equals the long-context pricing boundary.
-To use the larger window, first set `modelOverrides` in pi's custom-models
-file, `~/.pi/agent/models.json`. Pi ignores this block in `settings.json`
-without a message.
+
+Pi replaces older messages with a summary during compaction.
+Pi compacts when the token count is above the registered window minus the reserve.
+The default reserve is 16,384 tokens.
+With a 1,050,000-token window, Pi compacts above 1,033,616 tokens.
+That threshold exceeds the input limit.
+Use a 922,000-token window so Pi compacts above 905,616 tokens with the default reserve.
+
+First, set `modelOverrides` in `models.json` in Pi's agent directory, normally `~/.pi/agent/models.json`.
+Merge this block into the file if it exists.
+The [context window notice](configuration.md#context-window-notice) shows the path and the settings for affected models.
 
 ```json
 {
   "providers": {
     "openai": {
       "modelOverrides": {
-        "gpt-6.1-sol": { "contextWindow": 1050000 }
+        "gpt-6.1-sol": { "contextWindow": 922000 }
       }
     }
   }
 }
 ```
 
-Second, raise the Slate budget with an override in `.pi/slate.json`.
+Second, if you also want a higher Slate pause budget, add the override below.
+Use `slate.json` in Pi's agent directory or `.pi/slate.json` in a trusted project.
 Keep the full nested form shown below.
 A bare `{"match": …, "tokens": …}` used as the `contextBudget` value sets
 a global token budget. Slate drops its `match`.
@@ -552,22 +560,24 @@ Slate reports a warning about the unknown key.
 {
   "contextBudget": {
     "overrides": [
-      { "match": "openai/gpt-6\\.1-sol", "tokens": 900000 }
+      { "match": "openai/gpt-6\\.1-sol", "tokens": 850000 }
     ]
   }
 }
 ```
 
-With the default 16,384-token compaction reserve, the clamp allows
-1,000,848 tokens for this window. The configured 900,000-token budget binds.
-That budget is about 85.7% of the 1,050,000-token window.
+Then restart Pi to apply both edits in a new session.
+If you edited only `models.json`, you can also open `/model`, wait for the list to refresh and select the model again.
+
+With the default 16,384-token compaction reserve, Slate caps the budget at 872,848 tokens for this window.
+The configured 850,000-token budget is below that cap.
+That budget is about 92.2% of the 922,000-token window.
 
 WARNING: every request above 272,000 input tokens uses the long-context
 rates listed above for the full request.
 
 Logical-model routing does not change this context-window setting. Pi's registry
-remains the runtime source for context capacity. Slate validates permitted routes
-against that registry but does not compare it with a second profile window.
+remains the runtime source for context capacity.
 
 Compression requests are the one exception. On an OpenAI GPT-6-or-later route, a
 compression request uses a context window of at least 1,050,000 tokens, as
@@ -650,7 +660,7 @@ Phases 5 and 6 add 117 bytes to each maximum limit.
 The review document reflow approval sets 66 growth ceilings to measured values after removing the prior review text measurement change.
 The table shows the full measured sizes.
 The review document reflow approval permits no other increase.
-Ordinary research with publishing off measures 93,588 required and 179,337 maximum bytes.
+Ordinary research with publishing off measures 93,588 required and 179,237 maximum bytes.
 Its limits are 93,588 required and 179,337 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -727,42 +737,42 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 
 | Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. Research | off | ordinary | 93588 | 23397 | 93588 | 23397 | 179337 | 44835 | 179337 | 44835 |
-| 1. Research | off | nested | 108909 | 27228 | 130031 | 32508 | 194658 | 48665 | 233984 | 58496 |
-| 1. Research | on | ordinary | 105100 | 26275 | 105100 | 26275 | 190849 | 47713 | 190849 | 47713 |
-| 1. Research | on | nested | 120421 | 30106 | 146875 | 36719 | 206170 | 51543 | 250828 | 62707 |
-| 2. Risk assessment | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215446 | 53862 | 215446 | 53862 |
-| 2. Risk assessment | off | nested | 145018 | 36255 | 168576 | 42144 | 230767 | 57692 | 242768 | 60692 |
-| 2. Risk assessment | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226958 | 56740 | 226958 | 56740 |
-| 2. Risk assessment | on | nested | 156530 | 39133 | 185420 | 46355 | 242279 | 60570 | 259612 | 64903 |
-| 3. Design validation | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215446 | 53862 | 215446 | 53862 |
-| 3. Design validation | off | nested | 145018 | 36255 | 168576 | 42144 | 230767 | 57692 | 242768 | 60692 |
-| 3. Design validation | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226958 | 56740 | 226958 | 56740 |
-| 3. Design validation | on | nested | 156530 | 39133 | 185420 | 46355 | 242279 | 60570 | 259612 | 64903 |
-| 4. Focus reconfirmation | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215446 | 53862 | 215446 | 53862 |
-| 4. Focus reconfirmation | off | nested | 145018 | 36255 | 168576 | 42144 | 230767 | 57692 | 242768 | 60692 |
-| 4. Focus reconfirmation | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226958 | 56740 | 226958 | 56740 |
-| 4. Focus reconfirmation | on | nested | 156530 | 39133 | 185420 | 46355 | 242279 | 60570 | 259612 | 64903 |
-| 5. Adversarial design review | off | ordinary | 153861 | 38466 | 153861 | 38466 | 267493 | 66874 | 267493 | 66874 |
-| 5. Adversarial design review | off | nested | 169182 | 42296 | 192928 | 48232 | 282814 | 70704 | 296293 | 74074 |
-| 5. Adversarial design review | on | ordinary | 165373 | 41344 | 165373 | 41344 | 279005 | 69752 | 279005 | 69752 |
-| 5. Adversarial design review | on | nested | 180694 | 45174 | 209772 | 52443 | 294326 | 73582 | 313137 | 78285 |
-| 6. Final design approval | off | ordinary | 153861 | 38466 | 153861 | 38466 | 267493 | 66874 | 267493 | 66874 |
-| 6. Final design approval | off | nested | 169182 | 42296 | 192928 | 48232 | 282814 | 70704 | 296293 | 74074 |
-| 6. Final design approval | on | ordinary | 165373 | 41344 | 165373 | 41344 | 279005 | 69752 | 279005 | 69752 |
-| 6. Final design approval | on | nested | 180694 | 45174 | 209772 | 52443 | 294326 | 73582 | 313137 | 78285 |
-| 7. Track loop | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295391 | 73848 | 309373 | 77344 |
-| 7. Track loop | off | nested | 193745 | 48437 | 217559 | 54390 | 295391 | 73848 | 309373 | 77344 |
-| 7. Track loop | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306903 | 76726 | 326218 | 81555 |
-| 7. Track loop | on | nested | 205257 | 51315 | 234403 | 58601 | 306903 | 76726 | 326218 | 81555 |
-| 8. Final acceptance | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295391 | 73848 | 309373 | 77344 |
-| 8. Final acceptance | off | nested | 193745 | 48437 | 217559 | 54390 | 295391 | 73848 | 309373 | 77344 |
-| 8. Final acceptance | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306903 | 76726 | 326218 | 81555 |
-| 8. Final acceptance | on | nested | 205257 | 51315 | 234403 | 58601 | 306903 | 76726 | 326218 | 81555 |
-| 9. Delivery | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295391 | 73848 | 309373 | 77344 |
-| 9. Delivery | off | nested | 193745 | 48437 | 217559 | 54390 | 295391 | 73848 | 309373 | 77344 |
-| 9. Delivery | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306903 | 76726 | 326218 | 81555 |
-| 9. Delivery | on | nested | 205257 | 51315 | 234403 | 58601 | 306903 | 76726 | 326218 | 81555 |
+| 1. Research | off | ordinary | 93588 | 23397 | 93588 | 23397 | 179237 | 44810 | 179337 | 44835 |
+| 1. Research | off | nested | 108909 | 27228 | 130031 | 32508 | 194558 | 48640 | 233984 | 58496 |
+| 1. Research | on | ordinary | 105100 | 26275 | 105100 | 26275 | 190749 | 47688 | 190849 | 47713 |
+| 1. Research | on | nested | 120421 | 30106 | 146875 | 36719 | 206070 | 51518 | 250828 | 62707 |
+| 2. Risk assessment | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215346 | 53837 | 215446 | 53862 |
+| 2. Risk assessment | off | nested | 145018 | 36255 | 168576 | 42144 | 230667 | 57667 | 242768 | 60692 |
+| 2. Risk assessment | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226858 | 56715 | 226958 | 56740 |
+| 2. Risk assessment | on | nested | 156530 | 39133 | 185420 | 46355 | 242179 | 60545 | 259612 | 64903 |
+| 3. Design validation | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215346 | 53837 | 215446 | 53862 |
+| 3. Design validation | off | nested | 145018 | 36255 | 168576 | 42144 | 230667 | 57667 | 242768 | 60692 |
+| 3. Design validation | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226858 | 56715 | 226958 | 56740 |
+| 3. Design validation | on | nested | 156530 | 39133 | 185420 | 46355 | 242179 | 60545 | 259612 | 64903 |
+| 4. Focus reconfirmation | off | ordinary | 129697 | 32425 | 129697 | 32425 | 215346 | 53837 | 215446 | 53862 |
+| 4. Focus reconfirmation | off | nested | 145018 | 36255 | 168576 | 42144 | 230667 | 57667 | 242768 | 60692 |
+| 4. Focus reconfirmation | on | ordinary | 141209 | 35303 | 141209 | 35303 | 226858 | 56715 | 226958 | 56740 |
+| 4. Focus reconfirmation | on | nested | 156530 | 39133 | 185420 | 46355 | 242179 | 60545 | 259612 | 64903 |
+| 5. Adversarial design review | off | ordinary | 153861 | 38466 | 153861 | 38466 | 267393 | 66849 | 267493 | 66874 |
+| 5. Adversarial design review | off | nested | 169182 | 42296 | 192928 | 48232 | 282714 | 70679 | 296293 | 74074 |
+| 5. Adversarial design review | on | ordinary | 165373 | 41344 | 165373 | 41344 | 278905 | 69727 | 279005 | 69752 |
+| 5. Adversarial design review | on | nested | 180694 | 45174 | 209772 | 52443 | 294226 | 73557 | 313137 | 78285 |
+| 6. Final design approval | off | ordinary | 153861 | 38466 | 153861 | 38466 | 267393 | 66849 | 267493 | 66874 |
+| 6. Final design approval | off | nested | 169182 | 42296 | 192928 | 48232 | 282714 | 70679 | 296293 | 74074 |
+| 6. Final design approval | on | ordinary | 165373 | 41344 | 165373 | 41344 | 278905 | 69727 | 279005 | 69752 |
+| 6. Final design approval | on | nested | 180694 | 45174 | 209772 | 52443 | 294226 | 73557 | 313137 | 78285 |
+| 7. Track loop | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295291 | 73823 | 309373 | 77344 |
+| 7. Track loop | off | nested | 193745 | 48437 | 217559 | 54390 | 295291 | 73823 | 309373 | 77344 |
+| 7. Track loop | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306803 | 76701 | 326218 | 81555 |
+| 7. Track loop | on | nested | 205257 | 51315 | 234403 | 58601 | 306803 | 76701 | 326218 | 81555 |
+| 8. Final acceptance | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295291 | 73823 | 309373 | 77344 |
+| 8. Final acceptance | off | nested | 193745 | 48437 | 217559 | 54390 | 295291 | 73823 | 309373 | 77344 |
+| 8. Final acceptance | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306803 | 76701 | 326218 | 81555 |
+| 8. Final acceptance | on | nested | 205257 | 51315 | 234403 | 58601 | 306803 | 76701 | 326218 | 81555 |
+| 9. Delivery | off | ordinary | 178424 | 44606 | 178424 | 44606 | 295291 | 73823 | 309373 | 77344 |
+| 9. Delivery | off | nested | 193745 | 48437 | 217559 | 54390 | 295291 | 73823 | 309373 | 77344 |
+| 9. Delivery | on | ordinary | 189936 | 47484 | 189936 | 47484 | 306803 | 76701 | 326218 | 81555 |
+| 9. Delivery | on | nested | 205257 | 51315 | 234403 | 58601 | 306803 | 76701 | 326218 | 81555 |
 
 ### Session starts
 
@@ -793,8 +803,8 @@ differ from the phase totals. Their measured entry totals follow.
 
 | Publishing | Required bytes | Estimated tokens | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 108909 | 27228 | 224498 | 56125 | 233984 | 58496 |
-| on | 120421 | 30106 | 236010 | 59003 | 250828 | 62707 |
+| off | 108909 | 27228 | 224398 | 56100 | 233984 | 58496 |
+| on | 120421 | 30106 | 235910 | 58978 | 250828 | 62707 |
 
 The doctrine requires common change records at every start. Nested planning
 and resume load recursive workflow. A new set cannot reuse prior context
@@ -818,7 +828,7 @@ guidance, and all twelve charters from phase 5. Built-in review loads its
 implementation input for workers only. It adds no orchestrator read.
 | Conditional set | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| Rationale | 37509 | 9378 |
+| Rationale | 37409 | 9353 |
 | Unusual prose | 28485 | 7122 |
 | Early notes | 11986 | 2997 |
 | Ordinary split | 15321 | 3831 |
@@ -853,7 +863,7 @@ and record either the updated assignments, expectations, and publication or a no
 
 The whole workflow rules measure 62,461 bytes.
 The whole common record rules measure 17,371 bytes.
-The whole rationale measures 37,509 bytes.
+The whole rationale measures 37,409 bytes.
 The whole recovery rules measure 7,769 bytes.
 The worker-only safe-record-write.md reference measures 13,990 bytes.
 Its separate and repeated reads are excluded from fixed orchestrator context.

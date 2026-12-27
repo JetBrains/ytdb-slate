@@ -19,7 +19,36 @@ Home preferences also apply in untrusted projects. Without a home file, existing
 
 Paths in `orchestratorPromptDocs`, `workerPromptDocs`, `doctrineExtraPath`, and `reviewPerspectivesPath` belong to the file that supplies the value. Relative home paths start at the agent directory. Relative project paths start at the project root, not `.pi`. Absolute paths stay absolute. See [Safety and trust](safety-and-trust.md) for the security boundary.
 
-Pi can refresh a prompt cache by sending background requests. Slate disables those requests in every worker because they bypass its request limits. This does not disable prompt caching for ordinary worker requests. The main session and saved pi settings stay unchanged.
+Pi can refresh a prompt cache by sending background requests. Slate disables those requests in every worker. Ordinary worker requests can still use prompt caching. The main session and saved Pi settings stay unchanged.
+
+## Context window notice
+
+The context window is the total number of tokens that a model accepts for its input and output.
+The check requires an interactive terminal session with orchestrator mode on.
+Slate checks the registered window at session start and when you turn orchestrator mode on.
+The check covers the main model and permitted worker models with configured credentials.
+When you select a different main model, Slate checks only that model.
+Each affected model appears in a notice at most once per session start.
+
+Slate reports windows below 922,000 tokens for `gpt-6-luna`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`.
+The notice requires Pi's `openai` provider at `https://api.openai.com`.
+Slate skips other models, other providers and other addresses.
+Slate also skips routes used only for episode compression, which summarizes worker results.
+
+With a low window, Pi summarizes older worker messages earlier.
+Slate can also pause the main session earlier.
+The [context budget](context-budget.md) explains the separate limit for a Slate pause.
+
+Add the JavaScript Object Notation (JSON) from the notice to `models.json` at the path it shows.
+Merge it into the file if the file exists.
+Restart Pi to use the new window.
+You can also open `/model`, wait for the list to refresh and select the model again.
+Above 272,000 input tokens, OpenAI charges 2 times the input rate and 1.5 times the output rate for the whole request.
+Slate changes no settings.
+To stop the notice, set `"contextWindowCheck": false` in `slate.json` in Pi's agent directory.
+The notice shows the exact path.
+You can also set the key in `.pi/slate.json` of a trusted project.
+Start a new session to apply the setting.
 
 ## Startup workflow summary
 
@@ -228,6 +257,7 @@ Slate does not save the live preview.
 | Key | Type | Default | Semantics |
 | --- | --- | --- | --- |
 | `orchestratorModeDefault` | boolean | `false` | Start fresh interactive sessions with orchestrator mode ON. |
+| `contextWindowCheck` | boolean | `true` | Show the [context window notice](#context-window-notice). An invalid value warns and uses `true`. |
 | `threadDevMode` | boolean | `false` | With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
 | `notifications.terminal`, `notifications.native`, `notifications.bell` | boolean | `true` | Channel permissions. A trusted project can turn a channel off but cannot enable a home-disabled channel. Configuration validation does not send notifications. |
 | `notifications.push.enabled` | boolean | `false` | Home permission for phone push. A trusted project can disable it but cannot enable it. Configuration validation does not contact a server. |
@@ -242,12 +272,9 @@ Slate does not save the live preview.
 | `notifications.push.username`, `notifications.push.password` | string | — | Home-only authentication pair. Supply both values or neither. Credentials must be nonempty and contain no control characters. A username cannot contain `:`. Invalid credentials disable push. |
 | `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate adds worker-extension tools, the step tool, and its own `codemode` and `codemode_cancel` tools. Codemode runs JavaScript that can call other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds tools in the same form. The list cannot exclude either owned tool. If the codemode component cannot load, Slate excludes both tools and reports a warning. |
 | `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. Slate withholds a worker extension that registers `codemode` or `codemode_cancel` and reports a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, codemode, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
-| `cacheKeyEnabled` | boolean | `true` | Add one OpenAI Responses prompt cache key to all workers in the current main Slate session. Another main session receives another key. `false` disables key injection. It does not disable request throttling. Provider requests with `cacheRetention: "none"`, including worker summaries, keep that opt-out and receive no forced key. |
+| `cacheKeyEnabled` | boolean | `true` | Add one OpenAI Responses prompt cache key to all workers in the current main Slate session. Another main session receives another key. `false` disables key injection. Provider requests with `cacheRetention: "none"`, including worker summaries, keep that opt-out and receive no forced key. |
 | `cacheKeyShards` | number | ignored | This removed partitioning key has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
-| `requestThrottle.enabled` | boolean | `true` | Pace OpenAI Responses worker requests. `false` disables pacing. It does not disable cache-key injection. The scope includes worker turns, failover requests, history compaction, and branch summaries. It excludes orchestrator requests, episode compression, other provider interfaces, other sessions and processes, and direct tool requests. |
-| `requestThrottle.maxRequestsPerMinute` | number | `12` | Maximum logical SDK requests admitted for one actual `provider/id` in the preceding 60 seconds. The value must be a whole number from 1 through 1000. Provider network retries inside one SDK request do not consume another admission. Different models have independent counters. This threshold is request pacing, not a cache-hit or provider-rate-limit guarantee. |
-| `requestThrottle.baseWaitMs` | number | `1000` | Base delay before a blocked request rechecks capacity. The value must be a whole number from 1 through 60000. A positive minimum prevents a repeated zero-delay loop. |
-| `requestThrottle.jitterMs` | number | `1000` | Uniform random extra delay from zero through this inclusive bound before a blocked request rechecks. The value must be a whole number from 0 through 60000. Admission is approximately fair. It is not first-in-first-out and does not promise a bounded wait. |
+| `requestThrottle` | any | ignored | This setting has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `maxConcurrent` | number | `8` | Maximum concurrent worker actions per manager. Accepts positive safe integers only. Invalid input warns and selects 8. Excess actions wait for a slot. Every action has its own thread. See the worker-limit guidance below and `docs/design-principles.md` §5. |
 | `contextBudget` | number \| object | `400000` | Sets the orchestrator's pause threshold in tokens. Slate lowers the threshold when the model's context window requires it. See [Orchestrator context budget](context-budget.md) for the handoff and per-model overrides. |
 | `orchestratorPromptDocs` | string[] | `[]` | Markdown files whose paths follow the source rules above and whose **contents** are appended to the orchestrator system prompt. |
@@ -870,7 +897,6 @@ It rejects larger input, which produces the existing compression-failure notice.
 
 The 300,000-character transcript limit and 4,096-token output limit still apply.
 The task and diagnostics add input beyond the transcript limit.
-Compression requests stay outside worker pacing.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.
@@ -883,7 +909,6 @@ The `docs/agents/...` values below are placeholders. Point them at Markdown file
 {
   "orchestratorModeDefault": true,
   "cacheKeyEnabled": true,
-  "requestThrottle": { "enabled": true, "maxRequestsPerMinute": 12, "baseWaitMs": 1000, "jitterMs": 1000 },
   "maxConcurrent": 8,
   "orchestratorPromptDocs": ["docs/agents/orchestrator-guidelines.md"],
   "workerPromptDocs": ["docs/agents/thread-guidelines.md"],

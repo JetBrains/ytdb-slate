@@ -32,11 +32,10 @@ A closed action fails visibly. It keeps the work that it completed before the
 refusal. It also keeps the pair that it accepted last. This rule is not the busy
 refusal for overlapping recovery, which the ownership section below describes.
 
-A request remains pending while it waits for pacing capacity. One synchronous
-local event performs final validation, applicable throttle admission, accepted
-pair attribution, and Pi handoff. Cancellation or lifecycle invalidation before
-this event creates none of those facts. Cancellation after it does not remove
-them. The accepted pair proves only Slate's local Pi handoff. It does not prove
+Slate blocks cancelled requests and requests that arrive after the action ends.
+Slate records no refusal and reports: “Slate did not send the request because it was cancelled or its action had ended.”
+Slate checks for a stop and validates the route in the same synchronous step that hands the request to Pi and records the accepted pair.
+Cancellation after that step does not remove the accepted pair. The accepted pair proves only Slate's local Pi handoff. It does not prove
 transport, provider-native payload fields, the model served by a remote gateway,
 or billing.
 
@@ -175,7 +174,6 @@ It rejects larger input, which produces the existing compression-failure notice.
 
 The 300,000-character transcript limit and 4,096-token output limit still apply.
 The task and diagnostics add input beyond the transcript limit.
-Compression requests stay outside worker pacing.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.

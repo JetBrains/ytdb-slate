@@ -20,21 +20,21 @@ fe1bd57951487f65dd180317348750ce119cf77b64f17f7f5c06f21e79710609  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-39c51bd824b8c2cd0cef14e65bd63eee83b1ae9d33cecfe73746c7ed5348efb7  docs/configuration.md
+a3ce4c8030e2391c0cf20a9daa39797a6461b8d32700f98d01643ffd41b0a4ce  docs/configuration.md
 
-108a7d46ee19b230dcbfbb0234d4843ae2892a3855e8e5030b2e417a70f220e3  docs/context-budget.md
+7d3bc339c98931a8655b4fc1e95afd3f8733ab3e08e10b22283d9984cf1f8c3b  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
 dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-format.md
 
-67d077582765b145da772f210984016cbd2a7b1d7626c4ffda7e3052aa3a50e8  docs/design-principles.md
+dfeb559a8ff1606bb87c53e8d30012680e99e26f02cd90c17a98b8740f3401f5  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
 6bd983c57774223aa56b05bddd6c8ad94812ed1f7dbe2c1bce53e9e3847082dd  docs/maps.md
 
-62d63146f4385c8d0caaf204366b46346ae189f5fc45a17e0d01999172b9e699  docs/model-routing.md
+bec8558db04ec51d9d12be3521fe23285e56ea7a9d3208a59638b7905103d76b  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-15a71d1c0ef5ac9d51d95f86d9cd6c430dbbde72a9d7530a283ccf99ca271878  docs/safety-and-trust.md
+7fceeb3977b331fd3254ad7a0da187a88cff92f337515be1a8991aa83d0b2f93  docs/safety-and-trust.md
 
 5f8302fae22bb7a06465e3864ad30ca69e9724fd80e98b677e6cf66edf0bb277  docs/track-workflow.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-8810ecb5e285833ecc10e85256f49d0211d12cf92641741fcda5fd78b5f74f8a  verification/README.md
+cde695380b8a61e017e6df3d394608c6f6126a16ab3da0585b89f61771ae6868  verification/README.md

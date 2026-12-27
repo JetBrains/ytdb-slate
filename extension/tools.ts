@@ -250,7 +250,7 @@ function compareThreadIds(a: string, b: string): number {
 function validateThreadCursor(value: unknown): asserts value is string {
 	if (typeof value !== "string" || value.length > MAX_THREAD_CURSOR.length
 		|| !/^t[1-9][0-9]*$/u.test(value) || compareThreadIds(value, MAX_THREAD_CURSOR) > 0) {
-		throw new Error('Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to list the current session.');
+		throw new Error('Invalid before value. Use a thread ID such as "t9". Omit both before and parentSession to use the default list.');
 	}
 }
 
@@ -341,6 +341,17 @@ function validateThreadMode(hasBefore: boolean, parentSession: boolean | undefin
 	}
 }
 
+function threadPart(thread: ThreadRecord, boundaries: readonly number[]): number {
+	let low = 0;
+	let high = boundaries.length;
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2);
+		if (compareThreadIds(thread.id, `t${boundaries[mid]}`) > 0) low = mid + 1;
+		else high = mid;
+	}
+	return low;
+}
+
 function listThreads(
 	store: SlateStore,
 	getManager: () => ThreadManager,
@@ -357,17 +368,23 @@ function listThreads(
 	const current = all.filter((thread) => thread.sessionId === sessionId);
 	for (const thread of all) totals[thread.status]++;
 
-	let rows = current;
-	let mode = "current session";
-	let limit = rows.length;
+	const boundaries = store.resetBoundaries.get(sessionId) ?? [];
+	let rows: ThreadRecord[];
+	let mode = boundaries.length ? "current session since the latest reset" : "current session";
+	let limit = THREAD_PAGE_ROWS;
 	if (before !== undefined) {
 		rows = all.filter((thread) => compareThreadIds(thread.id, before) < 0);
-		limit = THREAD_PAGE_ROWS;
 	} else if (parentSession === true) {
-		const parent = all.find((thread) => thread.sessionId !== sessionId);
-		rows = parent ? all.filter((thread) => thread.sessionId === parent.sessionId) : [];
-		mode = "parent session";
-		limit = parent?.sessionId === undefined ? THREAD_PAGE_ROWS : rows.length;
+		const parent = all.find((thread) => thread.sessionId !== sessionId || threadPart(thread, boundaries) !== boundaries.length);
+		const parentBoundaries = parent?.sessionId === undefined ? [] : store.resetBoundaries.get(parent.sessionId) ?? [];
+		const part = parent ? threadPart(parent, parentBoundaries) : 0;
+		rows = parent ? all.filter((thread) => thread.sessionId === parent.sessionId && threadPart(thread, parentBoundaries) === part) : [];
+		mode = parent?.sessionId === sessionId ? "earlier part of the current session" :
+			parentBoundaries.length ? "part of the parent session" : "parent session";
+		if (parent?.sessionId !== undefined) limit = rows.length;
+	} else {
+		rows = current.filter((thread) => threadPart(thread, boundaries) === boundaries.length);
+		limit = rows.length;
 	}
 
 	const summary = `Threads: ${count}. Queued: ${totals.queued}. Running: ${totals.running}. Successful: ${totals.successful}. Failed: ${totals.failed}. Cancelled: ${totals.cancelled}. Current session: ${current.length}.`;
@@ -605,7 +622,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	const threadsParameters = Type.Object({
 		before: Type.Optional(Type.String({ description: "List up to 20 threads from all sessions that are older than this thread ID." })),
 		parentSession: Type.Optional(Type.Union([Type.Literal(true), Type.Literal(false)], {
-			description: "List threads from the newest earlier session with threads. Do not combine true with before.",
+			description: "List the newest earlier group with threads, in this session or an earlier one. Do not combine true with before.",
 		})),
 		detail: Type.Optional(Type.Union([Type.Literal(true), Type.Literal(false)], {
 			description: "Show model choices, effort, the reason for the choice, and update times.",
@@ -643,8 +660,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		renderResult: (result, options, theme, context) => renderCompactResult("threads", result, options, theme, context),
 		description:
 			"List worker threads and their episode IDs, newest thread first. " +
-			"By default, list the current session. " +
-			"Set parentSession to true to list the newest earlier session with threads. Slate skips sessions without threads. " +
+			"By default, list threads in the current session since the latest reset, if any. " +
+			"Set parentSession to true to list the newest earlier group with threads, in this session or an earlier one. " +
 			"Slate groups threads without a saved session ID together and lists up to 20 when that group is the parent. " +
 			"Set before to a thread ID to list up to 20 older threads from all sessions. " +
 			"Use only one of before or parentSession: true. Follow the next call to list older threads. " +
