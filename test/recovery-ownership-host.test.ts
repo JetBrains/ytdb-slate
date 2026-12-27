@@ -48,6 +48,8 @@ import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
 
+const resetLookup = "Call `threads({parentSession: true})` to list the newest earlier threads. To list threads further back, call `threads` with `before` set to the oldest thread identifier shown. To read a report, pass its episode identifier from the list to `episode`.";
+
 const isToolReminderText = (text: string | undefined) => text?.startsWith(WORKER_REMINDER_TEXT) === true;
 const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
@@ -3376,7 +3378,7 @@ export default (pi) => {
       process.stderr.write("HOLD_FOR_QUEUE\\n");
     });
     if (${terminalCase === "equivalent result without details"}) return { compaction: {
-      summary: "A hard handoff reset the conversation in this session. This is an abnormal situation.\\n\\nHandoff purpose: user-request.\\n\\nCheck your Slate records before continuing. The records may be incomplete.\\n\\nHandoff brief:\\nEarlier reply",
+      summary: "A hard handoff reset the conversation in this session. This is an abnormal situation.\\n\\nHandoff purpose: user-request.\\n\\nCheck your Slate records before continuing. The records may be incomplete.\\n\\n${resetLookup}\\n\\nHandoff brief:\\nEarlier reply",
       firstKeptEntryId: null, tokensBefore: event.preparation.tokensBefore,
     } };
   });
@@ -3623,7 +3625,7 @@ export default (pi: any) => slate(pi);`);
 								case "kept message": {
 									const { preparation } = event;
 									const summary = scenario === "other summary" ? "Other summary" :
-										"A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: post-check.\n\nFocus: Inspect records\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief";
+										"A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: post-check.\n\nFocus: Inspect records\n\nCheck your Slate records before continuing. The records may be incomplete.\n\n" + resetLookup + "\n\nHandoff brief:\nLatest usable brief";
 									return { compaction: { summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } };
 								}
 							}
@@ -3846,7 +3848,7 @@ export default (pi: any) => slate(pi);`);
 				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
 				assert.equal(kickoffRequests, 1);
 				assert.equal(requests.length, 1);
-				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${purposeFlag ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nHandoff brief:\nLatest usable brief`;
+				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${purposeFlag ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\n${resetLookup}\n\nHandoff brief:\nLatest usable brief`;
 				assert.equal(compactions[0]!.summary, text);
 				assert.equal(requests[0]!.messages[0], `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${text}\n</summary>`);
 				assert.doesNotMatch(requests[0]!.messages.slice(1).join("\n"), /EARLIER_/);
@@ -4021,7 +4023,7 @@ export default (pi: any) => slate(pi);`);
 					assert.ok(beforeResetSnapshot?.type === "custom");
 					const liveBefore = beforeResetSnapshot.data as import("../extension/state.ts").SlateSnapshot;
 					assert.deepEqual(JSON.parse(JSON.stringify(detailedState())),
-						JSON.parse(JSON.stringify({ ...liveBefore, paused: false, pauseReason: undefined })),
+						JSON.parse(JSON.stringify({ ...liveBefore, paused: false, pauseReason: undefined, resetBoundaries: [[sessionId, 1]] })),
 						"the reset persists the complete live snapshot after tree navigation");
 				}
 				if (scenario === "commands released") {
@@ -4801,7 +4803,7 @@ export default (pi: any) => {
 			if (scenario === "request ignored") assert.match(next[0]!, /A hard handoff reset.*Handoff purpose: user-request/);
 			else {
 				const focus = requestFocus && !requestReset ? `\n\nHandoff focus: ${requestFocus}` : "";
-				const summary = `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: user-request.${focus}\n\nHandoff brief:\n${brief}`;
+				const summary = `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: user-request.${focus}\n\n${resetLookup}\n\nHandoff brief:\n${brief}`;
 				assert.equal(compactions[0]?.summary, summary);
 				assert.ok(next[0]?.includes(JSON.stringify(summary).slice(1, -1)));
 			}
@@ -5158,7 +5160,7 @@ export default (pi: any) => {
 		const intent = sessionManager.getBranch().findLast(entry => entry.type === "custom" && entry.customType === "slate-handoff-purpose");
 		assert.ok(intent?.type === "custom");
 		assert.deepEqual(intent.data, { sessionId, purpose, consumed: true });
-		assert.equal(stored.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n${brief}`);
+		assert.equal(stored.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\n${resetLookup}\n\nHandoff brief:\n${brief}`);
 		assert.equal(stored.firstKeptEntryId, stored.id);
 		assert.ok(notices.includes(`slate: normal handoff reset complete. Purpose: ${purpose}.`));
 		const continuation = sessionManager.getBranch().find(entry => entry.type === "custom_message" && entry.customType === "slate-normal-handoff");

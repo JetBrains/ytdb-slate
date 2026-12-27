@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { registerSlateHandoff } from "../extension/handoff.ts";
 import { registerSlateMode } from "../extension/mode.ts";
-import { SlateStore } from "../extension/state.ts";
+import { SlateStore, type SlateSnapshot } from "../extension/state.ts";
 
 function fixture(t: TestContext, enabled = true, occupancy?: () => { running: unknown[]; waiting: number }) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-hard-reset-"));
@@ -151,6 +151,7 @@ function fixture(t: TestContext, enabled = true, occupancy?: () => { running: un
 	};
 }
 
+const resetLookup = "Call `threads({parentSession: true})` to list the newest earlier threads. To list threads further back, call `threads` with `before` set to the oldest thread identifier shown. To read a report, pass its episode identifier from the list to `episode`.";
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 for (const kind of ["normal", "hard"] as const) {
@@ -190,13 +191,15 @@ for (const kind of ["normal", "hard"] as const) {
 			}
 			const prefix = kind === "normal" ? "A normal handoff reset the conversation in this same session." :
 				"A hard handoff reset the conversation in this session. This is an abnormal situation.";
-			const rest = kind === "normal" ? "Handoff purpose: context-budget.\n\nHandoff brief:\nfixture brief" :
-				"Handoff purpose: user-request.\n\nCheck your Slate records before continuing. The records may be incomplete.\n\nNo brief exists.";
+			const rest = kind === "normal" ? "Handoff purpose: context-budget.\n\n" + resetLookup + "\n\nHandoff brief:\nfixture brief" :
+				"Handoff purpose: user-request.\n\nCheck your Slate records before continuing. The records may be incomplete.\n\n" + resetLookup + "\n\nNo brief exists.";
 			const summary = prefix + (setting === true ? `\n\nThreads still in progress: ${count}.` : "") + "\n\n" + rest;
 			assert.equal(result.compaction.summary, summary);
+			assert.equal(f.store.claimNextThreadId(), "t1");
 			await f.finish(result);
 			await done;
 			assert.equal(f.entries.find(row => row.type === "compaction")?.summary, summary);
+			assert.deepEqual((f.entries.find(row => row.customType === "slate-state")?.data as SlateSnapshot).resetBoundaries, [["main", 1]]);
 			if (kind === "normal") {
 				await tick();
 				await f.marker();
@@ -305,7 +308,7 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 			options.onError!(new Error("Compaction cancelled"));
 		} else {
 			const result = await f.compact("manual", options.customInstructions);
-			assert.equal(result.compaction.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\nHandoff brief:\n  \nsecond brief  `);
+			assert.equal(result.compaction.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.\n\n${resetLookup}\n\nHandoff brief:\n  \nsecond brief  `);
 			if (scenario === "save failures") f.broken("slate-state", "slate-handoff-purpose");
 			if (scenario === "unverified") options.onComplete!(result.compaction);
 			else if (scenario === "replacement") {
@@ -613,7 +616,7 @@ for (const scenario of ["latest", "clear focus", "bare clears focus", "send fail
 		const purpose = explicit ?? (["send failure", "mode off", "session mismatch"].includes(scenario) ? "context-budget" : "user-request");
 		const focus = scenario === "latest" ? "Latest focus" :
 			["failed repeat", "notice failure", "aborted retry", "failed retry"].includes(scenario) ? "First focus" : undefined;
-		assert.equal(result.compaction.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.${focus ? `\n\nHandoff focus: ${focus}` : ""}\n\nHandoff brief:\n${brief}`);
+		assert.equal(result.compaction.summary, `A normal handoff reset the conversation in this same session.\n\nHandoff purpose: ${purpose}.${focus ? `\n\nHandoff focus: ${focus}` : ""}\n\n${resetLookup}\n\nHandoff brief:\n${brief}`);
 		f.endReset();
 		await done;
 	});
@@ -638,7 +641,7 @@ for (const kind of ["normal", "hard"] as const) {
 		f.store.paused = true;
 		f.store.pauseReason = "context-budget";
 		const { result, done } = await prepareRequestedReset(f, "budget brief");
-		assert.equal(result.compaction.summary, "A normal handoff reset the conversation in this same session.\n\nHandoff purpose: context-budget.\n\nHandoff brief:\nbudget brief");
+		assert.equal(result.compaction.summary, "A normal handoff reset the conversation in this same session.\n\nHandoff purpose: context-budget.\n\n" + resetLookup + "\n\nHandoff brief:\nbudget brief");
 		f.endReset();
 		await done;
 	});
@@ -837,6 +840,12 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 		};
 		if (expected[scenario]) assert.match(f.notices.join("\n"), expected[scenario]!);
 		f.broken();
+		if (scenario === "both saves fail") {
+			assert.ok(!f.entries.some(row => row.customType === "slate-state"));
+			assert.deepEqual(f.store.snapshot().resetBoundaries, [["main", 0]]);
+			f.store.save();
+			assert.deepEqual((f.entries.at(-1)?.data as SlateSnapshot).resetBoundaries, [["main", 0]]);
+		}
 		f.config(() => ({ workflow: { inSessionHandoff: false } }));
 		await assert.rejects(f.command("handoff"), /test replacement boundary/);
 		assert.equal(f.operations.at(-1), "replace");
@@ -924,6 +933,7 @@ for (const scenario of ["matching", "replacement", "repeated storage notice"] as
 		assert.equal(f.store.paused, !valid);
 		assert.match(f.notices.join("\n"), valid ? /reset complete/ : /replacement compaction/);
 		assert.equal(f.operations.filter(operation => operation === "slate-state").length, valid ? 1 : 0);
+		assert.deepEqual(f.store.snapshot().resetBoundaries, valid ? [["main", 0]] : undefined);
 		assert.ok(!f.operations.includes("send:slate-hard-handoff"));
 		reset.options.onComplete!({ ...own.compaction, summary });
 		await reset.done();
