@@ -21,6 +21,25 @@ Paths in `orchestratorPromptDocs`, `workerPromptDocs`, `doctrineExtraPath`, and 
 
 Pi can refresh a prompt cache by sending background requests. Slate disables those requests in every worker because they bypass its request limits. This does not disable prompt caching for ordinary worker requests. The main session and saved pi settings stay unchanged.
 
+## Context window notice
+
+The context window is the total number of tokens that a model accepts for its input and output.
+Slate checks the registered window at interactive session start and when you turn orchestrator mode on.
+The check covers the main model and permitted worker models with configured credentials.
+When you select a different main model, Slate checks only that model.
+Each affected model appears in a notice at most once per session start.
+
+Slate reports windows below 922,000 tokens for `gpt-6-luna`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`.
+The notice requires Pi's `openai` provider at `https://api.openai.com`.
+Slate skips other models, other providers and other addresses.
+Slate also skips routes used only for episode compression, which summarizes worker results.
+
+Merge the notice's JSON into `models.json` at the path it shows.
+Restart Pi or select the model again.
+Above 272,000 input tokens, OpenAI charges 2 times the input rate and 1.5 times the output rate for the whole request.
+Slate changes no settings.
+To stop the notice, set `"contextWindowCheck": false` in `slate.json`.
+
 ## Startup workflow summary
 
 The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. A replacement handoff keeps the current panel visibility instead of using the saved choice. The summary describes the handoff route selected by `workflow.inSessionHandoff`.
@@ -228,6 +247,7 @@ Slate does not save the live preview.
 | Key | Type | Default | Semantics |
 | --- | --- | --- | --- |
 | `orchestratorModeDefault` | boolean | `false` | Start fresh interactive sessions with orchestrator mode ON. |
+| `contextWindowCheck` | boolean | `true` | Show the [context window notice](#context-window-notice). An invalid value warns and uses `true`. |
 | `threadDevMode` | boolean | `false` | With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
 | `notifications.terminal`, `notifications.native`, `notifications.bell` | boolean | `true` | Channel permissions. A trusted project can turn a channel off but cannot enable a home-disabled channel. Configuration validation does not send notifications. |
 | `notifications.push.enabled` | boolean | `false` | Home permission for phone push. A trusted project can disable it but cannot enable it. Configuration validation does not contact a server. |

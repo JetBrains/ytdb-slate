@@ -210,7 +210,8 @@ function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 		},
 	};
 	const ctx = {
-		cwd: f.project, get mode() { return mode; }, get hasUI() { return hasUI; }, model: undefined, modelRegistry: {},
+		cwd: f.project, get mode() { return mode; }, get hasUI() { return hasUI; }, model: undefined,
+		modelRegistry: { find: () => undefined },
 		isProjectTrusted: () => true,
 		sessionManager: { getBranch: () => branch, getEntries: () => branch, getSessionId: () => sessionId, getSessionFile: () => undefined },
 		isIdle: () => true,
