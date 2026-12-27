@@ -7,10 +7,9 @@ import { setImmediate as nextTick } from "node:timers/promises";
 import { createAgentSession, generateSummary, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, isRetryableAssistantError, normalizeContext, streamSimple, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai/compat";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createRequestThrottle, RequestThrottleAbort, type RequestThrottle } from "../extension/request-throttle.ts";
 import {
   createWorkerRequestContract,
-  installRequestThrottle,
+  WORKER_REQUEST_STOP_ERROR,
   installWorkerRequestContract,
   openWorkerSession,
   WORKER_REQUEST_CONTRACT_ERROR,
@@ -142,10 +141,9 @@ test("workers suppress real cache refreshes without changing host or saved setti
       const counts = new Map([[session, 0], [control, 0]]);
       const output = response() as AssistantMessage;
       output.usage.input = 100_000;
-      const throttle = createRequestThrottle({ enabled: true, maxRequestsPerMinute: 1, baseWaitMs: 1, jitterMs: 0 });
       const contract = createWorkerRequestContract();
       contract.expect({ provider: eligible.provider, model: eligible.id, effort: "off" });
-      installRequestThrottle(session, throttle, contract);
+      installWorkerRequestContract(session, contract);
       try {
         for (const candidate of [session, control]) {
           candidate.agent.state.model = eligible;
@@ -195,147 +193,82 @@ test("workers suppress real cache refreshes without changing host or saved setti
   }
 });
 
-test("worker installation waits before delegating and preserves model, context, options, and errors", { timeout: 5000 }, async () => {
-  const session = await worker("delegate");
-  const calls: string[] = [];
-  const admitted: unknown[] = [];
-  let delegated: unknown[] | undefined;
-  const sentinel = new Error("delegated failure");
-  session.agent.streamFunction = (async (...args: unknown[]) => {
-    calls.push("delegate");
-    delegated = args;
-    throw sentinel;
-  }) as typeof session.agent.streamFunction;
-  const throttle: RequestThrottle = {
-    settings: { enabled: true, maxRequestsPerMinute: 12, baseWaitMs: 1000, jitterMs: 1000 },
-    async admit(candidate) { calls.push("admit"); admitted.push(candidate); },
-    async accept<T>(candidate: unknown, _signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> { calls.push("admit"); admitted.push(candidate); return await handoff() as Awaited<T>; },
-    inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
-  };
-  installRequestThrottle(session, throttle);
-  const selectedModel = model();
-  const context = normalizeContext({ systemPrompt: "system", messages: [], tools: [] });
-  const controller = new AbortController();
-  await assert.rejects(async () => session.agent.streamFunction(selectedModel, context, { signal: controller.signal }), sentinel);
-  assert.deepEqual(calls, ["admit", "delegate"]);
-  assert.strictEqual(delegated?.[0], selectedModel);
-  assert.strictEqual(delegated?.[1], context);
-  assert.strictEqual((delegated?.[2] as { signal?: AbortSignal }).signal, controller.signal);
-  // The limiter must count THIS request's own model. A wrapper that passed a
-  // fixed model would merge two models into one counter.
-  assert.strictEqual(admitted[0], selectedModel, "the limiter receives the model of this request");
-
-  // A second request of the same session runs on another selected model, and the
-  // limiter must see that second model.
-  const otherModel = { ...model(), id: "other-model", name: "other-model" } as typeof selectedModel;
-  await assert.rejects(async () => session.agent.streamFunction(otherModel, context, { signal: controller.signal }), sentinel);
-  assert.strictEqual(admitted[1], otherModel, "a changed selected model reaches the limiter unchanged");
-  assert.strictEqual(delegated?.[0], otherModel);
-  assert.equal(admitted.length, 2);
-
-  // An out-of-scope interface also reaches the limiter, because the limiter owns
-  // the scope decision and the wrapper owns none of it.
-  const anthropicModel = model("anthropic-messages");
-  await assert.rejects(async () => session.agent.streamFunction(anthropicModel, context, undefined), sentinel);
-  assert.strictEqual(admitted[2], anthropicModel);
-});
-
-test("worker throttle cancellation rejects before the provider stream function runs", { timeout: 5000 }, async () => {
-  const session = await worker("abort");
-  let delegated = false;
-  session.agent.streamFunction = (async () => { delegated = true; throw new Error("must not run"); }) as typeof session.agent.streamFunction;
-  const throttle: RequestThrottle = {
-    settings: { enabled: true, maxRequestsPerMinute: 1, baseWaitMs: 1, jitterMs: 0 },
-    async admit(_model, signal) {
-      if (signal?.aborted) throw new RequestThrottleAbort("request was not sent");
-    },
-    async accept<T>(_model: unknown, signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> {
-      if (signal?.aborted) throw new RequestThrottleAbort("request was not sent");
-      return await handoff() as Awaited<T>;
-    },
-    inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
-  };
-  installRequestThrottle(session, throttle);
-  const controller = new AbortController();
-  controller.abort();
-  await assert.rejects(async () => session.agent.streamFunction(model(), normalizeContext({ systemPrompt: "", messages: [], tools: [] }), { signal: controller.signal }), RequestThrottleAbort);
-  assert.equal(delegated, false);
-});
-
-test("contract invalidation wakes an installed paced request without waiting for capacity or Pi disposal", { timeout: 5000 }, async () => {
-  const session = await worker("contract-invalidation-wake");
-  let delegated = 0;
-  session.agent.streamFunction = (() => { delegated++; return { delegated: true }; }) as unknown as typeof session.agent.streamFunction;
-  const scheduled: Array<{ cancelled: boolean; run(): void }> = [];
-  const throttle = createRequestThrottle(
-    { enabled: true, maxRequestsPerMinute: 1, baseWaitMs: 1, jitterMs: 0 },
-    {
-      now: () => 0,
-      random: () => 0,
-      schedule(_delay, run) {
-        const item = { cancelled: false, run };
-        scheduled.push(item);
-        return () => { item.cancelled = true; };
-      },
-      scheduleExpiry: () => () => {},
-    },
-  );
-  await throttle.accept(model(), undefined, () => "seed quota");
+test("worker stream preserves model, context, options, and delegated errors", { timeout: 5000 }, async () => {
+  const session = await worker("wrapper");
   const contract = createWorkerRequestContract();
-  contract.expect({ provider: "openai", model: "test-model", effort: "off" });
-  installRequestThrottle(session, throttle, contract);
-  const pending = session.agent.streamFunction(model(), normalizeContext({ systemPrompt: "", messages: [], tools: [] }), undefined);
-  await Promise.resolve();
-  assert.deepEqual(throttle.inspect(), { models: 1, timestamps: 1, waiters: 1 });
-  assert.equal(scheduled.length, 1);
-  contract.invalidate();
-  await assert.rejects(async () => pending, new RegExp(WORKER_REQUEST_CONTRACT_ERROR));
-  assert.equal(scheduled[0]?.cancelled, true);
-  assert.equal(scheduled.length, 1, "a held shutdown cannot cause repeated pacing timers");
-  assert.equal(delegated, 0);
-  assert.equal(contract.latestAccepted(), undefined);
-  assert.deepEqual(throttle.inspect(), { models: 1, timestamps: 1, waiters: 0 });
+  const sentinel = new Error("provider stand-in");
+  let delegated: unknown[] = [];
+  session.agent.streamFunction = (...args) => { delegated = args; throw sentinel; };
+  installWorkerRequestContract(session, contract);
+  const context = normalizeContext({ systemPrompt: "", messages: [], tools: [] });
+  const options = { signal: new AbortController().signal };
+  for (const selected of [model(), { ...model(), id: "alternate" }, { ...model(), api: "anthropic-messages", provider: "anthropic" } as const]) {
+    contract.expect({ provider: selected.provider, model: selected.id, effort: "off" });
+    assert.throws(() => session.agent.streamFunction(selected, context, options), sentinel);
+    assert.strictEqual(delegated[0], selected);
+    assert.strictEqual(delegated[1], context);
+    assert.strictEqual(delegated[2], options);
+    assert.equal(contract.latestAccepted(), undefined);
+  }
+  const rejected = await worker("rejected-handoff");
+  const rejectedContract = createWorkerRequestContract();
+  rejectedContract.expect({ provider: "openai", model: "test-model", effort: "off" });
+  rejected.agent.streamFunction = async () => { throw sentinel; };
+  installWorkerRequestContract(rejected, rejectedContract);
+  await assert.rejects(async () => rejected.agent.streamFunction(model(), context, options), sentinel);
+  assert.deepEqual(rejectedContract.latestAccepted(), { model: { provider: "openai", id: "test-model" }, effort: "off" });
 });
 
-test("an abort immediately after admission reaches the delegated SDK stream", { timeout: 5000 }, async () => {
-  const session = await worker("after-admission-abort");
+for (const api of ["openai-responses", "anthropic-messages"] as const) {
+  test(`worker blocks an aborted request without a refusal: ${api}`, { timeout: 5000 }, async () => {
+    const session = await worker("wrapper");
+    const contract = createWorkerRequestContract();
+    const selected = { ...model(), api };
+    contract.expect({ provider: selected.provider, model: selected.id, effort: "off" });
+    let sent = 0;
+    session.agent.streamFunction = () => { sent++; return createAssistantMessageEventStream(); };
+    installWorkerRequestContract(session, contract);
+    const context = normalizeContext({ systemPrompt: "", messages: [], tools: [] });
+    assert.throws(() => session.agent.streamFunction(selected, context, { signal: AbortSignal.abort() }), { message: WORKER_REQUEST_STOP_ERROR });
+    assert.equal(sent, 0);
+    assert.equal(contract.latestAccepted(), undefined);
+    assert.equal(contract.refusal(), undefined);
+  });
+}
+
+test("the request signal reaches the stream after handoff", { timeout: 5000 }, async () => {
+  const session = await worker("wrapper");
+  const contract = createWorkerRequestContract();
+  const selected = model();
+  contract.expect({ provider: selected.provider, model: selected.id, effort: "off" });
   const controller = new AbortController();
   let delegatedSignal: AbortSignal | undefined;
-  session.agent.streamFunction = (async (_model: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
-    delegatedSignal = options.signal;
-    return { delegated: true };
-  }) as unknown as typeof session.agent.streamFunction;
-  const throttle: RequestThrottle = {
-    settings: { enabled: true, maxRequestsPerMinute: 1, baseWaitMs: 1, jitterMs: 0 },
-    async admit() { controller.abort(); },
-    async accept<T>(_model: unknown, _signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> { controller.abort(); return await handoff() as Awaited<T>; },
-    inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
+  session.agent.streamFunction = (_model, _context, options) => {
+    delegatedSignal = options?.signal;
+    controller.abort();
+    return createAssistantMessageEventStream();
   };
-  installRequestThrottle(session, throttle);
-  await session.agent.streamFunction(model(), normalizeContext({ systemPrompt: "", messages: [], tools: [] }), { signal: controller.signal });
+  installWorkerRequestContract(session, contract);
+  session.agent.streamFunction(selected, normalizeContext({ systemPrompt: "", messages: [], tools: [] }), { signal: controller.signal });
   assert.strictEqual(delegatedSignal, controller.signal);
   assert.equal(delegatedSignal?.aborted, true);
+  assert.deepEqual(contract.latestAccepted(), { model: { provider: selected.provider, id: selected.id }, effort: "off" });
 });
 
-test("real SDK summary generation crosses the installed worker throttle once", { timeout: 5000 }, async () => {
+test("real SDK summary generation crosses the worker request contract once", { timeout: 5000 }, async () => {
   const session = await worker("summary");
-  const admissions: Array<{ model: unknown; signal: AbortSignal | undefined }> = [];
   let delegated = 0;
+  let delegatedModel: unknown;
   let summaryOptions: Record<string, unknown> | undefined;
-  session.agent.streamFunction = (async (_model: unknown, _context: unknown, options: Record<string, unknown>) => {
+  session.agent.streamFunction = (async (selected: unknown, _context: unknown, options: Record<string, unknown>) => {
     delegated++;
+    delegatedModel = selected;
     summaryOptions = options;
     return { result: async () => response() };
   }) as typeof session.agent.streamFunction;
-  const throttle: RequestThrottle = {
-    settings: { enabled: true, maxRequestsPerMinute: 12, baseWaitMs: 1000, jitterMs: 1000 },
-    async admit(candidate, signal) { admissions.push({ model: candidate, signal }); },
-    async accept<T>(candidate: unknown, signal: AbortSignal | undefined, handoff: () => T): Promise<Awaited<T>> { admissions.push({ model: candidate, signal }); return await handoff() as Awaited<T>; },
-    inspect() { return { models: 0, timestamps: 0, waiters: 0 }; },
-  };
   const contract = createWorkerRequestContract();
   contract.expect({ provider: "openai", model: "test-model", effort: "off" });
-  installRequestThrottle(session, throttle, contract);
+  installWorkerRequestContract(session, contract);
   const controller = new AbortController();
   const summaryModel = model();
   const text = await generateSummary(
@@ -344,14 +277,9 @@ test("real SDK summary generation crosses the installed worker throttle once", {
     session.agent.streamFunction,
   );
   assert.equal(text, "summary");
-  assert.equal(admissions.length, 1);
-  assert.notStrictEqual(admissions[0]?.signal, controller.signal, "the pacing wait also observes lifecycle invalidation");
-  assert.equal(admissions[0]?.signal?.aborted, false);
   assert.strictEqual(summaryOptions?.signal, controller.signal, "the provider handoff keeps Pi's original request signal");
-  // The summary's own model reaches the limiter, so a summary counts against the
-  // model that produced it.
-  assert.strictEqual(admissions[0]?.model, summaryModel);
   assert.equal(delegated, 1);
+  assert.strictEqual(delegatedModel, summaryModel);
   assert.deepEqual(contract.latestAccepted(), { model: { provider: "openai", id: "test-model" }, effort: "off" });
   assert.equal(summaryOptions?.cacheRetention, "none");
   assert.equal(typeof summaryOptions?.sessionId, "string");
@@ -402,6 +330,19 @@ test("the request owner records an attempted refused request and keeps caller ca
   assert.equal(cancelled.latestAccepted(), undefined);
 });
 
+test("a stopped request keeps an earlier refusal", { timeout: 5000 }, async () => {
+  const session = await worker("refused-before-stop");
+  let refusals = 0;
+  const contract = createWorkerRequestContract(undefined, () => { refusals++; });
+  installWorkerRequestContract(session, contract);
+  const context = normalizeContext({ messages: [] });
+  assert.throws(() => session.agent.streamFunction(model(), context), { message: WORKER_REQUEST_CONTRACT_ERROR });
+  contract.invalidate();
+  assert.throws(() => session.agent.streamFunction(model(), context), { message: WORKER_REQUEST_STOP_ERROR });
+  assert.equal(contract.refusal(), WORKER_REQUEST_CONTRACT_ERROR);
+  assert.equal(refusals, 1);
+});
+
 test("repeated lifecycle invalidation aborts once, throws nothing, and changes no owner state", { timeout: 5000 }, () => {
   const contract = createWorkerRequestContract();
   contract.expect({ provider: "openai", model: "test-model", effort: "off" });
@@ -417,49 +358,8 @@ test("repeated lifecycle invalidation aborts once, throws nothing, and changes n
   assert.equal(contract.refusal(), undefined, "an invalidation that no request reached is not a refusal");
 });
 
-test("caller cancellation of a paced contract request keeps its own identity and records no refusal", { timeout: 5000 }, async () => {
-  for (const alsoInvalidate of [false, true]) {
-    const session = await worker(`caller-cancel-${alsoInvalidate ? "and-invalidate" : "only"}`);
-    let delegated = 0;
-    session.agent.streamFunction = (() => { delegated++; return { delegated: true }; }) as unknown as typeof session.agent.streamFunction;
-    const scheduled: Array<{ cancelled: boolean; run(): void }> = [];
-    const throttle = createRequestThrottle(
-      { enabled: true, maxRequestsPerMinute: 1, baseWaitMs: 1, jitterMs: 0 },
-      {
-        now: () => 0,
-        random: () => 0,
-        schedule(_delay, run) {
-          const item = { cancelled: false, run };
-          scheduled.push(item);
-          return () => { item.cancelled = true; };
-        },
-        scheduleExpiry: () => () => {},
-      },
-    );
-    await throttle.accept(model(), undefined, () => "seed quota");
-    const contract = createWorkerRequestContract();
-    contract.expect({ provider: "openai", model: "test-model", effort: "off" });
-    installRequestThrottle(session, throttle, contract);
-    const controller = new AbortController();
-    const pending = session.agent.streamFunction(model(), normalizeContext({ systemPrompt: "", messages: [], tools: [] }), { signal: controller.signal });
-    await Promise.resolve();
-    assert.deepEqual(throttle.inspect(), { models: 1, timestamps: 1, waiters: 1 });
-    assert.equal(scheduled.length, 1);
-    controller.abort();
-    if (alsoInvalidate) contract.invalidate();
-    await assert.rejects(async () => pending, RequestThrottleAbort);
-    assert.equal(scheduled[0]?.cancelled, true, "the current pacing timer is cancelled");
-    assert.equal(scheduled.length, 1, "a cancelled wait schedules no capacity recheck");
-    assert.equal(delegated, 0, "the cancelled request reaches no provider stream");
-    assert.equal(contract.latestAccepted(), undefined);
-    assert.equal(contract.refusal(), undefined, "caller cancellation is not a request refusal");
-    assert.deepEqual(throttle.inspect(), { models: 1, timestamps: 1, waiters: 0 });
-  }
-});
-
-for (const paced of [false, true]) {
-  test(`session owner signal crosses the worker stream boundary: paced ${paced}`, { timeout: 5_000 }, async () => {
-    const session = await worker(`owner-signal-${paced}`);
+  test("session owner signal crosses the worker stream boundary", { timeout: 5_000 }, async () => {
+    const session = await worker("owner-signal");
     const owner = new AbortController(), run = new AbortController();
     const contract = createWorkerRequestContract(owner.signal);
     contract.expect({ provider: "openai", model: "test-model", effort: "off" });
@@ -471,8 +371,7 @@ for (const paced of [false, true]) {
       stream.end(response() as AssistantMessage);
       return stream;
     };
-    if (paced) installRequestThrottle(session, createRequestThrottle(), contract);
-    else installWorkerRequestContract(session, contract);
+    installWorkerRequestContract(session, contract);
     const context = normalizeContext({ messages: [] });
     await session.agent.streamFunction(model(), context, { signal: run.signal });
     await session.agent.streamFunction(model(), context);
@@ -480,8 +379,7 @@ for (const paced of [false, true]) {
     assert.equal(signals.length, 2);
     assert.ok(signals.every((signal) => signal.aborted));
     assert.equal(run.signal.aborted, false);
-    await assert.rejects(async () => session.agent.streamFunction(model(), context), /contract violation/);
+    await assert.rejects(async () => session.agent.streamFunction(model(), context), { message: WORKER_REQUEST_STOP_ERROR });
     assert.equal(signals.length, 2);
     assert.equal(contract.refusal(), undefined);
   });
-}

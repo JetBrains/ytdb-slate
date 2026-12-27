@@ -14,9 +14,6 @@ import { isLogicalModelName, type LogicalModelEffort } from "./logical-model-def
 /** Compatibility name for Pi's complete thinking-level vocabulary. */
 export type ThinkingLevel = LogicalModelEffort;
 import type { ObservationRecord } from "./observations.ts";
-// TYPE-ONLY, like the effort vocabulary above: the request-throttle module owns
-// its own config shape and sanitizer, and this import is erased at load time.
-import type { RequestThrottleConfig, SanitizedRequestThrottle } from "./request-throttle.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import { isTranscriptReference, openTranscript } from "./transcript-file.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
@@ -407,6 +404,11 @@ export function warnRemovedCacheKeyShards(raw: unknown, warn: (msg: string) => v
 	warn(
 		`slate: cacheKeyShards ${sanitizeForNotify(String(raw))} is a removed setting and has no effect. Remove it from slate.json. Slate uses one prompt cache key for each main session.`,
 	);
+}
+
+export function warnRemovedRequestThrottle(raw: unknown, warn: (msg: string) => void): void {
+	if (raw === undefined) return;
+	warn("slate: requestThrottle is a removed setting and has no effect. Remove it from slate.json. Slate does not limit the rate of worker requests.");
 }
 
 /**
@@ -888,7 +890,7 @@ export interface SlateConfig {
 	workerExtensions?: string[]; // regex patterns selecting which of the HOST session's pi extensions worker threads may load (default [] = none); see worker-extensions.ts
 	cacheKeyEnabled?: boolean; // set false to disable prompt cache keys entirely (default true)
 	cacheKeyShards?: number; // REMOVED partitioning setting: accepted, reported once at session load, and ignored
-	requestThrottle?: RequestThrottleConfig | SanitizedRequestThrottle; // raw or session-sanitized per-model worker request pacing — see request-throttle.ts
+	requestThrottle?: unknown; // accepted and ignored
 	maxConcurrent?: number; // per-manager action cap, validated as a positive safe integer with fallback 8. See docs/design-principles.md §5.
 	pauseThresholdPercent?: number; // DEPRECATED: legacy percent-based auto-pause (default 40); applies only when set AND contextBudget is absent or entirely invalid (invalid sanitizes to absent — a partially invalid object stays budget mode)
 	contextBudget?: number | ContextBudgetObject; // A number sets the token budget. An empty object uses the 400,000-token default.
