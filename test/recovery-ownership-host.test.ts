@@ -241,7 +241,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "abd982fedf585d456c3d87a588246fdf9fc4894df479963b08c5db598a88ffe4";
+	const digest = "ab301588d59cc1246b2d8a53d5056060f66df5466097cad0d9eced3bc8ba13ff";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -1115,7 +1115,7 @@ export default function (pi: ExtensionAPI) {
 			runtime,
 			{ enabled: true, maxRetries: 0, baseDelayMs: 0 },
 		);
-		const dispatch = manager.dispatch({ model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
+		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
 		const dispatchOutcome = dispatch.then(
 			() => undefined,
 			(error: unknown) => error,
@@ -1594,6 +1594,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		const dispatch = manager.dispatch(
 			{
+				timeLimitMinutes: 30,
 				model: "matrix",
 				reason: `real Pi ${scenario}`,
 				type: role,
@@ -2162,6 +2163,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		let tool!: ToolDefinition;
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
 		const args = {
+			timeLimitMinutes: 30,
 			task: "Perform the fixture task.", description: "Run a fixture.", type: "general", model: "fixture", reason: "fixture",
 		};
 		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
@@ -2173,7 +2175,9 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		const output = await within(result, "cancelled tool result");
 		assert.equal(requests, phase === "retry wait" ? 1 : 0);
 		assert.equal(output.isError, true);
-		assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+		assert.equal(output.content.length, 1);
+		assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
+			/^Thread t1 was cancelled by the caller\. No episode was recorded\. Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u);
 		assert.equal(store.threads.get("t1")?.status, "cancelled");
 		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
 		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
@@ -2301,14 +2305,14 @@ export default pi => {
 				}
 			} });
 		};
-		const result = manager.dispatch({ task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
+		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
 		if (scenario === "caller stop" || scenario === "session end") {
 			await within(entered.promise, "prompt preparation");
 			const teardown = scenario === "session end" ? manager.disposeAll() : undefined;
 			if (scenario === "caller stop") stop.abort();
 			release.resolve();
 			const reason = scenario === "caller stop" ? "cancelled by the caller" : "cancelled during session teardown";
-			await assert.rejects(within(result, reason), { message: `Thread t1 was ${reason}. No episode was recorded.` });
+			await assert.rejects(within(result, reason), { message: new RegExp(`^Thread t1 was ${reason}\\. No episode was recorded\\. Used time: \\d+ minutes? \\d+ seconds?\\. Time limit: 30 minutes\\.$`, "u") });
 			await teardown;
 			assert.equal(store.threads.get("t1")?.status, "cancelled");
 			assert.equal(store.threads.get("t1")?.outcomeReason, reason);
@@ -3189,7 +3193,7 @@ export default (pi: any) => {
         } else if (activeQuit) {
           output.stopReason = "toolUse";
           output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
-            arguments: { task: "Wait for the slot", description: "Wait for the slot", model: "fixture", reason: "Check quit", type: "general" } }];
+            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", model: "fixture", reason: "Check quit", type: "general" } }];
           events.push({ type: "done", reason: "toolUse", message: output });
           events.end();
         } else {
@@ -3274,7 +3278,7 @@ export default (pi: any) => {
 };`);
         Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
       }
-      const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
       if (scenario === "double persistence failure") {
         mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
@@ -4715,10 +4719,10 @@ export default (pi: any) => {
 			const { manager, ctx } = countedState;
 			assert.ok(manager && ctx);
 			for (let index = 0; index < (executing ? 1 : 2); index++) {
-				workerResults.push(await manager.dispatchIndependent({ task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
+				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
 				await within(workerEntered[index]!.promise, "independent worker starts");
 			}
-			const waiter = await manager.dispatchIndependent({ task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
+			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
 			assert.equal(manager.occupancy().waiting, 1);
 			if (executing) {
 				stoppedWaiter = waiter;

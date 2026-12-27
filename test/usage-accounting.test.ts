@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -461,7 +461,7 @@ for (const scenario of [
     assert.doesNotMatch(input, /nested tool:|RAW-NESTED-/);
     assert.ok(saved.endsWith("## Intent\ncompressed\n"));
     assert.ok(scenario.expected.every(line => line.length <= 600));
-    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 4 : 3));
+    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 5 : 4));
     const store = (manager as unknown as { store: InstanceType<typeof SlateStore> }).store;
     await assertDurableConsumers({ cwd, result,
       snapshot: (store as unknown as { snapshot(): unknown }).snapshot(),
@@ -2791,7 +2791,7 @@ test("worker failover preserves requested metadata when the fallback succeeds or
     const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "primary", anthropic: "claude-sonnet-5-5" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "test", providers: { test: "compressor" } }] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } } } });
     const manager = managerWithSessions([session], {}, runtime);
     const result = await manager.dispatch(
-      { model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
+      { timeLimitMinutes: 30, model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
       context(cwd, [primary, fallback, compressor]),
       undefined,
     );
@@ -2842,16 +2842,16 @@ test("request metadata stays out of first, reused-context, and compressor prompt
   const manager = managerWithSessions(sessions, {}, runtime);
   const ctx = context(cwd, [requested, actual, compressor]);
   const first = await manager.dispatch(
-    { model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
+    { timeLimitMinutes: 30, model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
     ctx,
     undefined,
   );
   await manager.dispatch(
-    { model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
+    { timeLimitMinutes: 30, model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
     ctx,
     undefined,
   );
-  assert.equal(workerPrompts[0], "first safe task");
+  assert.equal(workerPrompts[0], "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\nfirst safe task");
   assert.match(workerPrompts[2] ?? "", /Context from prior episodes/);
   for (const prompt of [...workerPrompts, ...compressorPrompts]) {
     assert.doesNotMatch(prompt, /FIRST-REASON-CANARY|SECOND-REASON-CANARY|request-canary\/secret-model/);

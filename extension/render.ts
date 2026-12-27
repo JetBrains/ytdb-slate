@@ -306,7 +306,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		? [reason, statusReason, statusReason ? fullReason : "", fullLine(details.displayAdditionalError)]
 		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
-	if (!live && marked) reasons.push("Last message of the worker:");
+	if (!live && marked) reasons.push("Last complete report or last worker text:");
 	if (!summary && !marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
 	return new ThreadRow(title, reasons.join("\n"), marked, summary, warnings);
 }

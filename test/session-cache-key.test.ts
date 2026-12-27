@@ -188,7 +188,7 @@ function harness(): { api: CapturingExtensionApi; opened: WorkerStub[]; workerAt
 async function dispatch(api: CapturingExtensionApi, ctx: ExtensionContext, task: string, signal: AbortSignal) {
   const tool = api.tools.get("thread");
   assert.ok(tool, "the extension must register the thread tool");
-  return tool.execute(`call-${task}`, { model: "fixture", reason: "cache key fixture", type: "general", task, description: "Measure requests." }, signal, undefined, ctx);
+  return tool.execute(`call-${task}`, { timeLimitMinutes: 30, model: "fixture", reason: "cache key fixture", type: "general", task, description: "Measure requests." }, signal, undefined, ctx);
 }
 
 async function cacheKeyOf(worker: WorkerStub): Promise<unknown> {

@@ -74,6 +74,7 @@ export function createWorkerScripts(
 	warn?: (message: string) => void,
 	toolFailed?: (name: string, script?: number) => void,
 	clock: HeartbeatClock = heartbeatClock,
+	checkDeadline?: () => void,
 ) {
 	const prefix = `slate-script-${randomUUID()}-`;
 	const scripts = new Map<string, Script>();
@@ -147,6 +148,7 @@ export function createWorkerScripts(
 			});
 		},
 		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number): Promise<Result> {
+			checkDeadline?.();
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
@@ -156,6 +158,7 @@ export function createWorkerScripts(
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
 					.then(result => {
+						checkDeadline?.();
 						script.result = result;
 						script.heartbeat?.stop();
 						const fact: ScriptFact = { number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause };
@@ -171,6 +174,7 @@ export function createWorkerScripts(
 			scripts.set(owner, script);
 			if (minutes !== undefined) script.heartbeat = scheduleHeartbeat(minutes, clock, wake);
 			const abort = () => {
+				if (stopped) return;
 				const affected = runOwners.get(signal!);
 				if (!affected) return;
 				runOwners.delete(signal!);
@@ -192,6 +196,7 @@ export function createWorkerScripts(
 						resolve(result);
 					});
 					clear = schedule(() => {
+						checkDeadline?.();
 						if (script.result || script.cause || stopped) return;
 						script.channel = "background";
 						resolve(scriptReply(`Script ${number} is still running.`));
@@ -222,12 +227,14 @@ export function createWorkerScripts(
 			if (fact) publish(owner, fact, result);
 		},
 		async cancel(number: number, owned = false): Promise<Result> {
+			checkDeadline?.();
 			const owner = `${prefix}${number}`;
 			const script = scripts.get(owner);
 			if (stopped || script?.channel !== "background" || !script.exposed || script.result || script.cause) {
 				return scriptReply("Cannot cancel that script. Use a number returned for a script that is still running.", true);
 			}
 			script.channel = "cancel";
+			script.cause = "worker";
 			stopThenAbort(new Set([owner]), () => cancel(script, "worker"));
 			const result = await script.done;
 			close(owner, script);
@@ -237,6 +244,7 @@ export function createWorkerScripts(
 			return owned ? ownedReply(reply, owner, false) : reply;
 		},
 		admit(parent: string, call: NestedCall = { id: parent, name: "(unknown)" }) {
+			checkDeadline?.();
 			const owner = parent.split("/", 1)[0]!;
 			const script = scripts.get(owner);
 			if (stopped || !script || script.cause || script.result) return;
@@ -310,13 +318,15 @@ export function createWorkerScripts(
 				return sent;
 			})();
 		},
-		stop() {
+		stop(cause: CancelCause = "stop") {
+			if (stopped) return;
 			stopped = true;
+			for (const script of scripts.values()) if (!script.result) script.cause ??= cause;
 			stopThenAbort(new Set(scripts.keys()), () => {
 				stopping.abort();
 				for (const [owner, s] of scripts) {
 					if (s.channel === "background") close(owner, s);
-					cancel(s, "stop");
+					cancel(s, cause);
 				}
 				wake();
 			});

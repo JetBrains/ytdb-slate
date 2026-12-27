@@ -1,4 +1,7 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const limitLine = "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\n";
+const notStartedTime = " Time limit: 30 minutes. The action clock did not start.";
+const zeroTime = " Used time: 0 minutes 0 seconds. Time limit: 30 minutes.";
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -851,15 +854,15 @@ test("explicit dispatch fields reject before thread allocation", async () => {
     const ctx = { sessionManager: { getSessionId: () => "single-action" }, cwd: root, modelRegistry: { find: () => ({ provider: "test", id: "worker" }), hasConfiguredAuth: () => true } } as unknown as ExtensionContext;
     for (const opts of [
       { task: "x", type: "general", reason: "why" },
-      { task: "x", type: "general", model: 7, reason: "why" },
-      { task: "x", type: "general", model: "   ", reason: "why" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: 7, reason: "why" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "   ", reason: "why" },
       { task: "x", type: "general", model: "fixture" },
-      { task: "x", type: "general", model: "fixture", reason: "" },
-      { task: "x", type: "general", model: "fixture", reason: "   " },
-      { task: "x", type: "general", model: "fixture", reason: "\u0000\u001f" },
-      { task: "x", type: "general", model: "fixture", reason: "\u200b\u2060" },
-      { task: "x", type: "general", model: "fixture", reason: "x".repeat(201) },
-    ]) await assert.rejects(manager.dispatch(opts as DispatchOptions, ctx, undefined), /model must|reason must/);
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "   " },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u0000\u001f" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u200b\u2060" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "x".repeat(201) },
+    ]) await assert.rejects(manager.dispatch({ timeLimitMinutes: 30, ...opts } as DispatchOptions, ctx, undefined), /model must|reason must/);
     assert.equal(store.threads.size, 0);
 
     const boundary = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "boundary", reason: "x".repeat(200) }, ctx, undefined);
@@ -897,7 +900,7 @@ test("removed fields are absent from the schema and rejected before creation", {
   ] as const) {
     const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", ...extra }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
-    assert.deepEqual(result.content, [{ type: "text", text }]);
+    assert.deepEqual(result.content, [{ type: "text", text: text + notStartedTime }]);
   }
   await assert.rejects(manager.dispatch({ ...TEST_ROUTE, threadId: "t1", type: "general", task: "x" }, ctx, undefined), /field was removed/);
   await assert.rejects(manager.dispatch({ ...TEST_ROUTE, freshContext: [], type: "general", task: "x" }, ctx, undefined), /field was removed/);
@@ -974,8 +977,8 @@ test("logical worker recovery retains tool results and records logical and physi
         hasConfiguredAuth() { return true; }, async getAvailable() { return []; },
       },
     } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ model: "luna-6", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
-    assert.equal(prompts[0], "perform once");
+    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
+    assert.equal(prompts[0], limitLine + "perform once");
     assert.equal(session.messages.filter((message) => (message as { customType?: string }).customType === ACTION_TEMPORARY_MESSAGE_TYPE).length, 1);
     assert.doesNotMatch(prompts[1] ?? "", /Action temporary folder:/);
     assert.equal(result.episode.task, "perform once");
@@ -1024,9 +1027,9 @@ test("queued initial routes revalidate registry and credentials before opening a
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { opens++; bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       const ctx = recoveryContext(root, state);
-      const first = manager.dispatch({ model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
+      const first = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
       await firstPrompt;
-      const second = manager.dispatch({ model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
+      const second = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
       await waitForAdmission(() => store.threads.size >= 2, "the queued thread record", firstGate.resolve, first, second);
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
@@ -1120,7 +1123,7 @@ test("initial route application rejects physical and effort mismatches without w
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       await assert.rejects(
-        manager.dispatch({ model: "luna-6", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+        manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
         /startup stopped before billed work/,
       );
       assert.equal(prompts, 0, mismatch);
@@ -1160,7 +1163,7 @@ test("async initial effort drift after credential validation cannot reach prompt
       return { ok: true, apiKey: "test" };
     };
     await assert.rejects(
-      manager.dispatch({ model: "luna-6", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
+      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
       /startup stopped before billed work.*effort low/i,
     );
     assert.equal(authCalls, 3);
@@ -1208,7 +1211,7 @@ test("recovery route mismatches do not prompt or publish and keep initial execut
       };
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-      const result = await manager.dispatch({ model: "luna-6", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
       assert.equal(prompts, 1, mismatch);
       assert.equal(result.episode.status, "failed", mismatch);
       assert.equal(result.episode.model, "test/worker", mismatch);
@@ -1260,7 +1263,7 @@ test("async recovery model drift after credential validation cannot reach prompt
       }));
       return { ok: true, apiKey: "test" };
     };
-    const result = await manager.dispatch({ model: "luna-6", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
     assert.equal(authCalls, 5);
     assert.equal(prompts, 1);
     assert.equal(result.episode.status, "failed");
@@ -1309,7 +1312,7 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       return { session };
     };
     const dispatch = manager.dispatch(
-      { model: "luna-6", reason: "barrier validation", type: "general", task: "must not run" },
+      { timeLimitMinutes: 30, model: "luna-6", reason: "barrier validation", type: "general", task: "must not run" },
       recoveryContext(root, state),
       undefined,
     );
@@ -1376,7 +1379,7 @@ test("recovery validation failure, caller cancellation, and session replacement 
         return { session };
       };
       const dispatch = manager.dispatch(
-        { model: "luna-6", reason: `recovery ${mode}`, type: "general", task: "run once" },
+        { timeLimitMinutes: 30, model: "luna-6", reason: `recovery ${mode}`, type: "general", task: "run once" },
         recoveryContext(root, state),
         controller.signal,
       );
@@ -1429,7 +1432,7 @@ test("a transient worker retry followed by billing stops before another provider
     };
     const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
     internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-    const result = await manager.dispatch({ model: "luna-6", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
     assert.equal(prompts, 1);
     assert.equal(switches, 0);
     assert.equal(result.episode.status, "failed");
@@ -1477,7 +1480,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ model: "luna-6", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED TOOL BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1564,7 +1567,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       return { ...result, thread: nextThread };
     };
     await later.dispatch(
-      { model: "luna-6", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
+      { timeLimitMinutes: 30, model: "luna-6", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
       ctx,
       undefined,
     );
@@ -1607,7 +1610,7 @@ test("cancellation after finalized assistant text then an empty abort retains a 
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ model: "luna-6", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED ASSISTANT BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1672,6 +1675,7 @@ async function dispatchWithUnpairedToolResult(
   compactionEvent?: "successful" | "aborted" | "missing-result" | "retained",
   retainFolder = false,
   observeTurn?: (reason: unknown) => void,
+  ending?: "terminal" | "final-check",
 ) {
   const root = mkdtempSync(join(tmpdir(), "slate-reminder-miss-"));
   try {
@@ -1688,6 +1692,7 @@ async function dispatchWithUnpairedToolResult(
         assert.ok(folder);
         writeFileSync(join(root, folder, "retained.txt"), "evidence");
       },
+      workerScripts: ending === "final-check" ? { failure: () => "worker script result is undelivered", canReport: () => false } : undefined,
       messages: (compactionEvent === "successful" ? [{ role: "user", content: "earlier turn" }] : []) as unknown[],
       model: { provider: "test", id: "worker", contextWindow: 10_000 },
       thinkingLevel: "off",
@@ -1724,6 +1729,7 @@ async function dispatchWithUnpairedToolResult(
         } else if (compactionEvent === "missing-result") {
           for (const listener of listeners) listener({ type: "compaction_end" });
         }
+        if (ending === "terminal") throw new Error("unrecoverable failure");
         session.messages.push(assistant);
         for (const listener of listeners) listener({ type: "message_end", message: assistant });
       },
@@ -2299,7 +2305,7 @@ test("a refused compaction inside a recovery prompt is not overwritten by the re
       return { session };
     };
     const result = await settlesWithin(
-      manager.dispatch({ model: "luna-6", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
       "the dispatch after a refused recovery compaction",
       3_000,
     );
@@ -2500,7 +2506,7 @@ test("a rejected worker opening keeps the accepted pair, both diagnostics, and t
 
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function startFixture(t: TestContext, recovery: boolean | "cross-logical" = false, asyncThreadScheduling?: boolean, maxConcurrent = 1, appendEntry = (_kind: string, _data: unknown) => {}) {
+function startFixture(t: TestContext, recovery: boolean | "cross-logical" = false, asyncThreadScheduling?: boolean, maxConcurrent = 1, appendEntry = (_kind: string, _data: unknown) => {}, clock?: import("../extension/worker-heartbeat.ts").HeartbeatClock) {
   const root = mkdtempSync(join(tmpdir(), "slate-start-"));
   const gates: Array<ReturnType<typeof startGate>> = [];
   const gate = () => { const created = startGate(); gates.push(created); return created; };
@@ -2533,7 +2539,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
       await hooks.route(candidate);
       return base.validateRoute(ctx, candidate);
     },
-  }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file));
+  }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file), clock ?? { now: () => 0, schedule: () => () => {} });
   const listeners = new Set<(event: Record<string, unknown>) => void>();
   const messages: unknown[] = [];
   const answer = (text: string, errorMessage?: string, cost?: number, totalTokens?: number) => {
@@ -2599,7 +2605,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }
     return { session };
   };
-  const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
+  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -2633,7 +2639,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   };
   const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
-    joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message),
+    joinOnCleanup, countStartPublications, timing: () => contract.timing!, entries: () => entries, report: (message: string) => workerReport(message),
     ownStep: () => { ownsStep = true; }, step: (label: string) => workerStep?.(label),
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
@@ -2662,7 +2668,7 @@ test("a worker transcript and task restore during an unfinished action without a
   assert.equal(restored.threads.get("t1")?.status, "failed");
   const savedRef = ref.split("\\").join("/");
   assert.equal(restored.threads.get("t1")?.transcript, savedRef);
-  assert.equal(restored.threads.get("t1")?.taskPrefixLength, "## Context from prior episodes (loaded by Slate)\n\nprior work\n\n## Action\n\n".length);
+  assert.equal(restored.threads.get("t1")?.taskPrefixLength, (limitLine + "## Context from prior episodes (loaded by Slate)\n\nprior work\n\n## Action\n\n").length);
   assert(!JSON.stringify(entries).includes(f.opts.task), "snapshots do not copy the live task");
   const link = (newRef: string) => ({ type: "custom", customType: "slate-transcript-link", data: { id: "t1", sessionId: "single-action", ref: newRef } });
   entries.push(link("invalid reference"));
@@ -2771,7 +2777,7 @@ for (const failure of ["running save", "route refusal"] as const) {
     const result = await f.start().terminal.then(() => assert.fail("dispatch succeeded"), (error: Error) => error.message);
     assert.equal(f.store.threads.has("t1"), false);
     assert.equal(record?.status, "failed");
-    assert.equal(record?.outcomeReason, result);
+    assert.equal(record?.outcomeReason + notStartedTime, result);
   });
 }
 
@@ -3335,7 +3341,7 @@ test("split dispatch preserves the original rejection for a late consumer", { ti
     import assert from 'node:assert/strict';
     import { ThreadManager } from ${JSON.stringify(new URL("../extension/threads.ts", import.meta.url).href)};
     const error = new Error('original error');
-    const { start, terminal } = new ThreadManager({}, {}).dispatchWithStart({ get task() { throw error; } }, {}, undefined);
+    const { start, terminal } = new ThreadManager({}, {}).dispatchWithStart({ timeLimitMinutes: 30, get task() { throw error; } }, {}, undefined);
     await new Promise(setImmediate);
     await assert.rejects(terminal, (actual) => actual === error);
     assert.equal(await start, undefined);
@@ -3657,8 +3663,8 @@ for (const scenario of ["success", "success with async scheduling", "success wit
       const output = await result;
       assert.equal(output.isError, true);
       assert.deepEqual(output.content, [{ type: "text", text: mode === "abort before"
-        ? "Thread t1 was cancelled before the action started. No thread or episode was recorded."
-        : "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+        ? "Thread t1 was cancelled before the action started. No thread or episode was recorded." + notStartedTime
+        : "Thread t1 was cancelled by the caller. No episode was recorded." + zeroTime }]);
       assert.partialDeepStrictEqual(output.details, { displayStatus: "cancelled" });
       assert.equal(f.entries(), mode === "abort before" ? 0 : 1);
     }
@@ -3847,7 +3853,7 @@ for (const [ending, status, cost, quote, failedCount] of [
         ...(!refused ? [["general fixture/off", cost, context].filter(Boolean).join(" ")] : []), resultStatus]);
       assert.deepEqual(view.filter(line => line.includes("Run the task.")), [title]);
       assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
-      assert.equal(view.includes("Last message of the worker:"), expanded && quote === "│Worker answer.");
+      assert.equal(view.includes("Last complete report or last worker text:"), expanded && quote === "│Worker answer.");
       assert.doesNotMatch(view.join("\n"), /≥|t1\.e1.*total cost|Step:/u);
     };
     if (firstDone) {
@@ -4120,7 +4126,7 @@ for (const finish of ["success", "stop", "teardown"] as const) {
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
         'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n' + episode }]);
     } else {
-      assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." }]);
+      assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." + notStartedTime }]);
     }
     for (const update of updates as DispatchProgress[]) {
       assert.deepEqual(update.warnings, []);
@@ -4224,12 +4230,12 @@ for (const ending of ["stop", "teardown", "settlement", "storage and close"] as 
     assert.equal(updates.length, count);
     if (ending === "storage and close") {
       assert.partialDeepStrictEqual(updates.at(-1), { done: true, status: "failed" });
-      assert.deepEqual(output.content, [{ type: "text", text: "shutdown test failure" }]);
+      assert.deepEqual(output.content, [{ type: "text", text: "shutdown test failure" + zeroTime }]);
     } else {
       assert.ok(updates.every(update => !update.done));
     }
     if (ending === "settlement") {
-      assert.deepEqual(output.content, [{ type: "text", text: "settlement fixture" }]);
+      assert.deepEqual(output.content, [{ type: "text", text: "settlement fixture" + zeroTime }]);
       assert.partialDeepStrictEqual(output.details, { displayAnswer: "worker output", displayReason: "settlement fixture" });
       initTheme(undefined, false);
       const row = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
@@ -4344,7 +4350,7 @@ test("caller stop before the queued-work decision keeps cancellation", { timeout
   assert.equal(f.store.episodes.size, 0);
 });
 
-test("a late script registry failure does not replace a teardown cancellation", { timeout: 3_000 }, async t => {
+for (const stop of ["teardown", "caller"] as const) test(`a late script registry failure does not replace a ${stop} cancellation`, { timeout: 3_000 }, async t => {
   const f = startFixture(t), prompt = f.gate(), script = f.gate(), settling = deferred();
   const scripts = createWorkerScripts(() => { throw new Error("cannot record script result"); },
     expire => { expire(); return () => {}; });
@@ -4359,9 +4365,11 @@ test("a late script registry failure does not replace a teardown cancellation", 
     settling.resolve();
     await scripts.join();
   };
-  const { terminal } = f.start();
+  const caller = new AbortController();
+  const { terminal } = f.start(caller.signal);
   await prompt.entered;
-  const teardown = f.manager.disposeAll();
+  const teardown = stop === "teardown" ? f.manager.disposeAll() : undefined;
+  if (!teardown) caller.abort();
   prompt.release();
   await settling.promise;
   assert.equal(scripts.failure(), "worker script is unsettled");
@@ -4424,9 +4432,9 @@ for (const ending of ["plain", "retained work", "save", "episode store", "teardo
     const reason = ending === "teardown" ? "cancelled during session teardown" : "cancelled by the caller";
     const saveError = `Thread t1 was ${reason}, and Slate could not save that terminal state: disk full.`;
     const storageError = /Slate could not store episode t1\.e1:/u;
-    if (ending === "save") assert.deepEqual(output.content, [{ type: "text", text: saveError }]);
+    if (ending === "save") assert.deepEqual(output.content, [{ type: "text", text: saveError + zeroTime }]);
     else if (ending === "episode store") assert.match(output.content[0]?.type === "text" ? output.content[0].text : "", storageError);
-    else if (ending !== "retained work") assert.deepEqual(output.content, [{ type: "text", text: `Thread t1 was ${reason}. No episode was recorded.` }]);
+    else if (ending !== "retained work") assert.deepEqual(output.content, [{ type: "text", text: `Thread t1 was ${reason}. No episode was recorded.` + zeroTime }]);
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(160);
       assert.equal(view[1]!.trim(), "✗ cancelled");
@@ -4475,7 +4483,8 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
       } else assert.equal(view[2]!.trim(), reason);
       if (ending === "separate failure" && expanded) {
         const fullReason = output.content[0]?.type === "text" ? output.content[0].text : "";
-        assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason));
+        assert.ok(fullReason.endsWith(zeroTime));
+        assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason.slice(0, -zeroTime.length)));
       }
       if (ending === "storage" && expanded) {
         assert.equal(view[0]!.trim(), "general fixture/off");
@@ -4832,7 +4841,7 @@ for (const boundary of ["already aborted", "settlement without signal", "admissi
     work.release();
     otherWork.release();
     await assert.rejects(action.terminal, {
-      message: "Thread t1 was cancelled because the main run was aborted. No episode was recorded.",
+      message: "Thread t1 was cancelled because the main run was aborted. No episode was recorded." + zeroTime,
     });
     assert.equal(f.store.threads.get(action.id)?.outcomeReason, "cancelled because the main run was aborted");
     assert.equal((await unaffected.terminal).thread.status, "successful");
@@ -5281,4 +5290,208 @@ test("independent retirement while worker availability is checked keeps the canc
   await assert.rejects(action.terminal, /session teardown/);
   assert.equal(f.store.threads.get(action.id)?.status, "cancelled");
   assert.equal(openings, 0);
+});
+
+
+test("both dispatch routes reject invalid limits before saving or opening work", { timeout: 3000 }, async t => {
+  let saves = 0;
+  const f = startFixture(t, false, true, 1, () => { saves++; });
+  f.hooks.opening = async () => { assert.fail("invalid limit opened a worker"); };
+  for (const limit of [undefined, "30", Number.NaN, 1.5, 0, 1441]) {
+    const opts = { ...f.opts, timeLimitMinutes: limit as number };
+    await assert.rejects(f.manager.dispatch(opts, f.ctx, undefined), /timeLimitMinutes must/);
+    await assert.rejects(f.manager.dispatchIndependent(opts, f.ctx), /timeLimitMinutes must/);
+  }
+  assert.equal(saves, 0);
+  assert.equal(f.store.threads.size, 0);
+  assert.equal(f.entries(), 0);
+});
+
+function actionClock() {
+  let now = 0;
+  let callback: (() => void) | undefined;
+  return {
+    now: () => now,
+    schedule(expire: () => void) { callback = expire; return () => { callback = undefined; }; },
+    set(ms: number) { now = ms; },
+    fire() { const expire = callback; callback = undefined; expire?.(); },
+  };
+}
+
+for (const elapsed of [59_999, 60_000, 60_001]) {
+  test(`normal end compares ${elapsed} milliseconds without the timer`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+    f.opts.timeLimitMinutes = 1;
+    f.hooks.opening = async () => clock.set(25_000);
+    f.prompt.run = async () => {
+      f.answer("complete report");
+      clock.set(25_000 + elapsed);
+      f.timing().normalEnd();
+      clock.set(140_000);
+      clock.fire();
+    };
+    f.session.settleManagedOperations = async () => clock.set(250_000);
+    const result = await f.start().terminal;
+    assert.equal(result.thread.actionUsedMs, elapsed);
+    assert.equal(result.thread.actionLimitReached, elapsed >= 60_000 ? true : undefined);
+    assert.equal(result.episode.status, elapsed >= 60_000 ? "failed" : "ok");
+    assert.match(result.episodeText, /Time limit: 1 minute\./);
+    assert.match(result.episodeText, /complete report/);
+  });
+}
+
+for (const stop of ["caller", "teardown", "independent", "main run"] as const) {
+  for (const order of ["stop first", "limit first", "together"] as const) {
+    test(`${stop}: ${order} preserves the action stop claim`, { timeout: 3000 }, async t => {
+      const clock = actionClock(), saves: unknown[] = [];
+      const f = startFixture(t, false, true, 1, (_kind, data) => saves.push(structuredClone(data)), clock);
+      f.opts.timeLimitMinutes = 1;
+      const held = f.gate(), caller = new AbortController();
+      const independent = stop === "independent" || stop === "main run";
+      const causes: string[] = [];
+      Object.assign(f.session, { closeManagedOperations(cause = "stop") { causes.push(cause); } });
+      f.prompt.run = async () => { await held.hold(); f.answer("late report"); };
+      const action = independent ? await f.independent() : f.start(caller.signal);
+      await held.entered;
+      clock.set(order === "stop first" ? 59_999 : 60_000);
+      if (order === "limit first") clock.fire();
+      if (stop === "caller") caller.abort();
+      if (stop === "teardown") void f.manager.disposeAll();
+      if (stop === "independent" && "id" in action && typeof action.id === "string") f.manager.stopIndependent(action.id);
+      if (stop === "main run") f.manager.observeMainExecution(AbortSignal.abort());
+      if (order === "limit first") assert.deepEqual(causes, ["limit"]);
+      clock.set(120_000);
+      clock.fire();
+      held.release();
+      if (order === "stop first") {
+        await assert.rejects(action.terminal, /Used time: 0 minutes 59 seconds\. Time limit: 1 minute\./);
+        assert.equal(causes[0], "stop");
+        assert.equal(saves.some(snapshot => JSON.stringify(snapshot).includes('"actionLimitReached":true')), false);
+      } else {
+        const result = await action.terminal;
+        assert.equal(result.thread.actionUsedMs, 60_000);
+        assert.equal(result.episode.status, "failed");
+        assert.match(result.thread.outcomeReason ?? "", /^The action reached its time limit of 1 minute\./);
+        assert.doesNotMatch(result.episodeText, /late report/);
+        assert.equal(causes[0], order === "limit first" ? "limit" : "stop");
+        assert.ok(saves.some(snapshot => {
+          const value = JSON.stringify(snapshot);
+          return value.includes('"actionLimitReached":true') && value.includes('"status":"running"');
+        }));
+      }
+    });
+  }
+}
+
+for (const next of ["none", "new turn", "caller stop"] as const) {
+  test(`normal end followed by compaction and ${next}`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+    f.opts.timeLimitMinutes = 1;
+    const caller = new AbortController();
+    f.prompt.run = async () => {
+      f.answer("completed before compaction");
+      clock.set(45_000);
+      f.timing().normalEnd();
+      clock.set(90_000);
+      f.timing().checkDeadline();
+      if (next === "new turn") { f.emit({ type: "turn_start" }); f.timing().checkDeadline(); f.answer("late report"); }
+      if (next === "caller stop") caller.abort();
+    };
+    const result = await f.start(caller.signal).terminal;
+    assert.equal(result.thread.actionUsedMs, next === "new turn" ? 90_000 : 45_000);
+    assert.equal(result.thread.actionLimitReached, next === "new turn" ? true : undefined);
+    assert.equal(result.episode.status, next === "none" ? "ok" : "failed");
+    assert.doesNotMatch(result.episodeText, /late report/);
+  });
+}
+
+
+for (const ending of ["terminal", "final-check"] as const) {
+  test(`missing worker reminder after ${ending}`, { timeout: 2000 }, async () => {
+    const result = await dispatchWithUnpairedToolResult(true, undefined, false, undefined, ending);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.warnings.some(warning => warning.includes("reminder is missing")), ending === "final-check");
+  });
+}
+
+test("a failed deadline save warns and keeps the failed action", { timeout: 3000 }, async t => {
+  const clock = actionClock();
+  const f = startFixture(t, false, undefined, 1, (_kind, data) => {
+    if ((data as ReturnType<SlateStore["snapshot"]>).threads.some(thread => thread.status === "running" && thread.actionLimitReached)) {
+      throw new Error("limit fact save failed");
+    }
+  }, clock);
+  f.opts.timeLimitMinutes = 1;
+  f.prompt.run = async () => { clock.set(60_000); clock.fire(); };
+  const result = await f.start().terminal;
+  assert.equal(result.episode.status, "failed");
+  assert.match(result.episodeText, /The action reached its time limit of 1 minute/);
+  assert.deepEqual(result.warnings, ["Slate could not save the action time limit fact."]);
+});
+
+for (const phase of ["retry backoff", "active compaction", "blocked tool"] as const) {
+  test(`deadline during ${phase} blocks continuation and excludes settlement`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+    f.opts.timeLimitMinutes = 1;
+    f.prompt.run = async () => {
+      if (phase === "retry backoff") {
+        f.answer("", "provider unavailable");
+        f.emit({ type: "auto_retry_start" });
+      }
+      if (phase === "active compaction") f.emit({ type: "compaction_start" });
+      clock.set(60_002);
+      if (phase === "blocked tool") f.timing().checkDeadline();
+      else clock.fire();
+      f.emit({ type: "turn_start" });
+      assert.throws(f.refuse, /Slate route contract violation/);
+      f.answer("late report", "abort caused by limit");
+    };
+    f.session.settleManagedOperations = async () => { clock.set(90_000); };
+    const result = await f.start().terminal;
+    assert.equal(result.thread.actionUsedMs, 60_002);
+    assert.equal(f.entries(), 1);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.thread.outcomeReason?.includes("provider unavailable"), phase === "retry backoff");
+    assert.doesNotMatch(result.thread.outcomeReason ?? "", /abort caused by limit|route contract violation/);
+  });
+}
+
+
+test("teardown before the queued-work decision retains cancellation", { timeout: 3000 }, async t => {
+  const f = startFixture(t), prompt = f.gate();
+  Object.assign(f.session, { workerHasQueuedWork: () => true });
+  f.prompt.run = async () => { f.answer(""); await prompt.hold(); };
+  const { terminal } = f.start();
+  await prompt.entered;
+  const teardown = f.manager.disposeAll();
+  prompt.release();
+  await assert.rejects(terminal, /cancelled during session teardown.*No episode was recorded/);
+  await teardown;
+  assert.equal(f.store.threads.get("t1")?.status, "cancelled");
+  assert.equal(f.store.episodes.size, 0);
+});
+
+test("included operation failure takes priority over a retained provider error", { timeout: 3000 }, async t => {
+  const f = startFixture(t);
+  f.prompt.run = async () => {
+    f.answer("", "provider failed");
+    f.includedFailure("included operation failed");
+    f.answer("completed other work");
+  };
+  const result = await f.start().terminal;
+  assert.equal(result.thread.outcomeReason, "included operation failed");
+  assert.match(result.episodeText, /^> failure: included operation failed$/m);
+});
+
+test("caller cancellation with only invalid tool cost keeps its warning", { timeout: 3000 }, async t => {
+  const f = startFixture(t), caller = new AbortController();
+  f.ownStep();
+  f.prompt.run = async () => {
+    f.emit({ type: "tool_execution_end", toolName: "slate_step", result: { usage: { cost: { total: -1 } } } });
+    caller.abort();
+  };
+  const result = await f.start(caller.signal).terminal;
+  assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.toolCostUsd, undefined);
+  assert.match(result.warnings.join("\n"), /ignored invalid worker tool cost/);
 });

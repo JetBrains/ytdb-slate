@@ -13,7 +13,7 @@ import { formBlocks, implementationInputProblems, sameBlocks, wholeImplementatio
 const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
 const admittedRuntime = Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
 const ctx = { sessionManager: { getSessionId: () => "review-perspectives" }, cwd: process.cwd(), modelRegistry: { find: () => ({ provider: "test", id: "worker" }), hasConfiguredAuth: () => true, getAvailable: async () => [] } } as unknown as ExtensionContext;
-const base = { task: "review this approved range", type: "reviewer", model: "fixture", reason: "review" } as const;
+const base = { timeLimitMinutes: 30, task: "review this approved range", type: "reviewer", model: "fixture", reason: "review" } as const;
 function harness(read?: (file: string) => string) {
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   const manager = new ThreadManager(store, {}, undefined, admittedRuntime, undefined, {}, read);
@@ -111,7 +111,7 @@ test("selected guidance reaches the worker system blocks in selection order, onc
     assert.match(noChangeRules, /Put the diff in a private operating-system temporary folder outside the checkout/);
     assert.match(noChangeRules, /Delete the diff and its private folder after use\./);
     assert.equal(calls[0]!.opts.task, base.task);
-    assert.equal(calls[0]!.prompt, base.task);
+    assert.equal(calls[0]!.prompt, "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\n" + base.task);
     assert.doesNotMatch(calls[0]!.prompt, /research[- ]log|implementer[- ]report|slate-changes\//i);
     const reviewRules = readFileSync(new URL("../docs/review-rules.md", import.meta.url), "utf8");
     assert.match(reviewRules, /The supplied action temporary folder permits only the reviewer's own writing-checker diff and adds no reviewer input\./);

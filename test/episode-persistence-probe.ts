@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -125,11 +125,12 @@ await assert.rejects(
   ),
   (error: unknown) => {
     assert.equal(
-      String(error),
+      String(error).replace(/ Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u, ""),
       "Error: Thread t1 failed: all permitted logical recovery routes were exhausted. Slate could not store episode t1.e1: slate refused an artifact file because that path is not a regular file.",
     );
     assert.match(String(error), /all permitted logical recovery routes were exhausted/);
     assert.match(String(error), /not a regular file/);
+    assert.match(String(error), /Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u);
     assert.equal(String(error).includes(root), false);
     return true;
   },

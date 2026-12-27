@@ -250,6 +250,7 @@ test("public dispatch delivers selected guidance to the worker loader and leaves
       const manager = new ThreadManager(store, {}, undefined, admittedRuntime, undefined, {},
         selected === undefined ? () => { throw new Error("manual review read an automatic policy file"); } : undefined);
       await assert.rejects(manager.dispatch({
+        timeLimitMinutes: 30,
         task: "review this range", type: "reviewer", model: "fixture", reason: "review",
         ...(selected === undefined ? {} : { reviewPerspectives: [...selected] }),
       }, ctx, abort.signal), /cancelled by the caller/);

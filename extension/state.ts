@@ -139,6 +139,9 @@ export interface ThreadRecord {
 	selectedModel?: string;
 	selectedEffort?: string;
 	finalTimeMs?: number;
+	timeLimitMinutes?: number;
+	actionUsedMs?: number | null;
+	actionLimitReached?: true;
 	finalCostUsd?: number;
 	finalContextTokens?: number;
 	createdAt: number;
@@ -576,6 +579,9 @@ export const ADOPTED_THREAD_FIELDS = {
 	selectedModel: true,
 	selectedEffort: true,
 	finalTimeMs: true,
+	timeLimitMinutes: true,
+	actionUsedMs: true,
+	actionLimitReached: true,
 	finalCostUsd: true,
 	finalContextTokens: true,
 	createdAt: true,
@@ -652,6 +658,27 @@ export function noteUnadoptedFields(
  * `repairs` collects a human-readable note per dropped field so a corrupted snapshot is
  * VISIBLE rather than silently reshaped.
  */
+export function validActionTimeLimit(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 1440;
+}
+
+export function requireActionTimeLimit(value: unknown): asserts value is number {
+	if (!validActionTimeLimit(value)) throw new Error("timeLimitMinutes must be a whole number from 1 to 1,440.");
+}
+
+const timeUnit = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+export const actionLimitLabel = (minutes: number) => timeUnit(minutes, "minute");
+
+export function actionTimeText(thread: Pick<ThreadRecord, "timeLimitMinutes" | "actionUsedMs" | "actionLimitReached">, pending = false): string {
+	if (thread.timeLimitMinutes === undefined) return "";
+	const limit = `Time limit: ${actionLimitLabel(thread.timeLimitMinutes)}.`;
+	if (pending) return limit;
+	if (thread.actionUsedMs === null) return `${limit} The action clock did not start.`;
+	const seconds = thread.actionUsedMs === undefined ? undefined : Math.floor(thread.actionUsedMs / 1000);
+	const used = seconds === undefined ? "not recorded" : `${timeUnit(Math.floor(seconds / 60), "minute")} ${timeUnit(seconds % 60, "second")}`;
+	return `Used time: ${used}. ${limit}${thread.actionLimitReached ? " The action reached its time limit." : ""}`;
+}
+
 export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRecord | undefined {
 	if (typeof raw !== "object" || raw === null) return undefined;
 	const t = raw as Record<string, unknown>;
@@ -686,10 +713,14 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		repairs.push(`thread ${id}: ignoring episodeId because it is not ${id}.e1`);
 	}
 	let outcomeReason = keep("outcomeReason", t.outcomeReason, str(t.outcomeReason));
+	const timeLimitMinutes = keep("timeLimitMinutes", t.timeLimitMinutes, validActionTimeLimit(t.timeLimitMinutes) ? t.timeLimitMinutes : undefined);
+	const actionLimitReached = keep("actionLimitReached", t.actionLimitReached, timeLimitMinutes !== undefined && t.actionLimitReached === true ? true as const : undefined);
 	let adoptedStatus = status;
 	if (status === "running" || status === "queued") {
 		adoptedStatus = "failed";
-		outcomeReason = "the session ended before the action finished";
+		outcomeReason = actionLimitReached
+			? `The action reached its time limit of ${actionLimitLabel(timeLimitMinutes!)}. The session ended before the action finished.`
+			: "the session ended before the action finished";
 		repairs.push(`thread ${id}: normalized unfinished ${status} action to failed`);
 	} else if (status === "successful" && episodeId === undefined) {
 		adoptedStatus = "failed";
@@ -717,6 +748,11 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		...(t.taskPrefixLength === undefined ? {} : { taskPrefixLength: keep("taskPrefixLength", t.taskPrefixLength, counter(t.taskPrefixLength)) }),
 		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
 		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
+		...(timeLimitMinutes === undefined ? {} : { timeLimitMinutes }),
+		...(actionLimitReached === undefined ? {} : { actionLimitReached }),
+		...(timeLimitMinutes === undefined || status === "queued" || status === "running" || t.actionUsedMs === undefined ? {} : {
+			actionUsedMs: keep("actionUsedMs", t.actionUsedMs, t.actionUsedMs === null ? null : nonnegativeNumber(t.actionUsedMs)),
+		}),
 		...(t.finalTimeMs === undefined ? {} : { finalTimeMs: keep("finalTimeMs", t.finalTimeMs, nonnegativeNumber(t.finalTimeMs)) }),
 		...(t.finalCostUsd === undefined ? {} : { finalCostUsd: keep("finalCostUsd", t.finalCostUsd, nonnegativeNumber(t.finalCostUsd)) }),
 		...(t.finalContextTokens === undefined ? {} : { finalContextTokens: keep("finalContextTokens", t.finalContextTokens, tokenQuantity(t.finalContextTokens)) }),

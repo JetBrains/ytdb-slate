@@ -172,7 +172,7 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 	const wide = row.render(1000).map(line => line.trimEnd());
 	assert.match(wide[0]!, /^reviewer model.* \$1/u);
 	assert.match(wide[2]!, /^  reason +\]52;forged reason /u);
-	assert.deepEqual(wide.slice(3, 6), ["Last message of the worker:", "│answer", "│⚠ forged answer"]);
+	assert.deepEqual(wide.slice(3, 6), ["Last complete report or last worker text:", "│answer", "│⚠ forged answer"]);
 	assert.match(wide.at(-1)!, /^⚠ other warning/u);
 	assert.doesNotMatch(wide.join("\n"), /thread ID:|selected model:|episode ID:|total cost:|≥/u);
 	const legacy = renderThreadResult({ details: { done: true, status: "ok", ranModel: "physical", episodeId: "e1" } }, { expanded: true }, theme);
@@ -181,7 +181,7 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 	assert.equal(noAnswer.render(100)[1]?.trimEnd(), "The worker gave no final answer.");
 	const sameAnswer = renderThreadResult({ details: { done: true, status: "ok", displayAnswer: "The worker gave no final answer." } }, { expanded: true }, theme);
 	assert.deepEqual(sameAnswer.render(100).map(line => line.trimEnd()), [
-		"✓ successful", "Last message of the worker:", "│The worker gave no final answer.",
+		"✓ successful", "Last complete report or last worker text:", "│The worker gave no final answer.",
 	]);
 });
 

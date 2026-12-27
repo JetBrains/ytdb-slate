@@ -492,7 +492,7 @@ test("public dispatch records a failed episode when provider inheritance fails",
 		const progress: DispatchProgress[] = [];
 
 		const result = await manager.dispatch(
-			{ model: "fixture", reason: "provider inheritance fixture", name: "inheritance failure", type: "general", task: "do not issue a provider request" },
+			{ timeLimitMinutes: 30, model: "fixture", reason: "provider inheritance fixture", name: "inheritance failure", type: "general", task: "do not issue a provider request" },
 			context(root, registry as unknown as ModelRegistry),
 			undefined,
 			(update) => progress.push({ ...update, lines: [...update.lines], usage: { ...update.usage } }),

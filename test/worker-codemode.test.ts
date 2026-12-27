@@ -613,7 +613,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
         next([{ type: 'toolCall', id: 's', name: 'codemode', arguments: {
           heartbeatMinutes: 1, code: 'await tools.leaf({}); await tools.hold({}); text("FINAL-SCRIPT-RESULT");',
         } }]);
-        const run = manager.dispatch({ model: 'fixture', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
+        const run = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
         try {
           await within(entered.promise, 'script is running');
           next([{ type: 'text', text: 'WAITING' }]);
@@ -856,7 +856,7 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
         state.next = () => setNext([{ type: "toolCall", id: "read-after-step", name: "read", arguments: { path: "data.txt" } }]);
         setNext([stepCall("Inspect\nfixture")]);
         const updates: DispatchProgress[] = [];
-        const pending = manager.dispatch({ model: "fixture", type: "general", task: "announce", reason: "step evidence" },
+        const pending = manager.dispatch({ timeLimitMinutes: 30, model: "fixture", type: "general", task: "announce", reason: "step evidence" },
           ctx, undefined, update => updates.push(update));
         try {
           await Promise.race([entered.promise, pending.then(() => assert.fail("worker ended before the step barrier"))]);
@@ -1200,7 +1200,7 @@ test(`manager teardown joins nested work and publishes the warning through all t
       setNext([{ type: 'toolCall', id: parentId, name: 'bridge', arguments: {} }]);
       const progress: string[] = [];
       let dispatchDone = false;
-      const dispatch = manager.dispatch({ model: 'fixture', reason: 'nested lifecycle', task: 'run bridge', type: 'general' }, ctx, undefined,
+      const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'nested lifecycle', task: 'run bridge', type: 'general' }, ctx, undefined,
         update => { progress.push(...update.lines); if (update.lines.some(line => line.includes('has not reported its end'))) warned.resolve(); });
       const observedDispatch = dispatch.then(() => { dispatchDone = true; });
       try {
@@ -1394,7 +1394,7 @@ test("manager retains compact nested outcomes and counts only outer failures", {
           text('OUTER-PRINTED-SENTINEL');
           ${failOuter ? "throw new Error('outer failure');" : ''}` } }]);
         try {
-          const result = await manager.dispatch({ model: 'fixture', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
+          const result = await manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
           const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('Transcript:')));
           assert.match(compressorInput, /nested tool: good.*succeeded/);
           assert.match(compressorInput, /nested tool: bad.*failed/);
@@ -1797,7 +1797,7 @@ test("one incomplete shell stop warning survives in a failed action result and e
       await tools.bash({command:"while [ ! -e one ] || [ ! -e two ]; do sleep 0.02; done",timeout:3});`;
     setNext([{type:'toolCall', id:'shell-warning', name:'codemode', arguments:{code, heartbeatMinutes:5}}]);
     try {
-      const result = await manager.dispatch({model:'fixture', reason:'warning evidence', task:'run script', type:'general'}, ctx, undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30,model:'fixture', reason:'warning evidence', task:'run script', type:'general'}, ctx, undefined);
       assert.ok(existsSync(join(root, 'one')) && existsSync(join(root, 'two')));
       assert.equal(result.episode.status, 'failed');
       assert.deepEqual(result.warnings.filter(warning => warning.includes('shell tree stop')), [SHELL_STOP_WARNING]);
@@ -2373,7 +2373,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           callTool('codemode', { heartbeatMinutes: 5, code: fault + (background || mode === 'foreground-stop' ? 'await tools.hold({});' : mode === 'delivery-after-stop' ? 'await tools.leaf({});' : mode === 'nested-refused' ? 'await tools.refuseChild({});' : '') + 'text("RAW-OUTPUT");' + fail });
         }
         let finished = false;
-        const opts = { model: 'fixture', reason: 'verify script facts', task: 'run script',
+        const opts = { timeLimitMinutes: 30, model: 'fixture', reason: 'verify script facts', task: 'run script',
           type: 'general' as const, description: 'Run a script' };
         const run = (mode === 'independent-stop'
           ? manager.dispatchIndependent(opts, ctx).then(action => action.terminal)
@@ -3318,7 +3318,7 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
       };
       next([{ type: 'toolCall', id: 'root', name: 'outer', arguments: {} }]);
       try {
-        const result = await within(manager.dispatch({ model: 'fixture', reason: 'check evidence', task: 'run tools', type: 'general' }, ctx, undefined), 'dispatch ends');
+        const result = await within(manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check evidence', task: 'run tools', type: 'general' }, ctx, undefined), 'dispatch ends');
         assert.match(result.episodeText, /nested tool calls: holder 1 succeeded/);
         assert.doesNotMatch(result.episodeText, /leaf 1 failed|nested tool: leaf/);
         assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
@@ -4016,3 +4016,35 @@ test('round 4: an open script cannot use another open script owner', { timeout: 
     }, false, undefined, false, fire => { expire = fire; return () => {}; });
   } finally { delete globals[key]; }
 });
+
+
+for (const event of ["script end", "worker cancel", "ten seconds"] as const) {
+  for (const order of ["event first", "limit first", "together"] as const) {
+    test(`${event}: ${order} selects the script cause and reply`, { timeout: 2000 }, async () => {
+      const work = gate();
+      let interval!: () => void;
+      let due = false;
+      let searches = 0;
+      const facts: ScriptFact[] = [];
+      const scripts = createWorkerScripts(fact => facts.push(fact), fire => { interval = fire; return () => {}; },
+        undefined, undefined, undefined, undefined, () => { if (due) scripts.stop("limit"); });
+      scripts.setBeforeAbort(owners => { if (owners.size) searches++; });
+      const reply = scripts.submit(async () => { await work.promise; return scriptReply("complete"); });
+      if (event === "worker cancel") { interval(); await reply; }
+      if (order === "limit first") { due = true; scripts.stop("limit"); }
+      if (order === "together") due = true;
+      let cancelled: ReturnType<typeof scripts.cancel> | undefined;
+      if (event === "worker cancel") cancelled = scripts.cancel(1);
+      if (event === "ten seconds") interval();
+      work.resolve();
+      await reply;
+      await cancelled;
+      await scripts.join();
+      if (order === "event first") scripts.stop("limit");
+      assert.equal(facts.length, 1);
+      assert.equal(facts[0]?.cause, order === "event first" ? event === "worker cancel" ? "worker" : undefined : "limit");
+      assert.equal(searches, order !== "event first" || event === "worker cancel" || event === "ten seconds" ? 1 : 0);
+      if (event === "ten seconds") assert.match(heartbeatText((await reply).content), order === "event first" ? /still running/ : /complete/);
+    });
+  }
+}

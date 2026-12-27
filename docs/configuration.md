@@ -302,11 +302,22 @@ Notification settings define permissions and text policy. Slate validates these 
 
 Invalid values produce generic warnings that name the setting and its home or project source without showing supplied values. Invalid channel values use the channel defaults, combined with home permission for project values. Invalid detail falls back to `generic`. An invalid minimum delay uses its default. Invalid sequence selection uses `auto`. Invalid or incomplete push destinations disable push.
 
+## Action time limit
+
+Set `timeLimitMinutes` on every `thread` call. Supply a whole number from 1 to 1,440. Slate refuses a missing or invalid limit before it creates a thread.
+
+The clock starts when Slate sends the task. Slot waits and worker startup do not count. Provider waits, retries and history compaction count during the action. For a task that Pi reads as a slash command, Slate keeps the command text intact and gives the limit to the next model turn as hidden context. Compaction after a complete response and settled work does not count unless the worker resumes work.
+
+At the limit, Slate stops the action and its scripts. The action fails even when it has no response. Slate saves the limit fact at the stop decision. It measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
+
+The result and episode show used time and the limit. If scripts ran, Slate uses the last complete report, which can precede the final response. A complete report is a text response without tool calls, running scripts or results waiting for delivery.
+
 ## Thread lookup tools
 
 Set `workflow.asyncThreadScheduling` to `true` to enable thread lookup in the main session.
 Use `thread_status` to read the state of one thread.
 Use `thread_result` to read its finished result.
+The status of a running action shows the limit. Both tools show used time and the limit after the action ends.
 Pass the generated thread identifier, such as `t1`.
 A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
 The result becomes complete after that work ends.

@@ -93,6 +93,8 @@ Slate uses multi-agent orchestration:
 
 Slate sends bounded actions to worker threads. The orchestrator manages worker threads, keeps steps focused, adapts after results, and runs independent actions in parallel. Later worker threads receive episodes by reference through `context`, without full transcripts. Summaries can lose details.
 
+Each action requires a time limit in whole minutes. See [Action time limit](docs/configuration.md#action-time-limit) for the clock and result.
+
 Slate independently implements the thread-weaving architecture from the Random Labs technical report for `@randomlabs/slate`. See [design principles](docs/design-principles.md) and [model routing](docs/model-routing.md).
 
 ## Commands

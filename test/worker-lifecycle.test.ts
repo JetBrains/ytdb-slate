@@ -353,7 +353,7 @@ export default function (pi) {
       createLogicalRuntime({ trusted: permitsSlateConfig(config, false), projectConfig: config }),
     );
     try {
-      const result = await manager.dispatch({ model: "fixture", reason: "home config fixture", task: "capture startup", type: "general" }, ctx, undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30, model: "fixture", reason: "home config fixture", task: "capture startup", type: "general" }, ctx, undefined);
       assert.equal(result.episode.status, "failed");
       assert.match(result.episodeText, /stop before any provider request/);
       const captured = JSON.parse(readFileSync(marker, "utf8"));
@@ -908,7 +908,7 @@ export default function (pi) {
       () => ({ units: [], paths: [path], toolNames: [] }),
       runtime,
     );
-    const dispatch = manager.dispatch({ model: "fixture", reason: "lifecycle fixture", task: "opening teardown", type: "general" }, context(root), undefined);
+    const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "fixture", reason: "lifecycle fixture", task: "opening teardown", type: "general" }, context(root), undefined);
     for (let tries = 0; tries < 200; tries++) {
       try { readFileSync(started); break; } catch { await new Promise((resolve) => setTimeout(resolve, 5)); }
     }
@@ -1013,7 +1013,7 @@ export default function (pi) {
       return open(opts);
     };
     const dispatch = manager.dispatch(
-      { model: "fixture", reason: "caller opening cancellation", task: "opening caller cancellation", type: "general" },
+      { timeLimitMinutes: 30, model: "fixture", reason: "caller opening cancellation", task: "opening caller cancellation", type: "general" },
       ctx,
       controller.signal,
     );
@@ -1081,7 +1081,7 @@ export default function (pi) {
       const before = restored.threads.size;
       await assert.rejects(
         later.dispatch(
-          { model: "fixture", reason: "inverse durable context", task: "later worker context", type: "general", contextEpisodeIds: [episodeId] },
+          { timeLimitMinutes: 30, model: "fixture", reason: "inverse durable context", task: "later worker context", type: "general", contextEpisodeIds: [episodeId] },
           ctx,
           undefined,
         ),
@@ -1089,9 +1089,9 @@ export default function (pi) {
       );
       assert.equal(restored.threads.size, before, "rejected cancelled context allocates no later thread");
       const laterPrompt = (later as unknown as {
-        buildPrompt(opts: { task: string; contextEpisodeIds: string[] }, cwd: string): string;
-      }).buildPrompt({ task: "later ordinary action", contextEpisodeIds: [] }, root);
-      assert.equal(laterPrompt, "later ordinary action");
+        buildPrompt(opts: { task: string; timeLimitMinutes: number; contextEpisodeIds: string[] }, cwd: string): string;
+      }).buildPrompt({ timeLimitMinutes: 30, task: "later ordinary action", contextEpisodeIds: [] }, root);
+      assert.equal(laterPrompt, "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\nlater ordinary action");
       assert.doesNotMatch(laterPrompt, /opening caller cancellation|post-cancellation startup work/);
 
       assert.fail(cleanupProbe);
@@ -1143,7 +1143,7 @@ export default function (pi) {
         const manager = new ThreadManager(store, {}, () => ({ units: [], paths, toolNames: [] }), runtime);
         try {
           await assert.rejects(
-            manager.dispatch({ model: "fixture", reason: "independent startup reports", task: "must not prompt", type: "general" }, context(root), controller.signal),
+            manager.dispatch({ timeLimitMinutes: 30, model: "fixture", reason: "independent startup reports", task: "must not prompt", type: "general" }, context(root), controller.signal),
             (error: Error) => {
               assert.match(error.message, /cancelled by the caller/);
               assert.equal(error.message.match(/LOADER_CANARY/g)?.length ?? 0, scenario.includes("loader") ? 1 : 0);

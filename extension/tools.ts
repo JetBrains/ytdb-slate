@@ -2,6 +2,7 @@
  * Slate tools for dispatch and thread lookup.
  */
 
+import { actionLimitLabel, actionTimeText, requireActionTimeLimit, validActionTimeLimit } from "./state.ts";
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
@@ -98,7 +99,8 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 							const text = `Thread ${id} (${name}). Type: ${type}. State: ${status}. Updated: ${updatedAt} milliseconds since the Unix epoch.` +
 								` Result complete: ${complete ? "yes" : "no"}.` +
 								(episodeId ? ` Episode ID: ${episodeId}.` : "") +
-								(outcomeReason ? ` Outcome reason: ${outcomeReason}` : "");
+								(outcomeReason ? ` Outcome reason: ${outcomeReason}` : "") +
+								` ${actionTimeText(thread, status === "queued" || status === "running")}`.trimEnd();
 							return { content: [{ type: "text", text }], details: { id, name, type, status, updatedAt, episodeId, outcomeReason, complete } };
 						}
 						if (!complete) return {
@@ -109,6 +111,8 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 						const episode = episodeId ? store.episodes.get(episodeId) : undefined;
 						const warnings = manager.resultWarnings(thread);
 						const facts = [`State: ${thread.status}.`];
+						const time = actionTimeText(thread);
+						if (time) facts.push(time);
 						if (!episodeId || thread.outcomeReason) facts.push(`Outcome reason: ${thread.outcomeReason ?? "not available"}`);
 						if (episodeId) facts.push(...lookupEpisodeFacts(episode));
 						facts.push(warnings === undefined ? "Separate worker warnings were not retained."
@@ -416,6 +420,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			description: THREAD_TYPE_PARAMETER_DESCRIPTION,
 		}),
 		task: Type.String({ description: "The single bounded action to execute" }),
+		timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440, description: "Action time limit in whole minutes" }),
 		description: Type.String({ description: "Short task description for the user.", maxLength: 200 }),
 		context: Type.Optional(
 			Type.Array(Type.String(), { description: "Earlier episode ids to load in caller order", maxItems: MAX_CONTEXT_EPISODES }),
@@ -436,11 +441,14 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		let errorDisplay: DisplayDetails = {};
 		try { return await run(...args, details => { errorDisplay = details; }); }
 		catch (error) {
-			const text = error instanceof Error ? error.message : String(error);
+			const cause = error instanceof Error ? error.message : String(error);
+			const minutes = args[1]?.timeLimitMinutes;
+			const text = errorDisplay.episodeId === undefined && validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
+				? `${cause} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}` : cause;
 			const name = args[1]?.name;
 			return { content: [{ type: "text", text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
-				displayFailureReason: text,
+				displayFailureReason: cause,
 				displayAnswer: "",
 				...errorDisplay,
 				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
@@ -481,6 +489,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Pi calls this before optional-null normalization and Value.Convert.
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
+				requireActionTimeLimit(original.timeLimitMinutes);
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
 				if (Object.prototype.hasOwnProperty.call(original, "description") && typeof original.description !== "string") {
 					throw new Error("description must be visible text of at most 200 characters.");
@@ -491,6 +500,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 
 		execute: preserveThreadErrors(async (_toolCallId, params, signal, onUpdate, ctx, onErrorDisplay) => {
 			const raw = params as unknown as Record<string, unknown>;
+			requireActionTimeLimit(raw.timeLimitMinutes);
 			if (Object.prototype.hasOwnProperty.call(raw, "thread")) {
 				throw new Error('The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".');
 			}
@@ -562,6 +572,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					onErrorDisplay,
 					type,
 					task: reportTask,
+					timeLimitMinutes: params.timeLimitMinutes,
 					contextEpisodeIds: params.context,
 					model: params.model,
 					reason: params.reason,

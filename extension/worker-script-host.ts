@@ -35,7 +35,7 @@ type PiScriptHost = {
 };
 
 /** Join Pi 1.11.0's tool and turn boundaries without replacing its runner. */
-export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void, warn?: (message: string) => void) {
+export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void, warn?: (message: string) => void, timing?: { checkDeadline(): void; normalEnd(): void }) {
 	const host = session as unknown as PiScriptHost;
 	const agent = session.agent;
 	type Event = Parameters<Parameters<typeof agent.subscribe>[0]>[0];
@@ -252,7 +252,10 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			// Pi aborts each open direct call when its script ends. The first abort
 			// stops every shell that still inherits cancellation from such a call.
 			const endScriptCalls = shellStop && source && scripts.direct(parent)
-				? () => shellStop.stopScriptEnd(parent) : undefined;
+				? () => {
+				timing?.checkDeadline();
+				if (!scripts.stopped()) shellStop.stopScriptEnd(parent);
+			} : undefined;
 			if (endScriptCalls) source!.addEventListener("abort", endScriptCalls, { once: true });
 			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal, [SOURCE]: source }, admission))
 				.finally(() => { if (endScriptCalls) source!.removeEventListener("abort", endScriptCalls); });
@@ -301,18 +304,25 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		const prior = (await finishTurn.call(agent, turn, signal)) ?? undefined;
 		if (prior?.action === "end" || turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return prior;
 		while (!signal?.aborted && !scripts.stopped()) {
+			timing?.checkDeadline();
+			if (scripts.stopped()) break;
 			const delivery = scripts.deliver(content => commit(SCRIPT_RESULT_TYPE, content));
 			const resultSent = delivery !== false && await delivery;
+			timing?.checkDeadline();
+			if (scripts.stopped()) break;
 			const heartbeats = scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal);
 			const heartbeatSent = heartbeats !== false && await heartbeats;
+			if (scripts.stopped()) break;
 			if (resultSent) return { action: "continue" };
-			if (signal?.aborted || scripts.stopped()) break;
+			if (signal?.aborted) break;
 			if (heartbeatSent) return { action: "continue" };
 			if (delivery !== false || heartbeats !== false) continue;
 			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
 			if (delayed > 0 && !canRunNested()) return { action: "continue" };
 			await scripts.wait(signal);
 		}
+		if (!signal?.aborted && !scripts.stopped() && !dueToTools && !hasQueue() && prior?.action !== "continue" &&
+			!scripts.waiting() && !scripts.failure() && (turn.message.stopReason === "stop" || turn.toolResults.length > 0)) timing?.normalEnd();
 		return prior;
 	};
 	return {

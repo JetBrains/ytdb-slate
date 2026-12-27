@@ -7314,10 +7314,12 @@ The accounting covers:`),
 					writing: [edge("import type", "./writing.ts", ["WritingFindingSummary"])],
 				}[moduleName];
 				if (source.parseDiagnostics.length || forbidden || JSON.stringify(edges.sort()) !== JSON.stringify(expected.sort())) return false;
-				// Only the action-folder send and the worker's managed forwarding call belong here.
+				// The action context sends carry only the folder and command time limit.
 				if (shared) return true;
-				if (sends.length !== 1) return false;
-				const [send] = sends;
+				if (sends.length !== (moduleName === "threads" ? 2 : 1)) return false;
+				const [send, commandLimit] = sends;
+				if (commandLimit && commandLimit.getText(source).replace(/\s/g, "") !==
+					'session.sendCustomMessage({customType:ACTION_LIMIT_MESSAGE_TYPE,content:workerLimitLine(opts.timeLimitMinutes),display:false,},{deliverAs:"nextTurn"})') return false;
 				const [message, options] = send.arguments;
 				if (send.questionDotToken || send.typeArguments?.length) return false;
 				if (moduleName === "worker") {
@@ -7347,12 +7349,15 @@ The accounting covers:`),
 				if (actionMessage) void created.sendCustomMessage(actionMessage,  {
 					'triggerTurn': false,
 				})
+				await session.sendCustomMessage({
+					customType: ACTION_LIMIT_MESSAGE_TYPE, content: workerLimitLine(opts.timeLimitMinutes), display: false,
+				}, { deliverAs: "nextTurn" })
 			`;
 			const writingBoundaryControls = [
 				["worker formatting", "worker", workerControl, true],
 				["thread formatting", "threads", threadControl, true],
 				["changed options", "threads", threadControl.replace("false", "true"), false],
-				["second send", "threads", threadControl + "\ncreated['sendCustomMessage'](actionMessage, { triggerTurn: false });", false],
+				["third send", "threads", threadControl + "\ncreated['sendCustomMessage'](actionMessage, { triggerTurn: false });", false],
 				["changed export kind", "worker", workerControl.replace("export {", "export type {"), false],
 				["changed imported name", "worker", workerControl.replace("WORKER_WRITING_GUIDANCE,", "OTHER_GUIDANCE,"), false],
 				["forbidden renderer", "worker", workerControl + "\nrenderWritingReminder();", false],
@@ -7592,12 +7597,13 @@ The accounting covers:`),
 		await section("state-thread-record", async () => {
 			const sane = (raw) => { const repairs = []; return { out: state.sanitizeThreadRecord(raw, repairs), repairs }; };
 			const complete = {
-				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "successful", type: "reviewer", model: "p/pin",
+				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "failed", type: "reviewer", model: "p/pin",
 				tools: ["read"],
 				episodeId: "t2.e1", outcomeReason: "done",
 				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
 				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
-				selectedModel: "example", selectedEffort: "high", finalTimeMs: 61500.5, finalCostUsd: 0.0123, finalContextTokens: 84000,
+				selectedModel: "example", selectedEffort: "high", timeLimitMinutes: 1, actionLimitReached: true, actionUsedMs: 60_000, finalTimeMs: 61500.5,
+				finalCostUsd: 0.0123, finalContextTokens: 84000,
 				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
@@ -7606,6 +7612,7 @@ The accounting covers:`),
 			const wrongEpisodeIds = [8, "t1.e2"].map((episodeId) => sane({ id: "t1", name: "x", status: "failed", type: "general", episodeId, createdAt: 1, updatedAt: 1 }));
 			const cancelled = sane({ id: "t1", name: "x", status: "cancelled", type: "general", outcomeReason: "before start", createdAt: 1, updatedAt: 1 });
 			const unfinished = ["queued", "running"].map((status) => sane({ id: "t3", name: "x", status, type: "general", createdAt: 1, updatedAt: 1 }));
+			const interrupted = [undefined, true].map(actionLimitReached => sane({ ...complete, status: "running", actionLimitReached }));
 			const hostile = sane({
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
@@ -7625,6 +7632,10 @@ The accounting covers:`),
 				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
 					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
 					"createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+				["interrupted clock keeps only the saved limit facts", interrupted.every(({ out }, i) =>
+					out?.status === "failed" && out.timeLimitMinutes === 1 && out.actionUsedMs === undefined &&
+					out.finalTimeMs === 61500.5 && (out.actionLimitReached === true) === (i === 1) &&
+					state.actionTimeText(out) === "Used time: not recorded. Time limit: 1 minute." + (i === 1 ? " The action reached its time limit." : "")), interrupted],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});

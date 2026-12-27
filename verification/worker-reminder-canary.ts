@@ -155,6 +155,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 			id: "worker-reminder-thread-call",
 			name: "thread",
 			arguments: {
+				timeLimitMinutes: 30,
 				name: "worker-reminder-canary",
 				type: "general",
 				task: WORKER_TASK,

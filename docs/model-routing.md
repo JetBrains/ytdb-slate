@@ -5,6 +5,8 @@ rules. It is reference documentation, not workflow doctrine.
 
 ## Action contract
 
+Every action requires a [time limit](configuration.md#action-time-limit). The same clock applies across all routes.
+
 Every `thread` call names one logical `model` and one non-empty `reason` of at
 most 200 characters. The caller does not choose effort. Each logical definition
 owns one fixed ordinary effort. A definition also owns capability and cost

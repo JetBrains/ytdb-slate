@@ -89,9 +89,9 @@ test("startup commits the validated limit at manager publication", { timeout: 20
   }
   async function manager(api: Api, ctx: ExtensionContext) {
     selected = undefined;
-    const result = await api.tools.get("thread").execute("fixture", { model: "fixture", reason: "fixture", type: "general", task: "fixture", description: "Check manager." }, undefined, undefined, ctx);
+    const result = await api.tools.get("thread").execute("fixture", { timeLimitMinutes: 30, model: "fixture", reason: "fixture", type: "general", task: "fixture", description: "Check manager." }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
-    assert.deepEqual(result.content, [{ type: "text", text: dispatched.message }]);
+    assert.deepEqual(result.content, [{ type: "text", text: dispatched.message + " Time limit: 30 minutes. The action clock did not start." }]);
     assert.ok(selected);
     return selected as ThreadManager;
   }
@@ -185,7 +185,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
         fields.live.set(thread.id, session);
         return { session, baseline: {} };
       };
-      const result = await originalDispatch.call(published, { model: "luna-6", reason: "fixture", type: "general", task: "prove published dispatch" }, empty.ctx, undefined);
+      const result = await originalDispatch.call(published, { timeLimitMinutes: 30, model: "luna-6", reason: "fixture", type: "general", task: "prove published dispatch" }, empty.ctx, undefined);
       assert.equal(result.thread.status, "successful");
       assert.match(result.episodeText, /done/);
       await capacity(published, 3);

@@ -65,7 +65,7 @@ export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["sess
 	workerScripts?: WorkerScripts;
 	workerHasQueuedWork?(): boolean;
 	/** Close extension-managed Pi operation admission before terminal settlement. */
-	closeManagedOperations(): void;
+	closeManagedOperations(cause?: "limit" | "stop"): void;
 	/** Abort and join startup, admitted operations, and Pi idle state. */
 	settleManagedOperations(): Promise<void>;
 	/** Test and diagnostics view. Settled operations are removed immediately. */
@@ -275,6 +275,7 @@ export interface WorkerRequestContract {
 	 * the owner now expects.
 	 */
 	refusal(): string | undefined;
+	timing?: { checkDeadline(): void; normalEnd(): void };
 	accept<T>(
 		model: { provider?: unknown; id?: unknown },
 		reasoning: unknown,
@@ -284,7 +285,7 @@ export interface WorkerRequestContract {
 }
 
 /** One action-local request owner. It stores request start and the latest accepted pair. */
-export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void): WorkerRequestContract {
+export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void, timing?: WorkerRequestContract["timing"]): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
@@ -302,6 +303,7 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 	return {
 		invalidationSignal: invalidation.signal,
 		ownerSignal,
+		timing,
 		expect(candidate) {
 			if (!active) fail();
 			expected = { provider: candidate.provider, model: candidate.model, effort: candidate.effort };
@@ -364,6 +366,7 @@ function workerRequestOptions(
 export function installWorkerRequestContract(session: WorkerSession, contract: WorkerRequestContract): void {
 	const previous: WorkerStreamFunction = session.agent.streamFunction;
 	session.agent.streamFunction = (model, context, options) => {
+		contract.timing?.checkDeadline();
 		const signal = options?.signal;
 		if (signal?.aborted === true || contract.ownerSignal?.aborted === true || contract.invalidationSignal.aborted) {
 			throw new Error(WORKER_REQUEST_STOP_ERROR);
@@ -568,7 +571,7 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock);
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline);
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
 		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
@@ -849,9 +852,9 @@ export async function openWorkerSession(opts: {
 		workerScripts: ownedCodemode ? scripts : undefined,
 		workerHasQueuedWork: () => scriptHost?.hasQueue() ?? false,
 		workerReminderCompletedTurn: workerReminder.completedTurn,
-		closeManagedOperations(): void {
+		closeManagedOperations(cause: "limit" | "stop" = "stop"): void {
 			managedAdmissionOpen = false;
-			scripts.stop();
+			scripts.stop(cause);
 			nestedLifecycle.close();
 		},
 		activeManagedOperationCount(): number {
@@ -948,7 +951,7 @@ export async function openWorkerSession(opts: {
 		// Compare the realized union only after createAgentSession returns and
 		// before extension startup can select a route or issue the first request.
 		bindLoadout();
-		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn);
+		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn, opts.requestContract?.timing);
 		inheritHostProviderRegistrations(ctx.modelRegistry, session.modelRuntime);
 	} catch (error) {
 		await workerSession.shutdownWorker();

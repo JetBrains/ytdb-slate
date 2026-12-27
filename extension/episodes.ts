@@ -428,6 +428,9 @@ export interface CompressEpisodeOptions {
 	task: string;
 	status: "ok" | "failed";
 	diagnostics?: string; // failure diagnostics (D6)
+	actionTime?: string;
+	report?: string;
+	noCompleteReport?: boolean;
 	/** Tool names and error counts rendered outside the compressed body. */
 	toolErrorWarning?: string;
 	nestedToolCounts?: NestedToolCounts;
@@ -592,6 +595,8 @@ export interface FailedEpisodeOptions {
 	threadName: string;
 	task: string;
 	diagnostics: string;
+	actionTime?: string;
+	noCompleteReport?: boolean;
 	workerModel?: { provider: string; id: string };
 	workerCostUsd: number;
 	runtimeFolder?: string;
@@ -615,6 +620,8 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 		"",
 		`> task: ${task}`,
 		"> status: FAILED",
+		...(opts.actionTime ? [`> ${opts.actionTime}`] : []),
+		...(opts.noCompleteReport ? ["> No complete worker report exists."] : []),
 		`> error: ${failure}`,
 		`> model: ${model}`,
 		`> cost: USD ${cost}`,
@@ -745,13 +752,16 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		`> observations: ${observations}`,
 		`> date: ${new Date().toISOString()}${ranOn ? ` | ran: ${headerField(ranOn, 120)}` : ""} | compressor: ${headerField(compressor, 120) ?? "(unknown)"}`,
 		...(failure ? [`> failure: ${failure}`] : []),
+		...(opts.actionTime ? [`> ${opts.actionTime}`] : []),
+		...(opts.noCompleteReport ? ["> No complete worker report exists."] : []),
 		...(opts.toolErrorWarning ? [`> warning: ${opts.toolErrorWarning}`] : []),
 		...nestedToolHeader(opts.nestedToolCounts),
 		"",
 		"",
 	].join("\n");
 
-	const text = `${header}${body}\n`;
+	const report = opts.report === undefined ? "" : `\n## Worker report\n\n${opts.report.slice(0, COMPLETED_FACT_MAX_CHARS)}\n`;
+	const text = `${header}${body}\n${report}`;
 	// The directory is now created HERE rather than before the compression call.
 	// Nothing reads it in between, and the write itself keeps its historical
 	// failure policy: a refusal or an fs error throws out of this function.

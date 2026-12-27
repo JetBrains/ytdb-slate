@@ -1897,6 +1897,8 @@ both steering modes have separate cases. Model-selected work and a compaction
 handler's follow-up have separate controls. The handler case expects a different
 answer after the follow-up.
 
+The worker reminder canary supplies a time limit on each thread call. The canary tests reminder delivery, not deadline order. The unit tests control the action clock and the order of stop events.
+
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
 | Tools only | 415 | 468 | 494 | 584 |
