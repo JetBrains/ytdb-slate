@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentSession, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { OWNED_SCRIPT_TOOLS, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { SCRIPT_HEARTBEAT_TYPE } from "./worker-heartbeat.ts";
 import { trackDirectNested, WORKER_NESTED_CLOSED_REASON } from "./worker-nested-lifecycle.ts";
 import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, skippedNestedReply, type WorkerScripts } from "./worker-scripts.ts";
 
@@ -8,8 +9,9 @@ type ExecuteNested = (parent: string, ...args: Parameters<ExtensionToolContext["
 type RunNested = (call: Awaited<ReturnType<ExecuteNested>>["toolCall"], parent: string,
 	signal?: AbortSignal, update?: NonNullable<Parameters<ExecuteNested>[3]>["onUpdate"]) => ReturnType<ExecuteNested>;
 type NestedOutcome = Awaited<ReturnType<ExecuteNested>>;
+type ScriptCall = NonNullable<ReturnType<WorkerScripts["admit"]>>;
 type NestedScope = { nextId: number };
-type CallRecord = { state: "queued" | "open" | "closed"; scope?: NestedScope; root?: true; owner?: string; skipped?: NestedOutcome };
+type CallRecord = { state: "queued" | "open" | "closed"; scope?: NestedScope; root?: true; owner?: string; scriptCall?: ScriptCall; skipped?: NestedOutcome };
 const CALLER = Symbol("nested caller");
 type NestedOptions = NonNullable<Parameters<ExecuteNested>[3]> & {
 	[CALLER]?: { record: CallRecord; signal: AbortSignal | undefined };
@@ -96,8 +98,15 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 						return { toolCall: call, result: scriptReply("Slate stopped the nested call.", true), isError: true };
 					}
 				}
-				return await runNested(call, parent, signal, update);
-			} finally { if (record) record.state = "closed"; }
+				const observe = record?.scriptCall?.open(call.arguments);
+				return await runNested(call, parent, signal, observe ? partial => {
+					observe(partial);
+					update?.(partial);
+				} : update);
+			} finally {
+				record?.scriptCall?.closed();
+				if (record) record.state = "closed";
+			}
 		};
 	};
 	const executionOwner = new AsyncLocalStorage<string>();
@@ -159,9 +168,9 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		descriptors.executeTool.value = executeTool;
 		return Object.create(Object.getPrototypeOf(context), descriptors) as ExtensionToolContext;
 	};
-	const execute: ExecuteNested = (parent, name, args, options?: NestedOptions) => {
+	const execute = (parent: string, name: string, args: Parameters<ExecuteNested>[2], options?: NestedOptions, scriptCall?: ScriptCall): ReturnType<ExecuteNested> => {
 		const caller = options?.[CALLER];
-		const record: CallRecord = { state: "queued", owner: caller?.record.owner };
+		const record: CallRecord = { state: "queued", owner: caller?.record.owner, scriptCall };
 		const signal = AbortSignal.any(options?.signal ? [options.signal] : []);
 		calls.set(signal, record);
 		const scopes = scopeMap();
@@ -229,7 +238,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		let failed = true;
 		try {
 			const signal = options?.signal ? AbortSignal.any([options.signal, admission.signal]) : admission.signal;
-			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }));
+			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }, admission));
 			failed = result.isError;
 			return result;
 		} finally {
@@ -258,6 +267,16 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			allTerminate &&= event.result.terminate === true;
 		}
 	});
+	const commit = async (customType: string, content: ReturnType<typeof scriptReply>["content"]) => {
+		const before = session.sessionManager.getLeafId();
+		await host._commitBoundaryDrafts([{ type: "custom_message", customType, content, display: false }]);
+		const expected = JSON.stringify(content);
+		const committed = session.sessionManager.getBranch().some(entry =>
+			entry.parentId === before && entry.type === "custom_message" &&
+			entry.customType === customType && entry.display === false &&
+			JSON.stringify(entry.content) === expected);
+		if (!committed) throw new Error("Pi did not commit the script message");
+	};
 	agent.finishTurn = async (turn, signal) => {
 		const dueToTools = turn.toolResults.length > 0 && !(topLevelEnds === turn.toolResults.length && allTerminate);
 		topLevelEnds = 0;
@@ -265,22 +284,13 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		const prior = (await finishTurn.call(agent, turn, signal)) ?? undefined;
 		if (prior?.action === "end" || turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return prior;
 		while (!signal?.aborted && !scripts.stopped()) {
-			const delivery = scripts.deliver(async content => {
-				const before = session.sessionManager.getLeafId();
-				await host._commitBoundaryDrafts([
-					{ type: "custom_message", customType: SCRIPT_RESULT_TYPE, content, display: false },
-				]);
-				const expected = JSON.stringify(content);
-				const committed = session.sessionManager.getBranch().some(entry =>
-					entry.parentId === before && entry.type === "custom_message" &&
-					entry.customType === SCRIPT_RESULT_TYPE && entry.display === false &&
-					JSON.stringify(entry.content) === expected);
-				if (!committed) throw new Error("Pi did not commit the script result");
-			});
-			if (delivery !== false) {
-				if (await delivery) return { action: "continue" };
-				continue;
-			}
+			const delivery = scripts.deliver(content => commit(SCRIPT_RESULT_TYPE, content));
+			const resultSent = delivery !== false && await delivery;
+			const heartbeats = scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal);
+			const heartbeatSent = heartbeats !== false && await heartbeats;
+			if (signal?.aborted || scripts.stopped()) break;
+			if (resultSent || heartbeatSent) return { action: "continue" };
+			if (delivery !== false || heartbeats !== false) continue;
 			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
 			if (delayed > 0 && !canRunNested()) return { action: "continue" };
 			await scripts.wait(signal);

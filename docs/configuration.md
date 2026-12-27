@@ -371,6 +371,18 @@ If compaction leaves no worker response for a nested tool call, the call waits f
 The hidden message enters the model context but not the normal terminal view.
 For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
 The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
+Each worker `codemode` call requires `heartbeatMinutes`, a whole number from 1 to 15.
+Slate refuses a missing or invalid interval before starting a script.
+There is no default or setting for the interval.
+
+A heartbeat is a hidden progress message for one running script.
+The heartbeat shows the script number and elapsed time.
+It lists the running tool calls with short arguments and recent output.
+For each call, the heartbeat shows the time since the last output and how long the last line has stayed the same.
+
+Extensions can read the `slate-worker-script-heartbeat` message in Pi's `context` event.
+When a heartbeat wakes a waiting worker, it adds a model request and its cost.
+
 Nested tool events use a parent identifier that differs from the `codemode` call identifier.
 Extensions must not rely on the form of the parent identifier.
 
@@ -388,7 +400,7 @@ Otherwise, Slate marks any missing cost or token count as partial.
 Tool cost has its own episode field, separate from model cost and worker token counts.
 Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
 A process group is a set of processes that receive one signal together. Processes outside that group can survive.
-Eight concurrent actions do not guarantee eight available script slots.
+The actions share the pool of script workers in the process.
 
 ## Notifications
 

@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 
 import { WORKER_SCRIPT_SLOTS } from "./concurrency.ts";
+import { heartbeatCall, heartbeatClock, limitHeartbeatData, scheduleHeartbeat, type HeartbeatClock, type Schedule } from "./worker-heartbeat.ts";
 export const SCRIPT_RESULT_TYPE = "slate-worker-script-result";
 const BLOCKING_MS = 10_000;
+const REPORT_RULE = "Report only after all scripts finish and their results arrive.";
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "limit" | "stop";
 const SCRIPT_REPLY = Symbol("worker script reply");
@@ -55,22 +57,23 @@ type Script = {
 	done: Promise<Result>;
 	result?: Result;
 	nested: Set<NestedCall>;
+	heartbeat?: ReturnType<typeof scheduleHeartbeat>;
+	running: Set<ReturnType<typeof heartbeatCall>>;
 	exposed: boolean;
 	failedNested?: string;
 };
 
-type Schedule = (expire: () => void) => () => void;
-
 /** Own script slots and result claims. Pi owns execution. */
 export function createWorkerScripts(
 	record: (fact: ScriptFact) => void,
-	schedule: Schedule = expire => {
-		const timer = setTimeout(expire, BLOCKING_MS);
+	schedule: Schedule = (expire, delayMs) => {
+		const timer = setTimeout(expire, delayMs);
 		return () => clearTimeout(timer);
 	},
 	releaseOwner?: (owner: string) => void,
 	warn?: (message: string) => void,
 	toolFailed?: (name: string, script?: number) => void,
+	clock: HeartbeatClock = heartbeatClock,
 ) {
 	const prefix = `slate-script-${randomUUID()}-`;
 	const scripts = new Map<string, Script>();
@@ -79,6 +82,7 @@ export function createWorkerScripts(
 	let stopped = false;
 	const stopping = new AbortController();
 	let failure: string | undefined;
+	let heartbeatWarned = false;
 	let listeners = new Set<() => void>();
 	const wake = () => {
 		const pending = listeners;
@@ -99,6 +103,7 @@ export function createWorkerScripts(
 	};
 	const cancel = (script: Script, cause: CancelCause) => {
 		if (!script.result) script.cause ??= cause;
+		script.heartbeat?.stop();
 		if (unsettled(script)) script.controller.abort();
 	};
 	const publish = (owner: string, fact: ScriptFact, received?: Result) => {
@@ -134,17 +139,18 @@ export function createWorkerScripts(
 				signal?.addEventListener("abort", done, { once: true });
 			});
 		},
-		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void): Promise<Result> {
+		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number): Promise<Result> {
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
 			const number = ++next;
 			const owner = `${prefix}${number}`;
-			const script: Script = { number, controller: new AbortController(), channel: "call", nested: new Set(), exposed: false,
+			const script: Script = { number, controller: new AbortController(), channel: "call", nested: new Set(), running: new Set(), exposed: false,
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
 					.then(result => {
 						script.result = result;
+						script.heartbeat?.stop();
 						const fact: ScriptFact = { number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause };
 						if (fact.outcome !== "cancelled" && script.failedNested !== undefined) toolFailed?.(script.failedNested);
 						if (fact.outcome === "failure") toolFailed?.("codemode", number);
@@ -156,6 +162,7 @@ export function createWorkerScripts(
 					}),
 			};
 			scripts.set(owner, script);
+			if (minutes !== undefined) script.heartbeat = scheduleHeartbeat(minutes, clock, wake);
 			const abort = () => cancel(script, "stop");
 			signal?.addEventListener("abort", abort, { once: true });
 			let clear: (() => void) | undefined;
@@ -169,7 +176,7 @@ export function createWorkerScripts(
 						if (script.result || script.cause || stopped) return;
 						script.channel = "background";
 						resolve(scriptReply(`Script ${number} is still running.`));
-					});
+					}, BLOCKING_MS);
 				});
 				try { atReturn?.(owner); }
 				finally {
@@ -210,8 +217,16 @@ export function createWorkerScripts(
 			const script = scripts.get(owner);
 			if (stopped || !script || script.cause || script.result) return;
 			script.nested.add(call);
+			let running: ReturnType<typeof heartbeatCall> | undefined;
 			return {
 				signal: script.controller.signal,
+				open(args: unknown) {
+					if (!script.heartbeat || script.result || script.cause || stopped) return;
+					running = heartbeatCall(call.name, args, clock);
+					script.running.add(running);
+					return running.update;
+				},
+				closed() { if (running) script.running.delete(running); },
 				end() { script.nested.delete(call); prune(owner, script); },
 			};
 		},
@@ -232,12 +247,43 @@ export function createWorkerScripts(
 					await send(ready.flatMap(([, s]) => [
 						{ type: "text" as const, text: `Script ${s.number} ${s.result!.isError ? "failed" : "finished"}.\n` },
 						...frameScriptText(s.result!.content),
-					]).concat({ type: "text", text: "Report only after all scripts finish and their results arrive." }));
+					]).concat({ type: "text", text: REPORT_RULE }));
 					return true;
 				} catch {
 					deliveryFailed();
 					return false;
 				}
+			})();
+		},
+		deliverHeartbeats(send: (content: Result["content"]) => Promise<void> | void, signal?: AbortSignal): false | Promise<boolean> {
+			const ready = [...scripts.values()].filter(script => script.heartbeat?.due());
+			if (!ready.length || stopped || signal?.aborted) return false;
+			return (async () => {
+				let sent = false;
+				for (const script of ready) {
+					if (stopped || signal?.aborted) break;
+					if (script.result || script.cause) continue;
+					const elapsed = script.heartbeat?.take();
+					if (elapsed === undefined) continue;
+					const header = `Script ${script.number} heartbeat. Elapsed: ${elapsed}.\n`;
+					const data = [...script.running].map(call => call.describe()).join("\n\n");
+					const framed = frameScriptText([{ type: "text", text: data }]);
+					const footer = `\n${REPORT_RULE}`;
+					const noCalls = data ? "" : "No nested calls are running.\n";
+					const frameBytes = framed.reduce((size, part, index) =>
+						size + (index !== 1 && part.type === "text" ? Buffer.byteLength(part.text) : 0), 0);
+					framed[1] = { type: "text", text: limitHeartbeatData(data, 4096 - frameBytes - Buffer.byteLength(header + footer + noCalls)) };
+					try {
+						await send([{ type: "text", text: header + noCalls }, ...framed, { type: "text", text: footer }]);
+						sent = true;
+					} catch {
+						if (!heartbeatWarned) {
+							heartbeatWarned = true;
+							warn?.("slate: could not deliver a worker script heartbeat.");
+						}
+					}
+				}
+				return sent;
 			})();
 		},
 		stop() {

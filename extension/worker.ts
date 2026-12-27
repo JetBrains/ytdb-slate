@@ -114,6 +114,7 @@ export const WORKER_PREAMBLE = [
 	"Keep large intermediate data, such as copied text, in script variables instead of the context.",
 	"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
 	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
+	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
 	"Report in a text response without tool calls after scripts stop running and results arrive. Do not leave processes running with &. Use the bash timeout parameter instead of the timeout command. Check shell text for JavaScript escapes.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
@@ -523,6 +524,7 @@ export async function openWorkerSession(opts: {
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
 	testOnlyScriptSchedule?: Parameters<typeof createWorkerScripts>[1];
+	testOnlyHeartbeatClock?: Parameters<typeof createWorkerScripts>[5];
 	recordScript?: (fact: ScriptFact) => void;
 	recordScriptToolFailure?: (name: string, script?: number) => void;
 	recordScriptNested?: (name: string, failed: boolean) => void;
@@ -614,7 +616,7 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure);
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock);
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
 		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;

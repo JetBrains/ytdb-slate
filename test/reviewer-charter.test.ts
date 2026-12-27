@@ -62,10 +62,10 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 } as const satisfies Record<ThreadType, boolean>;
 
 const PREAMBLE_HASHES = [
-  "42ea80b2a0e84450739796bad6f1c2113bbca4018878c8ed4bf805c564188e3e",
-  "bcf420f41a8dd2fb385e31eab5f67f9b049532449ee10c059aea217b89e3f89d",
-  "e5b5d0f1099c819bf5affd372db9a75711b899b41a1ba0c2a02b5298549aa674",
-  "5b61d01ec1498500340a93de282cbb1c3838e8d8e58263c1b2071252d3c7e2d5",
+  "09374d60462e6b6783191de31e381bbe3b2a6d600339e7f6af0d9233d7fdaf2a",
+  "fcb25826da9e7a32f6adbbb5eade686e024c73d88070c9e4eca3f10561da5595",
+  "be8ccb09f834217fe0e1bc85464fb5c23545f35dd19455923d31a6069dd116b0",
+  "f8774c1db1e0e597834881cb53fb78bbc3315a2db5be282c1f6b9ef288fb5858",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -93,7 +93,7 @@ test("workerPreamble keeps unchanged reviewer guidance independent of writing tr
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1761, 2923, 3916, 4460],
+    [1986, 3148, 4141, 4685],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
   assert.deepEqual([WORKER_WRITING_GUIDANCE, REVIEWER_WRITING_GUIDANCE].map(digest), [

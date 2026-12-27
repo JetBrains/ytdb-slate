@@ -1,7 +1,8 @@
-import { createCodemodeExtension, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, type ExtensionAPI, type ExtensionFactory, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { OWNED_SCRIPT_TOOLS, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 import { scriptReply, type WorkerScripts } from "./worker-scripts.ts";
+import { HEARTBEAT_GUIDANCE } from "./worker-heartbeat.ts";
 
 export const WORKER_CODEMODE_COMPONENT_NAME = "slate-worker-codemode";
 const OWNED_SOURCE = `<inline:${WORKER_CODEMODE_COMPONENT_NAME}>`;
@@ -17,14 +18,30 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 		const codemodeCalls = new Set<string>();
 		const register: ExtensionAPI["registerTool"] = definition => {
 			if (!background) return pi.registerTool(definition);
-			const execute = definition.execute;
-			pi.registerTool({ ...definition,
-				description: `${definition.description} Waits up to 10 seconds. A longer script returns a number. Its result arrives in a hidden message. Four scripts can hold slots.`,
+			const parameters = Type.Object({
+				code: Type.String({ description: "JavaScript source." }),
+				heartbeatMinutes: Type.Integer({ minimum: 1, maximum: 15, description: "Whole minutes between progress messages for this script." }),
+			});
+			// Pi supplies the definition for a script with a code string.
+			const script = definition as unknown as ToolDefinition<typeof parameters>;
+			const description = script.description.replace(
+				"the input is the raw body of an async function (not JSON, no code fence)",
+				"set code to the body of an async function without a code fence",
+			);
+			pi.registerTool({ ...script, parameters, constrainedSampling: false,
+				description: `${description} Waits up to 10 seconds. A longer script returns a number. Its result arrives in a hidden message. Four scripts can hold slots. ${HEARTBEAT_GUIDANCE}`,
+				prepareArguments(raw) {
+					const minutes = (raw as { heartbeatMinutes?: unknown } | null)?.heartbeatMinutes;
+					if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 15) {
+						throw new Error("Set heartbeatMinutes to a whole number from 1 to 15.");
+					}
+					return raw as { code: string; heartbeatMinutes: number };
+				},
 				execute: (id, args, signal, update) => background.scripts.submit(async (owner, scriptSignal, inCall) => {
-					return execute(id, args, scriptSignal, partial => {
+					return script.execute(id, args, scriptSignal, partial => {
 						if (inCall()) update?.(partial);
 					}, background.context(owner, scriptSignal));
-				}, signal, owner => background.attachEvidence(owner, id)) as ReturnType<typeof execute>,
+				}, signal, owner => background.attachEvidence(owner, id), args.heartbeatMinutes),
 			});
 		};
 		const api = Object.create(pi) as ExtensionAPI;

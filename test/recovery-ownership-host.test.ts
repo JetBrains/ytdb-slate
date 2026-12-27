@@ -2220,7 +2220,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		if (needsRead) output.content = [{ type: "toolCall", id: "reopen-read-" + (++readId), name: "read", arguments: { path: join(project, "alpha.txt") } }];
 		if (needsRead && task.endsWith("ownership read")) output.content.push(
 			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report" } },
-			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { code: "text('recorded script value');" } },
+			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { heartbeatMinutes: 5, code: "text('recorded script value');" } },
 			{ type: "toolCall", id: "source-foreign", name: "powershell", arguments: { command: "foreign fixture input" } },
 		);
 		received.push(context.messages.slice(start + 1).map(m => extractContextText({ messages: [m] })));

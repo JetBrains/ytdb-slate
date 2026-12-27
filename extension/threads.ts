@@ -62,6 +62,7 @@ import {
 } from "./worker.ts";
 import { EMPTY_WORKER_EXTENSION_SET, type WorkerExtensionSet } from "./worker-extensions.ts";
 import { isSkippedNestedReply, scriptReplyEvidence, type ScriptFact } from "./worker-scripts.ts";
+import { SCRIPT_HEARTBEAT_TYPE } from "./worker-heartbeat.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
@@ -251,14 +252,15 @@ function projectedActionAnswer(
 }
 
 /**
- * Exclude the writing reminder, independent-call reminder and action-folder message
- * by identity, regardless of visibility. Remove the first exact loaded-episode prompt.
+ * Exclude temporary messages by identity, regardless of visibility.
+ * Remove the first exact loaded-episode prompt.
  */
 export function messagesForCompression(messages: unknown[], injectedPrompt?: string): unknown[] {
 	const filtered = messages.filter((message) => {
 		const candidate = message as { role?: unknown; customType?: unknown } | null;
 		return !isWorkerReminderMessage(message) && !isWritingReminderMessage(message) &&
-			!(candidate?.role === "custom" && candidate.customType === ACTION_TEMPORARY_MESSAGE_TYPE);
+			!(candidate?.role === "custom" &&
+				(candidate.customType === ACTION_TEMPORARY_MESSAGE_TYPE || candidate.customType === SCRIPT_HEARTBEAT_TYPE));
 	});
 	if (injectedPrompt === undefined) return filtered;
 	const textOf = (message: unknown): string | undefined => {

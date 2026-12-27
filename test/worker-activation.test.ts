@@ -88,7 +88,7 @@ async function fixture(run: (ctx: ExtensionContext, path: string, declarations: 
           || mode === 'construction' && !declarations.at(-1)!.includes('codemode'));
         const message: AssistantMessage = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
           content: call ? [{ type: 'toolCall', id: 'activation-call', name: read ? 'read' : 'codemode',
-            arguments: read ? { path } : { code: script ?? 'text("recovered")' } }] : [{ type: 'text', text: 'complete' }],
+            arguments: read ? { path } : { heartbeatMinutes: 5, code: script ?? 'text("recovered")' } }] : [{ type: 'text', text: 'complete' }],
           stopReason: call ? 'toolUse' : 'stop', timestamp: 1,
           usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
