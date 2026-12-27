@@ -520,29 +520,37 @@ The separate principle-table row contains 145 bytes without its final line feed.
 A blank separator before § 5 of design-principles.md adds one byte outside the 459-byte figure.
 The complete design-principles.md document adds 606 bytes for P14.
 
-## Using GPT-6.1 Sol's full 1.05M window
+## Using a larger window for GPT-6.1 Sol
 
-OpenAI documents a 1,050,000-token context window for `gpt-6.1-sol`.
-Pi registers `openai/gpt-6.1-sol` with a 272,000-token window and a maximum
-output of 128,000 tokens.
+OpenAI accepts at most 922,000 input tokens for `gpt-6.1-sol`.
+Pi registers `openai/gpt-6.1-sol` with a 272,000-token window and a maximum output of 128,000 tokens.
 The registered window equals the long-context pricing boundary.
-To use the larger window, first set `modelOverrides` in pi's custom-models
-file, `~/.pi/agent/models.json`. Pi ignores this block in `settings.json`
-without a message.
+
+Pi replaces older messages with a summary during compaction.
+Pi compacts when the token count is above the registered window minus the reserve.
+The default reserve is 16,384 tokens.
+With a 1,050,000-token window, Pi compacts above 1,033,616 tokens.
+That threshold exceeds the input limit.
+Use a 922,000-token window so Pi compacts above 905,616 tokens with the default reserve.
+
+First, set `modelOverrides` in `models.json` in Pi's agent directory, normally `~/.pi/agent/models.json`.
+Merge this block into the file if it exists.
+The [context window notice](configuration.md#context-window-notice) shows the path and the settings for affected models.
 
 ```json
 {
   "providers": {
     "openai": {
       "modelOverrides": {
-        "gpt-6.1-sol": { "contextWindow": 1050000 }
+        "gpt-6.1-sol": { "contextWindow": 922000 }
       }
     }
   }
 }
 ```
 
-Second, raise the Slate budget with an override in `.pi/slate.json`.
+Second, if you also want a higher Slate pause budget, add the override below.
+Use `slate.json` in Pi's agent directory or `.pi/slate.json` in a trusted project.
 Keep the full nested form shown below.
 A bare `{"match": …, "tokens": …}` used as the `contextBudget` value sets
 a global token budget. Slate drops its `match`.
@@ -552,22 +560,24 @@ Slate reports a warning about the unknown key.
 {
   "contextBudget": {
     "overrides": [
-      { "match": "openai/gpt-6\\.1-sol", "tokens": 900000 }
+      { "match": "openai/gpt-6\\.1-sol", "tokens": 850000 }
     ]
   }
 }
 ```
 
-With the default 16,384-token compaction reserve, the clamp allows
-1,000,848 tokens for this window. The configured 900,000-token budget binds.
-That budget is about 85.7% of the 1,050,000-token window.
+Then restart Pi to apply both edits in a new session.
+If you edited only `models.json`, you can also open `/model`, wait for the list to refresh and select the model again.
+
+With the default 16,384-token compaction reserve, Slate caps the budget at 872,848 tokens for this window.
+The configured 850,000-token budget is below that cap.
+That budget is about 92.2% of the 922,000-token window.
 
 WARNING: every request above 272,000 input tokens uses the long-context
 rates listed above for the full request.
 
 Logical-model routing does not change this context-window setting. Pi's registry
-remains the runtime source for context capacity. Slate validates permitted routes
-against that registry but does not compare it with a second profile window.
+remains the runtime source for context capacity.
 
 Compression requests are the one exception. On an OpenAI GPT-6-or-later route, a
 compression request uses a context window of at least 1,050,000 tokens, as
