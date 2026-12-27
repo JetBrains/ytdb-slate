@@ -392,7 +392,7 @@ export function renderCompactResult(
 		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
 		if (tool === "thread") {
 			const facts = threadFacts(details, status === "waiting");
-			text = [step && `Step: ${step}`, facts, text].filter(Boolean).join("\n");
+			text = [step && `Step: ${step}`, facts && theme.fg("muted", facts), text].filter(Boolean).join("\n");
 			if (rowState) rowState.title = threadTitle(details, context?.args, failed || status === "successful" || details.done === true, theme);
 		}
 		const withLabel = (row: Text) => {

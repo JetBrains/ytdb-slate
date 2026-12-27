@@ -812,6 +812,28 @@ test("Pi opens saved thread rows without inventing facts and exports only the ca
   assert.doesNotMatch(JSON.stringify(result), /Inspect work|t8|1:00|Main session evidence/u);
 });
 
+test("only the thread facts use muted text, including after wrapping", () => {
+  const paint = (code: number, text: string) => `\x1b[${code}m${text}\x1b[39m`;
+  const colors: Record<string, number> = { muted: 90, dim: 37, toolOutput: 36, warning: 33, success: 32 };
+  const colored = { ...theme, fg: (name: string, text: string) => paint(colors[name]!, text) };
+  const facts = { displaySelectedModel: "old-model", displayTotalCost: "$0.0342", displayContextTokens: 31_000 };
+  const status = paint(33, "⏳ running");
+  for (const expanded of [false, true]) {
+    const running = { ...facts, displayStatus: "running", displayStep: "Read" };
+    const finished = { ...facts, done: true, status: "ok" };
+    const row = (details: object, isPartial: boolean) => renderCompactResult("thread", { details }, { expanded, isPartial }, colored);
+
+    assert.equal(output(row(running, true)), ["Step: Read", paint(90, "old-model $0.0342 31k context"), status].join("\n"),
+      "running row keeps the step uncolored and colors facts and status separately");
+    assert.equal(output(row(running, true), 18), ["Step: Read", "\x1b[90mold-model $0.0342", ` ${paint(90, "31k context")}`, status].join("\n"),
+      "each wrapped facts line stays muted");
+    assert.equal(output(row(finished, false)), [paint(90, "old-model $0.0342 31k context"), paint(32, "✓ successful")].join("\n"),
+      "finished row colors facts and status separately");
+    assert.equal(output(row({ done: true, status: "ok" }, false)), paint(32, "✓ successful"),
+      "row without facts has no muted code or blank line");
+  }
+});
+
 test("the saved summary uses the first 49 wrapped lines and counts the rest", () => {
   const details = { done: true, status: "ok", displayAnswer: "not the summary",
     displaySummary: Array.from({ length: 30 }, (_, i) => `start-${String(i).padStart(2, "0")} second-xx`).join("\n") };
