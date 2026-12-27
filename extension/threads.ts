@@ -32,7 +32,6 @@ import { LOGICAL_MODEL_EFFORTS, type LogicalModelEffort } from "./logical-model-
 import { captureObservation, durableObservation, shouldWarnFindingsGrammar, type ObservationCapture, type ObservationRecord } from "./observations.ts";
 import { slateEpisodeId } from "./slate-files.ts";
 import { sanitizeForNotify } from "./notify.ts";
-import type { RequestThrottle } from "./request-throttle.ts";
 import { planSessionOpen, type SessionOpenDecision } from "./logical-model-runtime.ts";
 import {
 	displayLabel,
@@ -81,20 +80,10 @@ export function createSessionPromptCacheKey(): string {
 	return `slate-session-${randomUUID()}`;
 }
 
-/**
- * The parts of a dispatch that belong to the MAIN SESSION rather than to a
- * thread: its shared prompt-cache key and its shared request throttle.
- *
- * Bound BY VALUE at construction like every other session-scoped component
- * (CN20): a manager orphaned by a session swap keeps its own session's key and
- * its own session's limiter, so a stale worker can neither join a newer
- * session's cache group nor spend a newer session's request budget.
- */
+/** The prompt cache key belongs to this manager's main session. */
 export interface ThreadSessionScope {
-	/** The main session's shared cache-routing key. Absent means no key injection. */
+	/** Absent means no key injection. */
 	promptCacheKey?: string;
-	/** The main session's shared per-model request throttle. Absent means no pacing. */
-	requestThrottle?: RequestThrottle;
 }
 
 export const MAX_CONTEXT_EPISODES = 32;
@@ -388,7 +377,7 @@ export class ThreadManager {
 	private logicalRuntime?: Readonly<LogicalRuntime>;
 	/** Pi retry settings captured read-only at the parent-session boundary. */
 	private compressorRetryPolicy?: CompressorRetryPolicy;
-	/** This session's shared cache key and request throttle, frozen at construction. */
+	/** This session's shared cache key, set at construction. */
 	private sessionScope: ThreadSessionScope;
 	/** Captured by value so an older dispatch never writes into a replacement session's folder. */
 	private readonly runtimeFolder: string;
@@ -401,7 +390,7 @@ export class ThreadManager {
 		resolveExtensions: () => WorkerExtensionSet = () => EMPTY_WORKER_EXTENSION_SET,
 		logicalRuntime?: Readonly<LogicalRuntime>,
 		compressorRetryPolicy?: CompressorRetryPolicy,
-		// Shared cache key and request throttle for this parent session.
+		// Shared cache key for this parent session.
 		sessionScope: ThreadSessionScope = {},
 		readReviewFile?: ReviewFileReader,
 	) {
@@ -414,7 +403,6 @@ export class ThreadManager {
 		this.compressorRetryPolicy = compressorRetryPolicy;
 		this.sessionScope = sessionScope;
 		this.readReviewFile = readReviewFile ?? ((file) => readFileSync(file, "utf8"));
-		// Action concurrency and request pacing limit different quantities.
 		this.semaphore = new Semaphore(sanitizeMaxConcurrent(config.maxConcurrent));
 	}
 
@@ -859,8 +847,6 @@ export class ThreadManager {
 					// ONE key for the whole main session, and the cache-key switch is the only
 					// thing that withholds it. Every worker of this session shares one group.
 					promptCacheKey: this.config.cacheKeyEnabled === false ? undefined : this.sessionScope.promptCacheKey,
-					// Request pacing has its own switch and remains independent of cache keys.
-					requestThrottle: this.sessionScope.requestThrottle,
 					requestContract: args.requestContract,
 				});
 			} catch (error) {

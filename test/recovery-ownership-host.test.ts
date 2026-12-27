@@ -43,7 +43,7 @@ import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { CANCELLED_REASON, renderThreadCall, renderThreadResult } from "../extension/render.ts";
-import { changeGuidance, openWorkerSession, REVIEWER_CHARTER } from "../extension/worker.ts";
+import { changeGuidance, createWorkerRequestContract, openWorkerSession, REVIEWER_CHARTER, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract, type WorkerSession } from "../extension/worker.ts";
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
@@ -2187,6 +2187,196 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		}
 	});
 }
+
+for (const scenario of ["late compaction", "late admitted message", "caller stop", "session end", "Pi abort", "missing route"] as const) {
+	test(`real worker request boundary: ${scenario}`, { timeout: 12_000 }, async t => {
+		const stopText = "Slate did not send the request because it was cancelled or its action had ended.";
+		const root = mkdtempSync(join(tmpdir(), "slate-worker-boundary-"));
+		const agent = join(root, "agent"), project = join(root, "project");
+		mkdirSync(agent);
+		mkdirSync(project);
+		writeFileSync(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 1 }, retry: { enabled: false } }));
+		for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" })) {
+			const previous = process.env[key];
+			process.env[key] = value;
+			t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+		}
+		const entered = deferred(), release = deferred();
+		const key = Symbol.for(`worker-boundary:${root}`);
+		const fixture: {
+			entered: typeof entered; release: typeof release;
+			send?: () => void; compact?: () => Promise<Error | undefined>;
+		} = { entered, release };
+		const globals = globalThis as Record<symbol, unknown>;
+		globals[key] = fixture;
+		const file = join(root, "boundary.mjs");
+		writeFileSync(file, `
+const state = globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(key))})];
+const scenario = ${JSON.stringify(scenario)};
+export default pi => {
+  pi.on("input", async event => {
+    if (scenario === "caller stop" || scenario === "session end" || event.text === "included late message") {
+      state.entered.resolve();
+      await state.release.promise;
+    }
+  });
+  pi.on("session_start", (_event, ctx) => {
+    state.send = () => pi.sendUserMessage("included late message");
+    state.compact = () => new Promise(resolve => ctx.compact({ onError: resolve, onComplete: () => resolve(undefined) }));
+    if (scenario === "late compaction") pi.sendUserMessage("earlier work ".repeat(100));
+  });
+};`);
+		const model = { ...matrixModel("boundary", "fixture"), reasoning: false };
+		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
+		let calls = 0;
+		const stream: ProviderStreams["streamSimple"] = selected => {
+			calls++;
+			const message = matrixMessage(selected, "text", "fixture answer ".repeat(100));
+			const output = createAssistantMessageEventStream();
+			output.push({ type: "done", reason: "stop", message });
+			output.end();
+			return output;
+		};
+		modelRuntime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
+		} } }));
+		const ctx = {
+			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
+			sessionManager: { getSessionId: () => "worker-boundary" },
+		} as ExtensionToolContext;
+		const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{
+			model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: model.provider,
+			providers: { [model.provider]: model.id }, guidelines: [], cautions: [],
+		}] } } } });
+		const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+		const manager = new ThreadManager(store, loadConfig(project, true, () => {}),
+			() => ({ units: [], paths: [file], toolNames: [] }), runtime);
+		const stop = new AbortController();
+		t.after(async () => {
+			stop.abort();
+			release.resolve();
+			try { await manager.disposeAll(); }
+			finally { delete globals[key]; rmSync(root, { recursive: true, force: true }); }
+		});
+		let contract: WorkerRequestContract | undefined;
+		let worker: WorkerSession | undefined;
+		let compactionError: Error | undefined;
+		const access = manager as unknown as { openWorkerFor: ThreadManager["openWorkerFor"] };
+		const open = access.openWorkerFor.bind(manager);
+		access.openWorkerFor = args => {
+			// Only this fixture replaces the request owner passed to the worker.
+			// The fresh owner is active but has no expected route.
+			contract = scenario === "missing route" ? createWorkerRequestContract() : args.requestContract;
+			return open({ ...args, requestContract: contract, observeSession(session) {
+				args.observeSession?.(session);
+				worker = session;
+				if (scenario === "Pi abort") {
+					const wrapped = session.agent.streamFunction;
+					session.agent.streamFunction = (...params) => {
+						session.agent.abort();
+						return wrapped(...params);
+					};
+				}
+				if (scenario === "late admitted message") {
+					const prompt = session.prompt.bind(session);
+					session.prompt = async (...params) => {
+						await prompt(...params);
+						fixture.send!();
+						await within(entered.promise, "the included input handler");
+					};
+					contract!.invalidationSignal.addEventListener("abort", release.resolve, { once: true });
+				}
+				if (scenario === "late compaction") {
+					const settle = session.settleManagedOperations.bind(session);
+					let attempted = false;
+					session.settleManagedOperations = async () => {
+						if (!attempted) {
+							attempted = true;
+							assert.equal(contract!.invalidationSignal.aborted, true);
+							compactionError = await within(fixture.compact!(), "the extension's late compaction");
+						}
+						await settle();
+					};
+				}
+			} });
+		};
+		const result = manager.dispatch({ task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
+		if (scenario === "caller stop" || scenario === "session end") {
+			await within(entered.promise, "prompt preparation");
+			const teardown = scenario === "session end" ? manager.disposeAll() : undefined;
+			if (scenario === "caller stop") stop.abort();
+			release.resolve();
+			const reason = scenario === "caller stop" ? "cancelled by the caller" : "cancelled during session teardown";
+			await assert.rejects(within(result, reason), { message: `Thread t1 was ${reason}. No episode was recorded.` });
+			await teardown;
+			assert.equal(store.threads.get("t1")?.status, "cancelled");
+			assert.equal(store.threads.get("t1")?.outcomeReason, reason);
+		} else {
+			const action = await within(result, "the action result");
+			assert.equal(action.episode.status, scenario === "late compaction" ? "ok" : "failed");
+			if (scenario === "late compaction") assert.equal(compactionError?.message, stopText);
+			else assert.ok(action.episodeText.includes(scenario === "missing route" ? WORKER_REQUEST_CONTRACT_ERROR : stopText));
+		}
+		assert.equal(calls, scenario === "late compaction" ? 2 : scenario === "late admitted message" ? 1 : 0);
+		assert.ok(contract);
+		assert.equal(contract.refusal(), scenario === "missing route" ? WORKER_REQUEST_CONTRACT_ERROR : undefined);
+		if (scenario !== "late compaction" && scenario !== "missing route") {
+			const error = worker?.messages.findLast((message): message is AssistantMessage =>
+				message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted"));
+			assert.equal(error?.errorMessage, stopText);
+			const transcript = worker?.sessionManager.getSessionFile();
+			assert.ok(transcript);
+			const stored = readFileSync(transcript, "utf8");
+			assert.ok(stored.includes(stopText));
+			assert.ok(!stored.includes(WORKER_REQUEST_CONTRACT_ERROR));
+			if (scenario === "Pi abort") assert.equal(error?.stopReason, "aborted");
+		}
+	});
+}
+
+test("real Pi reports an ignored request setting once from permitted sources", { timeout: 15_000 }, async t => {
+	const root = mkdtempSync(join(tmpdir(), "slate-request-setting-"));
+	const agent = join(root, "agent"), cwd = join(root, "project");
+	mkdirSync(agent);
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	const oldAgent = process.env.PI_CODING_AGENT_DIR, oldOffline = process.env.PI_OFFLINE;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	process.env.PI_OFFLINE = "1";
+	const warnings: string[] = [];
+	const originalWarn = console.warn;
+	console.warn = (message: unknown) => { warnings.push(String(message)); };
+	t.after(() => {
+		console.warn = originalWarn;
+		if (oldAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldAgent;
+		if (oldOffline === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = oldOffline;
+		rmSync(root, { recursive: true, force: true });
+	});
+	const notice = "slate: requestThrottle is a removed setting and has no effect. Remove it from slate.json. Slate does not limit the rate of worker requests.";
+	const cases = [
+		{ home: undefined, project: { value: "not printed" }, trusted: true },
+		{ home: null, project: undefined, trusted: false },
+		{ home: undefined, project: false, trusted: true },
+		{ home: {}, project: undefined, trusted: true },
+		{ home: { value: "not printed" }, project: false, trusted: true },
+		{ home: undefined, project: { value: "not printed" }, trusted: false },
+	];
+	for (const example of cases) {
+		writeFileSync(join(agent, "slate.json"), JSON.stringify({ requestThrottle: example.home }));
+		writeFileSync(join(cwd, ".pi", "slate.json"), JSON.stringify({ requestThrottle: example.project }));
+		warnings.length = 0;
+		const services = await createAgentSessionServices({ cwd, agentDir: agent,
+			settingsManager: SettingsManager.inMemory({}, { projectTrusted: example.trusted }),
+			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [resolve("extension/index.ts")] },
+		});
+		const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd) });
+		try {
+			await session.bindExtensions({ mode: "print" });
+			assert.ok(session.getAllTools().some(tool => tool.name === "thread"));
+			assert.deepEqual(warnings, example.home !== undefined || example.trusted ? [notice] : []);
+		} finally { session.dispose(); }
+	}
+});
 
 test("real worker reopening keeps ordinary records but starts fresh cadence", { timeout: 15_000 }, async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "slate-cadence-reopen-host-"));
