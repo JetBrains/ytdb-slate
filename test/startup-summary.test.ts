@@ -190,6 +190,7 @@ function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 	let failNextSave = false;
 	let mode = "tui";
 	let hasUI = true;
+	let trusted = true;
 	let brokenWidget = false;
 	let brokenClear = false;
 	let brokenTheme = false;
@@ -213,7 +214,7 @@ function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 	const ctx = {
 		cwd: f.project, get mode() { return mode; }, get hasUI() { return hasUI; }, model: undefined,
 		modelRegistry: { find: () => undefined },
-		isProjectTrusted: () => true,
+		isProjectTrusted: () => trusted,
 		sessionManager: { getBranch: () => branch, getEntries: () => branch, getSessionId: () => sessionId, getSessionFile: () => undefined },
 		isIdle: () => true,
 		waitForIdle: async () => {},
@@ -293,6 +294,7 @@ function harness(t: test.TestContext, tui = { mode: "regular" } as TUI) {
 			const hooks = registerSlateHandoff(replacementApi, store, () => ({}), assert.fail);
 			await hooks.startHandoff(ctx as ExtensionCommandContext, undefined, widgets.has(SUMMARY_WIDGET_KEY));
 		},
+		trust(value: boolean) { trusted = value; },
 		mode(value: string, ui = true) { mode = value; hasUI = ui; },
 		session(value: string) { sessionId = value; },
 		failNextSave() { failNextSave = true; },
@@ -370,7 +372,7 @@ const PANEL = [
 	"1. Research: Slate studies your request and the code through worker threads.",
 	"2. Risks: Slate judges risks and required reviews internally.",
 	"3. Solution: Slate presents a short plan or a required design. You approve the short plan or validate the design. If adversarial design review is required, you give final design approval after it. Otherwise, design validation includes final approval.",
-	"4. Tracks: a code track implements one bounded part of approved work. Required reviewers check it. A design track plans a larger part of the work and owns child tracks. You accept each code track in a multi-track change and each design track with all its child tracks. At required boundaries, run /slate handoff --track-boundary to continue in a new main session.",
+	"4. Tracks: a code track implements one bounded part of approved work. Required reviewers check it. A design track plans a larger part of the work and owns child tracks. You accept each code track in a multi-track change and each design track with all its child tracks. At required boundaries, the orchestrator calls handoff to reset the conversation in the same session.",
 	"5. Final acceptance: you review the whole change and accept it.",
 	"6. Delivery: Without draft publishing, accepted branch history is the delivery. With it, Slate prepares one pull request for the whole change on one branch. Only you merge after final acceptance. A merge is not final acceptance.",
 	"Run /slate summary off or /slate summary on to disable or enable automatic display. On applies at the next automatic opportunity. Off also hides the panel now.",
@@ -381,7 +383,7 @@ const STYLED_PANEL = [
 	"<b><accent>1. Research:</accent></b> Slate studies your request and the code through worker threads.",
 	"<b><accent>2. Risks:</accent></b> Slate judges risks and required reviews internally.",
 	"<b><accent>3. Solution:</accent></b> Slate presents a short plan or a required design. <b><warning>You approve the short plan or validate the design. If adversarial design review is required, you give final design approval after it. Otherwise, design validation includes final approval</warning></b>.",
-	"<b><accent>4. Tracks:</accent></b> a code track implements one bounded part of approved work. Required reviewers check it. A design track plans a larger part of the work and owns child tracks. <b><warning>You accept each code track in a multi-track change and each design track with all its child tracks</warning></b>. At required boundaries, run <mdCode>/slate handoff --track-boundary</mdCode> to continue in a new main session.",
+	"<b><accent>4. Tracks:</accent></b> a code track implements one bounded part of approved work. Required reviewers check it. A design track plans a larger part of the work and owns child tracks. <b><warning>You accept each code track in a multi-track change and each design track with all its child tracks</warning></b>. At required boundaries, the orchestrator calls handoff to reset the conversation in the same session.",
 	"<b><accent>5. Final acceptance:</accent></b> you review the whole change and <b><warning>accept it</warning></b>.",
 	"<b><accent>6. Delivery:</accent></b> Without draft publishing, accepted branch history is the delivery. With it, Slate prepares one pull request for the whole change on one branch. <b><warning>Only you merge</warning></b> after final acceptance. A merge is not final acceptance.",
 	"<dim>Run </dim><mdCode>/slate summary off</mdCode><dim> or </dim><mdCode>/slate summary on</mdCode><dim> to disable or enable automatic display. On applies at the next automatic opportunity. Off also hides the panel now.</dim>",
@@ -1638,19 +1640,40 @@ test("project key: an ordinary process cwd resolves to the same key", { timeout:
 
 test("the startup summary uses the reset route in each display", async (t) => {
 	const f = harness(t);
-	writeFileSync(join(f.project, ".pi", "slate.json"), '{"workflow":{"inSessionHandoff":true}}');
-	const expected = (lines: string[]) => lines.map((line, index) => index === 4
-		? line.slice(0, line.indexOf(" At required boundaries")) + " At required boundaries, the orchestrator calls handoff to reset the conversation in the same session."
-		: line);
 	await f.start();
 	await f.command("summary");
-	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), expected(STYLED_PANEL));
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL);
 	f.missTheme(true);
 	await f.command("summary");
-	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), expected(PANEL));
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), PANEL);
 	f.mode("rpc");
 	await f.command("summary");
-	assert.equal(f.notices.at(-1)?.text, expected(PANEL).join("\n"));
+	assert.equal(f.notices.at(-1)?.text, PANEL.join("\n"));
+});
+
+test("session start reports the removed handoff setting once from permitted sources", async (t) => {
+	const expected = "slate: workflow.inSessionHandoff is a removed setting and has no effect. Remove it from slate.json. Every handoff resets the conversation in the same session.";
+	for (const [name, home, project, trusted, count] of [
+		["true", {}, { workflow: { inSessionHandoff: true } }, true, 1],
+		["false", {}, { workflow: { inSessionHandoff: false } }, true, 1],
+		["null", { workflow: { inSessionHandoff: true } }, { workflow: { inSessionHandoff: null } }, true, 1],
+		["string", { workflow: { inSessionHandoff: "true" } }, {}, false, 1],
+		["object", {}, { workflow: { inSessionHandoff: {} } }, true, 1],
+		["absent", {}, {}, true, 0],
+		["untrusted", {}, { workflow: { inSessionHandoff: true } }, false, 0],
+		["workflow replaced by null", { workflow: { inSessionHandoff: true } }, { workflow: null }, true, 0],
+	] as const) {
+		await t.test(name, async caseT => {
+			const f = harness(caseT);
+			mkdirSync(f.agent);
+			writeFileSync(join(f.agent, "slate.json"), JSON.stringify(home));
+			writeFileSync(join(f.project, ".pi", "slate.json"), JSON.stringify(project));
+			f.trust(trusted);
+			await f.start();
+			assert.deepEqual(f.notices.filter(notice => notice.text.includes("inSessionHandoff")),
+				Array(count).fill({ text: expected, type: "warning" }));
+		});
+	}
 });
 
 test("the short phase list follows all nine lifecycle phases in the shipped document", () => {

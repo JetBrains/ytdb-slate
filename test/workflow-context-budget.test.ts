@@ -305,7 +305,7 @@ async function render(publishing: boolean): Promise<string> {
   store.orchestratorMode = true;
   store.currentChange = "change-20261016T000000Z-00000000000000000000000000000000";
   registerSlateMode(api as unknown as ExtensionAPI, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
-    () => ({ workflow: { draftPRs: publishing, followUpIssues: false, routingRecommendations: false, inSessionHandoff: true } }),
+    () => ({ workflow: { draftPRs: publishing, followUpIssues: false, routingRecommendations: false } }),
     () => EMPTY_WORKER_EXTENSION_SET, () => createLogicalRuntime({ trusted: true, documentationDirectory: directory }));
   const result = await handlers.get("before_agent_start")({ systemPrompt: "" }, { cwd: scratch, isProjectTrusted: () => true } as unknown as ExtensionContext);
   return result.systemPrompt;
@@ -804,8 +804,7 @@ const handoffRuleApproval = [
   "The maximum approved limits for the child research reservation are 93,596 required and 177,417 maximum bytes.",
   "Active limits use the measured sizes where they increase. Nested limits stay fixed.",
   "The handoff rule approval sets all 38 growth ceiling pairs to measured sizes.",
-  "The full doctrine may add 1,430 portable characters with same-session reset enabled.",
-  "With same-session reset disabled, the allowance stays 1,397 portable characters.",
+  "The full doctrine may add 1,430 portable characters.",
   "The reduced doctrine allows no growth.",
   "The handoff rule approval permits no other increase.",
 ];
@@ -1154,7 +1153,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkChildCeiling(93589, 179337), /child required reservation/);
   assert.throws(() => checkChildCeiling(93588, 179338), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
-  assert.equal(bytes(publication), 19323, "measured publication bytes");
+  assert.equal(bytes(publication), 19210, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);

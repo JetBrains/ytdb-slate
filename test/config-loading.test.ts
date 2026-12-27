@@ -248,7 +248,7 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
       const workflow = { asyncThreadScheduling: value };
       const enabled = value ? lookups : [];
       const outside = [...baseline, ...enabled];
-      const inside = [...restricted, ...enabled];
+      const inside = [...restricted, ...enabled, "handoff"];
       f.put(f.project, { workflow });
       await api.emit("session_start", {}, ctx);
       assert.deepEqual(active, outside, "active tools on startup outside orchestrator mode");
@@ -291,8 +291,9 @@ test("tool decisions read live workflow settings and preserve mode behavior", { 
         await assert.rejects(async () => tool.execute("inactive", { id: "t1" }, undefined, undefined, ctx as ExtensionToolContext), /not active/);
       }
     }
-    assert.deepEqual(registrations.slice(0, -lookups.length).map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...lookups]);
-    assert.deepEqual(registrations.slice(-lookups.length).map(tool => [tool.name, tool.exposure]),
+    const otherRegistrations = registrations.filter(tool => tool.name !== "handoff");
+    assert.deepEqual(otherRegistrations.slice(0, -lookups.length).map((tool) => tool.name), ["thread", "threads", "episode", "slate_change", "slate_log", "slate_status", ...lookups]);
+    assert.deepEqual(otherRegistrations.slice(-lookups.length).map(tool => [tool.name, tool.exposure]),
       lookups.map(name => [name, "hidden"]), "off replaces both registered definitions with hidden definitions");
     assert.deepEqual(f.warnings, Array(3).fill("Slate orchestrator mode OFF — full toolset restored."));
   } finally { await api.emit("session_shutdown", {}, ctx); }
@@ -473,7 +474,7 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 13473, paths: 5, lines: 79 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 13506, paths: 5, lines: 79 });
 });
 
 test("real entry shares home routing, doctrine, writing cadence and startup settings in untrusted sessions", { timeout: 10000 }, async (t) => {

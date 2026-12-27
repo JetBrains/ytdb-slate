@@ -186,7 +186,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 			const request = requests[0]!;
 			const expectedNames = {
 				print: ["read", "bash", "edit", "write", "thread", "threads", "episode"],
-				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "grep", "find", "ls"],
+				orchestrator: ["read", "thread", "threads", "episode", "slate_change", "slate_log", "slate_status", "handoff", "grep", "find", "ls"],
 				codemode: ["read", "codemode", "thread"],
 			};
 			const expected = expectedNames[scenario];
@@ -617,7 +617,7 @@ export default function (pi: ExtensionAPI) {
 	}
 });
 
-for (const inSessionHandoff of [false, true]) for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}, hard setting ${inSessionHandoff}`, { timeout: 12_000 }, async () => {
+for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}`, { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-handoff-host-"));
 	const project = join(root, "project");
 	const agent = join(root, "agent");
@@ -638,7 +638,7 @@ const evidence = (globalThis as any)[Symbol.for(${JSON.stringify(key)})];
 export default function(pi: any) {
   const store = new SlateStore(pi);
   const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "matrix-primary", providers: { "matrix-primary": "primary" } }] } } } });
-  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false, workflow: { inSessionHandoff: ${inSessionHandoff} } }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
+  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
   pi.on("message_start", (event: any) => { if (event.message?.customType === "slate-kickoff") evidence.kickoffStarts++; });
   pi.on("session_start", (event: any, ctx: any) => {
     if (event.reason === "new") {
@@ -3540,7 +3540,7 @@ test(terminalCase.endsWith("screen") ? `real Pi reset notice on the active scree
 	const agent = join(root, "agent");
 	mkdirSync(agent);
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ compaction: { enabled: false, keepRecentTokens: 8 } }));
-	writeFileSync(join(agent, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: true }, orchestratorModeDefault: true }));
+	writeFileSync(join(agent, "slate.json"), JSON.stringify({ orchestratorModeDefault: true }));
 	const sm = SessionManager.create(root, join(root, "sessions"));
 	const usage = { input: 100, output: 10, totalTokens: 110, cacheRead: 0, cacheWrite: 0,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -3729,7 +3729,7 @@ finally:
 	}
 });
 
-for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "disabled", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
 	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
 		const agentDir = join(root, "agent");
@@ -3745,7 +3745,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		const retry = { enabled: scenario === "recovery", maxRetries: 0, baseDelayMs: 0 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { inSessionHandoff: scenario !== "disabled" }, orchestratorModeDefault: true,
+			orchestratorModeDefault: true,
 			contextBudget: { tokens: scenario === "budget again" ? 50_000 : 800_000 },
 			...(scenario === "reminder" ? { writing: { remindTurns: 1, remindOnFinding: false } } : {}),
 			...(scenario === "recovery" ? { router: { models: { include: [], add: [{
@@ -3936,7 +3936,9 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				...(scenario === "post-check" ? { currentChange, changeOwnerSessionId: sessionId } : {}),
 				threads: [{ id: "t1", type: "general", status: "successful", name: "Retained thread", episodeId: "t1.e1", createdAt: 1, updatedAt: 1 }],
 				episodes: [{ id: "t1.e1", threadId: "t1", file: episodeFile, task: "Retained episode", status: "ok", createdAt: 1 }] });
-			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: "track-boundary" });
+			const savedPurpose = scenario === "context-budget" ? scenario :
+				["track-boundary", "ordinary admitted before reset", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message"].includes(scenario) ? "track-boundary" : "post-check";
+			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: savedPurpose });
 		}
 		if (scenario === "adoption pause") {
 			sm.appendCustomEntry("slate-handoff", {
@@ -3952,6 +3954,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			const selected = sm.getBranch().filter(e => e.type === "message").at(-2)!;
 			assert.equal((await session.navigateTree(selected.id)).cancelled, false);
 			assert.ok(!sm.getBranch().some(e => e.type === "custom" && e.customType === "slate-state"));
+			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: "post-check" });
 		}
 		if (scenario === "ordinary compaction") {
 			const ordinary = await session.compact("Ordinary compaction before reset");
@@ -4033,7 +4036,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		});
 		const purpose = !usePause ? "user-request" :
 			scenario === "context-budget" || scenario === "track-boundary" ? scenario : "post-check";
-		const purposeFlag = scenario === "track-boundary" || !usePause ? "" : ` --${purpose}`;
+		const focus = scenario === "track-boundary" || !usePause ? "" : " Inspect records";
 		try {
 			if (scenario === "adoption pause") {
 				assert.equal(detailedState()?.pauseReason, "adoption");
@@ -4084,7 +4087,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				assert.deepEqual(sm.getEntries().flatMap(e => e.type === "custom" && e.customType === "slate-handoff-purpose" ? [e.data] : []), [{ sessionId, purpose: "track-boundary" }]);
 				return;
 			}
-			const reset = session.prompt(`/slate handoff --hard${purposeFlag}${purposeFlag ? " Inspect records" : ""}`);
+			const reset = session.prompt(`/slate handoff --hard${focus}`);
 			if (thresholdCase) {
 				if (thresholdBefore) {
 					try {
@@ -4104,7 +4107,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				assert.doesNotMatch(statuses.at(-1)!, /PAUSED/);
 				assert.equal(kickoffRequests, 1);
 				assert.equal(requests.length, 1);
-				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${purposeFlag ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\n${resetLookup}\n\nHandoff brief:\nLatest usable brief`;
+				const text = `A hard handoff reset the conversation in this session. This is an abnormal situation.\n\nHandoff purpose: ${purpose}.${focus ? "\n\nFocus: Inspect records" : ""}\n\nCheck your Slate records before continuing. The records may be incomplete.\n\n${resetLookup}\n\nHandoff brief:\nLatest usable brief`;
 				assert.equal(compactions[0]!.summary, text);
 				assert.equal(requests[0]!.messages[0], `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${text}\n</summary>`);
 				assert.doesNotMatch(requests[0]!.messages.slice(1).join("\n"), /EARLIER_/);
@@ -4239,10 +4242,10 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			assert.equal(shutdowns, 0);
 			assert.equal(session.model?.id, model.id);
 			assert.equal(session.thinkingLevel, "high");
-			if (scenario === "disabled" || scenario === "small" || scenario === "cancel" || scenario === "abort" || scenario === "write error") {
+			if (scenario === "small" || scenario === "cancel" || scenario === "abort" || scenario === "write error") {
 				assert.equal(readFileSync(file, "utf8"), before);
 				assert.equal(compaction, undefined);
-				assert.match(notices.join("\n"), /workflow.inSessionHandoff|Nothing to compact|Compaction cancelled|compaction write denied/);
+				assert.match(notices.join("\n"), /Nothing to compact|Compaction cancelled|compaction write denied/);
 			} else if (scenario === "plain result" || scenario === "other summary" || scenario === "kept message") {
 				assert.ok(compaction);
 				if (scenario === "kept message") assert.match(compaction.summary, /A hard handoff reset the conversation/);
@@ -4380,7 +4383,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 for (const scenario of [
 	"single", "batch", "latest brief", "context budget", "paused explicit", "maximum brief", "oversize brief", "blank brief",
 	"deferred prompt", "run before reset", "branch move", "abort", "steer", "follow-up", "extension input", "hidden input",
-	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "disabled",
+	"queued during compaction", "blocked commands", "short history", "replaced summary", "newer compaction", "save failures", "purpose refusal", "tool lifetime",
 	"replacement after acceptance", "recovery ownership", "preparation fault", "unverified entry", "no model",
 	"retry stopped", "retry exhausted", "retry success", "retry disabled", "overflow omitted",
 	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
@@ -4389,7 +4392,7 @@ for (const scenario of [
 	"state save alone", "purpose write alone", "second normal reset", "second hard reset", "counted resets", "counted resets with executing worker",
 	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
 	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
-	"redacted marker after abort", "redacted marker on success", "reload flag off", "direct disposal",
+	"redacted marker after abort", "redacted marker on success", "reload without workflow", "direct disposal",
 	"retry stopped with steer", "retry stopped with follow-up", "retry stopped with extension then abort", "retry live delay", "live retry disabled foreign edit",
 	"run before summary", "run from storage hook", "start spans storage", "held overlap settlement",
 	"reload after storage", "startup retires owner", "shutdown retires owner", "second call after input", "input after second call",
@@ -4414,7 +4417,7 @@ for (const scenario of [
 		const requestActive = requestDuringText || requestDuringTool || requestOverlap;
 		const requestReset = scenario === "request reload" || scenario === "request startup";
 		const requestFocus = scenario.endsWith("bare") ? undefined : "Inspect records";
-		const requestCommand = "/slate handoff" + (requestFocus ? " --user-request " + requestFocus : "");
+		const requestCommand = "/slate handoff" + (requestFocus ? " " + requestFocus : "");
 		const recovery = scenario === "recovery ownership";
 		const stopped = scenario.startsWith("retry stopped");
 		const extensionRetry = scenario === "retry stopped with queued input" || scenario === "retry stopped with extension then abort";
@@ -4484,7 +4487,7 @@ export default (pi: any) => {
 		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped && !extensionRetry && !userRetry && scenario !== "retry stopped then continued" ? 500 : queuedRetry || userRetry ? 30 : 1 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: scenario === "retry live delay" ? { ...retry, baseDelayMs: 500 } : scenario === "live retry disabled foreign edit" ? { ...retry, enabled: true } : retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { inSessionHandoff: scenario !== "disabled", asyncThreadScheduling: counted || undefined },
+			...(counted ? { workflow: { asyncThreadScheduling: true } } : {}),
 			...(counted ? { maxConcurrent: executing ? 1 : 2, router: { models: { include: [], add: [{
 				model: "counted-worker", capabilityRating: 50, costRating: 50, effort: "off", guidelines: [], cautions: [],
 				preferredProvider: "counted-worker", providers: { "counted-worker": "worker" },
@@ -4546,7 +4549,7 @@ export default (pi: any) => {
 			const acceptingIndex = (requestActive && !requestOverlap) || requestReset ? 2 : 1;
 			const content: AssistantMessage["content"] = requestDuringTool && requests.length === 1
 				? [{ type: "toolCall", id: "read-held", name: "read", arguments: {} }]
-				: requests.length === acceptingIndex && scenario !== "disabled" && scenario !== "request ignored" ? [
+				: requests.length === acceptingIndex && scenario !== "request ignored" ? [
 				{ type: "toolCall", id: "handoff-one", name: "handoff", arguments: scenario === "latest brief" ? { brief: "first", purpose: "post-check" }
 					: replaceBrief ? { brief: "first brief before user input" }
 					: scenario === "paused explicit" ? { brief, purpose: "post-check" } : scenario === "null brief" ? { brief: null }
@@ -4690,10 +4693,10 @@ export default (pi: any) => {
 								return { content: [], details: {} };
 							} });
 						}
-						if (scenario === "reload flag off") {
-							writeFileSync(join(agentDir, "slate.json"), JSON.stringify({ workflow: { inSessionHandoff: false } }));
+						if (scenario === "reload without workflow") {
+							writeFileSync(join(agentDir, "slate.json"), JSON.stringify({}));
 						}
-						if (scenario === "reload before reset" || scenario === "reload flag off") await session.reload();
+						if (scenario === "reload before reset" || scenario === "reload without workflow") await session.reload();
 						if (scenario === "second normal reset" || scenario === "second hard reset") await session.prompt("prompt behind reset");
 						if (scenario === "no model") Object.defineProperty(session, "model", { value: undefined, configurable: true });
 						if (scenario === "replacement after acceptance") assert.equal((await host.newSession()).cancelled, false);
@@ -4811,7 +4814,18 @@ export default (pi: any) => {
 				});
 			}
 		}
-		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
+		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "foreign worker tool");
+		if (scenario === "tool lifetime") {
+			await session.prompt("/slate off");
+			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+			await session.prompt("/slate on");
+			assert.equal(session.getActiveToolNames().includes("handoff"), true);
+			await session.reload();
+			assert.equal(session.getActiveToolNames().includes("handoff"), true);
+			assert.equal(host.session.sessionManager.getSessionId(), sessionId);
+			assert.equal(requests.length, 0);
+			return;
+		}
 		let retryStarts = 0;
 		let stoppedWait = false;
 		let competingAborts = 0;
@@ -4845,7 +4859,7 @@ export default (pi: any) => {
 			});
 		}
 		const sendUser = session.sendUserMessage.bind(session);
-		if (scenario === "redacted marker after abort" || scenario === "reload flag off") {
+		if (scenario === "redacted marker after abort" || scenario === "reload without workflow") {
 			t.mock.method(session, "sendUserMessage", (...args: Parameters<typeof sendUser>) => {
 				if (typeof args[0] === "string" && args[0].startsWith("slate-normal-handoff:")) markers++;
 				return sendUser(...args);
@@ -4990,7 +5004,6 @@ export default (pi: any) => {
 		}
 		if (scenario === "foreign worker tool") {
 			const config = loadConfig(root, true, assert.fail);
-			assert.equal(config.workflow?.inSessionHandoff, true);
 			const ctx = { cwd: root, hasUI: false, isProjectTrusted: () => true, model, modelRegistry: new ModelRegistry(modelRuntime) };
 			assert.ok(workerExtensions);
 			const noForeign = await openWorkerSession({ ctx: ctx as unknown as import("@earendil-works/pi-coding-agent").ExtensionContext, config });
@@ -5145,8 +5158,8 @@ export default (pi: any) => {
 			assert.equal(requests.length, 1);
 			return;
 		}
-		if (scenario === "reload flag off") {
-			assert.equal(session.getActiveToolNames().includes("handoff"), false);
+		if (scenario === "reload without workflow") {
+			assert.equal(session.getActiveToolNames().includes("handoff"), true);
 			assert.equal(markers, 1);
 		}
 		if (scenario === "marker consumed") {
@@ -5322,13 +5335,6 @@ export default (pi: any) => {
 			assert.match(requests[1]![0]!, /Handoff purpose: post-check/);
 			return;
 		}
-		if (scenario === "disabled") {
-			assert.equal(requests.length, 1);
-			await session.prompt("/slate off");
-			await session.prompt("/slate on");
-			assert.equal(session.getActiveToolNames().includes("handoff"), false);
-			return;
-		}
 		const rejection = scenario === "blank brief" ? /nonblank text/ : scenario === "oversize brief" ? /6001 Unicode code points.*6000/ :
 			scenario === "purpose refusal" ? /purpose write denied/ : scenario === "null brief" || scenario === "numeric brief" ? /brief.*text/i : undefined;
 		if (rejection) {
@@ -5341,7 +5347,7 @@ export default (pi: any) => {
 			"short history": /Nothing to compact/, "replaced summary": /could not verify the stored compaction/,
 			"state save alone": /could not save its state/, "purpose write alone": /could not mark the purpose as used/,
 			"continuation rejection": /could not start the next run/, "reload before reset": /cancelled.*reload/i,
-			"redacted marker after abort": /accepting run stopped/, "reload flag off": /cancelled.*reload/i,
+			"redacted marker after abort": /accepting run stopped/, "reload without workflow": /cancelled.*reload/i,
 			"run before reset": /another run started/, "branch move": /not on the current branch/,
 			abort: /accepting run stopped/, steer: /received new user input/, "follow-up": /received new user input/,
 			"extension input": /received new user input/, "input after second call": /received new user input/, "run before summary": /another run started/, "newer compaction": /no longer in effect/, "save failures": /could not mark the purpose as used/,
@@ -5357,7 +5363,7 @@ export default (pi: any) => {
 			assert.equal(continuationRequests, scenario === "continuation rejection" ? 1 : 0);
 			assert.equal(requests.length, count, "failure requests no run");
 			if (scenario === "redacted marker after abort") assert.equal(markers, 0);
-			if (redactMarker || scenario === "reload flag off") {
+			if (redactMarker || scenario === "reload without workflow") {
 				assert.ok(requests.every(input => !input.join("\n").includes("slate-normal-handoff:")));
 				assert.doesNotMatch(notices.join("\n"), /main recovery did not start/);
 			}
