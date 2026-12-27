@@ -7732,7 +7732,7 @@ The accounting covers:`),
 			// carries EVERY adopted field, which is the claim state.ts exports the map for.
 			// Written out rather than spread: byte-identity is KEY-ORDER sensitive (that is
 			// what makes the term strong), and the marker belongs before `createdAt`.
-			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
+			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, toolCostUsd: 0.25, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
 			const everyRoundTrip = sane(everyField);
 			const adoptedKeys = Object.keys(state.ADOPTED_EPISODE_FIELDS ?? {});
 			const builtKeys = Object.keys(everyRoundTrip.out ?? {});

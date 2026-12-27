@@ -44,6 +44,7 @@ import {
 	type EpisodeRecord,
 	type EpisodeUsage,
 	type SlateConfig,
+	actionCost,
 	type SlateStore,
 	type ThreadRecord,
 	type ThreadType,
@@ -463,9 +464,8 @@ export class ThreadManager {
 			return { timeMs: finalTimeMs, costUsd: finalCostUsd, contextTokens: finalContextTokens };
 		}
 		const episode = thread.episodeId === undefined ? undefined : this.store.episodes.get(thread.episodeId);
-		const parts = [episode?.workerCostUsd, episode?.compressorCostUsd, episode?.compactionCostUsd];
 		return {
-			costUsd: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
+			costUsd: actionCost(episode ?? {}).total,
 			contextTokens: episode?.contextTokens,
 		};
 	}
@@ -776,6 +776,7 @@ export class ThreadManager {
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
 		recordScript: (fact: ScriptFact) => void;
+		recordScriptToolFailure: (name: string, script?: number) => void;
 		recordScriptNested: (name: string, failed: boolean) => void;
 		onStep?: (label: string) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
@@ -819,6 +820,7 @@ export class ThreadManager {
 					report: args.report,
 					reportCleanup: args.reportCleanup,
 					recordScript: args.recordScript,
+					recordScriptToolFailure: args.recordScriptToolFailure,
 					recordScriptNested: args.recordScriptNested,
 					onCreated: (created) => {
 						opening = created;
@@ -1145,10 +1147,9 @@ export class ThreadManager {
 		};
 		const compactionUsage: EpisodeUsage = {};
 		let compactionCostUsd: number | undefined;
+		let toolCostUsd: number | undefined;
 		const updateDisplayCost = (compressorCostUsd?: number) => {
-			if (workerCostUsd !== undefined || compactionCostUsd !== undefined || compressorCostUsd !== undefined) {
-				display.costUsd = (workerCostUsd ?? 0) + (compressorCostUsd ?? 0) + (compactionCostUsd ?? 0);
-			}
+			display.costUsd = actionCost({ workerCostUsd, compressorCostUsd, compactionCostUsd, toolCostUsd }).total;
 		};
 		const seenCompactionEvents = new WeakSet<object>();
 		const addCompactionUsage = (reported: (EpisodeUsage & { cost?: { total?: number } }) | undefined) => {
@@ -1163,11 +1164,11 @@ export class ThreadManager {
 				updateDisplayCost();
 			}
 		};
-		const emit = (done: boolean, status?: "ok" | "failed") => {
+		const emit = (done: boolean, status?: "ok" | "failed", immediate = false) => {
 			if (done && status === "failed" && !display.failureReason) display.failed(thread.outcomeReason);
 			progress?.update(() => ({ threadId: thread.id, threadName: thread.name, lines: [...lines], usage: { ...usage }, done, status,
 				...display.details(!done), warnings: [...warnings], ...(!done ? { displayPreview: display.previewText(), displayAnswer: undefined } : {}),
-				displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status }), done);
+				displayStatus: !done ? "running" : status === "failed" && display.status !== "cancelled" ? "failed" : display.status }), done, immediate);
 		};
 
 		let session: OpenedWorkerSession | undefined;
@@ -1214,6 +1215,7 @@ export class ThreadManager {
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
 		let terminalFailureBeforeStop: string | undefined;
+		let scriptFailureBeforeStop: string | undefined;
 		const recordTerminalFailure = (reason: string) => {
 			if (!signal?.aborted && !this.teardownStarted) terminalFailureBeforeStop ??= reason;
 		};
@@ -1360,6 +1362,14 @@ export class ThreadManager {
 		const isWorkResult = (message: Parameters<typeof isStepResult>[0]) => message.role === "toolResult" && !isStepResult(message);
 		const observeWorkerEvent = (event: { type: string; [k: string]: unknown }) => {
 			retryEvidence.observe(event);
+			if (event.type === "tool_execution_end") {
+				const cost = (event.result as { usage?: { cost?: { total?: unknown } } } | undefined)?.usage?.cost?.total;
+				if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) {
+					toolCostUsd = (toolCostUsd ?? 0) + cost;
+					updateDisplayCost();
+					emit(false);
+				}
+			}
 			if ((event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
 				isStep(event.toolName, event.parentToolCallId)) return;
 			if (event.type === "message_update") {
@@ -1372,14 +1382,16 @@ export class ThreadManager {
 			} else if (event.type === "tool_execution_end") {
 				const tool = event as unknown as { toolName: string; result: unknown; isError: boolean };
 				if (isSkippedNestedReply(tool.result)) return;
-				if (tool.isError && !scriptReplyEvidence(tool.result)) {
+				const scripts = (session ?? startupSession)?.workerScripts;
+				const ownedNested = typeof event.parentToolCallId === "string" && scripts?.owns(event.parentToolCallId);
+				const ownedReply = scriptReplyEvidence(tool.result);
+				if (tool.isError && !ownedReply && !ownedNested) {
 					display.toolFailed(tool.toolName);
 					emit(false);
 				}
-				const scripts = (session ?? startupSession)?.workerScripts;
 				if (typeof event.parentToolCallId === "string") {
-					if (!scripts?.owns(event.parentToolCallId)) recordNested(tool.toolName, tool.isError);
-				} else if (!scriptReplyEvidence(tool.result)) {
+					if (!ownedNested) recordNested(tool.toolName, tool.isError);
+				} else if (!ownedReply) {
 					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
 					if (tool.isError) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				}
@@ -1522,10 +1534,17 @@ export class ThreadManager {
 					recordScript: ({ number, outcome, result, cause }) => {
 						sawScript = true;
 						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result);
-						if (outcome === "failure") {
-							display.toolFailed("codemode");
-							toolErrors.set("codemode", (toolErrors.get("codemode") ?? 0) + 1);
+					},
+					recordScriptToolFailure: (name, script) => {
+						if (script !== undefined) {
+							if (!signal?.aborted && !this.teardownStarted) {
+								scriptFailureBeforeStop ??= `worker script ${script} failed`;
+								recordTerminalFailure(scriptFailureBeforeStop);
+							}
+							toolErrors.set(name, (toolErrors.get(name) ?? 0) + 1);
 						}
+						display.toolFailed(name);
+						emit(false, undefined, script !== undefined);
 					},
 					recordScriptNested: recordNested,
 					onStep: (value) => {
@@ -1811,7 +1830,13 @@ export class ThreadManager {
 			}
 			stoppedAtSettlement = independent && signal?.aborted === true;
 			const stopped = signal?.aborted === true || this.teardownStarted;
-			if (stopped && terminalFailureBeforeStop !== undefined) display.statusReason = terminalFailureBeforeStop;
+			if (stopped && terminalFailureBeforeStop !== undefined) {
+				display.statusReason = terminalFailureBeforeStop;
+				if (terminalFailureBeforeStop === scriptFailureBeforeStop) {
+					status = "failed";
+					diagnostics = scriptFailureBeforeStop;
+				}
+			}
 			display.status = stopped
 				? terminalFailureBeforeStop === undefined ? "cancelled" : "failed"
 				: status === "failed" || aborted ? "failed" : "successful";
@@ -1825,7 +1850,7 @@ export class ThreadManager {
 		}
 		const cancelledDuringStartup = startupCancellation();
 
-		if (aborted && (independent || frozenCompletedFacts?.hasFacts)) {
+		if (aborted && (independent || frozenCompletedFacts?.hasFacts || toolCostUsd !== undefined)) {
 			status = "failed";
 			diagnostics = diagnostics ?? aborted.message;
 			aborted = undefined;
@@ -1851,7 +1876,9 @@ export class ThreadManager {
 		const cancelledAfterStart = workerCallStarted &&
 			(signal?.aborted === true || (session !== undefined && this.live.get(thread.id) !== session));
 		const cancelledAction = independent ? stoppedAtSettlement : cancelledDuringStartup || cancelledAfterStart;
-		if (cancelledAction && frozenCompletedFacts?.hasFacts) {
+		const preserveCancellableEvidence = frozenCompletedFacts?.hasFacts || toolCostUsd !== undefined;
+		const priorScriptFailure = scriptFailureBeforeStop !== undefined && scriptFailureBeforeStop === terminalFailureBeforeStop;
+		if (cancelledAction && preserveCancellableEvidence && !priorScriptFailure) {
 			status = "failed";
 			if (independent) {
 				const reason = cancellationReason();
@@ -1860,7 +1887,7 @@ export class ThreadManager {
 			else if (ordinarySucceededBeforeSettlement && settlementRefusal === undefined) diagnostics = cancellationReason();
 			else diagnostics ??= cancellationReason();
 		}
-		if (cancelledAction && !frozenCompletedFacts?.hasFacts) {
+		if (cancelledAction && !preserveCancellableEvidence) {
 			display.stopTime();
 			captureErrorAnswer();
 			const reason = independent || cancelledDuringStartup ? cancellationReason() : signal?.aborted === true ? "cancelled by the caller" : "cancelled during session teardown";
@@ -1921,12 +1948,13 @@ export class ThreadManager {
 		// that a call produced billing evidence.
 		const actionHasBillingEvidence =
 			workerCostUsd !== undefined ||
+			toolCostUsd !== undefined ||
 			compactionCostUsd !== undefined ||
 			Object.values(compactionUsage).some((quantity) => quantity > 0);
 		if (status === "failed" && !frozenCompletedFacts?.hasFacts && !actionHasBillingEvidence) {
 			captureErrorAnswer();
 			const reason = diagnostics ?? "the worker action failed";
-			const totalActionCost = usage.cost + (compactionCostUsd ?? 0);
+			const totalActionCost = display.costUsd ?? 0;
 			let failed: ReturnType<typeof writeFailedEpisode>;
 			try {
 				failed = writeFailedEpisode({
@@ -1960,6 +1988,7 @@ export class ThreadManager {
 				...(actualEffort ? { effort: actualEffort } : {}), ...episodeUsage,
 				...(reportedContextTokens !== undefined ? { contextTokens: reportedContextTokens } : {}),
 				...(workerCostUsd !== undefined ? { workerCostUsd } : {}),
+				toolCostUsd: toolCostUsd ?? 0,
 				...(Object.keys(compactionUsage).length > 0 ? { compactionUsage } : {}),
 				...(compactionCostUsd !== undefined ? { compactionCostUsd } : {}), createdAt: Date.now(),
 			};
@@ -2095,10 +2124,7 @@ export class ThreadManager {
 			// timestamp identities delete a later live file. writeFreshFile replaces the
 			// canonical name only while storing the new artifact. Detached cleanup cannot
 			// prove ownership and must not delete that name.
-			this.store.workerCostUsd +=
-				usage.cost +
-				(error instanceof EpisodePersistenceError ? (error.costUsd ?? 0) : 0) +
-				(compactionCostUsd ?? 0);
+			this.store.workerCostUsd += display.costUsd ?? 0;
 			const actionFailure = diagnostics ?? "the worker action failed";
 			const storageCause = error instanceof EpisodePersistenceError ? error.originalError : undefined;
 			const storageDetail = storageCause === undefined
@@ -2149,6 +2175,7 @@ export class ThreadManager {
 			...episodeUsage,
 			...(reportedContextTokens !== undefined ? { contextTokens: reportedContextTokens } : {}),
 			...(workerCostUsd !== undefined ? { workerCostUsd } : {}),
+			toolCostUsd: toolCostUsd ?? 0,
 			...(compressed.compressorUsage ? { compressorUsage: compressed.compressorUsage } : {}),
 			...(compressed.costUsd !== undefined ? { compressorCostUsd: compressed.costUsd } : {}),
 			...(Object.keys(compactionUsage).length > 0 ? { compactionUsage } : {}),
@@ -2162,7 +2189,7 @@ export class ThreadManager {
 		thread.updatedAt = Date.now();
 		// Accumulate session-wide worker spend, including compression and compaction,
 		// BEFORE save so it persists with the snapshot.
-		this.store.workerCostUsd += usage.cost + (compressed.costUsd ?? 0) + (compactionCostUsd ?? 0);
+		this.store.workerCostUsd += display.costUsd ?? 0;
 		const saveError = await saveAndClose("save terminal state", closeBeforeFinal);
 		if (saveError !== undefined) {
 			emit(true, "failed");

@@ -518,6 +518,7 @@ export async function openWorkerSession(opts: {
 	testOnlyNestedWarningMs?: number;
 	testOnlyScriptSchedule?: Parameters<typeof createWorkerScripts>[1];
 	recordScript?: (fact: ScriptFact) => void;
+	recordScriptToolFailure?: (name: string, script?: number) => void;
 	recordScriptNested?: (name: string, failed: boolean) => void;
 	onStep?: (label: string) => void;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
@@ -607,7 +608,7 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner), warn);
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure);
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
 		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
@@ -877,7 +878,9 @@ export async function openWorkerSession(opts: {
 					await Promise.allSettled([...activeManagedOperations]);
 				}
 				try { await session.waitForIdle(); } catch (error) { reportSettlementError("idle wait", error); }
-				try { await Promise.all([nestedLifecycle.join(), scripts.join()]); } finally { nestedLifecycle.clearWarning(); }
+				try {
+					await Promise.all([nestedLifecycle.join(), scripts.join(), scriptHost?.joinEnds()]);
+				} finally { nestedLifecycle.clearWarning(); }
 			});
 			workerSession.closeManagedOperations();
 			nestedLifecycle.startWarning();

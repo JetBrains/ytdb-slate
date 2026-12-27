@@ -3645,7 +3645,7 @@ for (const scenario of ["success", "success with async scheduling", "success wit
 
 
 for (const [ending, status, cost, quote, failedCount] of [
-  ["summary", "successful", "$0.0602", "│ Stored summary."],
+  ["summary", "successful", "$0.1852", "│ Stored summary."],
   ["fallback", "successful", "$0.0000", "│Worker answer."],
   ["failed episode", "failed", "$0.0400", "│ Stored summary."],
   ["fixed episode", "failed", undefined, undefined],
@@ -3715,6 +3715,8 @@ for (const [ending, status, cost, quote, failedCount] of [
         const compact = { type: "compaction_end", result: { usage: { cost: { total: 0.02001 } } } };
         f.emit(compact);
         f.emit(compact);
+        f.emit({ type: "tool_execution_end", toolCallId: "tool", toolName: "ls",
+          result: { content: [], usage: { input: 999, cost: { total: 0.125 } } }, isError: false });
       }
       if (!fixed) {
         if (ending === "running cancellation") {
@@ -3762,7 +3764,7 @@ for (const [ending, status, cost, quote, failedCount] of [
         now = 3000;
         t.mock.timers.tick(1000);
         row.updateResult({ ...updates.at(-1)!, isError: false }, true);
-        const liveCost = ending === "summary" ? "$0.0300" : ending === "fallback" ? "$0.0000" :
+        const liveCost = ending === "summary" ? "$0.1550" : ending === "fallback" ? "$0.0000" :
           billed || ending === "running cancellation" ? "$0.0100" : undefined;
         assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.",
           ["general fixture/off", liveCost, liveContext].filter(Boolean).join(" "), "⏳ running"]);
@@ -3838,7 +3840,7 @@ for (const [ending, status, cost, quote, failedCount] of [
       assert.ok(episode.endsWith("\n\nStored summary.\n"));
       assert.deepEqual(saved.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        "Cost: $0.0602 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
+        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
         episode }]);
     } else if (storageFailure) assert.match(content,
       fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);

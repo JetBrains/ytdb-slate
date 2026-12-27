@@ -5,7 +5,7 @@ import { WORKER_SCRIPT_SLOTS } from "./concurrency.ts";
 export const SCRIPT_RESULT_TYPE = "slate-worker-script-result";
 const BLOCKING_MS = 10_000;
 type Result = AgentToolResult<unknown>;
-type CancelCause = "worker" | "stop";
+type CancelCause = "worker" | "limit" | "stop";
 const SCRIPT_REPLY = Symbol("worker script reply");
 const SKIPPED_NESTED_REPLY = Symbol("skipped nested reply");
 type NestedReply = Result & { [SKIPPED_NESTED_REPLY]?: true };
@@ -56,6 +56,7 @@ type Script = {
 	result?: Result;
 	nested: Set<NestedCall>;
 	exposed: boolean;
+	failedNested?: string;
 };
 
 type Schedule = (expire: () => void) => () => void;
@@ -69,6 +70,7 @@ export function createWorkerScripts(
 	},
 	releaseOwner?: (owner: string) => void,
 	warn?: (message: string) => void,
+	toolFailed?: (name: string, script?: number) => void,
 ) {
 	const prefix = `slate-script-${randomUUID()}-`;
 	const scripts = new Map<string, Script>();
@@ -144,6 +146,8 @@ export function createWorkerScripts(
 					.then(result => {
 						script.result = result;
 						const fact: ScriptFact = { number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause };
+						if (fact.outcome !== "cancelled" && script.failedNested !== undefined) toolFailed?.(script.failedNested);
+						if (fact.outcome === "failure") toolFailed?.("codemode", number);
 						if (atReturn && !stopped && (script.channel === "call" || script.channel === "cancel")) {
 							factsAwaitingReply.set(owner, fact);
 						} else publish(owner, fact);
@@ -209,6 +213,12 @@ export function createWorkerScripts(
 				signal: script.controller.signal,
 				end() { script.nested.delete(call); prune(owner, script); },
 			};
+		},
+		nestedFailed(parent: string, name: string) {
+			const script = scripts.get(parent.split("/", 1)[0]!);
+			if (!script || script.cause) return;
+			if (script.result) toolFailed?.(name);
+			else script.failedNested = name;
 		},
 		pendingNested: () => [...scripts.values()].flatMap(script => [...script.nested]),
 		deliver(send: (content: Result["content"]) => Promise<void> | void): false | Promise<boolean> {

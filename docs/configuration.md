@@ -190,7 +190,8 @@ Create `.pi/slate.json` when you want new interactive sessions to start in orche
 
 The project must be trusted before Slate reads this file. Start a new session after any configuration change.
 
-A running `thread` row updates at most once per second after its first update.
+Routine updates to a running `thread` row occur at most once per second after its first update.
+A script failure updates the row at once.
 The final update appears at once.
 The row shows the chosen model, its thinking level, and any reported cost.
 A waiting row shows no cost.
@@ -366,6 +367,11 @@ A selected extension that first registers `codemode` or `codemode_cancel` at wor
 The action fails if Slate cannot deliver a script result or a script has not settled when the action ends.
 
 Call `codemode_cancel` directly with a running script's number to stop the script and receive its partial result.
+The action record distinguishes script success, failure and cancellation.
+Cancellation records its cause and keeps partial output once.
+Nested calls of a cancelled script keep their actual outcomes in the record without marking the calls as failed in the thread row.
+Slate adds each worker tool call's reported cost to the dollar total when the call ends.
+Tool cost has its own episode field, separate from model cost and worker token counts.
 Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
 A process group is a set of processes that receive one signal together. Processes outside that group can survive.
 Eight concurrent actions do not guarantee eight available script slots.

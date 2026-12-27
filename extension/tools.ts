@@ -18,6 +18,7 @@ import {
 	THREAD_TYPE_GLOSSES,
 	THREAD_TYPES,
 	type EpisodeRecord,
+	actionCost,
 	type EpisodeUsage,
 	type SlateStore,
 	type ThreadRecord,
@@ -204,6 +205,7 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 		...(episode?.effortUnmeasured ? ["The accepted effort has no capability measurement."] : []),
 		"Recorded usage can be partial.",
 		usage("Worker", episode, episode?.workerCostUsd),
+		`Worker tools: cost in US dollars ${show(episode?.toolCostUsd)}.`,
 		`Final worker context tokens: ${show(episode?.contextTokens)}.`,
 		usage("Episode compression", episode?.compressorUsage, episode?.compressorCostUsd),
 		usage("Context compaction", episode?.compactionUsage, episode?.compactionCostUsd),
@@ -212,10 +214,8 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 
 /** Render recorded costs and usage without turning an unreported quantity into zero. */
 function dispatchCost(episode: EpisodeRecord): { total: string; partial: boolean } {
-	const costs = [episode.workerCostUsd, episode.compressorCostUsd, episode.compactionCostUsd];
-	const partial = costs.some(cost => cost === undefined);
-	const reported = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
-	return { total: `${partial ? "≥" : ""}$${reported.toFixed(4)}`, partial };
+	const { total, partial } = actionCost(episode);
+	return { total: `${partial ? "≥" : ""}$${(total ?? 0).toFixed(4)}`, partial };
 }
 
 function dispatchCostLine(episode: EpisodeRecord, { total, partial }: ReturnType<typeof dispatchCost>): string {

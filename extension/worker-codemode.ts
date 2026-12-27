@@ -40,7 +40,9 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 				? background.scripts.cancel(args.number, true) : Promise.resolve(scriptReply("Use a returned script number.", true)),
 		});
 		pi.on("tool_call", (event) => {
-			const nested = event.parentToolCallId !== undefined || event.toolCallId.startsWith("/");
+			const parent = event.parentToolCallId;
+			// Pi omits the parent field when the actual parent identifier is empty.
+			const nested = parent === undefined ? event.toolCallId.startsWith("/") : true;
 			if (OWNED_SCRIPT_TOOLS.includes(event.toolName)) {
 				if (nested) return { block: true, reason: `Slate blocks nested ${event.toolName} calls. Call tools from the current script.` };
 				const source = pi.getAllTools().find((tool) => tool.name === event.toolName)?.sourceInfo.path;
@@ -55,8 +57,7 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 			if (SLATE_TOOL_NAMES.includes(event.toolName)) {
 				return { block: true, reason: `Slate scripts cannot call the Slate tool "${event.toolName}".` };
 			}
-			const scriptCall = !event.parentToolCallId || codemodeCalls.has(event.parentToolCallId) ||
-				background?.scripts.direct(event.parentToolCallId);
+			const scriptCall = !parent || codemodeCalls.has(parent) || background?.scripts.direct(parent);
 			if (scriptCall && !pi.getActiveTools().includes(event.toolName)) {
 				return { block: true, reason: `Slate scripts cannot call inactive tool "${event.toolName}".` };
 			}

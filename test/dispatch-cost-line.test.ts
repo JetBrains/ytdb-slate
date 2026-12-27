@@ -45,6 +45,7 @@ function episode(overrides: Partial<EpisodeRecord> = {}): EpisodeRecord {
     cacheRead: 3,
     cacheWrite: 4,
     workerCostUsd: 0.1,
+    toolCostUsd: 0.125,
     compressorUsage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
     compressorCostUsd: 0.2,
     compactionUsage: { input: 100, output: 200, cacheRead: 300, cacheWrite: 400 },
@@ -98,12 +99,12 @@ async function renderedCostLine(
   return cost;
 }
 
-test("dispatch cost totals recorded dollars from all three sources", { timeout: 1000 }, async () => {
+test("dispatch cost totals recorded dollars from all four sources", { timeout: 1000 }, async () => {
   const line = await renderedCostLine(episode(), "fallback/final");
 
   assert.equal(
     line,
-    "Cost: $0.6000 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
+    "Cost: $0.7250 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
   );
 });
 
@@ -116,7 +117,7 @@ test("dispatch cost totals recorded dollars across mixed-model calls and reports
 
   assert.equal(
     line,
-    "Cost: $0.9000 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
+    "Cost: $1.0250 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
   );
   assert.doesNotMatch(line, /primary\/first/);
 });
@@ -124,12 +125,12 @@ test("dispatch cost totals recorded dollars across mixed-model calls and reports
 test("dispatch cost keeps absent usage partial and does not infer warmth from current thread state", { timeout: 1000 }, async () => {
   const partial = episode();
   delete partial.cacheRead;
-  delete partial.workerCostUsd;
+  delete partial.toolCostUsd;
   const line = await renderedCostLine(partial);
 
   assert.equal(
     line,
-    "Cost: ≥$0.5000 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
+    "Cost: ≥$0.6000 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
   );
   assert.doesNotMatch(line, /\| warm/);
   assert.doesNotMatch(line, /\|\s*$/);
@@ -145,6 +146,7 @@ test("dispatch cost distinguishes a reported zero from absent usage and keeps a 
     compactionUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   });
   zero.workerCostUsd = 0;
+  zero.toolCostUsd = 0;
   zero.compressorCostUsd = 0;
   zero.compactionCostUsd = 0;
   const line = await renderedCostLine(zero);
@@ -162,6 +164,7 @@ test("dispatch cost stays readable when whole usage sources and the ending route
     compressorUsage: undefined,
     compactionUsage: undefined,
     workerCostUsd: undefined,
+    toolCostUsd: undefined,
     compressorCostUsd: undefined,
     compactionCostUsd: undefined,
     model: undefined,

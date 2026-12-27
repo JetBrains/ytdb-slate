@@ -189,6 +189,7 @@ export interface EpisodeRecord {
 	contextTokens?: number;
 	/** Reported worker-call cost in USD. Absent means no worker call reported cost. */
 	workerCostUsd?: number;
+	toolCostUsd?: number;
 	/** Usage billed by episode compression. Each absent quantity was not reported. */
 	compressorUsage?: EpisodeUsage;
 	/** Reported compression-call cost in USD. Absent means no compression call reported cost. */
@@ -441,6 +442,14 @@ function counter(value: unknown): number | undefined {
 function tokenQuantity(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
+export function actionCost(cost: Partial<Pick<EpisodeRecord, "workerCostUsd" | "compressorCostUsd" | "compactionCostUsd" | "toolCostUsd">>) {
+	const parts = [cost.workerCostUsd, cost.compressorCostUsd, cost.compactionCostUsd, cost.toolCostUsd];
+	return {
+		total: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
+		partial: parts.some(part => part === undefined),
+	};
+}
+
 function nonnegativeNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -581,6 +590,7 @@ export const ADOPTED_EPISODE_FIELDS = {
 	cacheWrite: true,
 	contextTokens: true,
 	workerCostUsd: true,
+	toolCostUsd: true,
 	compressorUsage: true,
 	compressorCostUsd: true,
 	compactionUsage: true,
@@ -775,6 +785,9 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 		...(keep("cacheWrite", e.cacheWrite, tokenQuantity(e.cacheWrite)) !== undefined ? { cacheWrite: tokenQuantity(e.cacheWrite) } : {}),
 		...(keep("contextTokens", e.contextTokens, tokenQuantity(e.contextTokens)) !== undefined
 			? { contextTokens: tokenQuantity(e.contextTokens) }
+			: {}),
+		...(keep("toolCostUsd", e.toolCostUsd, nonnegativeNumber(e.toolCostUsd)) !== undefined
+			? { toolCostUsd: nonnegativeNumber(e.toolCostUsd) }
 			: {}),
 		...(keep("workerCostUsd", e.workerCostUsd, nonnegativeNumber(e.workerCostUsd)) !== undefined
 			? { workerCostUsd: nonnegativeNumber(e.workerCostUsd) }

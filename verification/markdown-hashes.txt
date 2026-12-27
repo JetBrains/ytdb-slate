@@ -20,7 +20,7 @@ fe1bd57951487f65dd180317348750ce119cf77b64f17f7f5c06f21e79710609  README.md
 
 118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
 
-8f44c53e0af6cb7183c84839e884c10e9f93c4a27093cc82f067b451df4a31e9  docs/configuration.md
+23c21bd6c78a6c83c5763a11d04eb56b7e117d6ed66c305f6922c26e7e1fc2de  docs/configuration.md
 
 f0acab618ab91bdf2bfe13e3d95ecf2a522fe530635b6142fedf85e12ef42c36  docs/context-budget.md
 
@@ -28,7 +28,7 @@ f0acab618ab91bdf2bfe13e3d95ecf2a522fe530635b6142fedf85e12ef42c36  docs/context-b
 
 dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-format.md
 
-8c70c3650fcefb740f806a5a28c0b928b7cc8664f21cef50cc02f18607c78678  docs/design-principles.md
+67d077582765b145da772f210984016cbd2a7b1d7626c4ffda7e3052aa3a50e8  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 

@@ -482,7 +482,7 @@ Operators must assess these accepted risks:
 
 - An allowlisted extension may supply a subagent or delegation tool under another name.
   Slate cannot detect or bound that delegation.
-  The delegated work falls outside Slate's episode and cost accounting.
+  Slate keeps no episode for that work and counts only a reported cost.
   Selecting such an extension is an operator decision.
 - An allowlisted extension has the same filesystem and credential access in a worker as in the host.
   Slate's read-only settings snapshot blocks pi-settings writes.

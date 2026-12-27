@@ -8,6 +8,7 @@ import { register } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
+import { skippedNestedReply } from "../extension/worker-scripts.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 
 register("../verification/test-resolve-hooks.mjs", import.meta.url);
@@ -1908,6 +1909,51 @@ test("fixed failure reports a thread-record save failure", { timeout: 1000 }, as
   assert.match(readFileSync(join(cwd, ".pi", "slate", internalStore.runtimeFolder, "episodes", "t1.e1.md"), "utf8"), /STATUS: FAILED/, "episode bytes may remain after state-save failure");
 });
 
+for (const ending of ["failure", "cancel", "storage"] as const) {
+  test(`tool-only cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store();
+    const stop = new AbortController();
+    const cost = (total: number) => ({ input: 999, cost: { total } });
+    const session = fakeSession(current => {
+      current.emit({ type: "tool_execution_update", partialResult: { usage: cost(32) } });
+      current.emit({ type: "message_end", message: { role: "toolResult", usage: cost(32) } });
+    });
+    let settled = false;
+    Object.assign(session, {
+      settleManagedOperations: async () => {
+        if (settled) return;
+        settled = true;
+        assert.equal(session.listenerCount(), 1);
+        for (const total of [0.125, 0.25, NaN, -1, Infinity]) {
+          session.emit({ type: "tool_execution_end", toolCallId: "reused", toolName: "leaf", isError: true,
+            parentToolCallId: "root", result: skippedNestedReply({ content: [], details: undefined,
+              usage: { ...cost(total), output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 999,
+                cost: { ...cost(total).cost, input: total, output: 0, cacheRead: 0, cacheWrite: 0 } } }) });
+        }
+        if (ending === "cancel") stop.abort();
+      },
+    });
+    if (ending === "storage") mkdirSync(join(cwd, ".pi", "slate", source.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const run = manager.dispatch({ ...TEST_ROUTE, task: "bill tool ends", type: "general" }, context(cwd), stop.signal);
+    if (ending === "storage") {
+      await assert.rejects(run, /could not store episode/i);
+      assert.equal(source.episodes.size, 0);
+    } else {
+      const result = await run;
+      assert.equal(result.episode.status, "failed");
+      assert.equal(result.episode.toolCostUsd, 0.375);
+      assert.equal(result.episode.input, undefined);
+      assert.equal(result.usage.input, 0);
+      assert.doesNotMatch(result.episodeText, /nested tool: leaf|The action failed before the worker produced a response/);
+      assert.equal(result.display?.displayTotalCost, "$0.3750");
+    }
+    assert.equal(session.listenerCount(), 0);
+    assert.equal(source.workerCostUsd, 0.375);
+    assert.equal(manager.inspectionValues(source.threads.get("t1")!).costUsd, 0.375);
+  });
+}
+
 test("worker episode usage preserves all quantities and accumulates several turns", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const session = fakeSession(successfulPrompt([
@@ -1954,6 +2000,7 @@ test("worker episode cost stays absent when no message reports dollars", { timeo
 
   assert.equal(Object.hasOwn(result.episode, "workerCostUsd"), false);
   assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(result.episode.toolCostUsd, 0);
 });
 
 test("compressor usage persists all quantities across a Pi-owned same-route retry", { timeout: 1000 }, async (t) => {
@@ -2683,6 +2730,7 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
       status: "ok",
       file: "/tmp/costs.md",
       workerCostUsd: 0.0163,
+      toolCostUsd: 0.25,
       compressorCostUsd: 0,
       compactionCostUsd: 1.25,
       createdAt: 4,
@@ -2696,13 +2744,25 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
 
   assert.ok(restored);
   assert.equal(restored.workerCostUsd, 0.0163);
+  assert.equal(restored.toolCostUsd, 0.25);
   assert.equal(restored.compressorCostUsd, 0);
   assert.equal(restored.compactionCostUsd, 1.25);
   assert.ok(absent);
   assert.equal(Object.hasOwn(absent, "workerCostUsd"), false);
+  assert.equal(Object.hasOwn(absent, "toolCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compressorCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compactionCostUsd"), false);
   assert.deepEqual(repairs, []);
+});
+
+for (const cost of [-1, NaN, Infinity, "1"]) test(`snapshot rejects invalid tool cost ${cost}`, () => {
+  const repairs: string[] = [];
+  const restored = sanitizeEpisodeRecord({
+    id: "t5.e1", threadId: "t5", task: "invalid cost", status: "ok", file: "/tmp/cost.md", createdAt: 5, toolCostUsd: cost,
+  }, repairs);
+  assert.ok(restored);
+  assert.equal(Object.hasOwn(restored, "toolCostUsd"), false);
+  assert.ok(repairs.some(note => note.includes("toolCostUsd")));
 });
 
 test("logical compressor uses production retries, moves forward, attributes usage, and remembers success", { timeout: 2_000 }, async (t) => {
