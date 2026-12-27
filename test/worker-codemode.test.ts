@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -1052,7 +1052,13 @@ test("retained codemode executeTool cannot reach an inactive target after the sc
     assert.equal(outcome.isError, true);
     assert.match(JSON.stringify(outcome.result.content), /cannot prove that the nested call belongs to an open script/);
     assert.equal(existsSync(join(root, 'executed')), false);
-  });
+    if (process.platform !== 'win32') {
+      const bash = await retained('bash', { command: 'touch late-bash' });
+      assert.equal(existsSync(join(root, 'late-bash')), false, 'the retained Bash call has no effect');
+      assert.equal(bash.isError, true);
+      assert.match(JSON.stringify(bash.result.content), /cannot prove that the nested call belongs to an open script/);
+    }
+  }, false, undefined, false, undefined, process.platform === 'win32' ? ['read'] : ['read', 'bash']);
 });
 
 function checkpoint() {
@@ -1578,10 +1584,143 @@ function processRunning(pid: number): boolean {
   return result.status === 0 && !/^[ZX]/.test(result.stdout.trim());
 }
 
+const heldShell = 'set -m; (trap "" HUP; exec sleep 30) & child=$!; printf "%s %s\\n" "$$" "$child" > ".tree-$$.tmp"; mv ".tree-$$.tmp" "tree-$$"; wait "$child"';
+const shellCall = `tools.bash({command:${JSON.stringify(heldShell)}})`;
+const trees = (dir: string) => readdirSync(dir).filter(name => /^tree-\d+$/.test(name))
+  .map(name => readFileSync(join(dir, name), 'utf8').trim().split(' ').map(Number));
+async function readyTrees(dir: string, count: number) {
+  await awaitShellCheck(() => trees(dir).length === count, `${count} shell trees are ready in ${dir}`);
+  return trees(dir);
+}
+function cleanTrees(dir: string) {
+  for (const pid of trees(dir).flat().reverse()) if (Number.isSafeInteger(pid) && pid > 1) {
+    try { process.kill(pid, 'SIGKILL'); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
+  }
+}
+const noTree = (tree: number[], label: string) => awaitShellCheck(() => tree.every(pid => !processRunning(pid)), label);
+const shellSkip = process.platform !== 'linux' && process.platform !== 'darwin';
+
+test('Worker cancel stops only its script among identical shell commands', { timeout: 20000, skip: shellSkip }, async () => {
+  const key = Symbol.for('worker-cancel-shell-controls');
+  const globals = globalThis as Record<symbol, unknown>;
+  const sibling = gate(), cancelled = gate();
+  const expires: (() => void)[] = [];
+  const state = { sibling: sibling.promise, spawnHelper: () => {} };
+  globals[key] = state;
+  try {
+    await worker(`const state = globalThis[Symbol.for('worker-cancel-shell-controls')];
+      register('wait_for_target', { execute: async () => { await state.sibling; return { content: [] }; } });
+      pi.on('tool_call', event => { if (event.toolName === 'bash') state.spawnHelper(); });`,
+    async (session, root, _requests, _reports, ctx, _fixture, next) => {
+      const main = join(root, 'main'), helper = join(root, 'helper');
+      mkdirSync(main);
+      mkdirSync(helper);
+      const start = (cwd: string) => spawn('/bin/bash', ['-c', heldShell], { cwd, stdio: 'ignore' });
+      const direct = start(main);
+      let extensionChild: ReturnType<typeof start> | undefined;
+      state.spawnHelper = () => { extensionChild ??= start(helper); };
+      process.env.PI_CODEMODE_MAX_WORKERS = '3';
+      const stop = session.subscribe(event => {
+        if (event.type === 'tool_execution_end' && event.toolName === 'codemode_cancel') cancelled.resolve();
+      });
+      const tool = (id: string, code: string) => ({ type: 'toolCall' as const, id, name: 'codemode', arguments: { code, heartbeatMinutes: 5 } });
+      try {
+        const otherRoot = join(root, 'other');
+        mkdirSync(otherRoot);
+        const other = await openWorkerSession({ ctx: { ...ctx, cwd: otherRoot }, tools: ['read', 'bash'] });
+        try {
+          next([tool('other', `await ${shellCall};`)]);
+          const otherRun = other.prompt('Start the other worker');
+          try {
+            const [otherTree] = await readyTrees(otherRoot, 1);
+            next([tool('target', `await ${shellCall};`), tool('sibling', `await tools.wait_for_target({}); await ${shellCall};`)]);
+            const run = session.prompt('Start both scripts');
+            try {
+              const [target] = await readyTrees(root, 1);
+              sibling.resolve();
+              const siblingTree = (await readyTrees(root, 2)).find(tree => tree[0] !== target![0])!;
+              const [mainTree] = await readyTrees(main, 1);
+              const [helperTree] = await readyTrees(helper, 1);
+              next([{ type: 'toolCall', id: 'cancel', name: 'codemode_cancel', arguments: { number: 1 } }]);
+              expires.forEach(expire => expire());
+              await within(cancelled.promise, 'worker cancel settled');
+              assert.ok(siblingTree.every(processRunning), 'the sibling script stays alive');
+              assert.ok(helperTree!.every(processRunning), 'the tool call helper stays alive');
+              assert.ok(otherTree!.every(processRunning), 'the second worker stays alive');
+              assert.ok(mainTree!.every(processRunning), 'the main process child stays alive');
+              await noTree(target!, 'the cancelled script tree ends');
+            } finally {
+              sibling.resolve();
+              cleanTrees(root);
+              await within(Promise.allSettled([run, session.abort()]), 'stop the first worker');
+              cleanTrees(root);
+            }
+          } finally {
+            cleanTrees(otherRoot);
+            await within(Promise.allSettled([otherRun, other.abort()]), 'stop the second worker');
+          }
+        } finally { await other.shutdownWorker(); }
+      } finally {
+        stop();
+        cleanTrees(helper);
+        cleanTrees(main);
+        direct.kill('SIGKILL');
+        extensionChild?.kill('SIGKILL');
+      }
+    }, false, undefined, false, fire => { expires.push(fire); return () => {}; }, ['read', 'bash']);
+  } finally { delete globals[key]; }
+});
+
+test('An incomplete forwarded stop leaves the sibling alive until its own cancel', { timeout: 12000, skip: shellSkip }, async t => {
+  const key = Symbol.for('forwarded-shell-controls');
+  const globals = globalThis as Record<symbol, unknown>;
+  const sibling = gate();
+  const controllers: AbortController[] = [];
+  globals[key] = { controllers, sibling: sibling.promise };
+  try {
+    await worker(`const state = globalThis[Symbol.for('forwarded-shell-controls')];
+      register('forward_shell', { execute: async (_id, _args, _signal, _update, ctx) => {
+        const controller = new AbortController();
+        if (state.controllers.push(controller) === 2) await state.sibling;
+        return (await ctx.executeTool('bash', {command:${JSON.stringify(heldShell)}}, { signal: controller.signal })).result;
+      } });`, async (session, root, _requests, reports) => {
+      const run = script(session, 'await Promise.all([tools.forward_shell({}), tools.forward_shell({})]);');
+      try {
+        const [first] = await readyTrees(root, 1);
+        sibling.resolve();
+        const second = (await readyTrees(root, 2)).find(tree => tree[0] !== first![0])!;
+        const kill = process.kill;
+        t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
+          if ((pid === first![0] || pid === second[0]) && signal === 'SIGSTOP') {
+            throw Object.assign(Error('test signal refusal'), { code: 'EPERM' });
+          }
+          return kill(pid, signal);
+        });
+        controllers[0]!.abort();
+        await noTree(first!, 'the first forwarded tree ends');
+        assert.ok(second.every(processRunning), 'the sibling forwarded tree stays alive');
+        assert.deepEqual(reports, [SHELL_STOP_WARNING]);
+        controllers[1]!.abort();
+        await within(run, 'the second forwarded call settles');
+        await noTree(second, 'the later cancel ends the second forwarded tree');
+        assert.deepEqual(reports, [SHELL_STOP_WARNING]);
+      } finally {
+        sibling.resolve();
+        for (const controller of controllers) controller.abort();
+        cleanTrees(root);
+        await within(Promise.allSettled([run, session.abort()]), 'stop forwarded calls');
+        cleanTrees(root);
+      }
+    }, false, undefined, false, undefined, ['read', 'bash']);
+  } finally { delete globals[key]; }
+});
+
 test("parallel foreground Bash, Bash timeout, and an early server failure report their outcomes", {
   timeout: 10000, skip: process.platform !== 'linux' && process.platform !== 'darwin',
 }, async () => {
-  await worker('', async session => {
+  await worker('', async (session, root) => {
     const output = await script(session, `
       const [first, second] = await Promise.all([
         tools.bash({command:'touch first; while [ ! -e second ]; do sleep 0.01; done; printf FIRST', timeout:3}),
@@ -1599,6 +1738,15 @@ test("parallel foreground Bash, Bash timeout, and an early server failure report
       const client = tools.bash({command:'sleep 2'});
       await Promise.race([server, client]);`);
     assert.match(failed, /Script failed[\s\S]*Server ended before the client: 7/);
+    try {
+      const result = await script(session, `
+        void ${shellCall};
+        const client = await tools.bash({command:'until compgen -G "tree-*" > /dev/null; do sleep 0.02; done; exit 9',timeout:3});
+        if (client.exit_code !== 0) throw Error('Client exited with ' + client.exit_code);`);
+      assert.match(result, /Script failed[\s\S]*Client exited with 9/);
+      const [server] = await readyTrees(root, 1);
+      await noTree(server!, 'both server processes end after the client fails');
+    } finally { cleanTrees(root); }
   }, false, undefined, false, undefined, ['read', 'bash']);
 });
 
@@ -1770,7 +1918,7 @@ for (const ending of ['return', 'client error', 'timeout', 'blocking abort', 'te
   });
 }
 
-for (const mode of ['script end', 'run abort', 'terminal stop'] as const) test(`${mode} stops two real Bash trees together before Pi kills either group`, {
+for (const mode of ['script end', 'run abort', 'terminal stop', 'worker cancel'] as const) test(`${mode} stops two real Bash trees together before Pi kills either group`, {
   timeout: 10000, skip: process.platform !== 'linux' && process.platform !== 'darwin',
 }, async t => {
   const kill = process.kill;
@@ -1778,12 +1926,21 @@ for (const mode of ['script end', 'run abort', 'terminal stop'] as const) test(`
   t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
     signals.push([pid, signal]); return kill(pid, signal);
   });
+  let expire!: () => void;
   await worker('', async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
     const commands = ['one', 'two'].map(name => `set -m; sleep 5 & child=$!; printf '%s %s' "$$" "$child" > ${name}.tmp; mv ${name}.tmp ${name}; wait "$child"`);
     try {
       if (mode === 'script end') {
         assert.match(await script(session, commands.map(command => `void tools.bash({command:${JSON.stringify(command)}});`).join('\n')
           + 'await tools.bash({command:"while [ ! -e one ] || [ ! -e two ]; do sleep 0.02; done",timeout:3}); text("DONE");'), /DONE/);
+      } else if (mode === 'worker cancel') {
+        const code = `await Promise.all([${commands.map(command => `tools.bash({command:${JSON.stringify(command)}})`).join(',')}]);`;
+        setNext([{ type: 'toolCall', id: 'start', name: 'codemode', arguments: { code, heartbeatMinutes: 5 } }]);
+        const run = session.prompt('Start one script with two commands');
+        await awaitShellCheck(() => ['one', 'two'].every(name => existsSync(join(root, name))), 'both shells started');
+        setNext([{ type: 'toolCall', id: 'cancel', name: 'codemode_cancel', arguments: { number: 1 } }]);
+        expire();
+        await within(run, 'worker cancel completed', 5000);
       } else {
         setNext(commands.map((command, i) => ({ type: 'toolCall', id: `aborted-${i}`, name: 'codemode',
           arguments: { code: `await tools.bash({command:${JSON.stringify(command)}});`, heartbeatMinutes: 5 } })));
@@ -1794,6 +1951,9 @@ for (const mode of ['script end', 'run abort', 'terminal stop'] as const) test(`
         await within(run, 'shell action completed', 5000);
       }
       const pids = ['one', 'two'].map(name => readFileSync(join(root, name), 'utf8').split(' ').map(Number));
+      const order = signals.filter(([pid, sig]) => pid > 1 && (sig === 'SIGSTOP' || sig === 'SIGKILL'));
+      const searches = order.filter(([, sig], i) => sig === 'SIGSTOP' && order[i - 1]?.[1] !== 'SIGSTOP').length;
+      assert.equal(searches, 1, 'one search with live shells');
       const ends = pids.map(([parent, child]) => {
         const index = (pid: number, signal: NodeJS.Signals) => signals.findIndex(row => row[0] === pid && row[1] === signal);
         const start = index(parent!, 'SIGSTOP'), leaf = index(child!, 'SIGKILL'), shell = index(parent!, 'SIGKILL');
@@ -1804,13 +1964,14 @@ for (const mode of ['script end', 'run abort', 'terminal stop'] as const) test(`
       assert.equal(signals.filter(([pid, sig]) => sig === 'SIGSTOP' && pids.some(([shell]) => shell === pid)).length, 2);
       for (const pid of pids.flat()) await awaitShellCheck(() => !processRunning(pid!), `${pid} ended`);
     } finally {
+      await session.abort();
       for (const name of ['one', 'two']) if (existsSync(join(root, name))) {
         for (const pid of readFileSync(join(root, name), 'utf8').split(' ').map(Number)) {
           if (Number.isSafeInteger(pid) && pid > 1) try { kill(pid, 'SIGKILL'); } catch { /* already ended */ }
         }
       }
     }
-  }, false, undefined, false, undefined, ['read', 'bash']);
+  }, false, undefined, false, mode === 'worker cancel' ? fire => { expire = fire; return () => {}; } : undefined, ['read', 'bash']);
 });
 
 for (const mode of ['finish', 'own cancel', 'terminal stop', 'inherited'] as const) test(`forwarded shell follows its cancellation source: ${mode}`, {
@@ -1877,13 +2038,23 @@ for (const mode of ['finish', 'own cancel', 'terminal stop', 'inherited'] as con
 
 test("worker cancellation stops a real Bash descendant outside the shell group", { timeout: 10000, skip: process.platform !== 'linux' && process.platform !== 'darwin' }, async () => {
   let expire!: () => void;
-  await worker('', async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
-    const command = "set -m; sh -c 'while [ ! -e release ]; do sleep 0.05; done; touch survivor' & child=$!; printf '%s %s\\n' \"$$\" \"$child\" > started.tmp; mv started.tmp started; wait \"$child\"";
-    const code = `await tools.bash({command: ${JSON.stringify(command)}});`;
+  await worker(`register('hold', { execute: async (_id, _args, signal) => {
+    if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return { content: [], details: undefined };
+  } });`, async (session, root, _requests, _reports, _ctx, _fixture, setNext) => {
+    const command = "set -m; sh -c 'trap \"\" HUP; while [ ! -e release ]; do sleep 0.05; done; touch survivor' & child=$!; printf '%s %s\\n' \"$$\" \"$child\" > started.tmp; mv started.tmp started; wait \"$child\"";
+    const code = `void tools.bash({command: ${JSON.stringify(command)}}); await tools.hold({});`;
     setNext([{ type: 'toolCall', id: 'bash-owner', name: 'codemode', arguments: { heartbeatMinutes: 5, code } }]);
     const run = session.prompt('Start a shell and cancel it');
     try {
       await awaitShellCheck(() => existsSync(join(root, 'started')), 'the shell and child started');
+      const groups = readFileSync(join(root, 'started'), 'utf8').trim().split(' ').map(pid => {
+        const row = spawnSync('/bin/ps', ['-o', 'pgid=', '-p', pid], { encoding: 'utf8', timeout: 500 });
+        assert.ifError(row.error);
+        assert.equal(row.status, 0);
+        return Number(row.stdout.trim());
+      });
+      assert.notEqual(groups[0], groups[1], 'the server child is in another process group');
       setNext([{ type: 'toolCall', id: 'bash-cancel', name: 'codemode_cancel', arguments: { number: 1 } }]);
       expire();
       await run;

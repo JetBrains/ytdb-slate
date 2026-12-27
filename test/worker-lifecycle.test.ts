@@ -1040,7 +1040,7 @@ export default function (pi) {
       const error = await outcome;
       assert.ok(error instanceof Error);
       assert.match(error.message, /cancelled by the caller/);
-      assert.ok(error.message.includes(SHELL_STOP_WARNING), 'a cancellation without an episode keeps the stop warning');
+      assert.equal(error.message.split(SHELL_STOP_WARNING).length - 1, 1, 'a cancellation without an episode keeps one stop warning');
       assert.equal(state.startupAttempts, 1, "session_start reaches the closed managed-operation boundary");
       assert.equal(state.shutdowns, 1, "failed opening cleanup emits one shutdown");
       assert.equal(reports.some((message) => /route contract violation/i.test(message)), false);
