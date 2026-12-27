@@ -43,7 +43,7 @@ import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts
 import { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 import { CANCELLED_REASON, renderThreadCall, renderThreadResult } from "../extension/render.ts";
-import { changeGuidance, createWorkerRequestContract, openWorkerSession, REVIEWER_CHARTER, WORKER_REQUEST_CONTRACT_ERROR, WORKER_REQUEST_STOP_ERROR, type WorkerRequestContract, type WorkerSession } from "../extension/worker.ts";
+import { changeGuidance, createWorkerRequestContract, openWorkerSession, REVIEWER_CHARTER, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract, type WorkerSession } from "../extension/worker.ts";
 import { createWorkerExtensionResolver } from "../extension/worker-extensions.ts";
 import { loadConfig } from "../extension/config.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
@@ -2188,6 +2188,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 
 for (const scenario of ["late compaction", "late admitted message", "caller stop", "session end", "Pi abort", "missing route"] as const) {
 	test(`real worker request boundary: ${scenario}`, { timeout: 12_000 }, async t => {
+		const stopText = "Slate did not send the request because it was cancelled or its action had ended.";
 		const root = mkdtempSync(join(tmpdir(), "slate-worker-boundary-"));
 		const agent = join(root, "agent"), project = join(root, "project");
 		mkdirSync(agent);
@@ -2312,8 +2313,8 @@ export default pi => {
 		} else {
 			const action = await within(result, "the action result");
 			assert.equal(action.episode.status, scenario === "late compaction" ? "ok" : "failed");
-			if (scenario === "late compaction") assert.equal(compactionError?.message, WORKER_REQUEST_STOP_ERROR);
-			else assert.ok(action.episodeText.includes(scenario === "missing route" ? WORKER_REQUEST_CONTRACT_ERROR : WORKER_REQUEST_STOP_ERROR));
+			if (scenario === "late compaction") assert.equal(compactionError?.message, stopText);
+			else assert.ok(action.episodeText.includes(scenario === "missing route" ? WORKER_REQUEST_CONTRACT_ERROR : stopText));
 		}
 		assert.equal(calls, scenario === "late compaction" ? 2 : scenario === "late admitted message" ? 1 : 0);
 		assert.ok(contract);
@@ -2321,11 +2322,11 @@ export default pi => {
 		if (scenario !== "late compaction" && scenario !== "missing route") {
 			const error = worker?.messages.findLast((message): message is AssistantMessage =>
 				message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted"));
-			assert.equal(error?.errorMessage, WORKER_REQUEST_STOP_ERROR);
+			assert.equal(error?.errorMessage, stopText);
 			const transcript = worker?.sessionManager.getSessionFile();
 			assert.ok(transcript);
 			const stored = readFileSync(transcript, "utf8");
-			assert.ok(stored.includes(WORKER_REQUEST_STOP_ERROR));
+			assert.ok(stored.includes(stopText));
 			assert.ok(!stored.includes(WORKER_REQUEST_CONTRACT_ERROR));
 			if (scenario === "Pi abort") assert.equal(error?.stopReason, "aborted");
 		}
@@ -2370,7 +2371,7 @@ test("real Pi reports an ignored request setting once from permitted sources", {
 		try {
 			await session.bindExtensions({ mode: "print" });
 			assert.ok(session.getAllTools().some(tool => tool.name === "thread"));
-			assert.deepEqual(warnings.filter(message => message.includes("requestThrottle")), example.home !== undefined || example.trusted ? [notice] : []);
+			assert.deepEqual(warnings, example.home !== undefined || example.trusted ? [notice] : []);
 		} finally { session.dispose(); }
 	}
 });
