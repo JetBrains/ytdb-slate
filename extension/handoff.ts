@@ -50,6 +50,7 @@ import type { LogicalRuntime } from "./logical-model-runtime.ts";
 import { withGlobalModelDefaultRestored } from "./model-default.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import {
+	isThinkingLevel,
 	orchestratorCostUsd,
 	SLATE_STATE_FORMAT,
 	type ContextBudgetObject,
@@ -351,7 +352,7 @@ async function deliverKickoff(ctx: ExtensionContext, send: KickoffSender): Promi
 		if (branch.some((item) => item.type === "custom_message" && item.customType === "slate-kickoff-claimed" && (item.details as { sessionId?: unknown })?.sessionId === sessionId)) return;
 		const state = [...branch].reverse().find((item) => item.type === "custom" && item.customType === "slate-state");
 		if (!state || state.type !== "custom" || (state.data as SlateSnapshot).paused !== false) {
-			reportFailure(ctx, "slate: handoff adoption is paused. Choose a permitted model and effort, then run /slate resume. The kickoff is pending.");
+			reportFailure(ctx, "slate: handoff adoption is paused. Choose a permitted model, then run /slate resume. The kickoff is pending.");
 			return;
 		}
 		await send({ customType: "slate-kickoff-claimed", content: "", display: false, details: { sessionId } });
@@ -576,7 +577,7 @@ export function registerSlateHandoff(
 			return;
 		}
 		if (store.pauseReason === "adoption") {
-			reportReset(ctx, "slate: handoff is not available during a model adoption pause. Choose a permitted model and effort, then run /slate resume.");
+			reportReset(ctx, "slate: handoff is not available during a model adoption pause. Choose a permitted model, then run /slate resume.");
 			return;
 		}
 		if (purpose && purpose !== "user-request") {
@@ -1055,8 +1056,8 @@ export function registerSlateHandoff(
 			if (store.currentChange) store.changeOwnerSessionId = sessionId;
 			store.writingReminder.forceNext = true;
 			store.writingReminder.adoptedThisSessionStart = true;
-			// State is durable before model adoption. Keep the replacement paused
-			// until an exact allowed logical identity and fixed effort are live.
+			// Save the state before model adoption. Keep the replacement paused
+			// until adoption confirms a permitted model and the required thinking level.
 			store.paused = true;
 			store.pauseReason = "adoption";
 			try {
@@ -1110,7 +1111,12 @@ export function registerSlateHandoff(
 					reportFailure(ctx, `slate: handoff state is restored but model ${label} is not one unambiguous allowed logical choice. Handoff remains paused; choose a logical model.`);
 					return;
 				}
-				const requiredEffort = runtime.effortFor(mapping.logicalModel);
+				const savedLevel = pending.thinkingLevel;
+				const validSavedLevel = isThinkingLevel(savedLevel);
+				if (!validSavedLevel && savedLevel !== undefined) {
+					reportFailure(ctx, "slate: the saved handoff thinking level is invalid. Slate will use the fixed level from the model routing policy if available.");
+				}
+				const requiredEffort = validSavedLevel ? savedLevel : runtime.effortFor(mapping.logicalModel);
 				if (!requiredEffort) {
 					reportFailure(ctx, `slate: handoff state is restored but ${label} has no allowed fixed effort. Handoff remains paused; choose a logical model.`);
 					return;
@@ -1158,9 +1164,9 @@ export function registerSlateHandoff(
 							}
 							if (restored) {
 								try {
-									// Keep the no-op path exact. When both the physical route and
-									// its fixed effort are already live, no Pi setter can persist a
-									// default, so the compatibility guard must skip its post-read.
+									// Read the thinking level after the model switch because Pi can change it.
+									// Skip both setters when the model and level already match.
+									// The guard skips its final read when neither setter ran.
 									let actualEffort = readLiveEffort(pi);
 									if (actualEffort !== requiredEffort) {
 										calledSetter = true;
@@ -1168,14 +1174,14 @@ export function registerSlateHandoff(
 										actualEffort = readLiveEffort(pi);
 									}
 									if (actualEffort !== requiredEffort) {
-										reportFailure(ctx, `slate: restored model ${label}, but Pi clamped effort to ${sanitizeForNotify(String(actualEffort))}; policy requires ${requiredEffort}. Handoff remains paused.`);
+										reportFailure(ctx, `slate: restored model ${label}, but Pi kept thinking level ${sanitizeForNotify(String(actualEffort))}. The handoff requires ${requiredEffort} and remains paused.`);
 									} else if (runtime.ownership.isCurrentLifecycle()) {
 										getBaseModel().adopt(`${provider}/${id}`, actualEffort);
 										getBaseModel().adoptLogicalIdentity(mapping.logicalModel);
 										adopted = true;
 									}
 								} catch (error) {
-									reportFailure(ctx, `slate: restored model ${label}, but could not apply fixed effort ${requiredEffort} — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}. Handoff remains paused.`);
+									reportFailure(ctx, `slate: restored model ${label}, but could not apply the required handoff thinking level ${requiredEffort} — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}. Handoff remains paused.`);
 								}
 							} else {
 								reportFailure(
@@ -1226,7 +1232,7 @@ export function registerSlateHandoff(
 			reportFailure(ctx, `slate: could not adopt successor handoff — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
 		} finally {
 			if (store.paused === true && store.pauseReason === "adoption" && typeof persistedHandoff?.kickoff === "string") {
-				pi.sendMessage({ customType: "slate-pause", content: "Handoff model adoption is pending. While paused, do not start a turn. Choose a permitted model and effort, then run /slate resume. Disregard this pause after adoption or resume succeeds.", display: false });
+				pi.sendMessage({ customType: "slate-pause", content: "Handoff model adoption is pending. While paused, do not start a turn. Choose a permitted model, then run /slate resume. Disregard this pause after adoption or resume succeeds.", display: false });
 			}
 		}
 	});
@@ -1250,8 +1256,7 @@ export function registerSlateHandoff(
 			...(typeof summaryVisible === "boolean" ? { summaryVisible } : {}),
 			thinkingLevel: model ? pi.getThinkingLevel() : undefined,
 			logicalModel: model ? getBaseModel().currentLogicalIdentity() : undefined,
-			// The successor starts paused until model adoption confirms an allowed
-			// logical identity and its fixed effort.
+			// The successor starts paused until adoption confirms its model and thinking level.
 			snapshot: {
 				...store.snapshot(),
 				paused: true,
@@ -1339,8 +1344,8 @@ export function registerSlateHandoff(
 			const runtime = getRuntime();
 			const route = ctx.model && { provider: ctx.model.provider, model: ctx.model.id };
 			const mapped = route && runtime?.reverseMap(route, getBaseModel().currentLogicalIdentity());
-			if (!runtime || !mapped || mapped.kind !== "one" || runtime.effortFor(mapped.logicalModel) !== readLiveEffort(pi)) {
-				reportFailure(ctx, "slate: pause remains active. Choose a permitted model and effort, then run /slate resume.");
+			if (!runtime || !mapped || mapped.kind !== "one") {
+				reportFailure(ctx, "slate: pause remains active. Choose a permitted model, then run /slate resume.");
 				return false;
 			}
 		}

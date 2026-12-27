@@ -172,7 +172,7 @@ if [ -n "$ONLY" ]; then
        (use --list-checks)"
 fi
 
-REPO="$(cd "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
+REPO="$(CDPATH= cd -- "$REPO" 2>/dev/null && pwd -P)" || die "bad --repo: not a directory"
 [ -f "$REPO/extension/index.ts" ] || die "the extension entry point is missing: $REPO/extension/index.ts
        If this IS a slate checkout, that is the defect, not a usage error: pi
        filters a nonexistent entry out of package.json's pi.extensions without
@@ -227,15 +227,17 @@ PIVER="$("$PI" --version 2>/dev/null | tr -d '[:space:]')" || die "'$PI --versio
 # ------------------------------------------------------------- scratch state --
 # Artifacts live under the work dir. It is removed on a clean run and KEPT when a
 # check failed, so CI has the raw rpc streams to look at.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/slate-loadcheck.XXXXXX")" || die "could not create a scratch directory"
-case "$WORK" in
+TMP_ROOT="${TMPDIR:-/tmp}"
+case "$TMP_ROOT" in
 	/*) ;;
-	*) die "the scratch directory '$WORK' is not an absolute path" ;;
+	*) die "the scratch directory root '$TMP_ROOT' is not an absolute path" ;;
 esac
-case "$WORK" in
-	"$REPO"|"$REPO"/*) die "the scratch directory '$WORK' is inside the checkout under test
+TMP_ROOT="$(CDPATH= cd -- "$TMP_ROOT" && pwd -P)" || die "cannot resolve the scratch directory root"
+case "$TMP_ROOT" in
+	"$REPO"|"$REPO"/*) die "the scratch directory root '$TMP_ROOT' is inside the checkout under test
        (TMPDIR points into $REPO) — pi must write nothing there." ;;
 esac
+WORK="$(mktemp -d "$TMP_ROOT/slate-loadcheck.XXXXXX")" || die "could not create a scratch directory"
 # WH1: pi locks the checkout's own project settings file while reading it, and
 # the lock is a DIRECTORY inside the working tree. It is pi's, not ours — even a
 # bare `pi --no-extensions --mode rpc` with no extension loaded creates it — so
@@ -275,12 +277,12 @@ while IFS= read -r name; do
 	esac
 done < <(compgen -e)
 
-# A hung pi would hang CI. `timeout` is GNU coreutils, so it is used when present
-# rather than required — the runs take about a second. Expanded through the
-# ${a[@]+...} guard below, which is what makes an EMPTY array legal under `set -u`
-# on older bash.
+# Coreutils limits each Pi session to 120 seconds when available.
 TMO=()
-command -v timeout >/dev/null 2>&1 && TMO=(timeout 120)
+if command -v timeout >/dev/null 2>&1; then TMO=(timeout 120)
+elif command -v gtimeout >/dev/null 2>&1; then TMO=(gtimeout 120)
+else echo "NOTE   timeout and gtimeout are unavailable. The Pi session limit is off."
+fi
 
 # ---------------------------------------------------------------- rpc runner --
 # One pi launch. A FRESH empty agent dir per run (no models.json and no

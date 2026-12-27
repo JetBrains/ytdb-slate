@@ -632,6 +632,7 @@ test("run-tests makes native and real-Pi host processes mandatory, isolated, exh
   writeFileSync(join(repo, "verification/coverage-gate.mjs"), "// invoked through the fake node fixture\n");
   writeFileSync(join(repo, "test/smoke.test.ts"), "// native fixture\n");
   writeFileSync(join(repo, "test/new/discovered.test.ts"), "// newly discovered native fixture\n");
+  symlinkSync("new", join(repo, "test", "linked directory"), "dir");
   writeFileSync(join(repo, "test/recovery-ownership-host.test.ts"), "// mandatory host fixture\n");
   const bin = join(repo, "bin");
   mkdirSync(bin);
@@ -682,8 +683,9 @@ printf 'VERDICT: PASS — fixture gate accepted native LCOV\\n'
   assert.ok(native);
   assert.ok(host);
   assert.match(native, /new\/discovered\.test\.ts/);
+  assert.match(native, /linked directory\/discovered\.test\.ts/);
   assert.doesNotMatch(native, /recovery-ownership-host\.test\.ts/);
-  assert.doesNotMatch(host, /smoke\.test\.ts|new\/discovered\.test\.ts/);
+  assert.doesNotMatch(host, /smoke\.test\.ts|(?:new|linked directory)\/discovered\.test\.ts/);
   assert.match(native, /native-tmp/);
   assert.match(host, /host-tmp/);
   assert.match(native, /AGENT=\S+\/native-agent /);
@@ -696,6 +698,25 @@ printf 'VERDICT: PASS — fixture gate accepted native LCOV\\n'
   assert.equal(failed.status, 9, `${failed.stdout}\n${failed.stderr}`);
   assert.match(failed.stdout, /real-Pi host node:test exited 9/);
   assert.doesNotMatch(failed.stdout, /GATE INPUT:/);
+
+  writeFileSync(calls, "");
+  if (process.getuid && process.getuid() !== 0) {
+    const unreadable = join(repo, "test", "unreadable");
+    mkdirSync(unreadable, { mode: 0o000 });
+    try {
+      const denied = command(repo, "bash", ["verification/run-tests.sh"], env);
+      assert.notEqual(denied.status, 0, denied.stdout);
+      assert.match(denied.stderr, /cannot discover test files/);
+      assert.equal(readFileSync(calls, "utf8"), "", "node:test must not run with an unreadable directory");
+    } finally {
+      chmodSync(unreadable, 0o700);
+    }
+  }
+  symlinkSync("..", join(repo, "test", "new", "loop"), "dir");
+  const loop = command(repo, "bash", ["verification/run-tests.sh"], env);
+  assert.notEqual(loop.status, 0, loop.stdout);
+  assert.match(loop.stderr, /cannot discover test files/);
+  assert.equal(readFileSync(calls, "utf8"), "", "node:test must not run with a partial roster");
 });
 
 test("run-tests roster audit rejects omitted, overlapping, and duplicate partition assignments before node:test", { timeout: 20_000 }, (t) => {

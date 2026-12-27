@@ -70,8 +70,31 @@ Zero changed branches, zero line records, and uncommitted in-scope files produce
 
 ## Continuous integration
 
-The full suite runs on Linux under the stable `Node 22` and `Node 24` check names.
-Each Linux job has a 20-minute limit on the version-specific `ubuntu-24.04` runner label.
+Linux runs five checks under the stable `Node 22` and `Node 24` check names.
+macOS runs five checks under `macOS Node 22` and `macOS Node 24`.
+Both matrices use Node 22.23.1 and 24.18.0. Each job has a 20-minute limit.
+Linux uses `ubuntu-24.04`. macOS uses `macos-15` and Apple Bash 3.2.
+Only Linux runs the patch-coverage gate.
+
+On macOS, use the matching Node version and run these commands:
+
+```sh
+brew install coreutils tmux
+npm ci --ignore-scripts
+npm run typecheck
+/bin/bash verification/run-packaging-checks.sh --repo .
+/bin/bash verification/run-packaging-checks.sh --repo . --self-test
+/bin/bash verification/run-load-check.sh --repo .
+/bin/bash verification/run-resolver-checks.sh --repo . --strict
+npm test -- --no-gate
+```
+
+The Homebrew install is optional for local work. The load check uses
+`timeout` or `gtimeout` to limit each Pi session. It reports when neither
+command is available. The local tmux test reports a skip when tmux is missing.
+Use an unprivileged account with Python 3 and OpenSSH for the terminal tests.
+Hosted jobs require all terminal test prerequisites.
+
 The Linux prerequisite install includes `dbus`, `libnotify-bin`,
 `python3-dbus-next`, `openssh-client`, `openssh-server` and `tmux`.
 The Release `checks` job uses `ubuntu-24.04` and installs the same packages.
@@ -87,7 +110,9 @@ pseudoterminal. It checks all three explicit protocols, GNU screen envelope byte
 sanitation, default generic text, bell delivery and headless silence. It proves
 byte transport, not terminal interpretation or visible presentation.
 
-`test/notification-tmux-readback.test.ts` asserts the tmux 3.4 version series in CI.
+`test/notification-tmux-readback.test.ts` asserts the tmux 3.4 series in Linux CI.
+On macOS it reports the installed tmux version and uses a private directory
+under the physical `/tmp` directory to keep socket paths below 104 bytes.
 It owns a private server socket, configuration, home directory and client
 pseudoterminals. Client version replies identify all seven known terminals.
 Independent byte expectations check the production query match bits, automatic
@@ -98,10 +123,22 @@ unidentified clients, visible-window `on`, inactive-window `all`, inactive-windo
 Unit tests in `test/notification-tmux.test.ts` cover stalled queries, cancellation,
 nonblocking admission and process exit. The integration check proves byte
 transport, not terminal interpretation or visible presentation.
-All three Linux read-back tests fail on a missing prerequisite when `CI` is
+The desktop read-back stays on Linux because it needs D-Bus. SSH and tmux
+read-back run on both systems with the same byte expectations. The SSH
+cleanup uses a Linux process handle on Linux. On macOS it checks the full
+command with `/bin/ps` before sending a signal and then waits for the process
+to disappear. A macOS process number may be reused between the check and
+signal. The tmux cleanup checks that the server, panes and clients are gone.
+
+These read-back tests fail on a missing prerequisite when `CI` is
 `true`, `1`, `yes` or `on` after trimming whitespace and ignoring case. With any
 other value or an unset `CI`, a missing prerequisite causes a skip with a visible
 reason.
+
+The macOS suite reports skips for Linux D-Bus read-back, the Linux required
+case roster, and Windows toast read-back. Their claims require those operating
+systems. The macOS suite also skips startup cases that need file names with
+invalid UTF-8 bytes when the file system rejects those names.
 
 The narrow `macOS notification push` and `Windows notification push` jobs use
 `macos-15` (arm64) and `windows-2025` (x64). These version-specific labels fix the
@@ -1251,7 +1288,7 @@ configured extension units. The fixed roster includes the Model Context Protocol
 (MCP) gateway, the worker tool that calls MCP servers. The fixture copies the
 project issue rule and the workflow structure reviewer charter into the temporary project.
 The fixture uses relative paths for both labels and checks that the doctrine cites the configured charter.
-The charter body is a separate 2,581-byte project read.
+The charter body is a separate 3,174-byte project read.
 The measurement does not bound tools from personal server settings.
 
 The canonical 15,013-character baseline uses all four default logical models,
@@ -1475,16 +1512,25 @@ The full doctrine may add 1,430 portable characters with same-session reset enab
 With same-session reset disabled, the allowance stays 1,397 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
+
+On 2026-12-26 the user approved these maximum limits for the separation principle.
+For ordinary work in phase 1, the maximum limits are 179,337 bytes with publishing off and 190,849 bytes with publishing on.
+In phases 2 to 4, the maximum limits are 215,446 bytes with publishing off and 226,958 bytes with publishing on.
+In phases 5 and 6, the maximum limits are 267,493 bytes with publishing off and 279,005 bytes with publishing on.
+The child research maximum limit is 179,337 bytes.
+The separation principle approval raises 38 maximum growth ceilings by 1,973 bytes each.
+The separation principle approval permits no other increase.
+
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 177,364 bytes with publishing off and 188,876 with publishing on.
-Publishing-off ordinary maximum limits are 213,473 bytes in phases 2–4 and 265,520 in phases 5–6.
-The nested research resume maxima are 222,525 bytes with publishing off and 234,037 with publishing on.
+Ordinary research maximum limits are 179,337 bytes with publishing off and 190,849 with publishing on.
+Publishing-off ordinary maximum limits are 215,446 bytes in phases 2–4 and 267,493 in phases 5–6.
+The nested research resume maxima are 224,498 bytes with publishing off and 236,010 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limit in phases 2–4 is 224,985 bytes.
-Publishing-off ordinary research measures 93,588 required and 177,364 maximum bytes.
-The separate child research reservation limits are 93,588 required and 177,364 maximum bytes.
+The publishing-on ordinary maximum limits are 226,958 bytes in phases 2–4 and 279,005 in phases 5–6.
+Publishing-off ordinary research measures 93,588 required and 179,337 maximum bytes.
+The separate child research reservation limits are 93,588 required and 179,337 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
@@ -1495,10 +1541,10 @@ Each saving applies only to its own read.
 Worker ceilings are 14,794 bytes for common rules, 5,200 for narrow reads and 14,500 for the full reference.
 Common plus narrow without maps is limited to 19,594 bytes.
 Common plus full without maps is limited to 28,784 bytes.
-The map reference measures 3,682 bytes. The design reference measures 3,933 bytes.
+The map reference measures 3,680 bytes. The design reference measures 3,900 bytes.
 The orchestrator reads the 522-byte shared diagram rules in phase 1.
-Map authors count 4,204 bytes with the shared rules.
-Design authors count 4,455 bytes with the shared rules.
+Map authors count 4,202 bytes with the shared rules.
+Design authors count 4,422 bytes with the shared rules.
 
 | Worker read | Limit (bytes) |
 | --- | ---: |
@@ -1552,7 +1598,7 @@ They check closing hashes in headings, hidden reference definitions, child
 section boundaries and duplicate owners in the assembled review prompt. They
 also check the workflow heading scan, both whole references, both literal
 readers, both word caps, model differences and rejection when diagnostics exist.
-Independent expectations check all 14 literal identifiers and 165 duty rows.
+Independent expectations check all 14 literal identifiers and 162 duty rows.
 
 Twelve accepted inputs check permitted forms. Eight more controls must apply
 the intended whitespace edits to exactly the expected documents. Each

@@ -928,11 +928,11 @@ try {
 		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
-			"- Actively use the clearest form or mix in every user interaction: text, tables, diagrams and pseudocode. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
+			"- Actively draw diagrams for event order, state changes, connected parts or data flow unless a short text is clearer. Use tables or pseudocode if clearer. No form replaces text. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
 			"- Read and assess the internal design and map files. Only you explain the full meaning of the design, current and delivered behavior in your own words and forms.",
 			"- Mention those files only to answer a question about them. Give the exact file only on explicit request for it.",
 			"- Cover every design goal, non-goal, guarantee, decision, risk and open question. Omit only other details unneeded for meaning or decisions.",
-			"- Unless the user asks for a shorter explanation, explain each new or changed problem, finding, investigation result, solution, design update or decision request in this order: normal behavior in numbered steps, facts, one scenario per problem, current beside proposed behavior, cause, what the solution does and does not prevent, unchanged behavior, decisions. A summary table never replaces the explanation. Keep every step from cause to effect.",
+			"- Unless asked to be brief, explain each new or changed problem, finding, investigation result, solution, design update or decision request in one connected text per problem: normal behavior, each fact at its step, one scenario, cause, current beside proposed behavior, what the solution prevents and does not. Then unchanged behavior, then decisions. Keep every causal step.",
 			"- Make every request to the user clear on its own. In plain words state what applies: the work, what happened, why you ask now, what is committed, whether that is safe to keep, what is unknown, what each option means and causes, any supported recommendation and why, and how to reply. Invent no options. Explain each identifier or workflow term in plain words before you name it.",
 		];
 		const exactReminder = [
@@ -3484,7 +3484,7 @@ Use [track-workflow.md](track-workflow.md) § Migration for compatibility.
 Use its § Session handoff and the research log for ownership.`);
 			}
 			const protectedRepairOwners = Object.freeze({
-				"repair-rounds": "f9a9940779f3b317c90b68d3319f4c9561e9e510bfef7d78b783074d6787badb",
+				"repair-rounds": "2d3b497898765e9fe7601eee4ea1254b624f944f18e18b53d87ae2e225dbc6de",
 				"repair-consultations": "782230608dd19a0d4c15b5c9914f257f8824a366e6b1dbda8aef3b8c0fba63e8",
 				"child-fix-title": "423264fe845a64f12e87dafc1740bf71ba8cbc23d8afd6344bc14bd6f98a1348",
 			});
@@ -3595,7 +3595,7 @@ Use its § Session handoff and the research log for ownership.`);
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
 				{ id: "resume-order", source: workflow, start: "## Resume order and reconciliation", extract: headingUnit("## Resume order and reconciliation"), expected: recordDigest(resumeOrderExpected) },
 				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "009e4c19e18a4efeb54bf62f2daadb8cf16ff539deaac27acace9c83d7be7ebd" },
-				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "b162898f9f10b91f3ed511220678f9ba534cdb886ce93bac72d7e07e3a416143" },
+				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "f9939b6a7844c8653525c3a50dd043adee26ebbf4b99d322b95ef3e2a3ec65fd" },
 			];
 			const acceptsRecordUnit = (unit, source) => {
 				const resolved = unit.extract(source);
@@ -4991,7 +4991,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "22a32bf1dcb81a55c0b0176a6207b5b180b082dae7186f52a98fdfa4256613f8";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "d38b6615dd110e20de7c8717873e1948e29ccc79e300475b7ad287351869bb50";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5719,7 +5719,7 @@ The supplied action temporary folder permits only the reviewer's own writing-che
 
 ${dutyParagraph("review-parent")}
 
-Every reviewer uses the [common review policy](review-common-policy.md) for writing checks, evidence, severity, identifiers, and output format. Resolve its writing-checker path from the installed package as \`../extension/writing-check.mjs\`. Resolve its writing-guidance path as \`writing-guidance.md\` beside the policy. Manual reviews use this input contract, the common policy and applicable charter. Name [maps.md](maps.md) in authorized map-checking tasks without reading it.`,
+Every reviewer uses the [common review policy](review-common-policy.md) for writing checks, evidence, severity, identifiers, and output format. Resolve its writing-checker path from the installed package as \`../extension/writing-check.mjs\`. Resolve its writing-guidance path as \`writing-guidance.md\` beside the policy. Manual reviews use this input contract, the common policy and applicable charter. Name [maps.md](maps.md) in authorized map-checking tasks for the map format.`,
 				},
 				{
 					id: "stuck-fix-policy",
@@ -5759,7 +5759,7 @@ Record each grant in the override log.`,
 				"92a11ed42896fcc16ef7ddd3a002c973ee4b3f3cf69b5ff171aab2ed1568de96",
 				"ae8e0598923ac355b57e64cd726e102aa4fb3ffd9a9bf6b7bbc4a3f256d55c84",
 				"91b653fb2aadb541a0cc573003447a16cde8dba7df4d8793d05b416cdb068319",
-				"aa7fa62764b20da108233c6df3f2b273b517bda1dec609ddca01e1f3ee8e57e8",
+				"e82b9870e0b590b40420a3c997ec5fb4928d3d67ffcf4db634caddce97896030",
 			];
 			const reflowedParagraphDigests = [
 				"eb0a169723acfe0010da4e20998e7ad0cd7e96ab3b948eec09d66c1550a25a0f",
@@ -5771,7 +5771,7 @@ Record each grant in the override log.`,
 				"dfc64d194be7b73bf3d7095f2433847b6858977706d092baa24e9d641d26054a",
 				"ae7c536d8d98ac4a8ba538d1b76cc21f0bf3b4883ac43aa2ffd54c5698324aa2",
 				"7d83a544b5d6082de0d2019aed7715984666cbb282cc56a9f89cb10105131081",
-				"4e7049e7273a6ccaf6e2f44db477f7bb4fe9a952423d5d201df018e2593fe486",
+				"679c066c0c98b82f2ba493ad6958e215e8920d49d3193540c71c527ab3abe8df",
 			];
 			const reviewerRawHash = (text) => createHash("sha256").update(text).digest("hex");
 			const inputParagraphs = (source) => reviewerInput.extract(source).rawText.trim().split(/\n\n/).filter((paragraph) => paragraph !== amendment && paragraph !== reflowedAmendment);
@@ -6042,11 +6042,11 @@ omitted and why.`);
 			const mapOutside = [workflow, readFileSync(paths.CONTEXT_BUDGET_DOC, "utf8"), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, {}), await doctrine(we.EMPTY_WORKER_EXTENSION_SET, undefined, true, { workflow: { draftPRs: true } })];
 			const acceptsMapOwnership = (reference, outside, rules = mapRules) =>
 				rules.every((rule) => normalizeText(reference).split(rule).length === 2 && outside.every((text) => !normalizeText(text).includes(rule)));
-			const mapNoRead = "Never read either, even on worker failure.";
+			const workerReadRule = "::tw-worker-read The orchestrator may read a worker-only document only outside routine work or when a worker has failed.";
 			const mapPointer = "Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.";
-			const acceptsMapPointer = (text, pointer = mapPointer, noRead = mapNoRead) =>
+			const acceptsMapPointer = (text, pointer = mapPointer, noRead = workerReadRule) =>
 				normalizeText(text).includes(pointer) && text.split(noRead).length === 2;
-			const mapPresentationRules = [[0, 5], [6, 8], [8, 9]].map(([start, end]) =>
+			const mapPresentationRules = [[0, 4], [5, 7], [7, 8]].map(([start, end]) =>
 				assignedDutyGroups["workflow-form"].slice(start, end).map(([, sentence]) => sentence).join(" "));
 			const acceptsMapPresentation = (text, rules = mapPresentationRules) =>
 				rules.every((rule) => normalizeText(text).includes(rule));
@@ -6172,15 +6172,22 @@ The mandatory phases run in this order:
 8. obtain blocking final acceptance.
 9. deliver.
 
-The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package. It applies and commits required user-review fixes whenever the user requests them. It verifies their range when one exists and marks the boundary. The implementer produces the low-level design and implements it as one integrated action.
+The track loop presents the approved high-level design when required, plans and judges the track's independent risk record, implements, validates, compares the committed difference with the proved areas, reviews, and fixes. It then presents any changed high-level design when required and delivers the track package.
+It applies and commits required user-review fixes whenever the user requests them.
+It verifies their range when one exists and marks the boundary.
+The implementer produces the low-level design and implements it as one integrated action.
 
-Give design authors the summary, action type, decision inputs and task read limits. Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition. Never read either, even on worker failure.
+Give design authors the summary, action type, decision inputs and task read limits.
+${mapPointer}
+
+${workerReadRule}
 
 ${dutyParagraph("workflow-abstraction")}
 
 ${dutyParagraph("shared-model")}
 
-${assignedDutyGroups["workflow-form"].slice(0, 8).map(([, sentence]) => sentence).join(" ")}
+::tw-forms ${dutySentence("interaction-forms")}
+${assignedDutyGroups["workflow-form"].slice(1, 7).map(([, sentence]) => sentence).join("\n")}
 
 ::tw-diagram-rules ${dutySentence("tw-diagram-rules")}
 
@@ -6256,7 +6263,7 @@ This document covers diagrams in user interactions, designs and maps.
 				: ownedFormProblems(source, heading, formSection(fixture, heading), groups, sentences);
 			const expectedModel = formBlocks(dutyParagraph("shared-model"));
 			const modelProblems = (docs, fixtures, expected) => {
-				const [workflowModel, designModel] = [["workflow", lifeHeading, 5], ["design", modelHeading, 0]]
+				const [workflowModel, designModel] = [["workflow", lifeHeading, 6], ["design", modelHeading, 0]]
 					.map(([file, owner, start]) => {
 						// The section checks pin all prefix and suffix blocks. Compare the
 						// full span between them, including any extra model paragraphs.
@@ -6301,7 +6308,7 @@ This document covers diagrams in user interactions, designs and maps.
 				...(model ? modelProblems(docs, fixtures, model) : []),
 			];
 			const acceptsAssignedForms = (docs, problems = assignedFormProblems(docs),
-				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = mapNoRead } = {}) =>
+				{ credit = formCredit, presentation = mapPresentationRules, pointer = mapPointer, noRead = normalizeText(workerReadRule) } = {}) =>
 				problems.length === 0
 				&& hasOnce(sectionText(docs.design, modelHeading), credit)
 				&& hasOnce(normalizeText(Object.values(docs).join("\n")), credit)
@@ -6400,7 +6407,7 @@ This document covers diagrams in user interactions, designs and maps.
 			});
 			const judgeHeading = (heading) => judgeExample({ workflow: `${color}\n\n${heading}` });
 			const modelDocs = (workflowBody, designBody) => ({
-				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\n${workflowBody}\n\nEnd.`,
+				workflow: `${lifeHeading}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\nSix.\n\n${workflowBody}\n\nEnd.`,
 				design: `${modelHeading}\n\n${designBody}`,
 			});
 			const sampleModel = "Red.\n\nRound.\n\nLarge.\n\nPale.";
@@ -6694,13 +6701,13 @@ This document covers diagrams in user interactions, designs and maps.
 				...assignedExamples,
 				["assigned acceptance requires no diagnostics", judgeAcceptance(wholeExample) === true && judgeAcceptance(changedWholeExample) === false],
 				["registered literal identifiers match the independent list", literalIds.join() === expectedLiteralIds, literalIds],
-				["all 165 duty rows are checked and each duty occurs once in its owner and source document",
-					visitedDutyRows === 165 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
+				["all 162 duty rows are checked and each duty occurs once in its owner and source document",
+					visitedDutyRows === 162 && dutyOccurrenceFailures.length === 0, { visitedDutyRows, dutyOccurrenceFailures }],
 				...formSamples.map(({ file, owner, position, pass, ...details }) => [`assigned form ${file} ${owner} ${position}`, pass, details]),
 				["all three presentation duties have independent presence pins", acceptsMapPresentation(workflow), mapPresentationRules],
 				["matching sample presentation passes", acceptsMapPresentation(presentationSamples.join("\n"), presentationSamples), presentationSamples],
 				["each sample presentation duty is required", presentationFailures.length === 0, presentationFailures],
-				["the workflow pointer names the worker task and its no-read duty", acceptsMapPointer(workflow), mapNoRead],
+				["the workflow names the worker task and states the worker-read rule", acceptsMapPointer(workflow), workerReadRule],
 				["sample pointer needs its no-read marker", acceptsMapPointer("Palette. Red.", "Palette.", "Red.") && !acceptsMapPointer("Palette.", "Palette.", "Red."), "Palette."],
 				["published heading-policy descriptions are count-free across root, verification and recursive docs paths", acceptsCountDocuments(countDocuments) && countDocuments.has("docs/maps.md"), [...countDocuments.keys()]],
 				["a fabricated document set with no count passes", acceptsCountDocuments(sampleCountDocuments)],
@@ -7586,7 +7593,11 @@ The accounting covers:`),
 			const complete = {
 				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "successful", type: "reviewer", model: "p/pin",
 				tools: ["read"],
-				episodeId: "t2.e1", outcomeReason: "done", createdAt: 111, updatedAt: 222,
+				episodeId: "t2.e1", outcomeReason: "done",
+				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
+				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
+				selectedModel: "example", selectedEffort: "high", finalTimeMs: 61500.5, finalCostUsd: 0.0123, finalContextTokens: 84000,
+				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
 			const bad = [undefined, null, {}, { id: "legacy" }, { id: "t1", name: "x", status: "idle", type: "general" }].map(sane);
@@ -7597,7 +7608,10 @@ The accounting covers:`),
 			const hostile = sane({
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
-				episodeId: 8, outcomeReason: [], createdAt: "1", updatedAt: null,
+				episodeId: 8, outcomeReason: [], transcript: "../transcript.jsonl", transcriptWarnings: [1], task: [],
+				taskPrefixLength: -1,
+				selectedModel: false, selectedEffort: 6, finalTimeMs: -1, finalCostUsd: Infinity, finalContextTokens: 3.5,
+				createdAt: "1", updatedAt: null,
 			});
 			const adoptedKeys = Object.keys(state.ADOPTED_THREAD_FIELDS ?? {});
 			checkAll("state-thread-record", "current-format single-action records round-trip while invalid fields are rejected or normalized", [
@@ -7607,7 +7621,9 @@ The accounting covers:`),
 				["wrong-typed and wrong-valued episode ids both keep the failed record", wrongEpisodeIds.every((entry) => entry.out?.status === "failed" && entry.out?.episodeId === undefined && entry.repairs.some((note) => /ignoring episodeId/.test(note))), wrongEpisodeIds],
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
-				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
+					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
+					"createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});

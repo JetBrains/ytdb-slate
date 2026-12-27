@@ -313,7 +313,7 @@ test("fallback orders real A and AAAA answers and tolerates a failed family", { 
 });
 
 test("child self-SIGKILL ends a real blocked filesystem worker without parent termination", { timeout: 3000 }, async (t) => {
-	if (process.platform !== "linux") { t.skip("FIFO worker stall requires Linux and mkfifo"); return; }
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("FIFO worker stall requires a POSIX named pipe"); return; }
 	const dir = mkdtempSync(join(tmpdir(), "slate-push-fifo-")), fifo = join(dir, "blocked");
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	assert.equal(spawnSync("mkfifo", [fifo]).status, 0);

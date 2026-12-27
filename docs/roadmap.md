@@ -46,7 +46,7 @@ Use [track-workflow.md](track-workflow.md) for the common lifecycle.
 
 ## Developer experience
 
-Planned asynchronous threads will let the main session continue while worker sessions run. Clear, accurate usage and cost reports will give a detailed breakdown of where resources go. A read-only view will show the order of actions in a worker thread without changing its execution. A redesigned terminal interface will let you follow and control running worker threads.
+Planned asynchronous threads will let the main session continue while worker sessions run. Clear, accurate usage and cost reports will give a detailed breakdown of where resources go. The `/thread` command shows the order of actions in a read-only dialog without changing the thread's execution. A redesigned terminal interface will let you follow and control running worker threads.
 
 ## Remote development
 

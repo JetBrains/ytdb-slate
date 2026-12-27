@@ -437,7 +437,7 @@ test("a request is refused during either reset, replacement or adoption", { time
 	await hard.done();
 	f.store.pauseReason = "adoption";
 	await f.command("handoff");
-	assert.equal(f.notices.at(-1), "slate: handoff is not available during a model adoption pause. Choose a permitted model and effort, then run /slate resume.");
+	assert.equal(f.notices.at(-1), "slate: handoff is not available during a model adoption pause. Choose a permitted model, then run /slate resume.");
 	f.store.pauseReason = "context-budget";
 	let reject!: (error: Error) => void;
 	f.replace(() => new Promise((_resolve, fail) => { reject = fail; }));

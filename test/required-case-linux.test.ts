@@ -4,8 +4,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectRequiredFiles } from "../verification/required-case-roster.ts";
 
-if (process.platform === "linux") {
-	test("Linux required cases pass under the required case reporter", { timeout: 30000 }, () => {
+test("Linux required cases pass under the required case reporter", {
+	timeout: 30000,
+	skip: process.platform !== "linux" && "Requires the Linux required case roster",
+}, () => {
 		const env: NodeJS.ProcessEnv = { ...process.env, CI: "true", NODE_V8_COVERAGE: undefined };
 		delete env.NODE_TEST_CONTEXT;
 		const files = [...selectRequiredFiles().keys()];
@@ -18,5 +20,4 @@ if (process.platform === "linux") {
 		const output = result.stdout + result.stderr;
 		assert.equal(result.status, 0, output);
 		assert.match(output, /^REQUIRED CASE VERDICT: PASS$/m);
-	});
-}
+});

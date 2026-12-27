@@ -14,7 +14,7 @@
 #     real pi child. The offline session simply has nothing to spend it on.
 #   * No external network in the checks themselves. The SSH terminal check uses
 #     IPv4 loopback only. The checkout, Node download and dependency setup
-#     (`npm ci` and `apt-get`) reach external services without secrets.
+#     (`npm ci`, `apt-get` and `brew`) reach external services without secrets.
 #   * No lasting change to the checkout. `npm ci` fills the gitignored
 #     node_modules and nothing else moves — `git status` is clean after a full
 #     local run — and the three harnesses that need scratch space (the load
@@ -43,8 +43,8 @@
 # human-read net, run per `AGENTS.md` § Verification ladder whenever its stated
 # triggers apply.
 #
-# The five Linux checks use local commands.
-# A CI failure reproduces on the matching local system.
+# Linux and macOS run five checks with local commands.
+# Only Linux runs the patch-coverage gate.
 # The coverage command receives an explicit base SHA in CI.
 # Local `npm test` derives the merge-base with main:
 #
@@ -54,7 +54,8 @@
 #   bash verification/run-packaging-checks.sh --repo . --self-test
 #   bash verification/run-load-check.sh --repo .
 #   bash verification/run-resolver-checks.sh --repo . --strict
-#   npm test -- --base <event base SHA>
+#   npm test -- --base <event base SHA> # Linux
+#   npm test -- --no-gate # macOS, after brew install coreutils tmux
 #
 # Third-party actions are pinned by commit SHA, not by tag: a tag is mutable and
 # would let an upstream compromise reach this workflow silently. The trailing
@@ -256,6 +257,60 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  macos-checks:
+    name: ${{ matrix.check_name }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -eo pipefail {0}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: '22.23.1'
+            check_name: macOS Node 22
+          - node: '24.18.0'
+            check_name: macOS Node 24
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node ${{ matrix.node }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install macOS notification read-back prerequisites
+        run: |
+          brew install coreutils tmux
+          /bin/bash --version
+          tmux -V
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Packaging checks
+        run: bash verification/run-packaging-checks.sh --repo .
+
+      - name: Packaging checks — self-test
+        run: bash verification/run-packaging-checks.sh --repo . --self-test
+
+      - name: Extension load check
+        run: bash verification/run-load-check.sh --repo .
+
+      - name: Pure-resolver checks
+        run: bash verification/run-resolver-checks.sh --repo . --strict
+
+      - name: Unit tests without patch coverage
+        run: npm test -- --no-gate
 
   macos-notification-push:
     name: macOS notification push

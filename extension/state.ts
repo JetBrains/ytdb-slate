@@ -7,7 +7,7 @@
  * State follows pi's session tree across restart, resume, and fork.
  */
 
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { closeSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isLogicalModelName, type LogicalModelEffort } from "./logical-model-definitions.ts";
@@ -18,6 +18,7 @@ import type { ObservationRecord } from "./observations.ts";
 // its own config shape and sanitizer, and this import is erased at load time.
 import type { RequestThrottleConfig, SanitizedRequestThrottle } from "./request-throttle.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { isTranscriptReference, openTranscript } from "./transcript-file.ts";
 import { createRuntimeStorageFolder, isRuntimeStorageFolder, isChangeFolder, isSafeThreadId, isSlateArtifactReference, slateEpisodeId } from "./artifact-names.ts";
 import { createWritingReminderRuntime, type WritingReminderRuntime } from "./writing-reminder.ts";
 import type { ActionTemporary } from "./action-temporary.ts";
@@ -134,6 +135,15 @@ export interface ThreadRecord {
 	episodeId?: string;
 	/** Failure or cancellation reason. */
 	outcomeReason?: string;
+	transcript?: string;
+	transcriptWarnings?: string[];
+	task?: string;
+	taskPrefixLength?: number;
+	selectedModel?: string;
+	selectedEffort?: string;
+	finalTimeMs?: number;
+	finalCostUsd?: number;
+	finalContextTokens?: number;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -431,7 +441,7 @@ function counter(value: unknown): number | undefined {
 function tokenQuantity(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
-function moneyAmount(value: unknown): number | undefined {
+function nonnegativeNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
@@ -538,6 +548,15 @@ export const ADOPTED_THREAD_FIELDS = {
 	tools: true,
 	episodeId: true,
 	outcomeReason: true,
+	transcript: true,
+	transcriptWarnings: true,
+	task: true,
+	taskPrefixLength: true,
+	selectedModel: true,
+	selectedEffort: true,
+	finalTimeMs: true,
+	finalCostUsd: true,
+	finalContextTokens: true,
 	createdAt: true,
 	updatedAt: true,
 } satisfies Record<keyof Required<ThreadRecord>, true>;
@@ -670,6 +689,15 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		tools,
 		episodeId,
 		outcomeReason,
+		...(t.transcript === undefined ? {} : { transcript: keep("transcript", t.transcript, isTranscriptReference(t.transcript) ? t.transcript : undefined) }),
+		...(t.transcriptWarnings === undefined ? {} : { transcriptWarnings: keep("transcriptWarnings", t.transcriptWarnings, stringList(t.transcriptWarnings)) }),
+		...(t.task === undefined ? {} : { task: keep("task", t.task, str(t.task)) }),
+		...(t.taskPrefixLength === undefined ? {} : { taskPrefixLength: keep("taskPrefixLength", t.taskPrefixLength, counter(t.taskPrefixLength)) }),
+		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
+		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
+		...(t.finalTimeMs === undefined ? {} : { finalTimeMs: keep("finalTimeMs", t.finalTimeMs, nonnegativeNumber(t.finalTimeMs)) }),
+		...(t.finalCostUsd === undefined ? {} : { finalCostUsd: keep("finalCostUsd", t.finalCostUsd, nonnegativeNumber(t.finalCostUsd)) }),
+		...(t.finalContextTokens === undefined ? {} : { finalContextTokens: keep("finalContextTokens", t.finalContextTokens, tokenQuantity(t.finalContextTokens)) }),
 		createdAt: keep("createdAt", t.createdAt, num(t.createdAt)) ?? now,
 		updatedAt: keep("updatedAt", t.updatedAt, num(t.updatedAt)) ?? now,
 	};
@@ -748,16 +776,16 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 		...(keep("contextTokens", e.contextTokens, tokenQuantity(e.contextTokens)) !== undefined
 			? { contextTokens: tokenQuantity(e.contextTokens) }
 			: {}),
-		...(keep("workerCostUsd", e.workerCostUsd, moneyAmount(e.workerCostUsd)) !== undefined
-			? { workerCostUsd: moneyAmount(e.workerCostUsd) }
+		...(keep("workerCostUsd", e.workerCostUsd, nonnegativeNumber(e.workerCostUsd)) !== undefined
+			? { workerCostUsd: nonnegativeNumber(e.workerCostUsd) }
 			: {}),
 		...(compressorUsage !== undefined ? { compressorUsage } : {}),
-		...(keep("compressorCostUsd", e.compressorCostUsd, moneyAmount(e.compressorCostUsd)) !== undefined
-			? { compressorCostUsd: moneyAmount(e.compressorCostUsd) }
+		...(keep("compressorCostUsd", e.compressorCostUsd, nonnegativeNumber(e.compressorCostUsd)) !== undefined
+			? { compressorCostUsd: nonnegativeNumber(e.compressorCostUsd) }
 			: {}),
 		...(compactionUsage !== undefined ? { compactionUsage } : {}),
-		...(keep("compactionCostUsd", e.compactionCostUsd, moneyAmount(e.compactionCostUsd)) !== undefined
-			? { compactionCostUsd: moneyAmount(e.compactionCostUsd) }
+		...(keep("compactionCostUsd", e.compactionCostUsd, nonnegativeNumber(e.compactionCostUsd)) !== undefined
+			? { compactionCostUsd: nonnegativeNumber(e.compactionCostUsd) }
 			: {}),
 		createdAt: keep("createdAt", e.createdAt, num(e.createdAt)) ?? Date.now(),
 	};
@@ -880,6 +908,7 @@ export class SlateStore {
 	threads = new Map<string, ThreadRecord>();
 	episodes = new Map<string, EpisodeRecord>();
 	private threadSeq = 0;
+	private reservedThreadSeq = 0;
 	currentChange?: string;
 	changeOwnerSessionId?: string;
 	sourceChange?: string;
@@ -918,11 +947,12 @@ export class SlateStore {
 	}
 
 	nextThreadId(): string {
-		let max = this.threadSeq;
+		let max = Math.max(this.threadSeq, this.reservedThreadSeq);
 		for (const id of this.threads.keys()) {
 			const ordinal = canonicalThreadOrdinal(id);
 			if (ordinal !== undefined) max = Math.max(max, ordinal);
 		}
+		if (max === Number.MAX_SAFE_INTEGER) throw new Error("Slate has no unused thread IDs in this session.");
 		return `t${max + 1}`;
 	}
 
@@ -935,7 +965,11 @@ export class SlateStore {
 	snapshot(): SlateSnapshot {
 		return {
 			format: SLATE_STATE_FORMAT,
-			threads: [...this.threads.values()],
+			threads: Array.from(this.threads.values(), thread => {
+				if (thread.task === undefined) return thread;
+				const { task: _task, ...saved } = thread;
+				return saved;
+			}),
 			episodes: [...this.episodes.values()],
 			threadSeq: this.threadSeq,
 			...(this.currentChange ? { currentChange: this.currentChange, changeOwnerSessionId: this.changeOwnerSessionId, sourceChange: this.sourceChange } : {}),
@@ -956,16 +990,45 @@ export class SlateStore {
 		this.onDidChange?.();
 	}
 
+	appendTranscriptLink(thread: ThreadRecord, ref: string): void {
+		this.pi.appendEntry("slate-transcript-link", { id: thread.id, sessionId: thread.sessionId, ref });
+	}
+
 	/** Rebuild from the last slate-state entry on the current branch. */
 	restore(ctx: ExtensionContext): void {
 		let latest: SlateSnapshot | undefined;
+		const links = new Map<string, { sessionId: string; ref: string }>();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const e = entry as { type: string; customType?: string; data?: unknown };
 			if (e.type === "custom" && e.customType === "slate-state" && e.data) {
 				latest = e.data as SlateSnapshot;
 			}
+			if (e.type !== "custom" || e.customType !== "slate-transcript-link" || !e.data || typeof e.data !== "object") continue;
+			const { id, sessionId, ref } = e.data as Record<string, unknown>;
+			if (typeof id === "string" && typeof sessionId === "string" && sessionId &&
+				sessionId === ctx.sessionManager.getSessionId() && isTranscriptReference(ref)) links.set(id, { sessionId, ref });
 		}
 		this.adoptSnapshot(latest, ctx);
+		for (const [id, link] of links) {
+			const thread = this.threads.get(id);
+			if (!thread || thread.sessionId !== link.sessionId || thread.transcript) continue;
+			// Pi creates the file only when it records conversation content.
+			try { closeSync(openTranscript(ctx.cwd, link.ref)); }
+			catch { continue; }
+			thread.transcript = link.ref;
+		}
+		// Keep the session-wide floor even if startup adopts a handoff snapshot.
+		this.reservedThreadSeq = 0;
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type !== "custom" || entry.customType !== "slate-state") continue;
+			const data = entry.data as { threadSeq?: unknown; threads?: unknown } | undefined;
+			this.reservedThreadSeq = Math.max(this.reservedThreadSeq, counter(data?.threadSeq) ?? 0);
+			if (!Array.isArray(data?.threads)) continue;
+			for (const record of data.threads) {
+				if (!record || typeof record !== "object") continue;
+				this.reservedThreadSeq = Math.max(this.reservedThreadSeq, canonicalThreadOrdinal(record.id) ?? 0);
+			}
+		}
 		// Cost counters are NOT branch-scoped like the records above: money never
 		// un-spends, and dispatches on now-abandoned branches were still billed.
 		// Take the MAX over ALL slate-state entries (both counters are monotonic

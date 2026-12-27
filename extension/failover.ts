@@ -143,7 +143,7 @@ export function registerOrchestratorFailover(
 			evidence.reset();
 			try {
 				if (isPaused()) {
-					stop(current, ctx, "slate: recovery stopped. Run /slate resume, then ask to continue. An adoption pause also requires a permitted model and effort.");
+					stop(current, ctx, "slate: recovery stopped. Run /slate resume, then ask to continue. An adoption pause also requires a permitted model.");
 					return;
 				}
 				const attemptId = randomUUID();

@@ -5,7 +5,6 @@ export const assignedDutyGroups = {
   "design-readers": [
     ["author-only", "Read this when assigned to write a high-level design."],
     ["map-only", "A map-only assignment does not require it."],
-    ["author-no-orchestrator", "The orchestrator never reads it."],
   ],
   "design-purpose": [
     ["design-opening", "Start with Intention and summary."],
@@ -84,14 +83,13 @@ export const assignedDutyGroups = {
     ["exclude-detail", "Designs name no paths, method signatures or lines."],
   ],
   "workflow-form": [
-    ["interaction-forms", "In every interaction with the user, use text, tables, diagrams and pseudocode actively."],
-    ["interaction-single", "Use one form when it is clearest."],
-    ["interaction-combine", "Combine forms when a combination is clearer."],
-    ["interaction-aim", "Aim for the clearest explanation for the user."],
+    ["interaction-forms", "In every user interaction, actively use diagrams beside text, tables and pseudocode."],
+    ["interaction-diagram-cases", "Draw a diagram for event order, state changes, connected parts or data flow unless short text is clearer."],
+    ["interaction-combine", "Otherwise use the clearest form or combination for the user."],
     ["interaction-explanation-pointer", "Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior."],
     ["pseudocode-definition", "Pseudocode describes a procedure without executable syntax."],
     ["presentation-explanation", "Explain diagrams and pseudocode in text."],
-    ["presentation-placement", "Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure."],
+    ["presentation-placement", "When drawing components, data flow, sequences, states, pipelines or argument structure, use top-level Mermaid."],
     ["tw-diagram-rules", "Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md)."],
   ],
   "workflow-omissions": [
@@ -109,7 +107,6 @@ export const assignedDutyGroups = {
     ["workflow-note-links", "Designs and maps link to them."],
     ["notes-copy", "Implementers copy them into the report on entry."],
     ["workflow-review-pointer", "Follow the review contract."],
-    ["no-follow", "Never follow note paths in review."],
   ],
   "review-private": [
     ["common-separate-notes", "Reviewers never receive, read or seek status files, leftover record temporary files, research logs (early, ordinary or design-track), their references or extracts, implementer reports, task notes or extracts, separate note references, private triage or implementer reasoning."],
@@ -169,7 +166,7 @@ export const assignedDutyGroups = {
     ["implementation-distinct-sources", "These sources are distinct."],
   ],
   "map-readers": [
-    ["map-authorized-read", "Read this reference only when assigned to write or compose a map or to check authorized map content."],
+    ["map-authorized-read", "Workers read this only when assigned to write or compose a map or to check authorized map content."],
     ["map-baseline-review-order", "Design adversaries check baseline facts after independent review."],
     ["map-implementation-review-order", "Reviewer I checks supplied implementation facts after independent range review."],
     ["map-fixer-selected-check", "Agentic fix gates check only fixer-selected statements and related questions."],

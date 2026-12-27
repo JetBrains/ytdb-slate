@@ -35,7 +35,8 @@ The implementer produces the low-level design and implements it as one integrate
 
 Give design authors the summary, action type, decision inputs and task read limits.
 Name [design-format.md](design-format.md) for design writing, [maps.md](maps.md) for map writing or composition.
-Never read either, even on worker failure.
+
+::tw-worker-read The orchestrator may read a worker-only document only outside routine work or when a worker has failed.
 
 Use the abstraction test in design assessment and triage.
 High-level statements say what must hold and why under any reasonable implementation.
@@ -51,14 +52,13 @@ List special cases.
 If two models coexist for one concept, state their boundary, how to translate and when the older one ends.
 Explain why the shared model cannot serve a use before adding a specialized model.
 
-In every interaction with the user, use text, tables, diagrams and pseudocode actively.
-Use one form when it is clearest.
-Combine forms when a combination is clearer.
-Aim for the clearest explanation for the user.
+::tw-forms In every user interaction, actively use diagrams beside text, tables and pseudocode.
+Draw a diagram for event order, state changes, connected parts or data flow unless short text is clearer.
+Otherwise use the clearest form or combination for the user.
 Follow `track-workflow.md::tw-subject-explanation` when explaining a design or behavior.
 Pseudocode describes a procedure without executable syntax.
 Explain diagrams and pseudocode in text.
-Use top-level Mermaid for components, data flow, sequences, states, pipelines and argument structure.
+When drawing components, data flow, sequences, states, pipelines or argument structure, use top-level Mermaid.
 
 ::tw-diagram-rules Before drawing a diagram, read and apply the [diagram rules](diagram-rules.md).
 
@@ -75,7 +75,6 @@ Authors supply task notes before implementation.
 Designs and maps link to them.
 Implementers copy them into the report on entry.
 Follow the review contract.
-Never follow note paths in review.
 
 ::tw-design-presentation Present an approved high-level design before and after the track.
 Omit the before phase only when approval state covers the track design.
@@ -320,7 +319,7 @@ In approval and acceptance messages, apply this rule only to those subjects when
 In a track or change package, put each explanation after the package in the same message.
 Read the relevant source or evidence first.
 Make each scenario and block of pseudocode match that evidence.
-A summary table may accompany the explanation but never replaces it.
+A table or diagram may support the text but never replaces it.
 Keep each step from cause to effect even in short text.
 The explained behavior determines the length.
 Before sending, check that a reader who knows software but not this project can explain why each problem occurs without a further question.
@@ -331,32 +330,23 @@ Give the changed steps and enough context to understand them on their own.
 Follow `track-workflow.md::tw-subject-comparison` for changes and recaps.
 If the user explicitly asks for a shorter explanation, skip this rule for that message only.
 All other rules for user messages still apply.
-Use this order within the explanation, after any required opening.
-Omit a part only when its subject does not apply.
+After any required opening, write one connected text per problem, not separate sections by topic.
+Omit a part only when it does not apply.
 Do not invent a problem, solution or decision to fill a part.
-1. Normal behavior.
-   Show how the affected part normally works in numbered steps before naming any problem.
-   Refer to those steps later in the explanation.
-2. Facts.
-   State each fact about existing code, a library or another program that a problem depends on.
-   Give each fact its own statement.
-3. Problems.
-   Give one scenario per problem.
-   State the starting condition, the events in order and the wrong result someone can observe.
+Short behavior that several problems share may stand once before them.
+Each problem must still be clear on its own.
+A subject without a problem also gets one connected text.
+After the problem texts, state which relevant behavior stays the same.
+Put decisions last, give the current behavior for each and follow `track-workflow.md::tw-user-request`.
+State each fact about existing code, a library or another program in its own sentence at the step where it matters.
+Order each text as follows:
+1. Show how the affected part normally works, step by step.
+2. Give one scenario: starting condition, events in order and the wrong result someone can observe.
    State whether an ordinary user action, another component or only a fault can cause that sequence.
-4. Behavior comparison.
-   Put current behavior beside proposed behavior.
-   Use the same form for both.
-5. Cause.
-   Explain what produces each wrong result.
+3. Explain what produces the wrong result.
    If an earlier repair failed, explain why it left the cause in place.
-6. Coverage.
-   For each rule in the solution, state which problems it prevents and which it does not prevent.
-7. Unchanged behavior.
-   State which relevant behavior stays the same under the proposal.
-8. Decisions.
-   Give the current behavior for each decision.
-   Follow `track-workflow.md::tw-user-request`.
+4. Put current behavior beside proposed behavior in the same form.
+   For each rule in the solution, state what it prevents and what it does not.
 
 ::tw-candidate-replacement If an answer changes required design content, assign a worker to prepare a separate candidate and supply the comparison design.
 Explain what changed while leaving the stored design unchanged.
@@ -823,7 +813,6 @@ Use the two-part Intent and Deviation-delta body in [blast-radius.md](blast-radi
 ### Closed-range corrections
 
 Commit each fix requested during user review separately.
-Preserve the exact state the user reviewed.
 Present each fix's status in one batch acceptance question.
 Let the user accept or reject each fix separately.
 Keep one commit per fix.

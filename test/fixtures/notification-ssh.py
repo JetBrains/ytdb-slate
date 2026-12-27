@@ -31,25 +31,81 @@ signal.signal(signal.SIGTERM, interrupted)
 signal.signal(signal.SIGINT, interrupted)
 
 
+def group_exited(group):
+    result = subprocess.run(["/bin/ps", "-axo", "pgid=,stat="], check=True,
+                            capture_output=True, timeout=1)
+    assert result.stdout.strip() and not result.stderr, "cannot read SSH process groups"
+    for row in result.stdout.splitlines():
+        pgid, state = row.split()
+        if int(pgid) == group and not state.startswith(b"Z"):
+            return False
+    return True
+
+
+def signal_group(child, sig, allow_missing=False):
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        if not allow_missing:
+            raise
+    except PermissionError as error:
+        if sys.platform != "darwin" or error.errno != errno.EPERM or not group_exited(child.pid):
+            raise
+
+
 def stop(child):
     # Each child owns its process group. TERM and KILL waits are both bounded.
     if child.poll() is None:
-        try:
-            os.killpg(child.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        signal_group(child, signal.SIGTERM, allow_missing=True)
         try:
             child.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
+            signal_group(child, signal.SIGKILL)
             child.wait(timeout=2)
+
+
+def ps_absent(result):
+    return result.returncode == 1 and not result.stdout and not result.stderr
+
+
+def wait_fixture_absent(pid):
+    deadline = time.monotonic() + 2
+    while (remaining := deadline - time.monotonic()) > 0:
+        state = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)],
+                               capture_output=True, timeout=remaining)
+        if ps_absent(state):
+            return
+        state.check_returncode()
+        assert state.stdout.strip() and not state.stderr, "cannot read remote fixture process state"
+        time.sleep(.01)
+    raise AssertionError("remote fixture did not disappear")
 
 
 def stop_fixture(path):
     record = Path(str(path) + ".pid")
     if not record.exists():
-        return
+        return False
     pid = int(record.read_text())
+    if sys.platform == "darwin":
+        assert pid > 1, "invalid remote fixture process number"
+        command = subprocess.run(["/bin/ps", "-ww", "-o", "stat=", "-o", "command=", "-p", str(pid)],
+                                 capture_output=True, timeout=2)
+        if ps_absent(command):
+            return False
+        command.check_returncode()
+        assert not command.stderr, "cannot read remote fixture process identity"
+        state, identity = command.stdout.rstrip(b"\n").split(maxsplit=1)
+        if state.startswith(b"Z"):
+            wait_fixture_absent(pid)
+            return False
+        expected = [node, "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", fixture, str(path)]
+        assert identity == os.fsencode(" ".join(expected)), "remote process identity changed"
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return False
+        wait_fixture_absent(pid)
+        return True
     try:
         fd = os.pidfd_open(pid)
     except ProcessLookupError:
@@ -60,10 +116,12 @@ def stop_fixture(path):
         if command.exists() and str(path).encode() in command.read_bytes().split(b"\0"):
             signal.pidfd_send_signal(fd, signal.SIGKILL)
             assert select.select([fd], [], [], 2)[0], "remote fixture did not terminate"
+            return True
     except (ProcessLookupError, FileNotFoundError):
         pass
     finally:
         os.close(fd)
+    return False
 
 
 def drain(fd, deadline):
@@ -145,10 +203,10 @@ def expected(config, captured):
     return b"".join(sequences) + BEL
 
 
-def run_case(root, base, config, environment):
+def run_case(root, base, config, environment, cleanup=False):
     start = time.monotonic()
     deadline = start + CASE_SECONDS
-    path = root / "case.json"
+    path = root / (f"case-{config['nonce']}.json" if sys.platform == "darwin" else "case.json")
     path.write_text(json.dumps(config), encoding="utf8")
     Path(str(path) + ".pid").unlink(missing_ok=True)
     command = shlex.join(["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}", "LANG=C.UTF-8",
@@ -170,6 +228,11 @@ def run_case(root, base, config, environment):
             ready, done = (f"{label}-{config['nonce']}".encode() for label in ["READY", "DONE"])
             before = receive(master, ready, deadline)
             assert before == ready, f"output before delivery: {before!r}"
+            if cleanup:
+                pid = int(Path(str(path) + ".pid").read_text())
+                assert stop_fixture(path) is True, "cleanup did not signal the live remote fixture"
+                wait_fixture_absent(pid)
+                return round((time.monotonic() - start) * 1000, 1)
             assert config["nonce"].encode() not in before.removeprefix(ready), "notification text existed before send"
             os.write(master, b"s")
             captured = receive(master, done, deadline)
@@ -282,6 +345,8 @@ LogLevel VERBOSE
                         name = f"{protocol}-{'screen-envelope' if screen else 'direct'}-{shape}"
                         timings[name] = run_case(root, base, case, environment)
             timings["headless"] = run_case(root, base, {**case, "headless": True}, environment)
+            timings["live-cleanup"] = run_case(root, base, {**case, "nonce": uuid.uuid4().hex},
+                                               environment, cleanup=True)
             measured = {"cases_ms": timings}
         finally:
             stop(daemon)

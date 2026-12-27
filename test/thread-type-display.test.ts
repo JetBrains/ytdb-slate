@@ -484,7 +484,7 @@ test("dispatch call lines omit routine type and model details", () => {
     const expanded = renderCompactCall("thread", { type: entry.type, model: "fixture" }, theme, { expanded: true }).render(1000).join("\n");
     assert.equal(expanded.trim(), "thread");
     const result = renderThreadResult({ details: { type: entry.type, done: true } }, { expanded: true }, theme).render(1000).join("\n");
-    assert.match(result, new RegExp(`\\ntype: ${entry.type}\\s*$`));
+    assert.match(result, new RegExp(`^${entry.type}\\s*$`));
   }
 });
 
@@ -525,38 +525,38 @@ test("thread tool populates type details for progress and completion", { timeout
   }]);
 });
 
-test("dispatch result lines show status without episode or type details", () => {
+test("dispatch result lines show a type above the status and omit the episode", () => {
   initTheme(undefined, false);
   const absentProgress = renderThreadResult(
     { details: { threadName: "absent", done: false } },
     { expanded: false, isPartial: true },
     theme,
   );
-  assert.equal(firstLine(absentProgress), "⏳ absent running");
+  assert.equal(firstLine(absentProgress), "⏳ running");
 
   for (const type of ["reviewer", "general"] as const) {
     const details = { threadName: type, type, episodeId: "t1.e1", status: "ok" as const };
     const progress = renderThreadResult({ details: { ...details, done: false } }, { expanded: false, isPartial: true }, theme);
-    assert.equal(firstLine(progress), `⏳ ${type} running`);
+    assert.deepEqual(progress.render(1000).map(line => line.trim()), [type, "⏳ running"]);
 
     const completed = renderThreadResult(
       { content: [{ type: "text", text: "" }], details: { ...details, done: true } },
       { expanded: false },
       theme,
     );
-    assert.equal(firstLine(completed), `✓ ${type} successful`);
+    assert.deepEqual(completed.render(1000).map(line => line.trim()), [type, "✓ successful"]);
 
     const expanded = renderThreadResult(
       { content: [{ type: "text", text: "episode" }], details: { ...details, done: true } },
       { expanded: true },
       theme,
     );
-    assert.equal(firstLine(expanded), `✓ ${type} successful`);
+    assert.deepEqual(expanded.render(1000).map(line => line.trim()), [type, "✓ successful"]);
   }
 });
 
 
-test("result rendering normalizes unknown, absent, and malformed stored types", () => {
+test("result rendering omits unknown, absent, and malformed stored types", () => {
   initTheme(undefined, false);
   for (const type of [undefined, "future-role", "reviewer\nFORGED"]) {
     const details = { threadName: "safe", type, episodeId: "t1.e1", status: "ok" as const };
@@ -575,9 +575,9 @@ test("result rendering normalizes unknown, absent, and malformed stored types", 
       { expanded: true },
       theme,
     );
-    assert.equal(firstLine(progress), "⏳ safe running");
-    assert.equal(firstLine(collapsed), "✓ safe successful");
-    assert.equal(firstLine(expanded), "✓ safe successful");
+    assert.equal(firstLine(progress), "⏳ running");
+    assert.equal(firstLine(collapsed), "✓ successful");
+    assert.equal(firstLine(expanded), "✓ successful");
   }
 });
 
@@ -595,7 +595,7 @@ test("failed result lines use failure styling when expanded and collapsed", () =
   const expanded = firstLine(renderThreadResult(result, { expanded: true }, taggedTheme));
   const collapsed = firstLine(renderThreadResult(result, { expanded: false }, taggedTheme));
   for (const line of [expanded, collapsed]) {
-    assert.match(line, /<error>✗ review failed<\/error>/);
+    assert.match(line, /<error>✗ failed<\/error>/);
   }
 });
 

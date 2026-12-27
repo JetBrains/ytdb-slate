@@ -9,7 +9,8 @@ import { SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
 import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
-const empty = "No threads are running. This panel shows running threads and their tasks.";
+const empty = "No running threads. Click a thread here or [transcript] in its row to read it.";
+const rule = (width: number) => "─".repeat(width);
 const clean = (line: string) => stripTerminalSequences(line).replace(/[\u200e\u2066\u2069]/gu, "");
 const examples = [
 	["Read docs", 3865], ["Review diff", 491], ["Check output", 363], ["Check setup", 290],
@@ -18,44 +19,70 @@ const examples = [
 const now = 4_000_000;
 const running = examples.map(([label, seconds], i) => ({ id: `t${21 + i}`, label, started: now - seconds * 1000 }));
 
-test("panel reproduces the five approved examples", () => {
+test("panel keeps column order, count text, times and height", () => {
 	const render = (list: typeof running, waiting: number, width: number, rows = 15) =>
 		renderThreadPanel({ running: list, waiting }, now, width, rows).map(clean);
 	assert.deepEqual(render(running.slice(0, 3), 0, 80), [
-		"t21 1:04:25 Read docs    | t22 8:11 Review diff     | t23 6:03 Check output",
+		"t21 1:04:25 Read docs", "t22 8:11 Review diff", "t23 6:03 Check output", rule(80),
 	]);
 	assert.deepEqual(render(running, 3, 80), [
 		"t21 1:04:25 Read docs    | t24 4:50 Check setup     | t27 1:04 Read tests",
 		"t22 8:11 Review diff     | t25 3:16 Run tests       | t28 0:47 Check logs",
 		"t23 6:03 Check output    | t26 2:10 Read config     | 8 running, 3 waiting",
+		rule(80),
 	]);
 	assert.deepEqual(render(running, 3, 60), [
 		"t21 1:04:25 Read docs        | t24 4:50 Check setup",
 		"t22 8:11 Review diff         | t25 3:16 Run tests",
 		"t23 6:03 Check output        | 8 running, 3 waiting",
+		rule(60),
 	]);
-	assert.deepEqual(render([], 0, 80), [empty]);
+	assert.deepEqual(render([], 0, 80), [empty, "", "", rule(80)]);
 	assert.deepEqual(render(running, 3, 80, 10), [
 		"t21 1:04:25 Read docs    | t23 6:03 Check output    | t25 3:16 Run tests",
 		"t22 8:11 Review diff     | t24 4:50 Check setup     | 8 running, 3 waiting",
+		rule(80),
 	]);
 });
 
-test("panel uses the maximum fitting entries and the minimum rows at each size", () => {
+test("panel matches the four design examples", () => {
+	const task = [
+		"Check the saved summary for the worker", "Run tests", "Read the transcript after a model switch",
+		"Review the saved row", "Read settings", "Check output", "Check the final cost", "Read notes", "Review checks",
+	];
+	const draw = (width: number, n: number) => clean(renderThreadPanel({
+		running: task.slice(0, n).map((label, i) => ({ id: "t" + (i + 1), label, started: now - 60_000 })),
+		waiting: 0,
+	}, now, width, 15)[0]!).split(" | ").map(s => s.trim());
+	assert.deepEqual(draw(100, 3), ["t1 1:00 Check the saved summary for the worker"]);
+	assert.deepEqual(draw(80, 4), ["t1 1:00 Check the saved summary for t…", "t3 1:00 Read the transcript after a m…"]);
+	assert.deepEqual(draw(100, 4), ["t1 1:00 Check the saved summary for the worker", "t3 1:00 Read the transcript after a model switch"]);
+	assert.deepEqual(draw(100, 9), ["t1 1:00 Check the saved summar…", "t4 1:00 Review the saved row", "t7 1:00 Check the final cost"]);
+});
+
+test("panel uses the maximum fitting entries and reserves its height at each size", () => {
 	const list = Array.from({ length: 12 }, (_, i) => ({ id: `t${i + 1}`, label: "task", started: now }));
 	for (let width = 20; width <= 130; width++) {
 		const cols = width < 51 ? 1 : width < 78 ? 2 : 3;
 		for (let height = 1; height <= 40; height++) {
 			const limit = Math.min(3, Math.floor(height / 5));
 			for (let n = 0; n <= 12; n++) for (let waiting = 0; waiting <= 3; waiting++) {
-				const capacity = cols * limit;
-				const needsCount = waiting > 0 || n > Math.min(capacity, 8);
-				const shown = Math.max(0, Math.min(n, 8, capacity - Number(needsCount)));
+				const candidates = Array.from({ length: cols }, (_, i) => {
+					const columns = i + 1;
+					const places = columns * limit;
+					const needsCount = waiting > 0 || n > places;
+					return { columns, needsCount, shown: Math.max(0, Math.min(n, places - Number(needsCount))) };
+				});
+				const { columns, needsCount, shown } = candidates.reduce((best, next) => next.shown > best.shown ? next : best);
 				const lines = renderThreadPanel({ running: list.slice(0, n), waiting }, now, width, height).map(clean);
-				assert.equal(lines.length, limit === 0 ? 0 : Math.max(1, Math.ceil((shown + Number(needsCount)) / cols)));
+				assert.equal(lines.length, limit + Number(height >= 6));
 				assert.ok(lines.every(line => visibleWidth(line) <= width));
-				const cells = lines.map(line => line.split(" | ").map(s => s.trim()));
-				const byColumn = Array.from({ length: cols }, (_, i) => cells.map(row => row[i]).filter(Boolean)).flat();
+				if (height >= 6) assert.equal(lines[limit], rule(width));
+				const used = limit === 0 ? 0 : Math.max(1, Math.ceil((shown + Number(needsCount)) / columns));
+				assert.deepEqual(lines.slice(used, limit), Array<string>(limit - used).fill(""));
+				const cells = lines.slice(0, limit).map(line => line.split(" | ").map(s => s.trim()));
+				assert.equal(Math.max(...cells.map(row => row.length), 1), limit ? Math.max(1, Math.ceil((shown + Number(needsCount)) / used)) : 1);
+				const byColumn = Array.from({ length: columns }, (_, i) => cells.map(row => row[i]).filter(Boolean)).flat();
 				assert.deepEqual(byColumn.slice(0, shown).map(cell => cell!.split(" ")[0]), list.slice(0, shown).map(t => t.id));
 				if (limit > 0 && needsCount) {
 					const fullCount = waiting ? `${n} running, ${waiting} waiting` : `${n} running`;
@@ -66,7 +93,16 @@ test("panel uses the maximum fitting entries and the minimum rows at each size",
 	}
 });
 
-test("cell boundaries, complete times, hostile labels and model details", () => {
+test("the separator uses its own style and fits even at one column", () => {
+	const state = { running: [], waiting: 2 };
+	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+	const border = (text: string) => `\x1b[90m${text}\x1b[39m`;
+	assert.deepEqual(renderThreadPanel(state, now, 1, 4, dim, [], border), []);
+	assert.deepEqual(renderThreadPanel(state, now, 1, 5, dim, [], border), [dim("…")]);
+	assert.deepEqual(renderThreadPanel(state, now, 1, 6, dim, [], border), [dim("…"), border("─")]);
+});
+
+test("cell boundaries, complete times, hostile labels and no model or effort", () => {
 	const list = [
 		{ id: "t1", started: now - 3599999, label: "  \u0301\x1b[2J👩‍💻 🇹🇭ำ 🇱🇦ຳ |│｜∣ ❘    עברית\u202e " },
 		{ id: "t10", started: now - 3600000, label: "ث".repeat(200), model: "my-model", effort: "high" },
@@ -83,15 +119,36 @@ test("cell boundaries, complete times, hostile labels and model details", () => 
 		}
 	}
 	const render = (width: number, state: ThreadOccupancy) => renderThreadPanel(state, now, width, 15).map(clean);
-	assert.deepEqual(render(7, { running: [list[1]!], waiting: 0 }), ["1 runn…"]);
-	assert.deepEqual(render(11, { running: [list[1]!], waiting: 0 }), ["t10 1:00:00"]);
+	assert.deepEqual(render(7, { running: [list[1]!], waiting: 0 }), ["1 runn…", "", "", rule(7)]);
+	assert.deepEqual(render(11, { running: [list[1]!], waiting: 0 }), ["t10 1:00:00", "", "", rule(11)]);
 	const short = { ...list[1]!, label: "task" };
-	assert.deepEqual(render(18, { running: [short], waiting: 0 }), ["t10 1:00:00 task"]);
-	assert.deepEqual(render(45, { running: [short], waiting: 0 }), ["t10 1:00:00 task my-model high"]);
+	assert.deepEqual(render(18, { running: [short], waiting: 0 }), ["t10 1:00:00 task", "", "", rule(18)]);
+	assert.deepEqual(render(45, { running: [short], waiting: 0 }), ["t10 1:00:00 task", "", "", rule(45)]);
 	assert.deepEqual(render(80, { running: list.slice(0, 2), waiting: 0 })[0]!.match(/t1 59:59/u)?.[0], "t1 59:59");
 	assert.deepEqual(render(20, { running: list.slice(0, 2), waiting: 0 }).map(line => /^ *t\d+ /u.exec(line)?.[0].length),
-		[4, 4]);
-	assert.match(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[0]!, / \u200e\| \u2066\u200e1 running, 1 waiting/u);
+		[4, 4, undefined, undefined]);
+	assert.equal(renderThreadPanel({ running: list.slice(0, 1), waiting: 1 }, now, 130, 40)[1], "\u20661 running, 1 waiting\u2069");
+});
+
+test("eight columns keep both complete entries and their click areas", () => {
+	const targets: NonNullable<Parameters<typeof renderThreadPanel>[5]> = [];
+	const running = [{ id: "t9", label: "Check panel", started: 0 }, { id: "t10", label: "Read result", started: 590_000 }];
+	assert.deepEqual(renderThreadPanel({ running, waiting: 0 }, 600_000, 8, 10, undefined, targets).map(clean),
+		["t9 10:00", "t10 0:10", rule(8)]);
+	assert.deepEqual(targets, [
+		{ row: 0, start: 0, end: 8, id: "t9" },
+		{ row: 1, start: 0, end: 8, id: "t10" },
+	]);
+});
+
+test("panel skips an oversized identifier and keeps later entries", () => {
+	const list = [
+		{ id: "t123456789", label: "too wide", started: now },
+		{ id: "t2", label: "task", started: now },
+		{ id: "t3", label: "task", started: now },
+	];
+	assert.deepEqual(renderThreadPanel({ running: list, waiting: 0 }, now, 8, 15).map(clean),
+		["t2 0:00", "t3 0:00", "3 runni…", rule(8)]);
 });
 
 test("vertical separator forms become slashes at each range border", () => {
@@ -136,7 +193,7 @@ test("only complete standard emoji stay joined when spacing characters disagree"
 		{ id: "t1", label, started: now },
 		{ id: "t2", label: "Normal entry", started: now },
 		{ id: "t3", label: "Check output", started: now },
-	], waiting: 0 }, now, width, 15)[0]!;
+	], waiting: 0 }, now, width, 5)[0]!;
 	const sum = (group: string) => [...group].reduce((total, point) => total + visibleWidth(point), 0);
 	for (const [label, joined] of [["a🏽".repeat(30), "a🏽"], ["ൎ😀".repeat(12), "ൎ😀"]] as const) {
 		const line = draw(label, 100);
@@ -164,9 +221,9 @@ test("joined spacing characters cannot move adjacent entries", () => {
 		const line = renderThreadPanel({ running: [
 			{ id: "t1", label: hostile.repeat(200), started: now },
 			{ id: "t3", label: "Check output", started: now },
-		], waiting: 0 }, now, 80, 15)[0]!;
+		], waiting: 0 }, now, 80, 5)[0]!;
 		const prefix = line.slice(0, line.indexOf("|"));
-		assert.equal([...prefix].reduce((sum, point) => sum + visibleWidth(point), 0), 25, hostile);
+		assert.equal([...prefix].reduce((sum, point) => sum + visibleWidth(point), 0), 39, hostile);
 		assert.match(clean(line), / \| t3 0:00 Check output$/u);
 	}
 	const label = "हिन्दी தமிழ் മലയാളം ภาษาไทย ພາສາລາວ 한국어 العربية 👩🏽‍💻 🇹🇭 ✈️";
@@ -275,8 +332,7 @@ test("only interactive mode registers one empty widget, and draws read sampled t
 	assert.deepEqual(f.writes, [THREAD_PANEL_WIDGET]);
 	assert.deepEqual(f.widget?.render(100), []);
 	assert.equal(f.clockStarts, 1);
-	assert.equal(f.draw()[0], empty);
-	assert.equal(f.draw()[1], "transcript");
+	assert.deepEqual(f.draw().slice(0, 5), [empty, "", "", rule(100), "transcript"]);
 	const baseline = f.renders;
 	f.advance();
 	assert.equal(f.renders, baseline);
@@ -284,16 +340,24 @@ test("only interactive mode registers one empty widget, and draws read sampled t
 	assert.equal(f.draw()[0], empty);
 	f.advance();
 	assert.equal(f.renders, baseline + 1);
-	assert.match(f.draw()[0]!, /^t1 0:01 /u);
+	const active = f.draw();
+	assert.match(active[0]!, /^t1 0:01 /u);
+	assert.deepEqual(active.slice(1, 5), ["", "", rule(100), "transcript"]);
 	f.setNow(2005);
 	assert.match(f.draw()[0]!, /^t1 0:01 /u);
 	f.advance(10);
 	assert.equal(f.renders, baseline + 1);
-	f.setNow(4999);
+	f.setNow(4990);
 	assert.match(f.draw()[0]!, /^t1 0:01 /u);
+	f.advance();
+	assert.equal(f.renders, baseline + 2);
+	assert.match(f.draw()[0]!, /^t1 0:04 /u);
+	f.advance(5);
+	assert.equal(f.renders, baseline + 2);
 	f.setState({ running: [], waiting: 0 });
 	f.advance();
-	assert.equal(f.draw()[0], empty);
+	assert.equal(f.renders, baseline + 3);
+	assert.deepEqual(f.draw().slice(0, 5), [empty, "", "", rule(100), "transcript"]);
 	f.tui.terminal.height = 4;
 	assert.equal(f.draw()[0], "transcript");
 	f.tui.terminal.height = 5;
@@ -350,13 +414,13 @@ test("foreign rows stay ahead of Slate and searchable removal repairs exactly on
 	const before = new VStack([foreign, f.initial]);
 	f.tui.layoutRoot = before;
 	f.panel.setMode(true, f.ctx);
-	assert.deepEqual(f.draw().slice(0, 3), [empty, "foreign", "transcript"]);
+	assert.deepEqual(f.draw().slice(0, 6), [empty, "", "", rule(100), "foreign", "transcript"]);
 	const installed = f.tui.layoutRoot!;
 	const after = new VStack([foreign, installed]);
 	f.tui.layoutRoot = after;
 	for (let i = 0; i < 2; i++) {
 		f.advance();
-		assert.deepEqual(f.draw().slice(0, 4), ["foreign", empty, "foreign", "transcript"]);
+		assert.deepEqual(f.draw().slice(0, 7), ["foreign", empty, "", "", rule(100), "foreign", "transcript"]);
 		assert.equal(f.tui.layoutRoot, after);
 	}
 	f.tui.layoutRoot = f.initial;
@@ -421,7 +485,7 @@ test("a new opaque wrapper around the panel keeps one panel at the top", (t) => 
 	f.tui.layoutRoot = root;
 	for (let i = 0; i < 3; i++) {
 		f.advance();
-		assert.deepEqual(f.draw().slice(0, 2), [empty, "transcript"]);
+		assert.deepEqual(f.draw().slice(0, 5), [empty, "", "", rule(100), "transcript"]);
 		assert.equal(f.draw().filter(line => line === empty).length, 1);
 	}
 	assert.equal(f.notices.length, 0);
@@ -497,7 +561,7 @@ test("real Pi viewport remounts after a temporary foreign view and both restorat
 		f.tui.layoutRoot = new MouseRegion(new Text("temporary view", 0, 0), () => undefined);
 		f.advance();
 		assertOnePanel(f);
-		assert.equal(f.draw()[1], "temporary view");
+		assert.equal(f.draw()[4], "temporary view");
 		cyclePanel(f);
 		f.tui.layoutRoot = restored;
 		f.advance();
@@ -602,16 +666,17 @@ test("a parent measuring and drawing the stack preserves every foreign child", (
 		invalidate() {},
 	};
 	f.tui.layoutRoot = parent;
-	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
-	assert.equal(measured, 3);
+	const withPanel = [empty, "", "", rule(100), "transcript", "foreign added"];
+	assert.deepEqual(f.draw().slice(0, 6), withPanel);
+	assert.equal(measured, 6);
 	f.advance();
-	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
+	assert.deepEqual(f.draw().slice(0, 6), withPanel);
 	assert.equal(measured, 2);
 	f.panel.setMode(false, f.ctx);
 	assert.deepEqual(f.draw().slice(0, 2), ["transcript", "foreign added"]);
 	assert.equal(measured, 2);
 	f.panel.setMode(true, f.ctx);
-	assert.deepEqual(f.draw().slice(0, 3), [empty, "transcript", "foreign added"]);
+	assert.deepEqual(f.draw().slice(0, 6), withPanel);
 	f.panel.shutdown();
 });
 
@@ -648,7 +713,7 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 		{ component: f.tui.layoutRoot!, basis: 50, shrink: 0, visible: () => shown },
 		{ component: new Text("other", 0, 0), basis: 50, shrink: 0 },
 	]);
-	assert.match(f.draw()[0]!, /No threads .*…/u);
+	assert.match(f.draw()[0]!, /No running threads\..*…/u);
 	const before = f.renders;
 	if (hidden) {
 		shown = false;
@@ -668,6 +733,34 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 	f.panel.shutdown();
 });
 
+test("the active theme supplies the muted border color", (t) => {
+	const f = fixture(t);
+	const styled: Array<[string, string]> = [];
+	Object.assign(f.ctx.ui, { theme: { fg(slot: string, text: string) {
+		styled.push([slot, text]);
+		return text;
+	} } });
+	f.panel.setMode(true, f.ctx);
+	f.draw();
+	assert.ok(styled.length > 0);
+	assert.ok(styled.every(([slot, text]) => slot === "borderMuted" && text === rule(100)));
+	f.panel.shutdown();
+});
+
+test("the real Pi viewport keeps the conversation and all three editor lines", (t) => {
+	const editor = ["editor one", "editor two", "editor three"];
+	const chat = panelViewport(new Text(editor.join("\n"), 0, 0));
+	const f = fixture(t, "tui", "fullscreen", chat.root);
+	f.panel.setMode(true, f.ctx);
+	for (const height of [5, 6, 9, 10, 14, 15]) {
+		f.tui.terminal.height = height;
+		const frame = f.draw();
+		assert.ok(frame.includes("transcript"), `conversation at height ${height}`);
+		assert.deepEqual(frame.filter(line => editor.includes(line)), editor, `editor at height ${height}`);
+	}
+	f.panel.shutdown();
+});
+
 test("resize draws with current height and a wide count reduces the column count", (t) => {
 	const f = fixture(t);
 	f.tui.terminal.columns = 78;
@@ -682,7 +775,8 @@ test("resize draws with current height and a wide count reduces the column count
 		assert.ok(panel.every(line => line.split(" | ").length === 2));
 		if (limit) assert.match(panel.at(-1)!, / \| 8 running, 123456789 waiting$/u);
 		assert.equal(panel.flatMap(line => [...line.matchAll(/t\d+ /gu)]).length, Math.max(0, 2 * limit - 1));
-		assert.equal(lines[limit], "transcript");
+		if (height >= 6) assert.equal(lines[limit], rule(78));
+		assert.equal(lines[limit + Number(height >= 6)], "transcript");
 	}
 	f.panel.shutdown();
 });

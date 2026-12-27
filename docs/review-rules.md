@@ -61,7 +61,7 @@ Every reviewer uses the [common review policy](review-common-policy.md) for writ
 Resolve its writing-checker path from the installed package as `../extension/writing-check.mjs`.
 Resolve its writing-guidance path as `writing-guidance.md` beside the policy.
 Manual reviews use this input contract, the common policy and applicable charter.
-Name [maps.md](maps.md) in authorized map-checking tasks without reading it.
+Name [maps.md](maps.md) in authorized map-checking tasks for the map format.
 
 ## Reviewer sets, merge rule and charters
 
@@ -113,7 +113,7 @@ Project charters supplement the required reviewers and never replace them.
 
 For built-in implementation review, give the `thread` tool type `reviewer` and the `reviewPerspectives` list.
 Supply stage-authorized inputs under § Reviewer input contract.
-Name the map reference in authorized checking tasks without reading it.
+Name the map reference in authorized checking tasks for the map format.
 The track intention states the target, scope boundary, deferred work, acceptance condition, and declared file list.
 Slate loads the [common policy](review-common-policy.md), the [implementation-only input contract](review-implementation-input.md), and every selected perspective file into worker system guidance.
 Do not copy built-in charters into the task.
@@ -274,7 +274,7 @@ An addressed finding at major severity or above remains open until VERIFIED or M
 A fix below major severity receives no verdict of its own.
 A gate thread uses a fresh reviewer context.
 It receives the compact finding index and fix diff and authorized designs and map statements under § Reviewer input contract.
-Name the map reference for checking without reading it.
+Name the map reference in the gate task for map format.
 It receives no fixer or implementer episode and no direct private source.
 
 A round that lands no fix stops the ordinary loop.

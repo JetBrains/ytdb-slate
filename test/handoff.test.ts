@@ -278,7 +278,7 @@ test("budget settings snapshot reads once and retains the fallback after creatio
   });
 });
 
-test("handoff adoption keeps completed state while busy and unpauses only after allowed fixed effort", { timeout: 2_000 }, async () => {
+test("handoff adoption keeps completed state while busy and unpauses at the saved thinking level", { timeout: 2_000 }, async () => {
   await isolated(async () => {
     const stateFile = join(projectDir, ".pi", "slate", "episodes", "t1.e1.md");
     mkdirSync(join(projectDir, ".pi", "slate", "episodes"), { recursive: true });
@@ -305,7 +305,7 @@ test("handoff adoption keeps completed state while busy and unpauses only after 
       } as unknown as ExtensionAPI;
       const store = new SlateStore(pi);
       registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime);
-      const entries = [handoffEntry("successor", { model: target, thinkingLevel: "low", logicalModel: "luna-6", snapshot })];
+      const entries = [handoffEntry("successor", { model: target, thinkingLevel: thinking, logicalModel: "luna-6", snapshot })];
       const held = busy ? runtime.ownership.acquire("main", SAVED_DEFAULT_RESOURCE_KEY) : undefined;
       const ctx = {
         cwd: projectDir, hasUI: false, model: target, isProjectTrusted: () => true,
@@ -324,7 +324,7 @@ test("handoff adoption keeps completed state while busy and unpauses only after 
       } else {
         assert.equal(store.paused, false);
         assert.equal(thinking, "max");
-        assert.equal(thinkingSwitches, 0, "the exact route and fixed effort no-op calls no Pi setter");
+        assert.equal(thinkingSwitches, 0, "the exact route and saved thinking level call no Pi setter");
         assert.equal(base.currentLogicalIdentity(), "luna-6");
       }
     };
@@ -412,8 +412,8 @@ test("handoff adoption keeps restored state paused on every identity and setter 
       ["registry-miss", /unknown or no auth/],
       ["setter-false", /unknown or no auth/],
       ["setter-throw", /could not restore model.*setter failed/s],
-      ["effort-throw", /could not apply fixed effort.*effort failed/s],
-      ["effort-clamp", /clamped effort/],
+      ["effort-throw", /could not apply the required handoff thinking level max.*effort failed/s],
+      ["effort-clamp", /Pi kept thinking level low\. The handoff requires max and remains paused/],
     ] as const;
     for (const [mode, expected] of cases) {
       const cwd = join(projectDir, mode);

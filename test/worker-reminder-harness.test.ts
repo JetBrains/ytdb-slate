@@ -59,7 +59,12 @@ test("worker reminder driver stops after a case or driver receives TERM", { skip
   echo "$2:$1"
   if [ "$1" = 20 ] && [ "$2" = normal ]; then
     trap 'exit 130' INT TERM
-    if [ "$target" = case ]; then kill -TERM "$BASHPID"; else kill -TERM "$$"; fi
+    if [ "$target" = case ]; then
+      "${process.execPath.replaceAll('"', '\\"')}" -e 'process.kill(process.ppid, "SIGTERM")'
+      :
+    else
+      kill -TERM "$$"
+    fi
   fi
 )
 target="$1"

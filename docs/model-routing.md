@@ -448,6 +448,9 @@ Slate switches the main-session model during failover, handoff adoption, and
 [private project model application](configuration.md#private-project-model)
 at session start. Pi 1.10.0 applies model and effort switches to the current
 session unless the caller asks to save them as defaults.
+Handoff adoption restores the saved thinking level when it is valid.
+Otherwise, it uses the fixed effort of the logical model.
+Failover applies the fixed effort of the logical model that it selects.
 
 Failover and handoff adoption share an optional guard for global Pi model
 defaults. The guard attempts to restore only changes that match the switch.

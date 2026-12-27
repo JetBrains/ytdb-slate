@@ -479,6 +479,7 @@ export interface CompressedEpisode {
 	/** Sum of reported compression-call costs. Absent means no attempt reported cost. */
 	costUsd?: number;
 	compressorUsage?: EpisodeUsage;
+	summary?: string;
 }
 
 /**
@@ -683,6 +684,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		failureNotice = `Compression failed: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}. The bounded completed result was retained.`;
 	}
 
+	const summary = body || undefined;
 	if (!body) {
 		body = [
 			"## Intent", opts.task, "", "## Key Findings",
@@ -754,6 +756,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			text,
 			file: written.absolutePath,
 			compressor,
+			...(summary === undefined ? {} : { summary }),
 			...(costUsd !== undefined ? { costUsd } : {}),
 			...(Object.keys(compressorUsage).length > 0 ? { compressorUsage } : {}),
 		};

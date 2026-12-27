@@ -59,6 +59,7 @@ import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType }
 import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
 import { bindWorkerScripts } from "./worker-script-host.ts";
+import { isTranscriptPiTool } from "./transcript-rows.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
@@ -833,6 +834,20 @@ export async function openWorkerSession(opts: {
 	};
 	const reportSettlementError = (operation: string, error: unknown) =>
 		warn(`slate: worker settlement ${operation} failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
+	// Record the tool source with the call. A tool name alone does not identify its owner.
+	session.subscribe((event) => {
+		if (event.type !== "tool_execution_start") return;
+		try {
+			const { toolName, toolCallId } = event;
+			const owner = session.getAllTools().find(tool => tool.name === toolName)?.sourceInfo.path;
+			if (isTranscriptPiTool(toolName, owner, ownedCodemode ? codemodePath : undefined) || (toolName === WORKER_STEP_TOOL && owner === WORKER_STEP_SOURCE)) {
+				sessionManager.appendCustomEntry("slate-transcript-tool", { toolName, toolCallId });
+			}
+		} catch (error) {
+			try { warn(`Slate could not record a transcript tool source: ${sanitizeForNotify(String(error))}.`); }
+			catch { /* Pi must still save the message. */ }
+		}
+	});
 	const workerSession = Object.assign(session, {
 		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,

@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 // Python captures attached clients through private pseudoterminals, not pane history.
-test("Linux tmux clients receive selected terminal requests through the real pane device", { timeout: 90000 }, (t) => {
-	if (process.platform !== "linux") { t.skip("tmux terminal read-back requires Linux"); return; }
+test("tmux clients receive selected terminal requests through the real pane device", { timeout: 90000 }, (t) => {
+	if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("tmux terminal read-back requires Linux or macOS"); return; }
 	const ci = /^(true|1|yes|on)$/i.test(process.env.CI?.trim() ?? "");
 	const tools: Record<string, string> = {};
 	for (const tool of ["tmux", "python3"]) {
@@ -18,7 +18,7 @@ test("Linux tmux clients receive selected terminal requests through the real pan
 	}
 	const version = spawnSync(tools.tmux!, ["-V"], { encoding: "utf8", timeout: 2000 });
 	assert.equal(version.status, 0, version.stderr);
-	if (ci) assert.match(version.stdout.trim(), /^tmux 3\.4[^\r\n]*$/, "ubuntu-24.04 must supply the pinned tmux 3.4 series");
+	if (ci && process.platform === "linux") assert.match(version.stdout.trim(), /^tmux 3\.4[^\r\n]*$/, "ubuntu-24.04 must supply the pinned tmux 3.4 series");
 	t.diagnostic(`tmux client-stream version: ${version.stdout.trim()}`);
 	const result = spawnSync(tools.python3!, [
 		fileURLToPath(new URL("./fixtures/notification-tmux.py", import.meta.url)), process.execPath,

@@ -5,7 +5,7 @@ const { createChatViewport } = await import(new URL("modes/interactive/chat-view
 const { ThemedText } = await import(new URL("modes/interactive/components/themed-text.js", pi).href);
 export const { renderLayoutFrame } = await import(new URL("layout.js", import.meta.resolve("@earendil-works/pi-tui")).href);
 
-export function panelViewport() {
+export function panelViewport(editor?: Component) {
 	const regions = Array.from({ length: 5 }, () => new Container());
 	const replace = () => {
 		for (const [i, region] of regions.entries()) {
@@ -16,7 +16,7 @@ export function panelViewport() {
 	replace();
 	const view = createChatViewport({
 		document: new Text("transcript", 0, 0), pendingMessages: new Container(),
-		status: regions[0], editor: regions[1], footer: regions[2],
+		status: regions[0], editor: editor ?? regions[1], footer: regions[2],
 		widgetsAbove: regions[3], widgetsBelow: regions[4], scrollbar: "none",
 	}) as { root: Component; transcript: Component };
 	return { ...view, replace };
