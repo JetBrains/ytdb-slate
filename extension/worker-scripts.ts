@@ -200,8 +200,9 @@ export function createWorkerScripts(
 			cancel(script, "worker");
 			const result = await script.done;
 			close(owner, script);
-			if (stopped) return scriptReply("Slate worker tool admission is closed.", true);
-			const reply = { ...result, isError: false };
+			const reply = stopped
+				? scriptReply("Slate worker tool admission is closed.", true)
+				: { ...result, isError: false };
 			return owned ? ownedReply(reply, owner, false) : reply;
 		},
 		admit(parent: string, call: NestedCall = { id: parent, name: "(unknown)" }) {

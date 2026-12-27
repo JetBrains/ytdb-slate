@@ -125,15 +125,21 @@ test("dispatch cost totals recorded dollars across mixed-model calls and reports
 test("dispatch cost keeps absent usage partial and does not infer warmth from current thread state", { timeout: 1000 }, async () => {
   const partial = episode();
   delete partial.cacheRead;
-  delete partial.toolCostUsd;
+  delete partial.workerCostUsd;
   const line = await renderedCostLine(partial);
 
   assert.equal(
     line,
-    "Cost: ≥$0.6000 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
+    "Cost: ≥$0.6250 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
   );
   assert.doesNotMatch(line, /\| warm/);
   assert.doesNotMatch(line, /\|\s*$/);
+});
+
+test("dispatch cost stays complete without a tool cost", { timeout: 1000 }, async () => {
+  const record = episode();
+  delete record.toolCostUsd;
+  assert.match(await renderedCostLine(record), /^Cost: \$0\.6000 across all calls and models/);
 });
 
 test("dispatch cost distinguishes a reported zero from absent usage and keeps a cold dispatch cold", { timeout: 1000 }, async () => {

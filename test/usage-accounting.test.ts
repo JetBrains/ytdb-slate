@@ -1947,10 +1947,45 @@ for (const ending of ["failure", "cancel", "storage"] as const) {
       assert.equal(result.usage.input, 0);
       assert.doesNotMatch(result.episodeText, /nested tool: leaf|The action failed before the worker produced a response/);
       assert.equal(result.display?.displayTotalCost, "$0.3750");
+      const invalid = /ignored invalid worker tool cost from leaf/;
+      assert.equal(result.warnings.filter(warning => invalid.test(warning)).length, 1);
+      assert.match(result.episodeText, invalid);
+      assert.match(result.display?.displayWarningSummary ?? "", invalid);
+      const { finalCostUsd: _cost, finalTimeMs: _time, finalContextTokens: _tokens, ...thread } = result.thread;
+      assert.equal(manager.inspectionValues(thread).costUsd, 0.375);
     }
     assert.equal(session.listenerCount(), 0);
     assert.equal(source.workerCostUsd, 0.375);
     assert.equal(manager.inspectionValues(source.threads.get("t1")!).costUsd, 0.375);
+  });
+}
+
+for (const ending of ["throw", "abort"] as const) {
+  test(`startup-only tool cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store(), stop = new AbortController();
+    const session = fakeSession(() => assert.fail("worker must not receive its task"));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const internal = manager as unknown as {
+      openWorkerFor(args: { observeSession(session: FakeSession): void }): Promise<{ session: FakeSession }>;
+    };
+    const open = internal.openWorkerFor.bind(internal);
+    internal.openWorkerFor = async args => {
+      args.observeSession(session);
+      session.emit({ type: "tool_execution_end", toolName: "leaf", parentToolCallId: "root",
+        result: skippedNestedReply({ content: [], details: undefined, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+          totalTokens: 0, cost: { input: 0.5, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 } } }) });
+      if (ending === "throw") throw new Error("startup failed");
+      const opened = await open(args);
+      stop.abort();
+      return opened;
+    };
+    const result = await manager.dispatch({ ...TEST_ROUTE, task: "retain billed startup", type: "general" },
+      context(cwd), stop.signal);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.episode.toolCostUsd, 0.5);
+    assert.equal(result.display?.displayTotalCost, "$0.5000");
+    assert.equal(source.workerCostUsd, 0.5);
+    assert.match(result.episodeText, ending === "throw" ? /startup failed/ : /startup was cancelled/);
   });
 }
 
@@ -2000,8 +2035,28 @@ test("worker episode cost stays absent when no message reports dollars", { timeo
 
   assert.equal(Object.hasOwn(result.episode, "workerCostUsd"), false);
   assert.equal(result.episode.workerCostUsd, undefined);
-  assert.equal(result.episode.toolCostUsd, 0);
+  assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), false);
 });
+
+for (const total of [undefined, 0, "1"] as const) {
+  test(`worker tool cost report: ${String(total)} (${typeof total})`, { timeout: 1000 }, async t => {
+    const session = fakeSession((current, text) => {
+      current.emit({ type: "tool_execution_end", toolName: "leaf\nname", isError: false,
+        result: { content: [], usage: total === undefined ? {} : { cost: { total } } } });
+      return successfulPrompt([{ input: 1, output: 1, cost: { total: 0 } }])(current, text);
+    });
+    const result = await managerWithSessions([session]).dispatch({ ...TEST_ROUTE, task: "check tool cost", type: "general" },
+      context(temporaryProject(t)), undefined);
+    assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), total === 0);
+    assert.equal(result.episode.toolCostUsd, total === 0 ? 0 : undefined);
+    const warnings = result.warnings.filter(warning => warning.includes("invalid worker tool cost"));
+    assert.equal(warnings.length, typeof total === "string" ? 1 : 0);
+    if (typeof total === "string") {
+      assert.match(warnings[0]!, /leaf.*name/);
+      assert.doesNotMatch(warnings[0]!, /\n/);
+    }
+  });
+}
 
 test("compressor usage persists all quantities across a Pi-owned same-route retry", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);

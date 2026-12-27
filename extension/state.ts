@@ -446,7 +446,7 @@ export function actionCost(cost: Partial<Pick<EpisodeRecord, "workerCostUsd" | "
 	const parts = [cost.workerCostUsd, cost.compressorCostUsd, cost.compactionCostUsd, cost.toolCostUsd];
 	return {
 		total: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
-		partial: parts.some(part => part === undefined),
+		partial: parts.slice(0, 3).some(part => part === undefined),
 	};
 }
 

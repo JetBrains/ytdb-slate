@@ -205,7 +205,8 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 		...(episode?.effortUnmeasured ? ["The accepted effort has no capability measurement."] : []),
 		"Recorded usage can be partial.",
 		usage("Worker", episode, episode?.workerCostUsd),
-		`Worker tools: cost in US dollars ${show(episode?.toolCostUsd)}.`,
+		episode?.toolCostUsd === undefined ? "No worker tool reported a cost."
+			: `Worker tools: cost in US dollars ${episode.toolCostUsd}.`,
 		`Final worker context tokens: ${show(episode?.contextTokens)}.`,
 		usage("Episode compression", episode?.compressorUsage, episode?.compressorCostUsd),
 		usage("Context compaction", episode?.compactionUsage, episode?.compactionCostUsd),

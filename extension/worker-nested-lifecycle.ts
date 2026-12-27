@@ -6,11 +6,16 @@ export const NESTED_SETTLEMENT_WARNING_MS = 5000;
 export const NESTED_SETTLEMENT_WARNING_PREFIX = "slate: nested tool call has not reported its end — ";
 export const WORKER_NESTED_CLOSED_REASON = "Slate worker tool admission is closed.";
 
-const admission = new AsyncLocalStorage<{ id: string; entered: boolean } | undefined>();
+const admission = new AsyncLocalStorage<{ id: string; seenEnd?: true; finish?: () => void } | undefined>();
 
-/** Carry direct admission from Pi's start event to its end event. */
-export function trackDirectNested<T>(id: string | undefined, run: () => T): T {
-	return admission.run(id === undefined ? undefined : { id, entered: false }, run);
+/** Keep an admitted direct call pending until Pi delivers its end to subscribers. */
+export function trackDirectNested<T>(id: string | undefined, run: () => Promise<T>): Promise<T> {
+	if (id === undefined) return admission.run(undefined, run);
+	const record: NonNullable<ReturnType<typeof admission.getStore>> = { id };
+	return admission.run(record, async () => {
+		try { return await run(); }
+		finally { if (record.seenEnd) record.finish?.(); }
+	});
 }
 
 /** Own nested admission and terminal evidence for one worker session. */
@@ -25,6 +30,12 @@ export function createWorkerNestedLifecycle(
 	let pending = 0;
 	let resolveJoin: (() => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	const finish = (id: string, entry: { unadmitted: number; admitted: number }, admitted: boolean) => {
+		if (admitted) { entry.admitted--; pending--; }
+		else entry.unadmitted--;
+		if (entry.unadmitted + entry.admitted === 0) calls.delete(id);
+		if (pending === 0) resolveJoin?.();
+	};
 	const extension: ExtensionFactory = (pi) => {
 		pi.on("tool_execution_start", (event) => {
 			if (typeof event.parentToolCallId !== "string" || scriptOwns(event.parentToolCallId)) return;
@@ -40,7 +51,7 @@ export function createWorkerNestedLifecycle(
 				entry.admitted++;
 				pending++;
 				const record = admission.getStore();
-				if (record?.id === event.toolCallId) record.entered = true;
+				if (record?.id === event.toolCallId) record.finish = () => finish(event.toolCallId, entry, true);
 			}
 			return undefined;
 		});
@@ -49,12 +60,12 @@ export function createWorkerNestedLifecycle(
 			const entry = calls.get(event.toolCallId);
 			if (!entry) return;
 			const record = admission.getStore();
-			const entered = record?.id === event.toolCallId ? record.entered : undefined;
-			if (entered === true || (entered === undefined && entry.unadmitted === 0)) {
-				if (entry.admitted > 0) { entry.admitted--; pending--; }
-			} else if (entry.unadmitted > 0) entry.unadmitted--;
-			if (entry.unadmitted + entry.admitted === 0) calls.delete(event.toolCallId);
-			if (pending === 0) resolveJoin?.();
+			if (record?.id === event.toolCallId && record.finish) {
+				record.seenEnd = true;
+				return;
+			}
+			if (entry.unadmitted > 0) finish(event.toolCallId, entry, false);
+			else if (entry.admitted > 0) finish(event.toolCallId, entry, true);
 		});
 	};
 	return {

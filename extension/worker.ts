@@ -879,7 +879,7 @@ export async function openWorkerSession(opts: {
 				}
 				try { await session.waitForIdle(); } catch (error) { reportSettlementError("idle wait", error); }
 				try {
-					await Promise.all([nestedLifecycle.join(), scripts.join(), scriptHost?.joinEnds()]);
+					await Promise.all([nestedLifecycle.join(), scripts.join()]);
 				} finally { nestedLifecycle.clearWarning(); }
 			});
 			workerSession.closeManagedOperations();

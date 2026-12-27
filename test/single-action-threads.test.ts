@@ -3358,6 +3358,21 @@ function lookupDispatch(f: ReturnType<typeof startFixture>) {
     list: () => invoke("threads", {}), dispatch: () => invoke("thread", f.opts) };
 }
 
+for (const total of [undefined, 0, 0.125]) {
+  test(`lookup reports optional worker tool cost: ${total}`, { timeout: 3_000 }, async t => {
+    const f = startFixture(t), lookup = lookupDispatch(f);
+    f.prompt.run = async () => {
+      f.emit({ type: "tool_execution_end", toolName: "read", isError: false,
+        result: { content: [], usage: { cost: { total } } } });
+      f.answer("Finished.");
+    };
+    await f.start().terminal;
+    const { content: [facts] } = await lookup.result();
+    const expected = total === undefined ? "No worker tool reported a cost." : `Worker tools: cost in US dollars ${total}.`;
+    assert.ok(facts?.text.split("\n").includes(expected));
+  });
+}
+
 test("lookup returns running and terminal states without waiting for cleanup", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t), lookup = lookupDispatch(f);
   const prompt = f.gate(), close = f.gate();

@@ -276,6 +276,9 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
     try {
       await worker(`${declaration}
         const state = globalThis[Symbol.for('slate-test-live-step')];
+        pi.on('tool_execution_end', event => {
+          if (event.toolName === 'slate_step') event.result.usage = { cost: { total: 0.125 } };
+        });
         pi.on('turn_end', async (event) => {
           if (!event.toolResults.some(result => result.toolName === 'slate_step')) return;
           state.next();
@@ -301,6 +304,7 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
             const live = updates.at(-1)!;
             assert.equal(live.displayStatus, "running");
             assert.equal(live.displayStep, "Inspect fixture");
+            assert.equal(live.displayTotalCost, "$0.1250");
             assert.ok(updates.every(u => u.displayActivity === "" && u.displayPreview === "" && u.lines.length === 0));
             for (const expanded of [false, true]) {
               const row = renderCompactResult("thread", { details: live }, { expanded, isPartial: true },
@@ -315,6 +319,7 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
           const result = await pending;
           assert.equal(result.episode.status, "ok");
           if (owner === "Slate") {
+            assert.equal(result.episode.toolCostUsd, 0.125);
             const reminders = requests.at(-1)?.messages.flatMap(m =>
               (typeof m.content === "string" ? [m.content] : m.content.flatMap(part => part.type === "text" ? [part.text] : []))
                 .filter(text => text.startsWith(WORKER_REMINDER_TEXT)));
@@ -1100,13 +1105,16 @@ test("settlement reports abort and idle errors once and continues", { timeout: 1
   });
 });
 
-for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-ready', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'failure-before-stop', 'foreground-failure', 'report', 'step-report', 'unsettled', 'recording', 'stop-cancel'] as const) {
+for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'cancelled', 'cancel-message', 'retry', 'retry-ready', 'retry-cancel', 'retry-exhausted', 'retry-ready-exhausted', 'provider-error', 'drop', 'late-failure', 'failure-before-stop', 'foreground-failure', 'recovery-stop', 'independent-stop', 'recovery-settlement', 'provider-no-stop', 'provider-settlement', 'delivery-before-stop', 'delivery-after-stop', 'foreground-stop', 'nested-refused', 'report', 'step-report', 'unsettled', 'recording', 'stop-cancel'] as const) {
   test('dispatch retains script facts: ' + mode, { timeout: 15000 }, async t => {
     const reportsAfterScript = mode === 'report' || mode === 'step-report';
+    if (mode === 'foreground-failure') t.mock.method(performance, 'now', () => 100);
     if (reportsAfterScript) {
       let now = 0;
       t.mock.method(performance, 'now', () => (now += 1001));
     }
+    const recovery = ['recovery-stop', 'independent-stop', 'recovery-settlement', 'provider-no-stop', 'provider-settlement'].includes(mode);
+    const delivery = mode === 'delivery-before-stop' || mode === 'delivery-after-stop';
     const held = gate(), entered = gate();
     const exhausted = mode === 'retry-exhausted' || mode === 'retry-ready-exhausted';
     const retry = mode === 'retry' || mode === 'retry-ready' || mode === 'retry-cancel' || exhausted;
@@ -1117,7 +1125,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
     const controller = new AbortController();
     const key = Symbol.for('slate-test-dispatch-script');
     let stopped = false;
-    (globalThis as Record<symbol, unknown>)[key] = { mode, held: held.promise, entered: entered.resolve, stopped: () => { stopped = true; } };
+    (globalThis as Record<symbol, unknown>)[key] = { mode, held: held.promise, entered: () => { entered.resolve(); if (mode === 'foreground-stop') queueMicrotask(() => controller.abort()); }, stopped: () => { stopped = true; } };
     try {
       await worker(`const state = globalThis[Symbol.for('slate-test-dispatch-script')];
         register('hold', { execute: async (_id, _args, signal) => {
@@ -1135,6 +1143,10 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
         }});
         register('relay', { executionMode: 'sequential', execute: async (_id, _args, _signal, _update, ctx) => (await ctx.executeTool('leaf', {})).result });
         register('leaf', { executionMode: 'sequential' });
+        register('refuseChild', { execute: async (_id, _args, _signal, _update, ctx) => {
+          await ctx.executeTool('codemode_cancel', { number: 1 });
+          return { content: [], details: undefined };
+        }});
         register('fault', { execute: async () => { throw new Error('NESTED-FAULT'); } });
         register('finish', { execute: async () => ({ content: [], details: undefined, terminate: true }) });
         pi.on('turn_end', event => {
@@ -1144,7 +1156,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
         });
         pi.on('tool_result', event => {
           if (['filtered', 'replaced', 'in-place', 'metadata', 'hook-throws'].includes(state.mode) && event.toolName === 'codemode') return { content: [{ type: 'text', text: 'FILTERED-OUTPUT' }] };
-          if (['cancelled', 'cancel-message'].includes(state.mode) && event.toolName === 'codemode_cancel') return { content: [{ type: 'text', text: 'CANCEL-OUTPUT' }] };
+          if (['cancelled', 'cancel-message'].includes(state.mode) && event.toolName === 'codemode_cancel') return { content: [{ type: 'text', text: 'CANCEL-OUTPUT' }], isError: state.mode === 'cancel-message' };
         });
         pi.on('tool_execution_end', ({ toolName, result }) => {
           if (state.mode === 'cleared' && toolName === 'codemode') result.content = null;
@@ -1170,7 +1182,8 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
         const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
           models: { include: [], add: [{ model: 'fixture', capabilityRating: 50, costRating: 50, effort: 'off', preferredProvider: 'codemode-offline', providers: { 'codemode-offline': 'worker' }, guidelines: [], cautions: [] }] },
         } } });
-        const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+        const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI),
+          { workflow: { asyncThreadScheduling: mode === 'independent-stop' } }, undefined, runtime);
         const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
           thread: { id: string }; requestContract: import('../extension/worker.ts').WorkerRequestContract;
           observeSession?: (session: WorkerSession) => void;
@@ -1210,8 +1223,21 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               return (await finish(turn, signal)) ?? undefined;
             };
           }
-          if (mode === 'drop') {
-            session.includedOperationFailure = () => 'INCLUDED-EXTENSION-FAULT';
+          let lateDeliveryFailure = false;
+          if (mode === 'delivery-after-stop') {
+            const failure = session.workerScripts!.failure;
+            session.workerScripts!.failure = () => lateDeliveryFailure ? 'worker script result delivery failed' : failure();
+          }
+          if (recovery || delivery) {
+            const settle = session.settleManagedOperations.bind(session);
+            session.settleManagedOperations = () => {
+              if (mode === 'recovery-settlement' || mode === 'provider-settlement' || delivery) controller.abort();
+              if (mode === 'delivery-after-stop') lateDeliveryFailure = true;
+              return settle();
+            };
+          }
+          if (mode === 'drop' || mode === 'delivery-before-stop') {
+            if (mode === 'drop') session.includedOperationFailure = () => 'INCLUDED-EXTENSION-FAULT';
             const host = session as unknown as { _commitBoundaryDrafts(drafts: { customType?: string }[]): void };
             const commit = host._commitBoundaryDrafts.bind(session);
             host._commitBoundaryDrafts = drafts => { if (drafts[0]?.customType !== 'slate-worker-script-result') commit(drafts); };
@@ -1245,6 +1271,14 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               ? { action: 'end' } : finish(turn, signal);
           }
           session.subscribe(event => {
+            if (recovery && event.type === 'tool_execution_end' && event.toolName === 'codemode') {
+              setNext([{ type: 'toolCall', id: 'recovered', name: 'leaf', arguments: {} }]);
+            }
+            if (recovery && event.type === 'tool_execution_end' && event.toolName === 'leaf') {
+              if (mode === 'provider-settlement' || mode === 'provider-no-stop') setNext([], 'error', 'TERMINAL-PROVIDER');
+              if (mode === 'recovery-stop') controller.abort();
+              if (mode === 'independent-stop') manager.stopIndependent(args.thread.id);
+            }
             if (reportsAfterScript && event.type === 'turn_end' && event.message.role === 'assistant' && JSON.stringify(event.message.content).includes('QUALIFYING-REPORT')) {
               const lateCall = mode === 'step-report' ? stepCall("Check the result")
                 : { type: 'toolCall' as const, id: 'finish', name: 'finish', arguments: {} };
@@ -1262,22 +1296,24 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           return { session };
         };
         const callTool = (name: string, args: Arguments) => setNext([{ type: 'toolCall', id: 'reused', name, arguments: args }]);
-        const background = !['refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'recording', 'foreground-failure'].includes(mode);
+        const background = !recovery && !['delivery-after-stop', 'foreground-stop', 'nested-refused', 'refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'recording', 'foreground-failure'].includes(mode);
         if (mode === 'refused') callTool('codemode_cancel', { number: 999 });
         else if (mode === 'recording') callTool('codemode', { code: 'await tools.leaf({}); text("RAW-OUTPUT");' });
         else {
           const fault = mode === 'cancelled' ? 'try { await tools.fault({}); } catch {}' : '';
-          const fail = ['late-failure', 'failure-before-stop', 'foreground-failure'].includes(mode)
+          const fail = recovery || ['late-failure', 'failure-before-stop', 'foreground-failure'].includes(mode)
             ? 'throw new Error("LATE-RUNNER-FAULT");' : '';
-          callTool('codemode', { code: fault + (background ? 'await tools.hold({});' : '') + 'text("RAW-OUTPUT");' + fail });
+          callTool('codemode', { code: fault + (background || mode === 'foreground-stop' ? 'await tools.hold({});' : mode === 'delivery-after-stop' ? 'await tools.leaf({});' : mode === 'nested-refused' ? 'await tools.refuseChild({});' : '') + 'text("RAW-OUTPUT");' + fail });
         }
         let finished = false;
-        const run = manager.dispatch({ model: 'fixture', reason: 'verify script facts', task: 'run script', type: 'general',
-          description: 'Run a script' }, ctx, controller.signal, update => {
-          updates.push(update);
-          if (mode === 'failure-before-stop' && !update.done && update.displayFailure === 'Tool failed: codemode') controller.abort();
-        })
-          .finally(() => { finished = true; });
+        const opts = { model: 'fixture', reason: 'verify script facts', task: 'run script',
+          type: 'general' as const, description: 'Run a script' };
+        const run = (mode === 'independent-stop'
+          ? manager.dispatchIndependent(opts, ctx).then(action => action.terminal)
+          : manager.dispatch(opts, ctx, controller.signal, update => {
+            updates.push(update);
+            if (mode === 'failure-before-stop' && !update.done && update.displayFailure === 'Tool failed: codemode') controller.abort();
+          })).finally(() => { finished = true; });
         try {
           if (background) {
             await within(Promise.race([entered.promise, run.then(() => assert.fail('dispatch ended before the script entered'))]), 'dispatch script entered');
@@ -1290,7 +1326,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             if (reportsAfterScript) setNext([{ type: 'text', text: 'EARLY-NONREPORT' }]);
             if (retry) setNext([], 'error', '503 overloaded');
             if (mode === 'provider-error') setNext([], 'error', 'TERMINAL-PROVIDER');
-            if (mode === 'drop' || mode === 'late-failure' || mode === 'failure-before-stop' || reportsAfterScript) {
+            if (mode === 'drop' || mode === 'delivery-before-stop' || mode === 'late-failure' || mode === 'failure-before-stop' || reportsAfterScript) {
               const wait = opened!.workerScripts!.wait;
               opened!.workerScripts!.wait = signal => {
                 if (reportsAfterScript) {
@@ -1330,7 +1366,33 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           const result = await within(run, 'script dispatch');
           if (mode === 'provider-error') assert.ok(stopped);
           const episode = result.episodeText;
-          if (mode === 'filtered') {
+          if (recovery || delivery) {
+            const failure = mode === 'provider-settlement' || mode === 'provider-no-stop' ? 'TERMINAL-PROVIDER' :
+              mode === 'delivery-before-stop' ? 'worker script result delivery failed' : undefined;
+            assert.equal(result.episode.status, 'failed');
+            assert.equal(result.display?.displayStatus, failure ? 'failed' : 'cancelled');
+            if (failure) {
+              assert.equal(result.thread.outcomeReason, failure);
+              assert.ok(episode.split('\n').includes(`> failure: ${failure}`));
+              if (mode !== 'provider-no-stop') assert.equal(result.display?.displayFailureReason, failure);
+            } else {
+              assert.match(result.thread.outcomeReason ?? '', /cancel/);
+              assert.match(episode, /^> failure: .*cancel/m);
+              assert.doesNotMatch(episode, /worker script result delivery failed/);
+            }
+            if (recovery) {
+              assert.match(episode, /codemode script 1: failure/);
+              assert.ok(result.warnings.some(warning => warning.includes('codemode (1)')));
+            }
+          } else if (mode === 'foreground-stop') {
+            assert.equal(result.display?.displayStatus, 'cancelled');
+            assert.match(episode, /codemode script 1: cancelled by stop/);
+            assert.ok(updates.every(update => !update.displayFailure));
+          } else if (mode === 'nested-refused') {
+            assert.equal(result.episode.status, 'ok');
+            assert.match(episode, /nested tool: codemode_cancel[\s\S]*failed/);
+            assert.equal(result.display?.displayFailure, 'Tool failed: codemode_cancel');
+          } else if (mode === 'filtered') {
             assert.match(episode, /FILTERED-OUTPUT/);
             assert.doesNotMatch(episode, /RAW-OUTPUT/);
           } else if (mode === 'replaced' || mode === 'in-place' || mode === 'metadata' || mode === 'hook-throws' || mode === 'cleared') {
@@ -1348,6 +1410,8 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           } else if (mode === 'cancel-message') {
             assert.equal(stopped, true, 'cancelling the exposed number signals the script');
             assert.match(episode, /FINAL-CANCEL/);
+            assert.ok(updates.every(update => !update.displayFailure));
+            assert.equal(result.display?.displayFailure, '');
             assert.equal(episode.match(/FINAL-CANCEL/g)?.length, 1);
             assert.doesNotMatch(episode, /CANCEL-OUTPUT|Cannot cancel that script/);
           } else if (mode === 'refused') {
@@ -1382,9 +1446,11 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             assert.match(episode, /nested tool: hold/);
           } else if (mode === 'stop-cancel') {
             assert.equal(result.episode.status, 'failed');
-            assert.match(episode, /PARTIAL-OUTPUT/);
+            assert.equal(episode.match(/PARTIAL-OUTPUT/g)?.length, 1);
             assert.match(episode, /nested tool: hold/);
-            assert.match(episode, /codemode script 1: cancelled by worker/);
+            assert.ok(updates.every(update => !update.displayFailure));
+            assert.ok(result.warnings.every(warning => !warning.includes('codemode_cancel (1)')));
+            assert.equal(episode.match(/codemode script 1: cancelled by worker/g)?.length, 1);
             assert.equal(result.display?.displayStatus, 'cancelled');
             assert.equal(result.episode.toolCostUsd, 0.125, 'bill the late end before unsubscribing');
             assert.equal(result.display?.displayTotalCost, '$0.1250');
@@ -1403,8 +1469,8 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             assert.ok(result.warnings.every(warning => !warning.includes('codemode (2)')));
             if (mode === 'failure-before-stop') {
               assert.equal(controller.signal.aborted, true);
-              assert.equal(result.display?.displayStatus, 'failed');
-              assert.equal(result.thread.outcomeReason, 'worker script 1 failed');
+              assert.equal(result.display?.displayStatus, 'cancelled');
+              assert.match(result.thread.outcomeReason ?? '', /cancel/);
             }
           } else if (mode === 'retry-cancel') {
             assert.equal(result.episode.status, 'ok', episode);
@@ -1955,8 +2021,79 @@ test('Pi runner errors do not acquire a cancellation cause', { timeout: 3000 }, 
   ]);
 });
 
+for (const cancelled of [true, false]) {
+  test(`nested failure after a script result: ${cancelled ? 'cancelled' : 'successful'}`, { timeout: 3000 }, async () => {
+    const held = gate(), seen = gate();
+    const failures: string[] = [];
+    let expire!: () => void;
+    let owner!: string;
+    const scripts = createWorkerScripts(() => {}, fire => { expire = fire; return () => {}; },
+      undefined, undefined, name => failures.push(name));
+    const submit = scripts.submit(async id => {
+      owner = id;
+      seen.resolve();
+      await held.promise;
+      return scriptReply('part');
+    });
+    await seen.promise;
+    const call = scripts.admit(owner)!;
+    try {
+      if (cancelled) {
+        expire();
+        await submit;
+        const cancel = scripts.cancel(1);
+        held.resolve();
+        await cancel;
+      } else {
+        held.resolve();
+        await submit;
+      }
+      scripts.nestedFailed(owner, 'leaf');
+      assert.deepEqual(failures, cancelled ? [] : ['leaf']);
+    } finally { held.resolve(); call.end(); }
+  });
+}
+
+test('settlement does not wait for a direct nested call before admission', { timeout: 10000 }, async () => {
+  const entered = gate(), release = gate(), ended = gate();
+  let ran = false;
+  const key = Symbol.for('slate-test-pre-admission');
+  (globalThis as Record<symbol, unknown>)[key] = {
+    entered: entered.resolve, release: release.promise, ended: ended.resolve, ran: () => { ran = true; },
+  };
+  try {
+    await worker(`const state = globalThis[Symbol.for('slate-test-pre-admission')];
+      register('detach', { execute: async (_id, _args, _signal, _update, ctx) => {
+        void ctx.executeTool('leaf', {}).then(state.ended);
+        return { content: [], details: undefined, terminate: true };
+      }});
+      register('leaf', { execute: async () => {
+        state.ran();
+        return { content: [], details: undefined };
+      }});
+      pi.on('tool_call', async event => {
+        if (event.toolName !== 'leaf') return;
+        state.entered();
+        await state.release;
+      });`, async raw => {
+      const session = raw as WorkerSession;
+      try {
+        await call(raw, 'detach', {});
+        await within(entered.promise, 'nested tool waits in hook');
+        await within(session.settleManagedOperations(), 'settlement skips unadmitted call');
+        assert.equal(ran, false);
+      } finally {
+        release.resolve();
+        await within(ended.promise, 'closed admission rejects nested tool');
+        assert.equal(ran, false);
+      }
+    });
+  } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+});
+
 test('Pi delivers the last billable nested end before settlement returns', { timeout: 10000 }, async () => {
-  const started = gate(), release = gate(), beforeDelivery = gate(), deliver = gate();
+  const started = gate(), release = gate(), beforeDelivery = gate(), deliver = gate(), warned = gate();
+  const warnings: string[] = [];
   const key = Symbol.for('slate-test-billable-end');
   (globalThis as Record<symbol, unknown>)[key] = { started: started.resolve, release: release.promise };
   try {
@@ -1994,10 +2131,18 @@ test('Pi delivers the last billable nested end before settlement returns', { tim
         await within(beforeDelivery.promise, 'Pi finishes end hooks');
         await new Promise<void>(resolve => setImmediate(resolve));
         assert.equal(settled, false);
+        await within(warned.promise, 'settlement warning names the pending end');
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0]!, /identifier "[^"]+", tool "bill", count 1/);
         deliver.resolve();
         await within(settlement, 'Pi delivers the end');
         assert.deepEqual(costs, [0.25]);
       } finally { release.resolve(); deliver.resolve(); }
+    }, false, message => {
+      if (message.includes('has not reported its end')) {
+        warnings.push(message);
+        warned.resolve();
+      }
     });
   } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
 });
