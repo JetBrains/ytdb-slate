@@ -496,12 +496,14 @@ for (const form of ["handoff", "handoff --hard"] as const) {
 			const expected = "Usage: /slate handoff [focus] or /slate handoff --hard [focus].";
 			for (const mode of [false, true]) {
 				f.store.orchestratorMode = mode;
-				for (const option of ["--track-boundary", "--post-check", "--context-budget", "--user-request", "--Hard", ...(form.endsWith("--hard") ? ["--hard"] : [])]) {
-					await f.command(`${form} ${option} Inspect records`);
-					assert.deepEqual(f.notices.splice(0), hasUI ? [expected] : [], option);
-					assert.deepEqual(reports.splice(0), hasUI ? [] : [expected], option);
-					assert.deepEqual([f.operations, f.messages, f.entries], [[], [], []], option);
-					assert.equal(f.pending(), undefined, option);
+				const options = ["--track-boundary", "--post-check", "--context-budget", "--user-request", "--Hard", ...(form.endsWith("--hard") ? ["--hard"] : [])];
+				const inputs = [...options.map(option => `${option} Inspect records`), "--track-boundary", "--help Inspect records"];
+				for (const input of inputs) {
+					await f.command(`${form} ${input}`);
+					assert.deepEqual(f.notices.splice(0), hasUI ? [expected] : [], input);
+					assert.deepEqual(reports.splice(0), hasUI ? [] : [expected], input);
+					assert.deepEqual([f.operations, f.messages, f.entries], [[], [], []], input);
+					assert.equal(f.pending(), undefined, input);
 				}
 			}
 		});

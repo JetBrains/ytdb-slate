@@ -18,7 +18,7 @@
  *   threads.ts  — ThreadManager: queueing, dispatch lifecycle
  *   tools.ts    — thread / threads / episode tools
  *   handoff.ts  — absolute-token context-budget auto-pause (with threshold-
- *                 compaction intercept) + fresh-session handoff
+ *                 compaction intercept) + same-session handoff reset and adoption of saved successor sessions
  *   base-model.ts — the orchestrator's base model/effort, excluding slate's own
  *                 failover fallbacks (what a new worker thread defaults to)
  *   logical-model-runtime.ts — frozen parent-session policy and recovery state
