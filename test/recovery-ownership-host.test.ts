@@ -2894,9 +2894,19 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 for (const scenario of [
   "quit", "reload", "new", "resume", "fork", "partial reply", "double persistence failure",
   "provider name on quit", "provider name on reload", "shutdown handler on reload",
+  "active quit", "active quit after retry", "active quit with save failure", "active quit with cleanup failure",
+  "abort starting run", "abort later run", "active compaction", "late admission",
+  "normal end", "idle abort", "idle compaction", "automatic compaction", "retry wait Escape",
 ] as const) {
   const providerName = scenario.startsWith("provider name");
   const handlerFailure = scenario === "shutdown handler on reload";
+  const activeQuit = scenario.startsWith("active quit");
+  const activeAbort = scenario === "abort starting run" || scenario === "abort later run" || scenario === "active compaction";
+  const afterRetry = scenario === "active quit after retry";
+  const lateAdmission = scenario === "late admission";
+  const survives = scenario === "normal end" || scenario === "idle abort" || scenario === "idle compaction" ||
+    scenario === "automatic compaction" || scenario === "retry wait Escape";
+  const retryEscape = scenario === "retry wait Escape";
   const transition = scenario === "partial reply" || scenario === "double persistence failure" || scenario === "provider name on quit"
     ? "quit" : scenario === "provider name on reload" || scenario === "shutdown handler on reload" ? "reload" : scenario;
   test(`real Pi retires independent running and waiting actions on ${scenario}`, { timeout: 12_000 }, async (t) => {
@@ -2913,6 +2923,13 @@ for (const scenario of [
     const shutdownError = "WORKER_DIAG_01" + "x".repeat(1_000);
     const requested = deferred(), stopped = deferred(), workerExit = deferred();
     const closeEntered = deferred(), closeExit = deferred();
+    const mainEntered = deferred(), mainExit = deferred();
+    const executionSignals: AbortSignal[] = [];
+    const mainSettlements: boolean[] = [];
+    const compactionReasons: string[] = [];
+    let mainCalls = 0;
+    let mainRequest = false;
+    let shutdown = false;
     const partial = scenario === "partial reply" || scenario === "double persistence failure";
     const previousAgent = process.env.PI_CODING_AGENT_DIR, previousOffline = process.env.PI_OFFLINE;
     process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -2934,6 +2951,20 @@ const state = (globalThis as any)[Symbol.for(${JSON.stringify(slot)})];
 export default (pi: any) => {
   slate(pi);
   pi.on("session_start", (_event: any, ctx: any) => { state.ctx = ctx; });
+  pi.on("agent_start", (_event: any, ctx: any) => state.execution?.(ctx.signal));
+  pi.on("session_shutdown", () => state.shutdown?.());
+  pi.on("agent_settled", event => state.settled(event.aborted));
+  if (${lateAdmission}) pi.registerTool({ name: "late_admit", label: "Late admission", description: "Admit a worker after release.",
+    parameters: { type: "object", properties: {} }, async execute() {
+      await state.admit();
+      return { content: [{ type: "text", text: "Worker admitted." }] };
+    } });
+  if (${scenario === "idle compaction" || scenario === "automatic compaction" || scenario === "active compaction"})
+    pi.on("session_before_compact", event => {
+      state.compaction(event.reason);
+      return { compaction: { summary: "Fixture compaction", firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore } };
+    });
   const original = ThreadManager.prototype.getConfig;
   ThreadManager.prototype.getConfig = function () {
     const value = original.call(this);
@@ -2942,7 +2973,43 @@ export default (pi: any) => {
   };
 };`);
     const model = { ...matrixModel("independent-host", "worker"), reasoning: false };
+    Object.assign(state, {
+      execution(signal: AbortSignal) { executionSignals.push(signal); },
+      shutdown() { shutdown = true; },
+      settled(aborted: boolean) { mainSettlements.push(aborted); },
+      compaction(reason: string) { compactionReasons.push(reason); },
+    });
     const stream: ProviderStreams["streamSimple"] = (selected, _context, options) => {
+      if (mainRequest) {
+        const request = ++mainCalls;
+        const events = createAssistantMessageEventStream();
+        const output = matrixMessage(selected, "text");
+        if ((afterRetry || retryEscape) && request === 1) {
+          output.stopReason = "error";
+          output.errorMessage = "429 rate limit";
+          events.push({ type: "error", reason: "error", error: output });
+          events.end();
+        } else if (lateAdmission) {
+          output.stopReason = "toolUse";
+          output.content = [{ type: "toolCall", id: "late-admission", name: "late_admit", arguments: {} }];
+          events.push({ type: "done", reason: "toolUse", message: output });
+          events.end();
+        } else if (activeQuit) {
+          output.stopReason = "toolUse";
+          output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
+            arguments: { task: "Wait for the slot", description: "Wait for the slot", model: "fixture", reason: "Check quit", type: "general" } }];
+          events.push({ type: "done", reason: "toolUse", message: output });
+          events.end();
+        } else {
+          mainEntered.resolve();
+          if (scenario === "automatic compaction") output.usage.input = output.usage.totalTokens = 99_950;
+          void mainExit.promise.then(() => {
+            events.push({ type: "done", reason: "stop", message: output });
+            events.end();
+          });
+        }
+        return events;
+      }
       assert.ok(options?.signal);
       signals.push(options.signal);
       options.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
@@ -2984,7 +3051,7 @@ export default (pi: any) => {
     } } }));
     const factory: CreateAgentSessionRuntimeFactory = async (args) => {
       const services = await createAgentSessionServices({ cwd: args.cwd, agentDir, modelRuntime,
-        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }, { projectTrusted: true }),
+        settingsManager: SettingsManager.inMemory({ compaction: { enabled: scenario === "automatic compaction", keepRecentTokens: 8, reserveTokens: 100 }, retry: { enabled: afterRetry || retryEscape, maxRetries: 1, baseDelayMs: retryEscape ? 500 : 1 } }, { projectTrusted: true }),
         resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture] } });
       const result = await createAgentSessionFromServices({ ...args, services, model });
       await result.session.bindExtensions({ mode: "print" });
@@ -2992,10 +3059,17 @@ export default (pi: any) => {
     };
     const outgoing = SessionManager.create(cwd, join(root, "sessions"));
     outgoing.appendMessage({ role: "user", content: "Persist the parent session.", timestamp: Date.now() });
+    if (scenario === "idle compaction" || scenario === "automatic compaction" || scenario === "active compaction") {
+      for (let i = 0; i < 3; i++) {
+        outgoing.appendMessage(matrixMessage(model, "text"));
+        outgoing.appendMessage({ role: "user", content: `Earlier question ${i}`, timestamp: Date.now() });
+      }
+    }
     const runtime = await createAgentSessionRuntime(factory, { cwd, agentDir, sessionManager: outgoing });
     let finished = false;
     let change: Promise<void> | undefined;
     let disposal: Promise<void> | undefined;
+    let mainPrompt: Promise<void> | undefined;
     const disposeRuntime = () => disposal ??= runtime.dispose();
     try {
       assert.ok(state.manager && state.ctx, JSON.stringify(runtime.diagnostics));
@@ -3026,6 +3100,16 @@ export default (pi: any) => {
         };
         records.closeWorker = async (id, worker) => { await close(id, worker); throw new Error("quit fixture close"); };
       }
+      const prompt = () => {
+        mainRequest = true;
+        mainPrompt = runtime.session.prompt("Run the main session fixture.");
+        void mainPrompt.catch(() => {});
+      };
+      if (scenario === "abort starting run") {
+        prompt();
+        await within(mainEntered.promise, "main execution");
+        mainRequest = false;
+      }
       const running = await owner.dispatchIndependent(opts, ctx);
       await within(requested.promise, "independent provider handover");
       const worker = records.live.get(running.id) as typeof runtime.session;
@@ -3043,6 +3127,95 @@ export default (pi: any) => {
         }
         return emit(event);
       });
+      if (lateAdmission) {
+        const releaseTool = mainExit;
+        let late: Awaited<ReturnType<ThreadManager["dispatchIndependent"]>> | undefined;
+        Object.assign(state, { async admit() {
+          mainEntered.resolve();
+          await within(releaseTool.promise, "release the joined tool");
+          late = await owner.dispatchIndependent(opts, ctx);
+          assert.equal(records.store.threads.get(late.id)?.status, "queued");
+        } });
+        prompt();
+        await within(mainEntered.promise, "the joined tool starts");
+        change = runtime.session.abort();
+        await within(stopped.promise, "initial stop reaches the slot holder");
+        releaseTool.resolve();
+        await within(change, "settlement joins the late admission");
+        assert.ok(late);
+        await assert.rejects(late.terminal, /cancelled because the main run was aborted/);
+        assert.deepEqual(mainSettlements, [true]);
+        workerExit.resolve();
+        await assert.rejects(running.terminal, /cancelled because the main run was aborted/);
+        return;
+      }
+      if (survives) {
+        if (scenario === "idle abort") await runtime.session.abort();
+        else if (scenario === "idle compaction") await runtime.session.compact();
+        else {
+          if (retryEscape) runtime.session.subscribe(event => {
+            if (event.type === "auto_retry_start") queueMicrotask(() => runtime.session.abortRetry());
+          });
+          prompt();
+          mainExit.resolve();
+          await within(mainPrompt!, "the main run settles without an abort");
+          assert.deepEqual(mainSettlements, [false]);
+          assert.equal(mainCalls, 1);
+        }
+        assert.equal(signals[0]?.aborted, false);
+        assert.equal(owner.occupancy().running.length, 1);
+        assert.deepEqual(compactionReasons, scenario === "idle compaction" ? ["manual"] : scenario === "automatic compaction" ? ["threshold"] : []);
+        return;
+      }
+      if (activeQuit || activeAbort) {
+        if (scenario === "active quit with save failure") {
+          const save = records.store.save.bind(records.store);
+          records.store.save = () => {
+            if (records.store.threads.get(running.id)?.status === "cancelled") throw new Error("active quit save fault");
+            save();
+          };
+        }
+        t.mock.method(worker.extensionRunner, "emit", async (event: Parameters<typeof emit>[0]) => {
+          if (event.type === "session_shutdown") {
+            closeEntered.resolve();
+            await closeExit.promise;
+            if (scenario === "active quit with cleanup failure") throw new Error("active quit cleanup fault");
+          }
+          return emit(event);
+        });
+        const waiting = activeAbort ? await owner.dispatchIndependent(opts, ctx) : undefined;
+        if (scenario !== "abort starting run") prompt();
+        if (activeQuit) {
+          await waitUntil(() => owner.occupancy().waiting === 1, "blocking thread to wait for the only slot");
+          assert.equal(mainCalls, afterRetry ? 2 : 1);
+          assert.equal(new Set(executionSignals).size, afterRetry ? 2 : 1);
+          change = disposeRuntime().then(() => { finished = true; });
+        } else {
+          await within(mainEntered.promise, "main execution");
+          change = scenario === "active compaction"
+            ? runtime.session.compact().then(() => assert.deepEqual(compactionReasons, ["manual"]))
+            : runtime.session.abort();
+        }
+        await within(stopped.promise, "main abort to stop the independent worker before shutdown");
+        assert.equal(shutdown, false);
+        if (waiting) {
+          await assert.rejects(waiting.terminal, /cancelled because the main run was aborted/);
+          assert.equal(records.store.threads.get(waiting.id)?.outcomeReason, "cancelled because the main run was aborted");
+        }
+        workerExit.resolve();
+        mainExit.resolve();
+        await within(closeEntered.promise, "worker cleanup after main abort");
+        assert.equal(finished, false);
+        assert.equal(shutdown, false);
+        closeExit.resolve();
+        await within(change, "active quit or abort to finish");
+        await assert.rejects(running.terminal, /cancelled because the main run was aborted/);
+        assert.equal(records.store.threads.get(running.id)?.outcomeReason, "cancelled because the main run was aborted");
+        if (activeQuit) assert.equal(shutdown, true);
+        if (scenario === "active quit with save failure") assert.match(warnings.join(""), /save cancelled state failed: active quit save fault/);
+        if (scenario === "active quit with cleanup failure") assert.match(warnings.join(""), /worker extension shutdown failed: active quit cleanup fault/);
+        return;
+      }
       const waiting = await owner.dispatchIndependent(opts, ctx);
       const path = outgoing.getSessionFile()!, leaf = outgoing.getLeafId()!;
       const parentStates = SessionManager.open(path).getBranch().filter((entry) => entry.type === "custom" && entry.customType === "slate-state");
@@ -3050,7 +3223,8 @@ export default (pi: any) => {
         quit: disposeRuntime, reload: () => runtime.session.reload(), new: () => runtime.newSession(),
         resume: () => runtime.switchSession(path), fork: () => runtime.fork(leaf, { position: "at" }),
       };
-      change = operations[transition]().then(() => { finished = true; });
+      assert.ok(transition in operations);
+      change = operations[transition as keyof typeof operations]().then(() => { finished = true; });
       await within(stopped.promise, "owner stop at the provider");
       await assert.rejects(owner.dispatchIndependent(opts, ctx), /teardown/);
       await assert.rejects(waiting.terminal, /cancelled during session teardown/);
@@ -3137,10 +3311,12 @@ export default (pi: any) => {
         }
       }
     } finally {
+      mainExit.resolve();
       workerExit.resolve();
       closeExit.resolve();
       try {
         if (change !== undefined) await within(change.catch(() => {}), "fixture transition");
+        if (mainPrompt !== undefined) await within(mainPrompt.catch(() => {}), "main prompt");
       } finally {
         await within(disposeRuntime(), "fixture disposal");
       }
@@ -3953,7 +4129,7 @@ for (const scenario of [
 	"numbered command", "early deferred rejection", "continuation rejection", "reload before reset",
 	"retry stopped with queued input", "retry stopped then continued", "retry completed with queued input",
 	"null brief", "numeric brief", "invalid second call", "slow input", "run during compaction",
-	"state save alone", "purpose write alone", "second normal reset", "second hard reset",
+	"state save alone", "purpose write alone", "second normal reset", "second hard reset", "counted resets", "counted resets with executing worker",
 	"early deferred no auth", "quit during compaction", "replace during compaction", "foreign worker tool", "cancelled purpose reused",
 	"marker consumed", "queued commands", "late registrations", "consumed input", "rejected input",
 	"redacted marker after abort", "redacted marker on success", "reload flag off", "direct disposal",
@@ -3989,7 +4165,45 @@ for (const scenario of [
 		const userRetry = scenario === "retry stopped with steer" || scenario === "retry stopped with follow-up";
 		const retries = stopped || queuedRetry || scenario === "retry exhausted" || scenario === "retry success" || scenario === "retry live delay";
 		const saveFailure = scenario === "save failures" || scenario === "state save alone" || scenario === "purpose write alone";
+		const executing = scenario === "counted resets with executing worker";
+		const counted = scenario === "counted resets" || executing;
 		const secondReset = scenario === "second normal reset" || scenario === "second hard reset" || scenario === "run from storage hook" || scenario === "start spans storage";
+		const workerRelease = [deferred(), deferred()];
+		const workerEntered = [deferred(), deferred()];
+		const closeEntered = deferred(), closeRelease = deferred();
+		type IndependentAction = Awaited<ReturnType<ThreadManager["dispatchIndependent"]>>;
+		const workerResults: IndependentAction[] = [];
+		let stoppedWaiter: IndependentAction | undefined;
+		let waitingAtReset: number | undefined;
+		const countedState: { manager?: ThreadManager; ctx?: ExtensionToolContext; tools: Map<string, ToolDefinition> } = { tools: new Map() };
+		const key = Symbol.for("slate-counted-resets");
+		const capture = join(root, "capture.ts");
+		if (counted) {
+			const scope = globalThis as Record<symbol, unknown>;
+			scope[key] = countedState;
+			t.after(() => {
+				for (const release of workerRelease) release.resolve();
+				closeRelease.resolve();
+				delete scope[key];
+			});
+			writeFileSync(capture, `
+import slate from ${JSON.stringify(resolve("extension/index.ts"))};
+import { ThreadManager } from ${JSON.stringify(resolve("extension/threads.ts"))};
+const state = (globalThis as any)[Symbol.for("slate-counted-resets")];
+export default (pi: any) => {
+  const getConfig = ThreadManager.prototype.getConfig;
+  ThreadManager.prototype.getConfig = function () {
+    const config = getConfig.call(this);
+    if (config.workflow?.asyncThreadScheduling) state.manager = this;
+    return config;
+  };
+  slate({ ...pi, registerTool(tool: any) {
+    state.tools.set(tool.name, tool);
+    pi.registerTool(tool);
+  } });
+  pi.on("session_start", (_event: any, ctx: any) => { state.ctx = ctx; });
+};`);
+		}
 		const replaceBrief = scenario === "second call after input" || scenario === "input after second call";
 		const beforeSummary = scenario === "run before summary";
 		const overlap = scenario === "run during compaction" || scenario === "held overlap settlement";
@@ -4013,7 +4227,11 @@ for (const scenario of [
 		const retry = { enabled: recovery || retries || overflow, maxRetries: recovery ? 0 : 1, baseDelayMs: stopped && !extensionRetry && !userRetry && scenario !== "retry stopped then continued" ? 500 : queuedRetry || userRetry ? 30 : 1 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: scenario === "retry live delay" ? { ...retry, baseDelayMs: 500 } : scenario === "live retry disabled foreign edit" ? { ...retry, enabled: true } : retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
-			workflow: { inSessionHandoff: scenario !== "disabled" },
+			workflow: { inSessionHandoff: scenario !== "disabled", asyncThreadScheduling: counted || undefined },
+			...(counted ? { maxConcurrent: executing ? 1 : 2, router: { models: { include: [], add: [{
+				model: "counted-worker", capabilityRating: 50, costRating: 50, effort: "off", guidelines: [], cautions: [],
+				preferredProvider: "counted-worker", providers: { "counted-worker": "worker" },
+			}] } } } : {}),
 			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
 			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
 				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
@@ -4109,15 +4327,30 @@ for (const scenario of [
 		writeFileSync(join(root, "note.txt"), "batch read result\n");
 		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
 		const alternate = { ...model, provider: "handoff-alternate", api: "handoff-alternate", id: "alternate" };
-		for (const route of [model, alternate]) modelRuntime.registerNativeProvider(createProvider({ id: route.provider, models: [route], api: { stream, streamSimple: stream }, auth: { apiKey: {
-			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
-			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
-		} } }));
+		const worker = { ...model, provider: "counted-worker", api: "counted-worker", id: "worker", reasoning: false };
+		let workerCalls = 0;
+		const workerStream: ProviderStreams["streamSimple"] = selected => {
+			const index = workerCalls++;
+			const output = createAssistantMessageEventStream();
+			workerEntered[index]?.resolve();
+			void (workerRelease[index]?.promise ?? Promise.resolve()).then(() => {
+				output.push({ type: "done", reason: "stop", message: matrixMessage(selected, "text", "Worker finished after admission.") });
+				output.end();
+			});
+			return output;
+		};
+		for (const route of counted ? [model, alternate, worker] : [model, alternate]) {
+			const selectedStream = route === worker ? workerStream : stream;
+			modelRuntime.registerNativeProvider(createProvider({ id: route.provider, models: [route], api: { stream: selectedStream, streamSimple: selectedStream }, auth: { apiKey: {
+				name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+				async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+			} } }));
+		}
 		const makeServices = () => createAgentSessionServices({
 			cwd: root, agentDir, modelRuntime,
 			settingsManager: SettingsManager.inMemory({ retry, compaction: { enabled: overflow, keepRecentTokens: scenario === "short history" ? 20_000 : 8 } }, { projectTrusted: true }),
 			resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [
-				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), resolve("extension/index.ts"),
+				...(scenario === "foreign worker tool" ? [foreign] : []), ...(redactMarker ? [redactor] : []), counted ? capture : resolve("extension/index.ts"),
 			], extensionFactories: [{
 				name: "observe-normal-reset", factory(pi) {
 					if (requestDuringTool) pi.registerTool({ name: "read", label: "Held read", description: "Wait for the request.", parameters: Type.Object({}), async execute() {
@@ -4157,6 +4390,10 @@ for (const scenario of [
 					});
 					pi.on("tool_result", async (event, ctx) => {
 						if (event.toolName !== "handoff" || event.isError) return;
+						if (counted && !executing) {
+							workerRelease[0]!.resolve();
+							await within(workerResults[0]!.terminal, "worker completes after acceptance and before storage");
+						}
 						if (scenario === "consumed input") await session.prompt("undelivered prompt");
 						if (scenario === "rejected input") {
 							await assert.rejects(session.prompt("undelivered prompt"), /already processing/i);
@@ -4282,6 +4519,41 @@ for (const scenario of [
 		} });
 		host.setRebindSession(bind);
 		await bind(session);
+		if (counted) {
+			const { manager, ctx } = countedState;
+			assert.ok(manager && ctx);
+			for (let index = 0; index < (executing ? 1 : 2); index++) {
+				workerResults.push(await manager.dispatchIndependent({ task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
+				await within(workerEntered[index]!.promise, "independent worker starts");
+			}
+			const waiter = await manager.dispatchIndependent({ task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
+			assert.equal(manager.occupancy().waiting, 1);
+			if (executing) {
+				stoppedWaiter = waiter;
+				const occupancy = manager.occupancy.bind(manager);
+				const { slotWaiters } = manager as unknown as { slotWaiters: Map<string, AbortSignal> };
+				t.mock.method(manager, "occupancy", () => {
+					if (waitingAtReset !== undefined) return occupancy();
+					manager.stopIndependent(waiter.id);
+					assert.equal(slotWaiters.get(waiter.id)?.aborted, true, "the stopped waiter is still registered");
+					const count = occupancy();
+					waitingAtReset = count.waiting;
+					return count;
+				});
+			} else {
+				manager.stopIndependent(waiter.id);
+				await assert.rejects(waiter.terminal, /cancelled by the session owner/);
+				const owned = manager as unknown as { closeWorker(id: string, worker: unknown): Promise<void> };
+				const close = owned.closeWorker.bind(manager);
+				t.mock.method(owned, "closeWorker", async (id: string, worker: unknown) => {
+					if (id === workerResults[1]!.id) {
+						closeEntered.resolve();
+						await closeRelease.promise;
+					}
+					await close(id, worker);
+				});
+			}
+		}
 		assert.equal(session.getActiveToolNames().includes("handoff"), scenario !== "disabled" && scenario !== "foreign worker tool");
 		let retryStarts = 0;
 		let stoppedWait = false;
@@ -4670,6 +4942,55 @@ for (const scenario of [
 			assert.match(requests[1]!.join("\n"), /slow new input/);
 			assert.equal(continuationRequests, 0);
 			assert.doesNotMatch(notices.join("\n"), /cancelled/);
+			return;
+		}
+		if (counted) {
+			await waitUntil(() => requests.length === 2, "the normal reset continues");
+			await within(session.waitForIdle(), "the normal reset continuation settles");
+			if (executing) {
+				assert.equal(waitingAtReset, 0, "the reset count excludes a stopped waiter before its finalizer");
+				await assert.rejects(stoppedWaiter!.terminal, /cancelled by the session owner/);
+			} else {
+				workerRelease[1]!.resolve();
+				await within(closeEntered.promise, "the finished worker still holds a slot");
+			}
+			for (let i = 0; i < 3; i++) {
+				sessionManager.appendMessage({ role: "user", content: `history for hard reset ${i}`, timestamp: Date.now() });
+			}
+			await within(session.prompt("/slate handoff --hard"), "hard reset command");
+			await waitUntil(() => requests.length >= 3, "the hard reset continues");
+			await within(session.waitForIdle(), "the hard reset continuation settles");
+			const stored = sessionManager.getEntries().filter(entry => entry.type === "compaction");
+			assert.equal(stored.length, 2);
+			for (const [index, kind] of ["normal", "hard"].entries()) {
+				assert.match(stored[index]!.summary, new RegExp(`A ${kind} handoff reset.*\\n\\nThreads still in progress: 1\\.`));
+				assert.ok(requests[index + 1]![0]?.includes(JSON.stringify(stored[index]!.summary).slice(1, -1)));
+			}
+			assert.equal(countedState.manager!.occupancy().running.length, 1);
+			if (executing) {
+				const pending = workerResults[0]!;
+				assert.equal(countedState.manager!.inspectionThread(pending.id)?.status, "running");
+				workerRelease[0]!.resolve();
+				const result = await within(pending.terminal, "executing worker completes after hard reset");
+				assert.equal(result.thread.status, "successful");
+				assert.match(result.episodeText, /Worker finished after admission/);
+				return;
+			}
+			const pending = workerResults[1]!;
+			const record = countedState.manager!.inspectionThread(pending.id);
+			assert.equal(record?.status, "successful");
+			const { tools, ctx } = countedState;
+			assert.ok(ctx);
+			const resultTool = tools.get("thread_result")!;
+			const list = await tools.get("threads")!.execute("list", {}, undefined, undefined, ctx);
+			assert.match(extractContextText({ messages: [list] }), /Threads: 3\. Queued: 0\. Running: 0\. Successful: 2\. Failed: 0\. Cancelled: 1\./);
+			const pendingResult = await resultTool.execute("pending", { id: pending.id }, undefined, undefined, ctx);
+			assert.partialDeepStrictEqual(pendingResult.details, { status: "successful", complete: false });
+			closeRelease.resolve();
+			await within(pending.terminal, "worker finishes after both resets");
+			const result = await resultTool.execute("finished", { id: pending.id }, undefined, undefined, ctx);
+			assert.partialDeepStrictEqual(result.details, { status: "successful", complete: true });
+			assert.match(extractContextText({ messages: [result] }), /Worker finished after admission/);
 			return;
 		}
 		if (secondReset) {
