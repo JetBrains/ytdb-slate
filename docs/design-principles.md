@@ -409,7 +409,7 @@ See the [configuration reference](configuration.md).
 Slate loads four internal worker components, even if the allowlist is empty: step tool, reminder, nested-call lifecycle and codemode.
 Slate joins every admitted nested tool call during settlement.
 Codemode is a Pi tool that runs JavaScript that calls other tools.
-If it is not available at startup, the action fails before its task.
+If `codemode` or `codemode_cancel` is not active at startup, the action fails.
 These components supply no dispatch tools.
 
 Selection applies to a **load unit**, meaning one entry file or one package directory that pi loads as a whole.
@@ -437,7 +437,7 @@ Three load-time barriers limit which host extensions can load:
    Pi allows an extension tool to replace a same-named built-in.
 
 The built-in tool lists do not limit `codemode` or `codemode_cancel`.
-Slate warns if any extension later turns `codemode` off.
+Slate warns if `codemode` is turned off later.
 
 Exclusion happens before loading the unit.
 Loading an extension activates its event handlers, tools, and flags.

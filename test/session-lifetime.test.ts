@@ -80,6 +80,8 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     extensionRunner: { async emit() {}, createToolContext() {} },
     _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
     _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
     _executeNestedToolCall() {},
     dispose() { counter.disposed++; },
     async setModel(model: unknown) { (this as { model?: unknown }).model = model; return true; },

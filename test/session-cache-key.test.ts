@@ -84,6 +84,8 @@ function workerSessionStub(initialModel?: unknown) {
     extensionRunner: { async emit() {}, onError() { return () => {}; }, createToolContext() {} },
     _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
     _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
     _executeNestedToolCall() {},
     dispose() {},
     async setModel() {},

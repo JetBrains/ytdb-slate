@@ -296,6 +296,7 @@ test("command preservation leaves unequal occupied bytes unchanged and prevents 
     const results = session.messages.filter(message => message.role === "toolResult");
     assert.deepEqual(results.map(message => message.toolName), ["codemode"]);
     assert.match(JSON.stringify(results[0]!.content), /occupied/);
+    assert.match(JSON.stringify(results[0]!.content), /EXIT:[1-9]\d*/);
     assert.equal(copyWasVerified(requests[1]!, designHash(original)), false);
   });
 });

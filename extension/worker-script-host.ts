@@ -12,10 +12,12 @@ type RunNested = (call: Awaited<ReturnType<ExecuteNested>>["toolCall"], parent: 
 type NestedOutcome = Awaited<ReturnType<ExecuteNested>>;
 type ScriptCall = NonNullable<ReturnType<WorkerScripts["admit"]>>;
 type NestedScope = { nextId: number };
-type CallRecord = { state: "queued" | "open" | "closed"; scope?: NestedScope; root?: true; owner?: string; scriptCall?: ScriptCall; skipped?: NestedOutcome };
+type CallRecord = { state: "queued" | "open" | "closed"; scope?: NestedScope; root?: true; owner?: string; scriptCall?: ScriptCall; skipped?: NestedOutcome; direct?: CallRecord };
 const CALLER = Symbol("nested caller");
+const SOURCE = Symbol("nested cancellation source");
 type NestedOptions = NonNullable<Parameters<ExecuteNested>[3]> & {
 	[CALLER]?: { record: CallRecord; signal: AbortSignal | undefined };
+	[SOURCE]?: AbortSignal;
 };
 type NestedRunner = {
 	scopes: Map<string, NestedScope>;
@@ -108,7 +110,7 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 					return update?.(partial);
 				} : update);
 				return await (shellStop && record?.owner && signal && call.name === "bash"
-					? shellStop.run(record.owner, signal, run) : run());
+					? shellStop.run(record.owner, signal, run, () => record.direct?.state === "open") : run());
 			} finally {
 				record?.scriptCall?.closed();
 				if (record) record.state = "closed";
@@ -177,6 +179,8 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	const execute = (parent: string, name: string, args: Parameters<ExecuteNested>[2], options?: NestedOptions, scriptCall?: ScriptCall): ReturnType<ExecuteNested> => {
 		const caller = options?.[CALLER];
 		const record: CallRecord = { state: "queued", owner: caller?.record.owner, scriptCall };
+		if (scriptCall && scripts.direct(parent)) record.direct = record;
+		else if (caller?.signal === options?.[SOURCE]) record.direct = caller?.record.direct;
 		const signal = AbortSignal.any(options?.signal ? [options.signal] : []);
 		calls.set(signal, record);
 		const scopes = scopeMap();
@@ -245,10 +249,12 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		try {
 			const source = options?.signal;
 			const signal = source ? AbortSignal.any([source, admission.signal]) : admission.signal;
+			// Pi aborts each open direct call when its script ends. The first abort
+			// stops every shell that still inherits cancellation from such a call.
 			const endScriptCalls = shellStop && source && scripts.direct(parent)
-				? () => shellStop.stopOwners(new Set([parent])) : undefined;
+				? () => shellStop.stopScriptEnd(parent) : undefined;
 			if (endScriptCalls) source!.addEventListener("abort", endScriptCalls, { once: true });
-			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }, admission))
+			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal, [SOURCE]: source }, admission))
 				.finally(() => { if (endScriptCalls) source!.removeEventListener("abort", endScriptCalls); });
 			failed = result.isError;
 			return result;

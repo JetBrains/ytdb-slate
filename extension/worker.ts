@@ -753,38 +753,52 @@ export async function openWorkerSession(opts: {
 		}
 		return owner === WORKER_STEP_SOURCE && session.getActiveToolNames().includes(WORKER_STEP_TOOL);
 	};
-	const scriptToolsReady = () => OWNED_SCRIPT_TOOLS.every(name =>
-		session.getActiveToolNames().includes(name) && session.getAllTools().some(tool => tool.name === name && tool.sourceInfo.path === codemodePath));
+	const ownsScriptTool = (name: string) => session.getAllTools().some(tool => tool.name === name && tool.sourceInfo.path === codemodePath);
+	const scriptToolsReady = () => ownedCodemode && OWNED_SCRIPT_TOOLS.every(name =>
+		session.getActiveToolNames().includes(name) && ownsScriptTool(name));
 	const missingScriptTools = () => {
 		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "Slate must own active codemode and codemode_cancel tools");
 		return new Error(`slate: required worker script tools are unavailable — ${sanitizeForNotify(reason)}`);
 	};
-	let startupValidated = false;
+	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";
+	let firstTaskPrepared = false;
+	let scriptToolRefusal: Error | undefined;
 	let warnedScriptLoss = false;
 	// Hidden declarations leave the tools active. This hook remains installed when both script tools leave the loadout.
 	const loadout = session as unknown as {
 		_applyToolLoadout?(names: string[]): { name: string }[];
 		_hiddenDeclarations: Set<string>;
 	};
-	const applyLoadout = loadout._applyToolLoadout?.bind(session);
-	if (applyLoadout) loadout._applyToolLoadout = names => {
-		const active = applyLoadout(names);
-		loadout._hiddenDeclarations.add("bash");
-		if (startupValidated && !warnedScriptLoss && !active.some(tool => tool.name === "codemode")) {
-			warnedScriptLoss = true;
-			warn("slate: codemode became unavailable during the worker action.");
+	const bindLoadout = () => {
+		if (typeof loadout._applyToolLoadout !== "function" || !(loadout._hiddenDeclarations instanceof Set)) {
+			throw new Error("Pi worker tool loadout is missing _applyToolLoadout or _hiddenDeclarations");
 		}
-		return active;
+		const applyLoadout = loadout._applyToolLoadout.bind(session);
+		loadout._applyToolLoadout = names => {
+			const active = applyLoadout(names);
+			loadout._hiddenDeclarations.add("bash");
+			if (firstTaskPrepared && !warnedScriptLoss && (!active.some(tool => tool.name === "codemode") || !ownsScriptTool("codemode"))) {
+				warnedScriptLoss = true;
+				warn("slate: codemode became unavailable during the worker action.");
+			}
+			return active;
+		};
+	};
+	const checkRequestTools = () => {
+		if (firstTaskPrepared) return;
+		if (!scriptToolsReady()) scriptToolRefusal ??= missingScriptTools();
+		if (scriptToolRefusal) throw scriptToolRefusal;
 	};
 	const prepareRequest = session.agent.prepareRequest?.bind(session.agent);
 	session.agent.prepareRequest = async (request, signal) => {
-		if (!startupValidated && (!ownedCodemode || !scriptToolsReady())) throw missingScriptTools();
+		checkRequestTools();
 		const prepared = await prepareRequest?.(request, signal);
 		const executable = stepAvailable() ? session.agent.state.tools.find(tool => tool.name === WORKER_STEP_TOOL) : undefined;
 		step.capture(executable !== undefined && (prepared?.context ?? request.context).tools?.includes(executable) === true);
+		checkRequestTools();
+		if (lifecyclePhase === "running") firstTaskPrepared = true;
 		return prepared ?? undefined;
 	};
-	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";
 	const startupErrors: string[] = [];
 	let startupPromise: Promise<void> | undefined;
 	let settlementPromise: Promise<void> | undefined;
@@ -933,6 +947,7 @@ export async function openWorkerSession(opts: {
 		// Worker extension registrations flush during AgentSession construction.
 		// Compare the realized union only after createAgentSession returns and
 		// before extension startup can select a route or issue the first request.
+		bindLoadout();
 		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn);
 		inheritHostProviderRegistrations(ctx.modelRegistry, session.modelRuntime);
 	} catch (error) {
@@ -979,8 +994,7 @@ export async function openWorkerSession(opts: {
 				`slate: refusing to start worker — selected extension(s) registered tool(s) during startup that overwrite a slate or pi built-in tool: ${startupCollisions.join(", ")}`,
 			);
 		}
-		if (!ownedCodemode || !scriptToolsReady()) throw missingScriptTools();
-		startupValidated = true;
+		checkRequestTools();
 		if (shutdownPromise === undefined) lifecyclePhase = "running";
 	});
 	// The action installs its event capture before session_start can submit work.

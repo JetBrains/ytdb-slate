@@ -25,6 +25,7 @@ const { ThreadManager } = await import("../extension/threads.ts");
 const { loadConfig } = await import("../extension/config.ts");
 const {
   REVIEWER_CHARTER,
+  openWorkerSession,
   workerPreamble,
   changeGuidance,
   WORKER_PREAMBLE,
@@ -118,12 +119,14 @@ test("real worker assembly delivers the charter only to review thread types", { 
     model: undefined,
     thinkingLevel: "medium",
     modelRuntime: { getRegisteredProviderIds: () => [] },
-    async bindExtensions() {},
+    async bindExtensions() {}, async abort() {}, async waitForIdle() {},
     extensionRunner: { async emit() {}, createToolContext() {} },
     dispose() {},
     subscribe() { return () => {}; },
     _findLastAssistantMessage() { return undefined; },
     _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
     _executeNestedToolCall() {},
     getActiveToolNames: () => ["codemode", "codemode_cancel"],
     getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
@@ -151,6 +154,14 @@ test("real worker assembly delivers the charter only to review thread types", { 
   ];
 
   try {
+    const privateMembers = fakeSession as unknown as Record<string, unknown>;
+    for (const member of ["_applyToolLoadout", "_hiddenDeclarations"]) {
+      const value = privateMembers[member];
+      delete privateMembers[member];
+      try { await assert.rejects(openWorkerSession({ ctx }), /Pi worker tool loadout is missing/); }
+      finally { privateMembers[member] = value; }
+    }
+    opened.length = 0;
     assert.ok(
       cases.some(([type, hasCharter]) => type === undefined && hasCharter === false),
       "cases include the untyped legacy thread",
@@ -231,6 +242,8 @@ test("public dispatch delivers selected guidance to the worker loader and leaves
           agent: { state: { tools: [] }, streamFunction: async () => ({}) },
           subscribe: () => () => {}, async abort() {}, async waitForIdle() {},
           async bindExtensions() {}, extensionRunner: { async emit() {} }, dispose() {},
+          _hiddenDeclarations: new Set<string>(),
+          _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
         } as unknown as WorkerSession };
       };
       const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);

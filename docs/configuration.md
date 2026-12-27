@@ -422,10 +422,15 @@ When a heartbeat wakes a waiting worker, it adds a model request and its cost.
 
 Nested tool events use a parent identifier that differs from the `codemode` call identifier.
 Extensions must not rely on the form of the parent identifier.
+A refused direct `bash` call reaches `tool_call` and `tool_execution_*` handlers.
+It does not reach `tool_result` handlers.
+A `bash` call from a script reaches all of these handlers.
+Its result does not enter the history as a separate message.
 
 A selected extension that first registers `codemode` or `codemode_cancel` at worker startup makes startup fail.
 The action also fails before its task if either script tool is missing, inactive or not owned by Slate.
-If an extension later turns `codemode` off, the action result shows one warning.
+The first task request requires both active tools to belong to Slate.
+After that request, the action result shows one warning if `codemode` becomes inactive or another extension owns it.
 Pi keeps `bash` registered and uses the live tool selection to decide whether scripts can call it.
 The worker does not see a direct `bash` declaration.
 A tool that the worker calls directly cannot forward to `bash`.
@@ -447,6 +452,7 @@ Slate allows one second to find and stop the process trees for one cancellation.
 Slate reports a warning if it cannot complete the search.
 Pi then signals the shell's process group, a set of processes that receive one signal together.
 Pi alone handles the `bash` timeout value.
+When a forwarding tool starts a shell without waiting for it, the shell continues after the script returns and the action waits for it.
 A process that leaves the tree before Slate finds it can survive.
 A job left running with `&` can outlive its shell.
 Slate cannot stop programs on another computer or programs that run as another user.

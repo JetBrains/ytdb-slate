@@ -9,7 +9,7 @@ const OWNED_SOURCE = `<inline:${WORKER_CODEMODE_COMPONENT_NAME}>`;
 
 const SHELL_COMMON = "Shell rules. Every process that a command starts must end with the command, also after a cancellation. Run commands in the foreground. Do not leave jobs running with & or nohup. Do not start daemons or services. Use an option such as gradle --no-daemon. For parallel work, use several bash calls with Promise.all. A trap does not run after a cancellation.";
 const SHELL_UNIX = "Do not use setsid, set -m, open, launchctl or the timeout command. Use the bash timeout value. Run a server as its own bash call without await. Make the script fail if that call ends before the client. Pi stops the server when the script ends and lists the call as failed. kill $! does not stop child processes.";
-const SHELL_WINDOWS = "A cancellation or the bash timeout value can leave processes in Git Bash, also of foreground commands. Do not use start or cmd //c start. Stop a server before the script ends, also after an error, and check that it ended. Do not start a server that you cannot stop. Report each process that remains.";
+const SHELL_WINDOWS = "A cancellation or the bash timeout value can leave processes in Git Bash, also of foreground commands. Do not use start, cmd //c start or scheduled tasks. Stop a server before the script ends, also after an error, and check that it ended. Do not start a server that you cannot stop. Report each process that remains.";
 
 export function bashScriptGuidance(description: string, platform: NodeJS.Platform): string {
 	const local = platform === "win32" ? SHELL_WINDOWS : platform === "linux" || platform === "darwin" ? SHELL_UNIX : "";
@@ -45,8 +45,9 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 					if (!loadout.declared.some(tool => tool.name === "bash")) return prepared;
 					const bash = loadout.registered.find(tool => tool.name === "bash");
 					if (!bash) return prepared;
-					return { ...prepared, descriptions: { ...prepared?.descriptions,
-						codemode: `${base}\n\n${bashScriptGuidance(bash.description, process.platform)}` } };
+					return { ...prepared, hiddenDeclarations: [...(prepared?.hiddenDeclarations ?? []), "bash"],
+						descriptions: { ...prepared?.descriptions,
+							codemode: `${base}\n\n${bashScriptGuidance(prepared?.descriptions?.bash ?? bash.description, process.platform)}` } };
 				},
 				prepareArguments(raw) {
 					const minutes = (raw as { heartbeatMinutes?: unknown } | null)?.heartbeatMinutes;

@@ -6,11 +6,12 @@ import { readdirSync, readFileSync } from "node:fs";
 export const SHELL_STOP_WARNING = "slate: worker shell tree stop is incomplete. Processes of a cancelled command can still run.";
 const STOP_MS = 1000;
 type Row = { pid: number; parent: number; ended: boolean };
+type Listing = { rows: Row[]; complete: boolean };
 
 function row(pidText: string, parentText: string, state: string): Row | undefined {
 	if (!/^\d+$/u.test(pidText) || !/^\d+$/u.test(parentText)) return;
 	const pid = Number(pidText), parent = Number(parentText);
-	if (!Number.isSafeInteger(pid) || pid <= 1 || !Number.isSafeInteger(parent) || parent <= 1) return;
+	if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(parent)) return;
 	return { pid, parent, ended: state === "Z" || state === "X" };
 }
 
@@ -21,32 +22,46 @@ export function readProcStat(pid: string, stat: string): Row | undefined {
 	return tail ? row(pid, tail[2]!, tail[1]!) : undefined;
 }
 
-function listProcesses(deadline: number): Row[] {
-	if (process.platform === "linux") {
-		const rows = [];
-		for (const pid of readdirSync("/proc")) {
-			if (performance.now() >= deadline) throw new Error("Process scan expired");
-			if (!/^\d+$/u.test(pid)) continue;
-			try {
-				const entry = readProcStat(pid, readFileSync(`/proc/${pid}/stat`, "utf8"));
-				if (entry) rows.push(entry);
-			} catch (error) {
-				const code = (error as NodeJS.ErrnoException).code;
-				if (code !== "ENOENT" && code !== "ESRCH") throw error;
-			}
+export function listProc(deadline: number, now = () => performance.now(),
+	entries = () => readdirSync("/proc"), stat = (pid: string) => readFileSync(`/proc/${pid}/stat`, "utf8")): Listing {
+	const rows: Row[] = [];
+	let complete = true;
+	for (const pid of entries()) {
+		if (now() >= deadline) return { rows, complete: false };
+		if (!/^\d+$/u.test(pid)) continue;
+		try {
+			const entry = readProcStat(pid, stat(pid));
+			if (entry) rows.push(entry);
+			else complete = false;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ESRCH" && code !== "EACCES" && code !== "EPERM") complete = false;
 		}
-		return rows;
 	}
-	const timeout = Math.floor(deadline - performance.now());
-	if (timeout < 1) throw new Error("Process scan expired");
-	// The state column distinguishes zombies that Node has not reaped yet.
-	const scan = spawnSync("/bin/ps", ["-A", "-o", "pid=,ppid=,state="], { encoding: "utf8", timeout, killSignal: "SIGKILL" });
-	if (scan.error || scan.status !== 0) throw scan.error ?? new Error("Process scan failed");
-	return scan.stdout.split("\n").flatMap(line => {
+	return { rows, complete };
+}
+
+export function readPsListing(text: string, complete: boolean): Listing {
+	const rows: Row[] = [];
+	for (const line of text.split("\n")) {
+		if (!line.trim()) continue;
 		const fields = /^\s*(\d+)\s+(\d+)\s+([A-Z])\S*\s*$/u.exec(line);
 		const entry = fields && row(fields[1]!, fields[2]!, fields[3]!);
-		return entry ? [entry] : [];
-	});
+		if (entry) rows.push(entry);
+		else complete = false;
+	}
+	return { rows, complete };
+}
+
+function listProcesses(deadline: number): Listing {
+	if (process.platform === "linux") return listProc(deadline);
+	const timeout = Math.floor(deadline - performance.now());
+	if (timeout < 1) return { rows: [], complete: false };
+	// The state column distinguishes zombies that Node has not reaped yet.
+	const scan = spawnSync("/bin/ps", ["-A", "-o", "pid=,ppid=,state="], { encoding: "utf8", timeout, killSignal: "SIGKILL" });
+	const output = scan.stdout ?? "";
+	const complete = !scan.error && scan.status === 0;
+	return readPsListing(complete ? output : output.slice(0, output.lastIndexOf("\n") + 1), complete);
 }
 
 function send(pid: number, signal: NodeJS.Signals): boolean {
@@ -55,19 +70,21 @@ function send(pid: number, signal: NodeJS.Signals): boolean {
 }
 
 export function stopShellTrees(roots: ReadonlySet<number>, list = listProcesses, signal = send,
-	now = () => performance.now()): boolean {
+	now = () => performance.now(), ownPid = process.pid): boolean {
 	const deadline = now() + STOP_MS;
 	const paused = new Map<number, number>();
 	let complete = true, stable = false;
 	try {
 		for (let first = true; now() < deadline; first = false) {
-			const rows = list(deadline);
+			const listing = list(deadline);
+			const rows = listing.rows;
+			complete &&= listing.complete;
 			if (first) {
 				const byPid = new Map(rows.map(entry => [entry.pid, entry]));
 				for (const pid of roots) {
 					const entry = byPid.get(pid);
 					if (entry?.ended) continue;
-					if (pid <= 1 || pid === process.pid || entry?.parent !== process.pid) { complete = false; continue; }
+					if (pid <= 1 || pid === ownPid || entry?.parent !== ownPid) { complete = false; continue; }
 					paused.set(pid, 0);
 					if (!signal(pid, "SIGSTOP")) complete = false;
 				}
@@ -82,7 +99,7 @@ export function stopShellTrees(roots: ReadonlySet<number>, list = listProcesses,
 			const queue = [...paused.keys()];
 			for (const pid of queue) {
 				for (const child of children.get(pid) ?? []) {
-					if (child.pid <= 1 || child.pid === process.pid || roots.has(child.pid) || paused.has(child.pid) || child.ended) continue;
+					if (child.pid <= 1 || child.pid === ownPid || roots.has(child.pid) || paused.has(child.pid)) continue;
 					paused.set(child.pid, paused.get(pid)! + 1);
 					queue.push(child.pid);
 					if (!signal(child.pid, "SIGSTOP")) complete = false;
@@ -102,7 +119,7 @@ export function stopShellTrees(roots: ReadonlySet<number>, list = listProcesses,
 	return complete && stable;
 }
 
-type Shell = { owner: string; signal: AbortSignal; child?: ChildProcess };
+type Shell = { owner: string; signal: AbortSignal; scriptEnd?: () => boolean; child?: ChildProcess };
 const scope = new AsyncLocalStorage<Set<ChildProcess>>();
 const spawned = channel("child_process");
 const observe = (message: unknown) => {
@@ -127,13 +144,18 @@ export function createShellStop(warn: () => void) {
 			if (!child) missing = true;
 			else if (child.pid && child.exitCode === null && child.signalCode === null) roots.add(child.pid);
 		}
-		const complete = roots.size === 0 || stopShellTrees(roots);
-		if (!warned && (missing || !complete)) { warned = true; warn(); }
+		let complete = false;
+		try { complete = roots.size === 0 || stopShellTrees(roots); }
+		catch { /* A failed stop still hands cancellation to Pi. */ }
+		finally {
+			if (!warned && (missing || !complete)) { warned = true; warn(); }
+		}
 	};
 	return {
 		stopOwners: (owners: ReadonlySet<string>) => stop(shell => owners.has(shell.owner)),
-		async run<T>(owner: string, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
-			const shell: Shell = { owner, signal };
+		stopScriptEnd: (owner: string) => stop(shell => shell.owner === owner && shell.scriptEnd?.() === true),
+		async run<T>(owner: string, signal: AbortSignal, run: () => Promise<T>, scriptEnd?: () => boolean): Promise<T> {
+			const shell: Shell = { owner, signal, scriptEnd };
 			const current = new Set<ChildProcess>();
 			const add = signal.addEventListener, remove = signal.removeEventListener;
 			const onAbort = () => stop(active => active.signal.aborted);

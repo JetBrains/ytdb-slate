@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { channel } from "node:diagnostics_channel";
 import { createBashTool } from "@earendil-works/pi-coding-agent";
 import test from "node:test";
-import { createShellStop, readProcStat, stopShellTrees } from "../extension/worker-tree-stop.ts";
+import { createShellStop, listProc, readProcStat, readPsListing, stopShellTrees } from "../extension/worker-tree-stop.ts";
 
 const live = (pid: number, parent: number) => ({ pid, parent, ended: false });
-const replay = (rows: ReturnType<typeof live>[]) => () => rows;
+const replay = (rows: ReturnType<typeof live>[]) => () => ({ rows, complete: true });
 
 test("Linux process rows use the last closing parenthesis and safe whole identifiers", () => {
   assert.deepEqual(readProcStat("27", "27 (a b ) ) c) S 25 21"), live(27, 25));
   assert.deepEqual(readProcStat("27", "27 (a) Z 25 21"), { ...live(27, 25), ended: true });
-  for (const [pid, stat] of [["0", "0 (a) S 25 21"], ["1", "1 (a) S 25 21"],
-    ["2", "2 (a) S 1 21"], ["2", "2 (a) S 0 21"], ["2", "2 (a) S 2.5 21"],
+  assert.deepEqual(readProcStat("2", "2 (a) S 1 21"), live(2, 1));
+  assert.deepEqual(readProcStat("1", "1 (a) S 0 21"), live(1, 0));
+  assert.deepEqual(readProcStat("0", "0 (a) S 0 21"), live(0, 0));
+  for (const [pid, stat] of [["2", "2 (a) S 2.5 21"],
     ["2", "2 (a) S 9007199254740993 21"], ["2", "bad"], ["2", "3 (a) S 25 21"]] as const) {
     assert.equal(readProcStat(pid, stat), undefined, stat);
   }
@@ -24,7 +26,7 @@ test("one search closes two trees in depth order and leaves unrelated processes 
   const signals: string[] = [];
   const complete = stopShellTrees(new Set([100, 101]), () => {
     scans++;
-    return scans === 1 ? initial : [...initial, live(201, 101)];
+    return { rows: scans === 1 ? initial : [...initial, live(201, 101)], complete: true };
   }, (pid, sig) => { signals.push(`${pid}:${sig}`); return true; });
   assert.equal(complete, true);
   assert.equal(scans, 3);
@@ -52,7 +54,7 @@ for (const reason of ["expired", "unreadable"] as const) {
         if (reason === "unreadable") throw new Error("listing failed");
         now = 1000;
       }
-      return [root, leaf];
+      return { rows: [root, leaf], complete: true };
     }, send, () => now), false);
     assert.deepEqual(signals, ["100:SIGSTOP", "101:SIGSTOP", "101:SIGKILL", "100:SIGKILL"]);
     signals.length = 0;
@@ -60,6 +62,31 @@ for (const reason of ["expired", "unreadable"] as const) {
     assert.deepEqual(signals, ["100:SIGSTOP", "101:SIGSTOP", "101:SIGKILL", "100:SIGKILL"]);
   });
 }
+
+test("Linux readers preserve partial rows and stop proven descendants when Pi is process 1", () => {
+  const entries = () => ["1", "2", "3", "4", "5", "6", "7", "8"];
+  const stat = (pid: string) => {
+    if (pid === "4") throw Object.assign(Error(), { code: "EACCES" });
+    if (pid === "5") throw Object.assign(Error(), { code: "ENOENT" });
+    if (pid === "6") return "malformed";
+    return `${pid} (test) ${pid === "3" ? "Z" : "S"} ${pid === "1" ? 0 : pid === "3" ? 2 : 1} 21`;
+  };
+  const rows = [live(1, 0), live(2, 1), { ...live(3, 2), ended: true }];
+  assert.deepEqual(listProc(100, () => 0, () => entries().slice(0, 5), stat), { rows, complete: true });
+  assert.deepEqual(listProc(100, () => 0, () => entries().slice(0, 7), stat), { rows: [...rows, live(7, 1)], complete: false });
+  assert.deepEqual(readPsListing("1 0 S\n2 1 S\n3 2 Z+\nmalformed\n7 1 S\n", true), {
+    rows: [...rows, live(7, 1)], complete: false,
+  });
+  let now = 0;
+  const signals: string[] = [];
+  assert.equal(stopShellTrees(new Set([2]), deadline => listProc(deadline, () => now, entries, pid => {
+    if (pid === "7") now = deadline;
+    return stat(pid);
+  }), (pid, signal) => { signals.push(`${pid}:${signal}`); return true; }, () => now, 1), false);
+  assert.deepEqual(signals, ["2:SIGSTOP", "3:SIGSTOP", "3:SIGKILL", "2:SIGKILL"]);
+  assert.equal(stopShellTrees(new Set([0, 1, 2]), replay([...rows, live(7, 1)]),
+    (pid) => { assert.ok(pid === 2 || pid === 3); return true; }, () => 0, 1), false);
+});
 
 test("tracking stays silent before spawn and warns once when a running shell cannot be identified", { timeout: 5000 }, async () => {
   let warnings = 0;

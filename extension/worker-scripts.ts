@@ -84,6 +84,7 @@ export function createWorkerScripts(
 	let failure: string | undefined;
 	let heartbeatWarned = false;
 	let beforeAbort: ((owners: ReadonlySet<string>) => void) | undefined;
+	const runOwners = new Map<AbortSignal, Map<string, Script>>();
 	let listeners = new Set<() => void>();
 	const wake = () => {
 		const pending = listeners;
@@ -106,6 +107,10 @@ export function createWorkerScripts(
 		if (!script.result) script.cause ??= cause;
 		script.heartbeat?.stop();
 		if (unsettled(script)) script.controller.abort();
+	};
+	const stopThenAbort = (owners: ReadonlySet<string>, abort: () => void) => {
+		try { beforeAbort?.(owners); }
+		finally { abort(); }
 	};
 	const publish = (owner: string, fact: ScriptFact, received?: Result) => {
 		factsAwaitingReply.delete(owner);
@@ -166,10 +171,19 @@ export function createWorkerScripts(
 			scripts.set(owner, script);
 			if (minutes !== undefined) script.heartbeat = scheduleHeartbeat(minutes, clock, wake);
 			const abort = () => {
-				beforeAbort?.(new Set([owner]));
-				cancel(script, "stop");
+				const affected = runOwners.get(signal!);
+				if (!affected) return;
+				runOwners.delete(signal!);
+				stopThenAbort(new Set(affected.keys()), () => {
+					for (const member of affected.values()) cancel(member, "stop");
+				});
 			};
-			signal?.addEventListener("abort", abort, { once: true });
+			if (signal) {
+				let affected = runOwners.get(signal);
+				if (!affected) runOwners.set(signal, affected = new Map());
+				affected.set(owner, script);
+				signal.addEventListener("abort", abort, { once: true });
+			}
 			let clear: (() => void) | undefined;
 			try {
 				const reply = await new Promise<Result>(resolve => {
@@ -191,7 +205,12 @@ export function createWorkerScripts(
 				return atReturn ? ownedReply(reply, owner, script.channel === "background") : reply;
 			} finally {
 				clear?.();
-				signal?.removeEventListener("abort", abort);
+				if (signal) {
+					signal.removeEventListener("abort", abort);
+					const affected = runOwners.get(signal);
+					affected?.delete(owner);
+					if (affected?.size === 0) runOwners.delete(signal);
+				}
 			}
 		},
 		expose(owner: string) {
@@ -209,8 +228,7 @@ export function createWorkerScripts(
 				return scriptReply("Cannot cancel that script. Use a number returned for a script that is still running.", true);
 			}
 			script.channel = "cancel";
-			beforeAbort?.(new Set([owner]));
-			cancel(script, "worker");
+			stopThenAbort(new Set([owner]), () => cancel(script, "worker"));
 			const result = await script.done;
 			close(owner, script);
 			const reply = stopped
@@ -294,13 +312,14 @@ export function createWorkerScripts(
 		},
 		stop() {
 			stopped = true;
-			beforeAbort?.(new Set(scripts.keys()));
-			stopping.abort();
-			for (const [owner, s] of scripts) {
-				if (s.channel === "background") close(owner, s);
-				cancel(s, "stop");
-			}
-			wake();
+			stopThenAbort(new Set(scripts.keys()), () => {
+				stopping.abort();
+				for (const [owner, s] of scripts) {
+					if (s.channel === "background") close(owner, s);
+					cancel(s, "stop");
+				}
+				wake();
+			});
 		},
 		async join() {
 			while ([...scripts.values()].some(unsettled)) await new Promise<void>(resolve => listeners.add(resolve));

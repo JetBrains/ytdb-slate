@@ -47,6 +47,19 @@ if (mode) {
         source: String(result.source).replace('export const WORKER_CODEMODE_COMPONENT_NAME', 'const WORKER_CODEMODE_COMPONENT_NAME')
           + `\nconst invalidName = ${mode === 'bad-name' ? '"wrong"' : 'undefined'};
             export { invalidName as WORKER_CODEMODE_COMPONENT_NAME };` };
+      if (mode === 'missing-codemode_cancel' || mode === 'missing-codemode') {
+        const name = mode.slice('missing-'.length);
+        return { ...result, source: String(result.source)
+          .replace('export function createWorkerCodemodeComponent(', 'function realCreator(')
+          + `\nexport function createWorkerCodemodeComponent(...args) {
+            return pi => realCreator(...args)(new Proxy(pi, { get(target, key) {
+              if (key === 'registerTool') return definition => {
+                if (definition.name !== ${JSON.stringify(name)}) return target.registerTool(definition);
+              };
+              return Reflect.get(target, key);
+            } }));
+          }` };
+      }
       const source = mode === 'factory' ? `export function createWorkerCodemodeComponent() { return () => { throw Error(${JSON.stringify(failure)}); }; }`
         : mode === 'missing' ? 'export function createWorkerCodemodeComponent() { return () => {}; }'
         : mode === 'undefined' ? 'export const createWorkerCodemodeComponent = undefined;'
@@ -147,8 +160,10 @@ if (mode) {
     await fixture(async (ctx, path, declarations) => {
       const instance = manager(path, ['*']);
       try {
-        const result = await instance.dispatch({ model: 'fixture', reason: 'missing codemode',
+        const dispatch = () => instance.dispatch({ model: 'fixture', reason: 'missing codemode',
           task: 'must not run', type: 'general' }, ctx, undefined);
+        const result = mode === 'import' ? (await Promise.all([dispatch(), dispatch(), dispatch()]))[0]! : await dispatch();
+        if (mode === 'import') assert.equal((await dispatch()).episode.status, 'failed');
         assert.equal(result.episode.status, 'failed');
         assert.deepEqual(declarations, []);
         assert.ok(result.episodeText.includes(prefix));
@@ -160,14 +175,17 @@ if (mode) {
       } finally { await instance.disposeAll(); }
       if (mode === 'construction') {
         const session = await openWorkerSession({ ctx, tools: ['read'] });
-        try { assert.ok(session.getActiveToolNames().includes('codemode')); }
-        finally { await session.shutdownWorker(); }
+        try {
+          assert.ok(session.getActiveToolNames().includes('codemode'));
+          await session.prompt('execute the recovered script');
+          assert.match(JSON.stringify(session.messages.filter(message => message.role === 'toolResult')), /recovered/);
+        } finally { await session.shutdownWorker(); }
       }
       if (mode === 'import') assert.equal(importCalls, 1);
     });
   });
 } else {
-  for (const failureMode of ['import', 'undefined', 'non-function-creator', 'construction', 'factory', 'missing', 'bad-name', 'undefined-name', 'non-function']) {
+  for (const failureMode of ['import', 'undefined', 'non-function-creator', 'construction', 'factory', 'missing', 'missing-codemode', 'missing-codemode_cancel', 'bad-name', 'undefined-name', 'non-function']) {
     test(`missing codemode fails before any model request: ${failureMode}`, { timeout: 25000 }, () => {
       const result = spawnSync(process.execPath, ['--test', '--test-name-pattern=^missing codemode child$', fileURLToPath(import.meta.url)], {
         env: { ...process.env, NODE_TEST_CONTEXT: undefined, PI_CODEMODE_MAX_WORKERS: '2', SLATE_ACTIVATION_FAILURE: failureMode }, encoding: 'utf8', timeout: 20000,
@@ -234,8 +252,11 @@ if (mode) {
       });
     });
   }
-  for (const name of ['codemode', 'codemode_cancel']) {
-    test(`inactive ${name} fails before any model request`, { timeout: 10000 }, async () => {
+  for (const [name, hook, change] of [
+    ...['codemode', 'codemode_cancel'].flatMap(name => ['session_start', 'input', 'before_agent_start'].map(hook => [name, hook, 'remove'])),
+    ['codemode', 'before_agent_start', 'replace'], ['codemode', 'session_start', 'request'],
+  ] as const) {
+    test(`${hook}: ${change} ${name} fails before any model request`, { timeout: 10000 }, async () => {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path);
         try {
@@ -244,7 +265,10 @@ if (mode) {
           assert.ok(result.episodeText.includes(prefix));
           assert.deepEqual(declarations, []);
         } finally { await instance.disposeAll(); }
-      }, `pi.on('session_start', () => pi.setActiveTools(pi.getActiveTools().filter(tool => tool !== '${name}')));`);
+      }, `pi.on('${hook}', async () => {
+        ${change === 'replace' ? `register('${name}');` : `pi.setActiveTools(pi.getActiveTools().filter(tool => tool !== '${name}'));`}
+        ${change === 'request' ? `await pi.sendUserMessage('startup must not reach the model');` : ''}
+      });`);
     });
   }
   for (const name of ['codemode', 'codemode_cancel']) for (const startup of [false, true]) {
