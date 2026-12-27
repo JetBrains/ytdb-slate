@@ -65,6 +65,7 @@ import { SCRIPT_HEARTBEAT_TYPE } from "./worker-heartbeat.ts";
 import { isWorkerReminderMessage, workerReminderDeliveryMissing } from "./worker-reminder.ts";
 import { isWritingReminderMessage } from "./writing-reminder.ts";
 import { NESTED_SETTLEMENT_WARNING_PREFIX } from "./worker-nested-lifecycle.ts";
+import { SHELL_STOP_WARNING } from "./worker-tree-stop.ts";
 import { loadImplementationReviewGuidance, validateReviewPerspectives, type ReviewFileReader } from "./review-perspectives.ts";
 
 /**
@@ -1250,7 +1251,7 @@ export class ThreadManager {
 			if (startupFailureOrder === undefined) startupFailureOrder = ++observationOrder;
 		};
 		const isStartupWarning = (message: string) => /worker extension (?:startup failed|failed to load)/u.test(message);
-		const isLifecycleWarning = (message: string) => /worker (?:extension (?:startup|shutdown) failed|session disposal failed|extension failed to load|settlement (?:abort|idle wait) failed|(?:startup|caller) abort failed|(?:script result|nested tool outcome) could not be recorded)/u.test(message);
+		const isLifecycleWarning = (message: string) => message === SHELL_STOP_WARNING || /worker (?:extension (?:startup|shutdown) failed|session disposal failed|extension failed to load|settlement (?:abort|idle wait) failed|(?:startup|caller) abort failed|(?:script result|nested tool outcome) could not be recorded)/u.test(message);
 		const appendLifecycleWarnings = (message: string): string => {
 			const reports: string[] = [];
 			if (lifecycleWarnings.length > 0) reports.push(`Lifecycle failures: ${lifecycleWarnings.join(" ")}`);
@@ -1302,13 +1303,12 @@ export class ThreadManager {
 		// a cost cliff or an evidence gap is its decision to make, not the user's).
 		const routeWarn = (message: string, summary = message, priority = 1) => {
 			const nestedSettlement = message.startsWith(NESTED_SETTLEMENT_WARNING_PREFIX);
-			const missingCodemode = message.startsWith("slate: codemode is unavailable for this worker — ");
-			if (!nestedSettlement && !missingCodemode && isStartupWarning(message)) {
+			if (!nestedSettlement && isStartupWarning(message)) {
 				if (message.startsWith(startupWarningPrefix)) reportedStartupDetails.push(message.slice(startupWarningPrefix.length));
 				if (this.teardownStarted) observeCancellation("session teardown");
 				observeStartupFailure();
 			}
-			if (!nestedSettlement && !missingCodemode && isLifecycleWarning(message)) lifecycleWarnings.push(message);
+			if (!nestedSettlement && isLifecycleWarning(message)) lifecycleWarnings.push(message);
 			display.warn(summary, priority);
 			warnings.push(message);
 			lines.push(`⚠ ${message}`);
@@ -1962,6 +1962,7 @@ export class ThreadManager {
 			prompt !== opts.task ? prompt : undefined,
 		);
 
+		const shellStopWarning = warnings.includes(SHELL_STOP_WARNING) ? SHELL_STOP_WARNING : undefined;
 		// Keep facts from the last route that actually reached prompt execution.
 		// A rejected recovery switch must not replace the prior execution history.
 		const ranModel = lastExecution?.model;
@@ -1995,7 +1996,7 @@ export class ThreadManager {
 			try {
 				failed = writeFailedEpisode({
 					ctx, episodeId, threadId: thread.id, threadName: thread.name, task: opts.task,
-					diagnostics: invalidToolCostWarning === undefined ? reason : `${reason}. ${invalidToolCostWarning}`,
+					diagnostics: [shellStopWarning, invalidToolCostWarning === undefined ? reason : `${reason}. ${invalidToolCostWarning}`].filter(Boolean).join(" "),
 					workerModel: ranModel, workerCostUsd: totalActionCost, runtimeFolder: this.runtimeFolder,
 				});
 			} catch (error) {
@@ -2130,7 +2131,7 @@ export class ThreadManager {
 				workerEffort: actualEffort,
 				completedText: completedWorkerText,
 				completedFacts: frozenCompletedFacts,
-				toolErrorWarning: [toolErrorWarning, invalidToolCostWarning].filter(Boolean).join(" "),
+				toolErrorWarning: [toolErrorWarning, invalidToolCostWarning, shellStopWarning].filter(Boolean).join(" "),
 				nestedToolCounts,
 				logicalRuntime: this.logicalRuntime!,
 				admission: admission!,

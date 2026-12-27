@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentSession, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { OWNED_SCRIPT_TOOLS, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 import { SCRIPT_HEARTBEAT_TYPE } from "./worker-heartbeat.ts";
+import { createShellStop, SHELL_STOP_WARNING } from "./worker-tree-stop.ts";
 import { trackDirectNested, WORKER_NESTED_CLOSED_REASON } from "./worker-nested-lifecycle.ts";
 import { SCRIPT_RESULT_TYPE, scriptReply, scriptReplyEvidence, skippedNestedReply, type WorkerScripts } from "./worker-scripts.ts";
 
@@ -57,6 +58,9 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 	const canRunNested = () => host._findLastAssistantMessage() !== undefined;
 	let delayed = 0;
 	const calls = new WeakMap<AbortSignal, CallRecord>();
+	const shellStop = process.platform === "linux" || process.platform === "darwin"
+		? createShellStop(() => warn?.(SHELL_STOP_WARNING)) : undefined;
+	if (shellStop) scripts.setBeforeAbort(shellStop.stopOwners);
 	const owners = new Map<string, CallRecord>();
 	const parentQueueWatch = new AsyncLocalStorage<{ name: string; watch(): void } | undefined>();
 	const boundRunners = new WeakSet<NestedRunner>();
@@ -99,10 +103,12 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 					}
 				}
 				const observe = record?.scriptCall?.open(call.arguments);
-				return await runNested(call, parent, signal, observe ? partial => {
+				const run = () => runNested(call, parent, signal, observe ? partial => {
 					observe(partial);
 					return update?.(partial);
 				} : update);
+				return await (shellStop && record?.owner && signal && call.name === "bash"
+					? shellStop.run(record.owner, signal, run) : run());
 			} finally {
 				record?.scriptCall?.closed();
 				if (record) record.state = "closed";
@@ -237,8 +243,13 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		}
 		let failed = true;
 		try {
-			const signal = options?.signal ? AbortSignal.any([options.signal, admission.signal]) : admission.signal;
-			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }, admission));
+			const source = options?.signal;
+			const signal = source ? AbortSignal.any([source, admission.signal]) : admission.signal;
+			const endScriptCalls = shellStop && source && scripts.direct(parent)
+				? () => shellStop.stopOwners(new Set([parent])) : undefined;
+			if (endScriptCalls) source!.addEventListener("abort", endScriptCalls, { once: true });
+			const result = await executionOwner.run(parent, () => execute(parent, name, args, { ...options, signal }, admission))
+				.finally(() => { if (endScriptCalls) source!.removeEventListener("abort", endScriptCalls); });
 			failed = result.isError;
 			return result;
 		} finally {

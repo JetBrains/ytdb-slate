@@ -111,10 +111,10 @@ export const WORKER_PREAMBLE = [
 	"and anything the orchestrator must know.",
 	"When codemode is available, use one script to run independent tool calls together, chain dependent calls, or filter large output.",
 	"Keep large intermediate data, such as copied text, in script variables instead of the context.",
-	"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+	"Pi waits for script capacity. A script that did not start caused no tool effects. You may submit it again. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
 	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
 	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
-	"Report in a text response without tool calls after scripts stop running and results arrive. Do not leave processes running with &. Use the bash timeout parameter instead of the timeout command. Check shell text for JavaScript escapes.",
+	"Report in a text response without tool calls after scripts stop running and results arrive.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
 
@@ -636,7 +636,7 @@ export async function openWorkerSession(opts: {
 	await loader.reload();
 	const loaded = loader.getExtensions();
 	const stepOwner = loaded.extensions?.find(ext => ext.tools?.has(WORKER_STEP_TOOL))?.path;
-	// Codemode load failures get their own warning. Other loader errors also warn.
+	// The required component check reports its own loader error.
 	for (const err of loaded.errors ?? []) {
 		if (err.path === codemodePath) { codemodeFailure = err.error; continue; }
 		if (err.path === WORKER_STEP_SOURCE && stepOwner !== undefined && stepOwner !== WORKER_STEP_SOURCE &&
@@ -645,10 +645,6 @@ export async function openWorkerSession(opts: {
 	}
 	const ownedCodemode = codemodeFailure === undefined && (loaded.extensions ?? []).some(ext =>
 		ext.path === codemodePath && ext.tools instanceof Map && OWNED_SCRIPT_TOOLS.every(name => ext.tools.has(name)));
-	if (!ownedCodemode) {
-		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "internal component did not register codemode");
-		warn(`slate: codemode is unavailable for this worker — ${sanitizeForNotify(reason)}`);
-	}
 
 	// Extension tool names actually registered by the whitelisted units — needed
 	// both for the collision re-check and for the tools allowlist below. Stays
@@ -757,8 +753,32 @@ export async function openWorkerSession(opts: {
 		}
 		return owner === WORKER_STEP_SOURCE && session.getActiveToolNames().includes(WORKER_STEP_TOOL);
 	};
+	const scriptToolsReady = () => OWNED_SCRIPT_TOOLS.every(name =>
+		session.getActiveToolNames().includes(name) && session.getAllTools().some(tool => tool.name === name && tool.sourceInfo.path === codemodePath));
+	const missingScriptTools = () => {
+		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "Slate must own active codemode and codemode_cancel tools");
+		return new Error(`slate: required worker script tools are unavailable — ${sanitizeForNotify(reason)}`);
+	};
+	let startupValidated = false;
+	let warnedScriptLoss = false;
+	// Hidden declarations leave the tools active. This hook remains installed when both script tools leave the loadout.
+	const loadout = session as unknown as {
+		_applyToolLoadout?(names: string[]): { name: string }[];
+		_hiddenDeclarations: Set<string>;
+	};
+	const applyLoadout = loadout._applyToolLoadout?.bind(session);
+	if (applyLoadout) loadout._applyToolLoadout = names => {
+		const active = applyLoadout(names);
+		loadout._hiddenDeclarations.add("bash");
+		if (startupValidated && !warnedScriptLoss && !active.some(tool => tool.name === "codemode")) {
+			warnedScriptLoss = true;
+			warn("slate: codemode became unavailable during the worker action.");
+		}
+		return active;
+	};
 	const prepareRequest = session.agent.prepareRequest?.bind(session.agent);
 	session.agent.prepareRequest = async (request, signal) => {
+		if (!startupValidated && (!ownedCodemode || !scriptToolsReady())) throw missingScriptTools();
 		const prepared = await prepareRequest?.(request, signal);
 		const executable = stepAvailable() ? session.agent.state.tools.find(tool => tool.name === WORKER_STEP_TOOL) : undefined;
 		step.capture(executable !== undefined && (prepared?.context ?? request.context).tools?.includes(executable) === true);
@@ -959,6 +979,8 @@ export async function openWorkerSession(opts: {
 				`slate: refusing to start worker — selected extension(s) registered tool(s) during startup that overwrite a slate or pi built-in tool: ${startupCollisions.join(", ")}`,
 			);
 		}
+		if (!ownedCodemode || !scriptToolsReady()) throw missingScriptTools();
+		startupValidated = true;
 		if (shutdownPromise === undefined) lifecyclePhase = "running";
 	});
 	// The action installs its event capture before session_start can submit work.

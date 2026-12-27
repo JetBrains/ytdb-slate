@@ -270,7 +270,7 @@ Slate does not save the live preview.
 | `notifications.push.topic` | string | — | Home-only topic name of 1 to 64 characters. Accept ASCII (American Standard Code for Information Interchange) letters `A-Z` and `a-z`, digits `0-9`, `_`, or `-`. Enabled push requires both server and topic. An invalid or missing destination disables push. |
 | `notifications.push.token` | string | — | Home-only authentication token. Accept only characters allowed in HTTP headers, without control characters. Do not combine it with username and password. Invalid credentials disable push. |
 | `notifications.push.username`, `notifications.push.password` | string | — | Home-only authentication pair. Supply both values or neither. Credentials must be nonempty and contain no control characters. A username cannot contain `:`. Invalid credentials disable push. |
-| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate adds worker-extension tools, the step tool, and its own `codemode` and `codemode_cancel` tools. Codemode runs JavaScript that can call other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds tools in the same form. The list cannot exclude either owned tool. If the codemode component cannot load, Slate excludes both tools and reports a warning. |
+| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate adds worker-extension tools, the step tool, and its own `codemode` and `codemode_cancel` tools. Codemode runs JavaScript that can call other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds tools in the same form. The list cannot exclude either owned tool. A worker can call `bash` only from a script and only while `bash` is active. An action fails before its task if either owned script tool is unavailable. |
 | `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. Slate withholds a worker extension that registers `codemode` or `codemode_cancel` and reports a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, codemode, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
 | `cacheKeyEnabled` | boolean | `true` | Add one OpenAI Responses prompt cache key to all workers in the current main Slate session. Another main session receives another key. `false` disables key injection. Provider requests with `cacheRetention: "none"`, including worker summaries, keep that opt-out and receive no forced key. |
 | `cacheKeyShards` | number | ignored | This removed partitioning key has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
@@ -424,6 +424,12 @@ Nested tool events use a parent identifier that differs from the `codemode` call
 Extensions must not rely on the form of the parent identifier.
 
 A selected extension that first registers `codemode` or `codemode_cancel` at worker startup makes startup fail.
+The action also fails before its task if either script tool is missing, inactive or not owned by Slate.
+If an extension later turns `codemode` off, the action result shows one warning.
+Pi keeps `bash` registered and uses the live tool selection to decide whether scripts can call it.
+The worker does not see a direct `bash` declaration.
+A tool that the worker calls directly cannot forward to `bash`.
+The script tool describes shell rules only when `bash` is active.
 The action fails if Slate cannot deliver a script result or a script has not settled when the action ends.
 
 Call `codemode_cancel` directly with a running script's number to stop the script and receive its partial result.
@@ -435,8 +441,19 @@ Slate records a reported zero. If no tool reports a valid cost, Slate leaves the
 For the worker model, episode compression and history compaction, Slate counts zero cost and tokens when it knows the source made no model call.
 Otherwise, Slate marks any missing cost or token count as partial.
 Tool cost has its own episode field, separate from model cost and worker token counts.
-Cancellation asks Pi to stop the script and its tool calls. On Linux and macOS, Pi signals the shell's process group.
-A process group is a set of processes that receive one signal together. Processes outside that group can survive.
+Cancellation stops the script and asks Pi to stop its tool calls.
+On Linux and macOS, Slate first stops the shell and the processes it can find below it.
+Slate allows one second to find and stop the process trees for one cancellation.
+Slate reports a warning if it cannot complete the search.
+Pi then signals the shell's process group, a set of processes that receive one signal together.
+Pi alone handles the `bash` timeout value.
+A process that leaves the tree before Slate finds it can survive.
+A job left running with `&` can outlive its shell.
+Slate cannot stop programs on another computer or programs that run as another user.
+The tree stop does not run if Pi crashes or ends abnormally.
+On Windows, Slate relies on Pi to stop the shell.
+A cancelled Git Bash command can continue without a warning.
+If it keeps writing output, it can delay the end of the action.
 The actions share the pool of script workers in the process.
 
 ## Notifications

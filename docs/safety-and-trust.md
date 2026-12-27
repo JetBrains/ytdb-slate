@@ -94,7 +94,7 @@ Slate does not claim all-mode detection of a continuation that never starts.
 
 ## Worker extensions (`workerExtensions`)
 
-By default worker threads load no project or discovered extensions. Slate supplies four internal worker components: step tool, reminder, nested-call lifecycle, and codemode. The lifecycle and codemode components join admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. If codemode cannot load, the worker runs without it and reports a warning. A worker extension can deactivate codemode without a warning. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
+By default worker threads load no project or discovered extensions. Slate supplies four internal worker components: step tool, reminder, nested-call lifecycle, and codemode. The lifecycle and codemode components join admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. An action fails before its task unless both Slate script tools are active. If a worker extension later turns `codemode` off, Slate warns in the action result. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
 
 Slate sends background script results as hidden messages. Slate marks script text as data and separates it from instructions.
 While a script runs, Slate can also send the worker a hidden progress message, called a heartbeat.
@@ -104,7 +104,12 @@ Slate does not remove credentials or other private text from a heartbeat.
 Slate marks the text as data and limits each heartbeat to 4,096 bytes.
 The worker transcript keeps heartbeats. Slate leaves heartbeat messages out of the text that it summarizes into an episode.
 When Pi compacts the worker history, its summary can still repeat their content.
-On Linux and macOS, Pi cancels a shell command by signalling its process group. A process group is a set of processes that receive one signal together. A process outside the group can survive. Do not leave processes running with `&`. Use the `timeout` parameter of `bash` instead of the `timeout` command.
+Workers can call `bash` only from an owned script and only while `bash` is active.
+On Linux and macOS, Slate attempts to stop processes that still descend from a cancelled shell.
+Slate warns if it cannot complete the process tree search.
+This stop does not confine commands or guarantee that all processes end.
+On Windows, a cancelled Git Bash command can survive without a warning.
+See [Action concurrency and script workers](configuration.md#action-concurrency-and-script-workers) for the limits.
 
 A script run by Slate's `codemode` tool can itself call only active tools. Another tool it calls, such as a Model Context Protocol (MCP) gateway, may forward to a deferred tool.
 

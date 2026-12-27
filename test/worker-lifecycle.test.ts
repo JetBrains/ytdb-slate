@@ -8,6 +8,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type Transcri
 import { createChangeFolder } from "../extension/artifact-names.ts";
 import { createChangeDirectory } from "../extension/slate-files.ts";
 import { WORKER_REMINDER_CUSTOM_TYPE, WORKER_REMINDER_TEXT } from "../extension/worker-reminder.ts";
+import { SHELL_STOP_WARNING } from "../extension/worker-tree-stop.ts";
 
 const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
 import { loadConfig, permitsSlateConfig } from "../extension/config.ts";
@@ -144,6 +145,8 @@ test("offline worker loading registers no Slate notification dispatcher", { time
 
 const builtinCall = (name: string, args: Extract<AssistantMessage["content"][number], { type: "toolCall" }>["arguments"]): AssistantMessage["content"] =>
   [{ type: "toolCall", id: name, name, arguments: args }];
+const bashCall = (command: string): AssistantMessage["content"] =>
+  builtinCall("codemode", { heartbeatMinutes: 5, code: `text(await tools.bash({ command: ${JSON.stringify(command)} }));` });
 const completedWrite = (): AssistantMessage["content"] => [{ type: "text", text: "record check complete" }];
 function assertBuiltinResults(session: WorkerSession, names: string[]) {
   const results = session.messages.filter((message) => message.role === "toolResult");
@@ -154,14 +157,14 @@ function assertBuiltinResults(session: WorkerSession, names: string[]) {
 test("built-in bash creates a report with an append", { timeout: 10000 }, async (t) => {
   let report = "";
   await offlineWorkerTest(t, (_root, ordinal) => ordinal === 1
-    ? builtinCall("bash", { command: `cat report-text.txt >> '${report}'` }) : completedWrite(),
+    ? bashCall(`cat report-text.txt >> '${report}'`) : completedWrite(),
     async (session, root, change, requests) => {
       report = join(root, "slate-changes", change, "track-4.4-implementer-report.md");
       writeFileSync(join(root, "report-text.txt"), "first report entry\n");
       assert.equal(existsSync(report), false);
       await session.prompt("Create the report by appending its prepared text.");
       assert.equal(requests.length, 2);
-      assertBuiltinResults(session, ["bash"]);
+      assertBuiltinResults(session, ["codemode"]);
       assert.equal(readFileSync(report, "utf8"), "first report entry\n");
     });
 });
@@ -169,7 +172,7 @@ test("built-in bash creates a report with an append", { timeout: 10000 }, async 
 test("built-in bash appends logs and reports without changing earlier log bytes", { timeout: 10000 }, async (t) => {
   let log = "", report = "";
   await offlineWorkerTest(t, (_root, ordinal) => ordinal === 1
-    ? builtinCall("bash", { command: `cat append-text.txt >> '${log}'; cat append-text.txt >> '${report}'` }) : completedWrite(),
+    ? bashCall(`cat append-text.txt >> '${log}'; cat append-text.txt >> '${report}'`) : completedWrite(),
     async (session, root, change) => {
       log = join(root, "slate-changes", change, "research-log.md");
       report = join(root, "slate-changes", change, "track-4.4-implementer-report.md");
@@ -184,7 +187,7 @@ test("built-in bash appends logs and reports without changing earlier log bytes"
       const appended = Buffer.from("appended entry\n");
       writeFileSync(join(root, "append-text.txt"), appended);
       await session.prompt("Append the prepared text to both current records. Leave the earlier log unchanged.");
-      assertBuiltinResults(session, ["bash"]);
+      assertBuiltinResults(session, ["codemode"]);
       assert.deepEqual(readFileSync(log), Buffer.concat([logBytes, appended]));
       assert.deepEqual(readFileSync(report), Buffer.concat([reportBytes, appended]));
       assert.deepEqual(readFileSync(earlier), earlierBytes);
@@ -209,12 +212,20 @@ const shellPath = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const designHash = (value: string) => createHash("sha256").update(value).digest("hex");
 const designCopyCommand = (design: string, copy: string): string =>
   [process.execPath, SAFE_RECORD_WRITE, "preserve", "--expected", designHash(readFileSync(design, "utf8")), "--", design, copy].map(shellPath).join(" ");
+function preserveCall(command: string): AssistantMessage["content"] {
+  return builtinCall("codemode", { heartbeatMinutes: 5, code: `
+    const result = await tools.bash({command: ${JSON.stringify(command)}});
+    const proof = result.output.split("\\n").find(line => line.startsWith("{"));
+    if (!proof) throw new Error(result.output);
+    text("EXIT:" + result.exit_code);
+    text("PROOF:" + proof);` });
+}
 function copyWasVerified(request: TranscriptContext, expected: string): boolean {
-  const result = request.messages.find((message) => message.role === "toolResult" && message.toolName === "bash");
+  const result = request.messages.find((message) => message.role === "toolResult" && message.toolName === "codemode");
   if (result?.role !== "toolResult") return false;
-  const lines = result.content.flatMap(part => part.type === "text" ? part.text.split("\n") : []).filter(line => line.startsWith("{"));
-  if (lines.length !== 1) return false;
-  const proof = JSON.parse(lines[0]!);
+  const proofs = result.content.flatMap(part => part.type === "text" ? [...part.text.matchAll(/PROOF:(\{[^\n]*\})/g)] : []);
+  if (proofs.length !== 1 || result.isError) return false;
+  const proof = JSON.parse(proofs[0]![1]!);
   return proof.operation === "preserve" && proof.retainedVerified === true && proof.equal === true &&
     /^[a-f0-9]{64}$/.test(proof.sourceHash) && proof.sourceHash === expected && proof.sourceHash === proof.destinationHash && proof.expected === "agreed" &&
     (proof.code === "ok" && proof.stage === "complete" && proof.writeState === "verified" && !result.isError ||
@@ -226,7 +237,7 @@ for (const occupied of [false, true]) test(`command preservation ${occupied ? "a
   let capturedRequests: TranscriptContext[] = [];
   const original = "# Design\n\nApproved design bytes.\n";
   await offlineWorkerTest(t, (_root, ordinal) => {
-    if (ordinal === 1) return builtinCall("bash", { command: designCopyCommand(design, copy) });
+    if (ordinal === 1) return preserveCall(designCopyCommand(design, copy));
     if (ordinal === 2) {
       assert.equal(copyWasVerified(capturedRequests[1]!, designHash(original)), true, "command proves retention before edit");
       assert.equal(readFileSync(design, "utf8"), original);
@@ -250,9 +261,10 @@ for (const occupied of [false, true]) test(`command preservation ${occupied ? "a
     await session.prompt("Command-preserve the current design. Edit only after complete separate retention proof.");
     assert.equal(requests.length, 3);
     const results = session.messages.filter(message => message.role === "toolResult");
-    assert.deepEqual(results.map(message => message.toolName), ["bash", "edit"]);
+    assert.deepEqual(results.map(message => message.toolName), ["codemode", "edit"]);
     assert.equal(results[1]!.isError, false);
-    assert.equal(results[0]!.isError, occupied, "occupied command exits 3 without claiming creation");
+    assert.equal(results[0]!.isError, false);
+    assert.match(JSON.stringify(results[0]!.content), occupied ? /EXIT:3/ : /EXIT:0/);
     assert.equal(readFileSync(design, "utf8"), original.replace("Approved", "Updated"));
     assert.equal(readFileSync(copy, "utf8"), original);
     if (before) assert.deepEqual([lstatSync(copy).dev, lstatSync(copy).ino], [before.dev, before.ino]);
@@ -266,7 +278,7 @@ test("command preservation leaves unequal occupied bytes unchanged and prevents 
   const original = "# Design\n\nApproved design bytes.\n";
   const retained = "# Design\n\nDifferent versioned bytes.\n";
   await offlineWorkerTest(t, (_root, ordinal) => {
-    if (ordinal === 1) return builtinCall("bash", { command: designCopyCommand(design, copy) });
+    if (ordinal === 1) return preserveCall(designCopyCommand(design, copy));
     if (ordinal === 2 && copyWasVerified(capturedRequests[1]!, designHash(original)))
       return builtinCall("edit", { path: design, oldText: "Approved design bytes.", newText: "Updated design bytes." });
     return completedWrite();
@@ -282,8 +294,8 @@ test("command preservation leaves unequal occupied bytes unchanged and prevents 
     assert.deepEqual(readFileSync(design), originalBytes);
     assert.equal(requests.length, 2);
     const results = session.messages.filter(message => message.role === "toolResult");
-    assert.deepEqual(results.map(message => message.toolName), ["bash"]);
-    assert.equal(results[0]!.isError, true);
+    assert.deepEqual(results.map(message => message.toolName), ["codemode"]);
+    assert.match(JSON.stringify(results[0]!.content), /occupied/);
     assert.equal(copyWasVerified(requests[1]!, designHash(original)), false);
   });
 });
@@ -993,6 +1005,12 @@ export default function (pi) {
     );
     const controller = new AbortController();
     const ctx = context(root);
+    const warningProbe = manager as unknown as { openWorkerFor(opts: { report(message: string): void }): Promise<unknown> };
+    const open = warningProbe.openWorkerFor.bind(manager);
+    warningProbe.openWorkerFor = opts => {
+      opts.report(SHELL_STOP_WARNING);
+      return open(opts);
+    };
     const dispatch = manager.dispatch(
       { model: "fixture", reason: "caller opening cancellation", task: "opening caller cancellation", type: "general" },
       ctx,
@@ -1021,6 +1039,7 @@ export default function (pi) {
       const error = await outcome;
       assert.ok(error instanceof Error);
       assert.match(error.message, /cancelled by the caller/);
+      assert.ok(error.message.includes(SHELL_STOP_WARNING), 'a cancellation without an episode keeps the stop warning');
       assert.equal(state.startupAttempts, 1, "session_start reaches the closed managed-operation boundary");
       assert.equal(state.shutdowns, 1, "failed opening cleanup emits one shutdown");
       assert.equal(reports.some((message) => /route contract violation/i.test(message)), false);

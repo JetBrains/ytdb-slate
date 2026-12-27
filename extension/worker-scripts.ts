@@ -83,6 +83,7 @@ export function createWorkerScripts(
 	const stopping = new AbortController();
 	let failure: string | undefined;
 	let heartbeatWarned = false;
+	let beforeAbort: ((owners: ReadonlySet<string>) => void) | undefined;
 	let listeners = new Set<() => void>();
 	const wake = () => {
 		const pending = listeners;
@@ -120,6 +121,7 @@ export function createWorkerScripts(
 	return {
 		wake,
 		waiting,
+		setBeforeAbort(stop: (owners: ReadonlySet<string>) => void) { beforeAbort = stop; },
 		stopped: () => stopped,
 		stopSignal: stopping.signal,
 		fail(reason: string) { failure ??= reason; wake(); },
@@ -163,7 +165,10 @@ export function createWorkerScripts(
 			};
 			scripts.set(owner, script);
 			if (minutes !== undefined) script.heartbeat = scheduleHeartbeat(minutes, clock, wake);
-			const abort = () => cancel(script, "stop");
+			const abort = () => {
+				beforeAbort?.(new Set([owner]));
+				cancel(script, "stop");
+			};
 			signal?.addEventListener("abort", abort, { once: true });
 			let clear: (() => void) | undefined;
 			try {
@@ -204,6 +209,7 @@ export function createWorkerScripts(
 				return scriptReply("Cannot cancel that script. Use a number returned for a script that is still running.", true);
 			}
 			script.channel = "cancel";
+			beforeAbort?.(new Set([owner]));
 			cancel(script, "worker");
 			const result = await script.done;
 			close(owner, script);
@@ -288,6 +294,7 @@ export function createWorkerScripts(
 		},
 		stop() {
 			stopped = true;
+			beforeAbort?.(new Set(scripts.keys()));
 			stopping.abort();
 			for (const [owner, s] of scripts) {
 				if (s.channel === "background") close(owner, s);

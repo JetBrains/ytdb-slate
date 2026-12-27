@@ -75,6 +75,8 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     },
     async abort() {},
     async bindExtensions() {},
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
     extensionRunner: { async emit() {}, createToolContext() {} },
     _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
     _commitBoundaryDrafts() {},

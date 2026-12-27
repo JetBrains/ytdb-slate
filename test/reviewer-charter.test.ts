@@ -62,10 +62,10 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 } as const satisfies Record<ThreadType, boolean>;
 
 const PREAMBLE_HASHES = [
-  "09374d60462e6b6783191de31e381bbe3b2a6d600339e7f6af0d9233d7fdaf2a",
-  "fcb25826da9e7a32f6adbbb5eade686e024c73d88070c9e4eca3f10561da5595",
-  "be8ccb09f834217fe0e1bc85464fb5c23545f35dd19455923d31a6069dd116b0",
-  "f8774c1db1e0e597834881cb53fb78bbc3315a2db5be282c1f6b9ef288fb5858",
+  "2eb6522e2df4e7b35311c1205c31e881ef2038303a47145d4bb5494a212b7a08",
+  "1724026aa2f5d55e50121717fa8150ca86bba9590decf85888e6ad2442c8a8aa",
+  "2fb49c0555c9e9876e5270a1765ff27b9bf2760ddab479bc25a3c526a9f40de5",
+  "b7cbf1d836de21fc443b76181415c03dfc0b234b3d20200b3924cd6e557c0086",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -93,7 +93,7 @@ test("workerPreamble keeps unchanged reviewer guidance independent of writing tr
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1986, 3148, 4141, 4685],
+    [1715, 2877, 3870, 4414],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
   assert.deepEqual([WORKER_WRITING_GUIDANCE, REVIEWER_WRITING_GUIDANCE].map(digest), [
@@ -125,6 +125,8 @@ test("real worker assembly delivers the charter only to review thread types", { 
     _findLastAssistantMessage() { return undefined; },
     _commitBoundaryDrafts() {},
     _executeNestedToolCall() {},
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
     agent: { state: { tools: [] }, hasQueuedMessages: () => false, finishTurn() {}, steer() {}, followUp() {}, async processEvents() {} },
   } as unknown as WorkerSession;
   codingAgentStub.createAgentSession = async (options) => {

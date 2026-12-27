@@ -79,6 +79,8 @@ function workerSessionStub(initialModel?: unknown) {
     },
     async abort() { requestAbort.abort(); },
     async bindExtensions() {},
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
     extensionRunner: { async emit() {}, onError() { return () => {}; }, createToolContext() {} },
     _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
     _commitBoundaryDrafts() {},
