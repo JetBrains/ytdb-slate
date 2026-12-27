@@ -253,7 +253,6 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			// stops every shell that still inherits cancellation from such a call.
 			const endScriptCalls = shellStop && source && scripts.direct(parent)
 				? () => {
-				timing?.checkDeadline();
 				if (!scripts.stopped()) shellStop.stopScriptEnd(parent);
 			} : undefined;
 			if (endScriptCalls) source!.addEventListener("abort", endScriptCalls, { once: true });

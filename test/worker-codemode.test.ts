@@ -3330,16 +3330,20 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
 });
 
 
-for (const point of ["waiting tool", "after normal end", "finish turn", "stream entry", "script submit", "slash command"] as const) {
+for (const point of ["waiting tool", "after normal end", "finish turn", "after delivery", "stream entry", "script submit", "script stop cause", "nested admission", "nested direct failure", "early nested direct failure", "late response", "slash command"] as const) {
   test(`real Pi action timing at ${point}`, { timeout: 10000 }, async () => {
     let now = 0, expire: (() => void) | undefined;
     let directAbort = false, deliveries = 0, compactions = 0, registryClosed = false;
     const toolEntered = gate(), releaseTool = gate();
+    const caller = new AbortController();
+    let secondToolCalls = 0;
     const key = Symbol.for("slate-test-action-timing");
     const globals = globalThis as Record<symbol, unknown>;
     const control = {
       point, toolEntered: toolEntered.resolve, releaseTool: releaseTool.promise,
       advance: () => { now = 61_000; },
+      second: () => { secondToolCalls++; },
+      cancel: () => caller.abort(),
       compact: () => { compactions++; now = 90_000; },
       sendSlashTask: async () => {},
     };
@@ -3351,12 +3355,23 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "stream 
             signal.addEventListener("abort", () => { state.directAbort = true; resolve(); }, { once: true });
             state.toolEntered();
           })]);
+          if (state.point.endsWith("nested direct failure")) throw new Error("hold failed");
           return { content: [], details: undefined };
         } });
+        register("second", { execute: async () => { state.second(); return { content: [], details: undefined }; } });
+        register("bridge", { execute: async (_id, _args, _signal, _update, ctx) => {
+          return (await ctx.executeTool("hold", {})).result;
+        } });
+        pi.on("message_end", async event => {
+          if (state.point !== "late response" || event.message.role !== "assistant") return;
+          await Promise.resolve();
+          event.message.usage.cost.total = 0.5;
+          state.cancel();
+        });
         pi.registerCommand("timed", { handler: async () => {
           await state.sendSlashTask();
         } });
-        pi.on("turn_end", () => { if (state.point === "finish turn") state.advance(); });
+        pi.on("turn_end", () => { if (state.point === "finish turn" || state.point === "early nested direct failure") state.advance(); });
         pi.on("session_before_compact", event => {
           if (state.point !== "after normal end") return;
           state.compact();
@@ -3374,17 +3389,22 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "stream 
         const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
           thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
           observeSession?: (session: WorkerSession) => void;
+          recordScript: NonNullable<Parameters<typeof openWorkerSession>[0]["recordScript"]>;
         }): Promise<{ session: WorkerSession }> };
         let opened: WorkerSession | undefined;
         internals.openWorkerFor = async args => {
           const session = opened = await openWorkerSession({ ctx, tools: ["read"], extensionPaths: [path],
-            requestContract: args.requestContract, onCreated: args.observeSession });
+            requestContract: args.requestContract, onCreated: args.observeSession, recordScript: args.recordScript });
           internals.live.set(args.thread.id, session);
           control.sendSlashTask = async () => { await session.sendUserMessage("Slash task request"); };
           const scripts = session.workerScripts!;
           if (point === "finish turn") {
             const deliver = scripts.deliver;
             scripts.deliver = (...args) => { deliveries++; return deliver(...args); };
+          }
+          if (point === "after delivery") {
+            scripts.deliver = async () => { now = 61_000; return false; };
+            scripts.deliverHeartbeats = () => { deliveries++; return false; };
           }
           if (point === "script submit") {
             const submit = scripts.submit;
@@ -3410,15 +3430,25 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "stream 
           next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
         } else if (point === "script submit") {
           next([{ type: "toolCall", id: "script", name: "codemode", arguments: { code: "text('worked')", heartbeatMinutes: 1 } }]);
+        } else if (point === "script stop cause" || point === "nested admission") {
+          next([{ type: "toolCall", id: "script", name: "codemode", arguments: {
+            code: "await tools.hold({}); await tools.second({});", heartbeatMinutes: 1,
+          } }]);
+        } else if (point === "nested direct failure" || point === "early nested direct failure") {
+          if (point === "early nested direct failure") releaseTool.resolve();
+          next([{ type: "toolCall", id: "bridge", name: "bridge", arguments: {} }]);
         } else next([{ type: "text", text: "complete report" }]);
         const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
-          task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, undefined);
+          task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, caller.signal);
         try {
-          if (point === "waiting tool") {
-            await within(toolEntered.promise, "direct tool starts");
+          if (point === "waiting tool" || point === "script stop cause" || point === "nested admission" || point === "nested direct failure") {
+            await within(toolEntered.promise, "first tool starts");
             now = 60_000;
-            assert.ok(expire, "deadline is armed");
-            expire();
+            if (point === "nested admission") releaseTool.resolve();
+            else {
+              assert.ok(expire, "deadline is armed");
+              expire();
+            }
           }
           const result = await within(run, "timed dispatch settles");
           if (point === "waiting tool") {
@@ -3426,7 +3456,24 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "stream 
             assert.equal(directAbort, true);
             assert.doesNotMatch(result.warnings.join("\\n"), /completed tool calls failed/);
           }
-          if (point === "after normal end") {
+          if (point === "script stop cause") assert.match(result.episodeText, /cancelled by limit/);
+          if (point === "nested admission") assert.equal(secondToolCalls, 0, "the second tool must not execute");
+          if (point === "nested direct failure") {
+            assert.match(result.episodeText, /nested tool calls: hold 1 failed/);
+            assert.equal(result.display?.displayFailure, "");
+            assert.doesNotMatch(result.warnings.join("\n"), /completed tool calls failed/);
+          }
+          if (point === "early nested direct failure") {
+            assert.match(result.episodeText, /nested tool calls: hold 1 failed/);
+            assert.match(result.display?.displayFailure ?? "", /Tool failed:/);
+          }
+          if (point === "late response") {
+            assert.equal(result.episode.status, "failed");
+            assert.equal(result.episode.workerCostUsd, 0.5);
+            assert.match(result.display?.displayAnswer ?? "", /complete report/);
+            assert.match(result.episodeText, /complete report/);
+            assert.notEqual(result.thread.actionLimitReached, true);
+          } else if (point === "after normal end") {
             assert.equal(compactions, 1);
             assert.ok(opened?.sessionManager.getBranch().some(entry => entry.type === "compaction"));
             assert.equal(result.thread.actionUsedMs, 45_000);
@@ -3438,7 +3485,7 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "stream 
           } else {
             assert.equal(result.episode.status, "failed");
             assert.equal(result.thread.actionLimitReached, true);
-            if (point === "finish turn") assert.equal(deliveries, 0);
+            if (point === "finish turn" || point === "after delivery") assert.equal(deliveries, 0);
             if (point === "stream entry") assert.equal(requests.length, 0);
             if (point === "script submit") assert.equal(registryClosed, true);
           }
@@ -3502,10 +3549,15 @@ for (const startup of ["queued validation", "opening", "applied validation"] as 
               assert.match(settled.result.episodeText, /The action clock did not start/);
             } else {
               assert.ok("error" in settled, JSON.stringify(settled));
+              assert.equal(settled.error.constructor.name, "DispatchStop");
               assert.match(settled.error.message, /cancel|stop|teardown/i);
               assert.match(settled.error.message, /The action clock did not start/);
               assert.equal(store.episodes.size, 0);
             }
+            const expectedStatus = stop === "caller" ? (startup === "applied validation" ? "failed" : undefined)
+              : stop !== "teardown" || startup === "applied validation" ? "cancelled" : undefined;
+            assert.equal(store.threads.get("t1")?.status, expectedStatus);
+            assert.equal(store.episodes.size, expectedStatus === "failed" ? 1 : 0);
           } finally {
             release.resolve();
             await within(manager.disposeAll(), "startup dispatch cleanup");
