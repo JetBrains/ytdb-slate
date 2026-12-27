@@ -26,6 +26,7 @@ import { sanitizeThreadRecord, SLATE_STATE_FORMAT, SlateStore, THREAD_TYPES, typ
 import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPISODES, messagesForCompression, ThreadManager, type DispatchOptions, type DispatchProgress, type DispatchResult } from "../extension/threads.ts";
 import { openWorkerSession, type WorkerSession, changeGuidance, isJudgementThreadType, workerSystemPromptBlocks, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract } from "../extension/worker.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
+import { createWorkerScripts } from "../extension/worker-scripts.ts";
 import { registerSlateHandoff } from "../extension/handoff.ts";
 import { createBaseModelTracker } from "../extension/base-model.ts";
 
@@ -3358,18 +3359,20 @@ function lookupDispatch(f: ReturnType<typeof startFixture>) {
     list: () => invoke("threads", {}), dispatch: () => invoke("thread", f.opts) };
 }
 
-for (const total of [undefined, 0, 0.125]) {
-  test(`lookup reports optional worker tool cost: ${total}`, { timeout: 3_000 }, async t => {
+for (const [label, total] of [["absent", undefined], ["invalid", "1"], ["zero", 0], ["positive", 0.125]] as const) {
+  test(`lookup reports optional worker tool cost: ${label}`, { timeout: 3_000 }, async t => {
     const f = startFixture(t), lookup = lookupDispatch(f);
     f.prompt.run = async () => {
       f.emit({ type: "tool_execution_end", toolName: "read", isError: false,
-        result: { content: [], usage: { cost: { total } } } });
+        result: { content: [], ...(total === undefined ? {} : { usage: { cost: { total } } }) } });
       f.answer("Finished.");
     };
     await f.start().terminal;
     const { content: [facts] } = await lookup.result();
-    const expected = total === undefined ? "No worker tool reported a cost." : `Worker tools: cost in US dollars ${total}.`;
-    assert.ok(facts?.text.split("\n").includes(expected));
+    assert.ok(facts);
+    const expected = typeof total === "number" ? `Worker tools: cost in US dollars ${total}.` : "No worker tool reported a valid cost.";
+    assert.ok(facts.text.split("\n").includes(expected));
+    assert.equal(facts.text.includes("slate: ignored invalid worker tool cost from read."), label === "invalid");
   });
 }
 
@@ -4304,6 +4307,91 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
     }
   });
 }
+
+test("a retained provider error takes priority over queued work before a later stop", { timeout: 3_000 }, async t => {
+  const f = startFixture(t), stop = new AbortController(), settling = f.gate();
+  f.prompt.run = async () => {
+    f.answer("", "provider failed");
+    f.answer("Completed included work.");
+  };
+  Object.assign(f.session, { workerHasQueuedWork: () => true });
+  f.session.settleManagedOperations = settling.hold;
+  const { terminal } = f.start(stop.signal);
+  await settling.entered;
+  stop.abort();
+  settling.release();
+  const result = await terminal;
+  assert.equal(result.thread.outcomeReason, "provider failed");
+  assert.equal(result.display?.displayStatus, "failed");
+  assert.equal(result.display?.displayFailureReason, "provider failed");
+  assert.match(result.episodeText, /^> failure: provider failed$/m);
+});
+
+test("caller stop before the queued-work decision keeps cancellation", { timeout: 3_000 }, async t => {
+  const f = startFixture(t), stop = new AbortController(), prompt = f.gate();
+  f.prompt.run = async () => { f.answer(""); await prompt.hold(); };
+  Object.assign(f.session, { workerHasQueuedWork: () => true });
+  const { terminal } = f.start(stop.signal);
+  await prompt.entered;
+  stop.abort();
+  prompt.release();
+  await assert.rejects(terminal, /cancelled by the caller\. No episode was recorded\./);
+  assert.equal(f.store.threads.get("t1")?.status, "cancelled");
+  assert.equal(f.store.episodes.size, 0);
+});
+
+test("a late script registry failure does not replace a teardown cancellation", { timeout: 3_000 }, async t => {
+  const f = startFixture(t), prompt = f.gate(), script = f.gate(), settling = deferred();
+  const scripts = createWorkerScripts(() => { throw new Error("cannot record script result"); },
+    expire => { expire(); return () => {}; });
+  Object.assign(f.session, { workerScripts: scripts, closeManagedOperations: scripts.stop });
+  f.prompt.run = async () => {
+    f.answer("Completed work before the stop.");
+    await scripts.submit(async () => { await script.hold(); return { content: [], details: undefined }; });
+    await prompt.hold();
+    f.emit({ type: "message_end", message: { role: "assistant", stopReason: "aborted", content: [] } });
+  };
+  f.session.settleManagedOperations = async () => {
+    settling.resolve();
+    await scripts.join();
+  };
+  const { terminal } = f.start();
+  await prompt.entered;
+  const teardown = f.manager.disposeAll();
+  prompt.release();
+  await settling.promise;
+  assert.equal(scripts.failure(), "worker script is unsettled");
+  script.release();
+  const result = await terminal;
+  await teardown;
+  assert.equal(scripts.failure(), "worker script result could not be recorded");
+  assert.equal(result.display?.displayStatus, "cancelled");
+  assert.equal(result.thread.outcomeReason, "worker action was cancelled");
+  assert.doesNotMatch(result.episodeText, /worker script (?:is unsettled|result could not be recorded)/);
+});
+
+test("a decided script registry failure retains an episode without completed facts", { timeout: 3_000 }, async t => {
+  const f = startFixture(t), stop = new AbortController(), settling = f.gate();
+  const scripts = createWorkerScripts(() => { throw new Error("cannot record script result"); });
+  const failure = "worker script result could not be recorded";
+  Object.assign(f.session, { workerScripts: scripts, closeManagedOperations: scripts.stop });
+  f.prompt.run = async () => {
+    await scripts.submit(async () => ({ content: [], details: undefined }));
+    assert.equal(scripts.failure(), failure);
+    f.answer("");
+  };
+  f.session.settleManagedOperations = settling.hold;
+  const { terminal } = f.start(stop.signal);
+  await settling.entered;
+  stop.abort();
+  settling.release();
+  const result = await terminal;
+  assert.equal(result.thread.outcomeReason, failure);
+  assert.equal(result.display?.displayStatus, "failed");
+  assert.equal(result.display?.displayFailureReason, failure);
+  assert.match(result.episodeText, /^> error: worker script result could not be recorded$/m);
+  assert.match(result.episodeText, /The action failed before the worker produced a response\./);
+});
 
 for (const ending of ["plain", "retained work", "save", "episode store", "teardown"] as const) {
   test(`cancelled row separates the stop from further errors: ${ending}`, { timeout: 3_000 }, async (t) => {

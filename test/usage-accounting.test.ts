@@ -1909,7 +1909,7 @@ test("fixed failure reports a thread-record save failure", { timeout: 1000 }, as
   assert.match(readFileSync(join(cwd, ".pi", "slate", internalStore.runtimeFolder, "episodes", "t1.e1.md"), "utf8"), /STATUS: FAILED/, "episode bytes may remain after state-save failure");
 });
 
-for (const ending of ["failure", "cancel", "storage"] as const) {
+for (const ending of ["failure", "cancel", "valid-cost-only cancellation", "storage"] as const) {
   test(`tool-only cost survives ${ending}`, { timeout: 3000 }, async t => {
     const cwd = temporaryProject(t), source = store();
     const stop = new AbortController();
@@ -1917,6 +1917,9 @@ for (const ending of ["failure", "cancel", "storage"] as const) {
     const session = fakeSession(current => {
       current.emit({ type: "tool_execution_update", partialResult: { usage: cost(32) } });
       current.emit({ type: "message_end", message: { role: "toolResult", usage: cost(32) } });
+      if (ending === "valid-cost-only cancellation") {
+        current.emit({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop" } });
+      }
     });
     let settled = false;
     Object.assign(session, {
@@ -1924,13 +1927,14 @@ for (const ending of ["failure", "cancel", "storage"] as const) {
         if (settled) return;
         settled = true;
         assert.equal(session.listenerCount(), 1);
-        for (const total of [0.125, 0.25, NaN, -1, Infinity]) {
+        const totals = ending === "valid-cost-only cancellation" ? [0.125, 0.25] : [0.125, 0.25, NaN, -1, Infinity];
+        for (const total of totals) {
           session.emit({ type: "tool_execution_end", toolCallId: "reused", toolName: "leaf", isError: true,
             parentToolCallId: "root", result: skippedNestedReply({ content: [], details: undefined,
               usage: { ...cost(total), output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 999,
                 cost: { ...cost(total).cost, input: total, output: 0, cacheRead: 0, cacheWrite: 0 } } }) });
         }
-        if (ending === "cancel") stop.abort();
+        if (ending === "cancel" || ending === "valid-cost-only cancellation") stop.abort();
       },
     });
     if (ending === "storage") mkdirSync(join(cwd, ".pi", "slate", source.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
@@ -1948,9 +1952,18 @@ for (const ending of ["failure", "cancel", "storage"] as const) {
       assert.doesNotMatch(result.episodeText, /nested tool: leaf|The action failed before the worker produced a response/);
       assert.equal(result.display?.displayTotalCost, "$0.3750");
       const invalid = /ignored invalid worker tool cost from leaf/;
-      assert.equal(result.warnings.filter(warning => invalid.test(warning)).length, 1);
-      assert.match(result.episodeText, invalid);
-      assert.match(result.display?.displayWarningSummary ?? "", invalid);
+      if (ending === "valid-cost-only cancellation") {
+        assert.equal(result.display?.displayStatus, "cancelled");
+        assert.match(result.thread.outcomeReason ?? "", /cancelled by the caller/);
+        assert.equal(source.episodes.get(result.episode.id)?.toolCostUsd, 0.375);
+        assert.ok(result.warnings.every(warning => !invalid.test(warning)));
+        assert.doesNotMatch(result.episodeText, invalid);
+        assert.doesNotMatch(result.display?.displayWarningSummary ?? "", invalid);
+      } else {
+        assert.equal(result.warnings.filter(warning => invalid.test(warning)).length, 1);
+        assert.match(result.episodeText, invalid);
+        assert.match(result.display?.displayWarningSummary ?? "", invalid);
+      }
       const { finalCostUsd: _cost, finalTimeMs: _time, finalContextTokens: _tokens, ...thread } = result.thread;
       assert.equal(manager.inspectionValues(thread).costUsd, 0.375);
     }
