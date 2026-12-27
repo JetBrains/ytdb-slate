@@ -296,6 +296,7 @@ const FAILOVER_NUDGE =
 	"and partial changes may exist — verify the current state, then complete the original action.";
 
 const OWNER_STOP_REASON = "cancelled by the session owner";
+const MAIN_ABORT_REASON = "cancelled because the main run was aborted";
 const TEARDOWN_STOP_REASON = "cancelled during session teardown";
 
 export interface RunningThread {
@@ -366,6 +367,8 @@ export class ThreadManager {
 	private readonly independentEnabled: boolean;
 	private readonly independentStops = new Map<string, AbortController>();
 	private quitting = false;
+	private removeMainAbortListener?: () => void;
+	private readonly independentNotices: string[] = [];
 	private finalWarnings = new WeakMap<ThreadRecord, string[]>();
 	private transcriptPaths = new WeakMap<ThreadRecord, string>();
 	private transcriptLinkWarnings = new WeakSet<ThreadRecord>();
@@ -550,12 +553,39 @@ export class ThreadManager {
 		for (const id of [...this.independentStops.keys()]) this.stopIndependent(id);
 	}
 
+	observeMainExecution(signal?: AbortSignal): void {
+		if (!this.independentEnabled || this.teardownStarted) return;
+		this.removeMainAbortListener?.();
+		this.removeMainAbortListener = undefined;
+		if (signal?.aborted) this.stopForMainAbort();
+		else if (signal) {
+			const stop = () => this.stopForMainAbort();
+			signal.addEventListener("abort", stop, { once: true });
+			this.removeMainAbortListener = () => signal.removeEventListener("abort", stop);
+		}
+	}
+
+	settleMainRun(aborted: boolean): void {
+		this.removeMainAbortListener?.();
+		this.removeMainAbortListener = undefined;
+		if (aborted) this.stopForMainAbort();
+	}
+
+	private stopForMainAbort(): void {
+		for (const stop of this.independentStops.values()) stop.abort(MAIN_ABORT_REASON);
+	}
+
 	private warnIndependent(thread: ThreadRecord, ctx: ExtensionContext, operation: string, error: unknown, outcome = "", folder?: string): void {
 		const detail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200);
 		const warningDetail = folder === undefined ? detail : retainedActionTemporary(sanitizeForNotify(folder, 200), detail);
 		const message = `slate: thread ${thread.id}: ${operation} failed: ${warningDetail}.${outcome}`;
 		if (!this.quitting && ctx.hasUI) {
-			try { ctx.ui.notify(message, "warning"); return; } catch { /* Use standard error when the notice fails. */ }
+			try {
+				ctx.ui.notify(message, "warning");
+				// Keep independent notices for quit, which can close the interface before shutdown.
+				if (!this.teardownStarted && this.independentStops.has(thread.id)) this.independentNotices.push(message);
+				return;
+			} catch { /* Use standard error when the notice fails. */ }
 		}
 		console.warn(message);
 	}
@@ -2217,7 +2247,13 @@ export class ThreadManager {
 	}
 
 	async disposeAll(reason?: string): Promise<void> {
-		if (reason === "quit") this.quitting = true;
+		if (reason === "quit") {
+			this.quitting = true;
+			for (const message of this.independentNotices) console.warn(message);
+		}
+		this.independentNotices.length = 0;
+		this.removeMainAbortListener?.();
+		this.removeMainAbortListener = undefined;
 		if (this.teardownPromise !== undefined) return this.teardownPromise;
 		// Close dispatch admission before the first await. Running dispatches
 		// retain persistence ownership and converge on their shared finalizer.

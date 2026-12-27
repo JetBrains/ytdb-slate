@@ -2576,6 +2576,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }): Promise<{ session: typeof session }>;
     semaphore: { active: number; waiters: unknown[]; acquire(): Promise<void>; release(): void };
     actionFinalizers: Map<string, Promise<void>>;
+    independentStops: Map<string, AbortController>;
     dispatchAction(...args: [...Parameters<ThreadManager["dispatch"]>, publish?: (id: string) => void]): Promise<DispatchResult>;
   };
   const prompt = { run: async () => { answer("worker output"); } };
@@ -2687,6 +2688,7 @@ test("a worker transcript and task restore during an unfinished action without a
 
 test("a rejected early link write warns once and lets the worker finish", { timeout: 3000 }, async (t) => {
   const notices: string[] = [];
+  const stderr = t.mock.method(console, "warn", () => {});
   let attempts = 0;
   const f = startFixture(t, false, undefined, 1, (kind) => {
     if (kind !== "slate-transcript-link") return;
@@ -2704,6 +2706,8 @@ test("a rejected early link write warns once and lets the worker finish", { time
   assert.equal(attempts, 2);
   assert.deepEqual(result.thread.transcriptWarnings, ["Slate could not save the worker transcript link."]);
   assert.deepEqual(notices, ["slate: thread t1: save transcript link failed: link write refused."]);
+  await f.manager.disposeAll("quit");
+  assert.equal(stderr.mock.callCount(), 0, "blocking notices are not printed on quit");
 });
 
 test("a terminal state is durable before a held teardown close releases its slot", { timeout: 3000 }, async (t) => {
@@ -4601,7 +4605,15 @@ for (const setting of [undefined, false, true]) {
     const f = startFixture(t, false, setting);
     f.manager.getConfig().workflow = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: !setting };
     if (setting) await assert.rejects(f.independent({ ...f.opts, task: "" }), /task must be a non-empty string/);
-    else await assert.rejects(f.independent(), /asyncThreadScheduling/);
+    else {
+      await assert.rejects(f.independent(), /asyncThreadScheduling/);
+      const stop = new AbortController();
+      const listen = t.mock.method(stop.signal, "addEventListener");
+      f.manager.observeMainExecution(stop.signal);
+      stop.abort();
+      f.manager.settleMainRun(true);
+      assert.equal(listen.mock.callCount(), 0);
+    }
     assert.equal(f.store.threads.size, 0);
     assert.equal(f.internals.semaphore.waiters.length, 0);
     assert.equal(f.internals.live.size, 0);
@@ -4786,6 +4798,125 @@ test("stopping all independent actions removes an admitted waiter before slot tr
   assert.equal(f.entries(), 1);
   assert.equal(openings, 1);
 });
+
+for (const boundary of ["already aborted", "settlement without signal", "admission before settlement"] as const) {
+  test(`main abort stops only its independent actions: ${boundary}`, { timeout: 3_000 }, async t => {
+    const f = startFixture(t, false, true), other = startFixture(t, false, true);
+    const work = f.gate(), otherWork = other.gate();
+    const signal = new AbortController();
+    const action = await f.independent();
+    const unaffected = await other.independent();
+    f.prompt.run = work.hold;
+    other.prompt.run = async () => {
+      await otherWork.hold();
+      other.answer("other session finished");
+    };
+    await Promise.all([work.entered, otherWork.entered]);
+    if (boundary === "already aborted") {
+      signal.abort();
+      f.manager.observeMainExecution(signal.signal);
+      assert.equal(f.internals.independentStops.get(action.id)?.signal.reason, "cancelled because the main run was aborted");
+    } else if (boundary === "settlement without signal") {
+      f.manager.observeMainExecution();
+      f.manager.settleMainRun(true);
+    } else {
+      f.manager.observeMainExecution(signal.signal);
+      signal.abort();
+      const late = await f.independent();
+      assert.equal(f.store.threads.get(late.id)?.status, "queued");
+      f.manager.settleMainRun(true);
+      await assert.rejects(late.terminal, /cancelled because the main run was aborted/);
+    }
+    f.manager.settleMainRun(true);
+    f.manager.stopAllIndependent();
+    work.release();
+    otherWork.release();
+    await assert.rejects(action.terminal, {
+      message: "Thread t1 was cancelled because the main run was aborted. No episode was recorded.",
+    });
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, "cancelled because the main run was aborted");
+    assert.equal((await unaffected.terminal).thread.status, "successful");
+  });
+}
+
+test("normal settlement leaves independent work active and releases the signal listener", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), work = f.gate();
+  const signal = new AbortController();
+  f.manager.observeMainExecution(signal.signal);
+  f.prompt.run = async () => { await work.hold(); f.answer("finished"); };
+  const action = await f.independent();
+  await work.entered;
+  f.manager.settleMainRun(false);
+  signal.abort();
+  work.release();
+  assert.equal((await action.terminal).thread.status, "successful");
+});
+
+test("main abort preserves an outcome chosen before cleanup", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), close = f.gate();
+  f.hooks.closing = close.hold;
+  f.prompt.run = async () => { f.answer("finished"); };
+  const action = await f.independent();
+  await close.entered;
+  assert.equal(f.store.threads.get(action.id)?.status, "successful");
+  f.manager.settleMainRun(true);
+  close.release();
+  assert.equal((await action.terminal).thread.status, "successful");
+});
+
+test("main abort warnings reach standard error only when shutdown is quit", { timeout: 3_000 }, async t => {
+  const f = startFixture(t, false, true), work = f.gate();
+  const stderr = t.mock.method(console, "warn", () => {});
+  const notify = t.mock.fn();
+  Object.assign(f.ctx, { hasUI: true, ui: { notify } });
+  f.prompt.run = work.hold;
+  f.hooks.closing = async () => { throw new Error("fixture close fault"); };
+  const action = await f.independent();
+  await work.entered;
+  f.manager.settleMainRun(true);
+  work.release();
+  await assert.rejects(action.terminal, /fixture close fault/);
+  assert.equal(notify.mock.callCount(), 1);
+  assert.equal(stderr.mock.callCount(), 0);
+  await f.manager.disposeAll("quit");
+  assert.equal(stderr.mock.callCount(), 1);
+  assert.match(String(stderr.mock.calls[0]!.arguments[0]), /close worker failed: fixture close fault/);
+});
+
+for (const scenario of ["new execution", "already aborted execution", "completed action", "reload", "replacement"] as const) {
+  test(`independent failure notice at teardown: ${scenario}`, { timeout: 3_000 }, async t => {
+    const f = startFixture(t, false, true), work = f.gate();
+    const stderr = t.mock.method(console, "warn", () => {});
+    const notices: string[] = [];
+    Object.assign(f.ctx, { hasUI: true, ui: { notify: (message: string) => notices.push(message) } });
+    f.prompt.run = async () => { await work.hold(); f.answer("finished"); };
+    f.hooks.closing = async () => { throw new Error("fixture close fault"); };
+    const action = await f.independent();
+    await work.entered;
+    if (scenario !== "completed action") f.manager.settleMainRun(true);
+    work.release();
+    await assert.rejects(action.terminal, /fixture close fault/);
+    if (scenario === "completed action") {
+      f.manager.settleMainRun(true);
+      assert.equal(f.store.threads.get(action.id)?.status, "successful");
+    }
+    if (scenario === "new execution" || scenario === "already aborted execution") {
+      const signal = new AbortController();
+      if (scenario === "already aborted execution") signal.abort();
+      f.manager.observeMainExecution(signal.signal);
+    }
+    assert.deepEqual(notices, ["slate: thread t1: close worker failed: fixture close fault."]);
+    assert.equal(stderr.mock.callCount(), 0);
+    const retired = scenario === "reload" || scenario === "replacement";
+    if (retired) {
+      await f.manager.disposeAll(scenario === "reload" ? "reload" : undefined);
+      assert.equal(stderr.mock.callCount(), 0);
+    }
+    await f.manager.disposeAll("quit");
+    await f.manager.disposeAll("quit");
+    assert.deepEqual(stderr.mock.calls.map(call => call.arguments[0]), retired ? [] : notices);
+  });
+}
 
 test("initiating context abort does not stop admitted independent work", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t, false, true), work = f.gate();

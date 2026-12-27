@@ -255,7 +255,7 @@ Slate does not save the live preview.
 | `workflow.draftPRs` | boolean | `false` | Enable one draft pull request for the whole change on one branch. See [pr-publishing.md](pr-publishing.md) § One draft pull request and § Creation. |
 | `workflow.followUpIssues` | boolean | `false` | When true, the orchestrator asks which deferred items become tracked issues. Deferred items are always reported whatever the value. |
 | `workflow.routingRecommendations` | boolean | `false` | Before final acceptance, add an evidence-bounded model-routing field for logical models dispatched during the current change. Show the field only when records support advice. Keep no-advice results in the research log. Never edit routing files. |
-| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting enables `thread_status` and `thread_result` in the main session. Both tools look up a thread by its generated identifier and do not wait for the thread. See [Thread lookup tools](#thread-lookup-tools). |
+| `workflow.asyncThreadScheduling` | boolean | `false` | This temporary setting enables `thread_status` and `thread_result` in the main session. Both tools look up a thread by its generated identifier and do not wait for the thread. See [Thread lookup tools](#thread-lookup-tools). The setting also stops background workers when Pi reports that the active run of the main session was aborted. See [Background workers](#background-workers). |
 | `workflow.inSessionHandoff` | boolean | `false` | When true, the orchestrator can reset the conversation in the same session with `handoff`. `/slate handoff` requests that reset, and `/slate handoff --hard` can reset without a new model reply. When false, `/slate handoff` opens a replacement session. See [Fresh-session entry](safety-and-trust.md#fresh-session-entry). |
 | `writing.check` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Guidance is automatic with permitted settings. The orchestrator also needs active orchestrator mode. See [`docs/writing-guidance.md`](writing-guidance.md). |
 | `writing.remind` | boolean | ignored | This ignored writing key remains accepted for compatibility. Remove it from `slate.json`. Orchestrator and worker reminders have separate delivery rules. See [`docs/writing-guidance.md`](writing-guidance.md). |
@@ -298,6 +298,17 @@ Pi applies that modifier before Slate defines the lookup tools.
 
 Slate reserves both names in workers even when thread lookup is off.
 Slate rejects a selected worker extension that defines either name.
+
+## Background workers
+
+A background worker continues its action after the tool call that started it has returned.
+Slate has no tool that starts a background worker.
+With `workflow.asyncThreadScheduling` set to `true`, Slate applies these rules:
+
+- When Pi reports that the active run of the main session was aborted, Slate asks all unfinished background workers of that session to stop. The rule includes workers that wait for a slot.
+- Escape, quit or `/compact` during a run can abort the run.
+- The normal end of a run and automatic compaction do not stop background workers. Escape while Pi waits before an automatic retry does not stop them.
+- A reset in the same session does not stop background workers. With `workflow.inSessionHandoff` also set to `true`, the first message after the reset states how many threads are still in progress.
 
 ## Running thread panel
 

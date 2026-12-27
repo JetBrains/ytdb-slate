@@ -234,6 +234,9 @@ export default function (pi: ExtensionAPI) {
 		notifications.start(config, ctx);
 	});
 
+	pi.on("agent_start", (_event, ctx) => manager.observeMainExecution(ctx.signal));
+	pi.on("agent_settled", (event) => manager.settleMainRun(event.aborted));
+
 	pi.on("session_shutdown", async (event, ctx) => {
 		transcript.shutdown();
 		panel?.shutdown();
@@ -253,7 +256,7 @@ export default function (pi: ExtensionAPI) {
 	// session_start ordering: restore → adopt successor → reconcile change owner
 	// → re-apply mode tools. Handoff must adopt before ownership is checked.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
-	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement);
+	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement, () => manager.occupancy());
 	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.

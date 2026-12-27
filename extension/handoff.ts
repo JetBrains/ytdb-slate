@@ -369,6 +369,7 @@ export function registerSlateHandoff(
 	getBaseModel: () => BaseModelTracker,
 	getRuntime: () => Readonly<LogicalRuntime> | undefined = () => undefined,
 	replacement: <T>(ctx: ExtensionCommandContext, request: () => Promise<T>) => Promise<T> = (_ctx, request) => request(),
+	getOccupancy?: () => { running: readonly unknown[]; waiting: number },
 ): SlateHandoffHooks & {
 	endReset(reloadContext?: ExtensionContext): void;
 	acceptNormalHandoff(ctx: ExtensionContext, callId: string, brief: string, purpose?: HandoffPurpose): void;
@@ -966,6 +967,13 @@ export function registerSlateHandoff(
 							return cancel;
 						}
 						const firstNewEntry = ctx.sessionManager.getEntries().length;
+						if (getConfig().workflow?.asyncThreadScheduling === true) {
+							const occupancy = getOccupancy?.();
+							if (!occupancy) throw new Error("Slate could not read live thread counts.");
+							const { running, waiting } = occupancy;
+							const boundary = ownRequest.text.indexOf("\n\n");
+							ownRequest.text = ownRequest.text.slice(0, boundary) + `\n\nThreads still in progress: ${running.length + waiting}.` + ownRequest.text.slice(boundary);
+						}
 						// Pi uses the new entry as the boundary when the identifier is null.
 						const compaction = { summary: ownRequest.text, firstKeptEntryId: null as unknown as string, tokensBefore: event.preparation.tokensBefore };
 						ownRequest.firstNewEntry = firstNewEntry;
