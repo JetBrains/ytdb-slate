@@ -931,15 +931,131 @@ for (const scenario of ["matching", "replacement", "repeated storage notice"] as
 		if (scenario === "repeated storage notice") await f.event("session_compact", { reason: "manual" });
 		const valid = scenario !== "replacement";
 		assert.equal(f.store.paused, !valid);
-		assert.match(f.notices.join("\n"), valid ? /reset complete/ : /replacement compaction/);
+		assert.deepEqual(f.notices, []);
 		assert.equal(f.operations.filter(operation => operation === "slate-state").length, valid ? 1 : 0);
 		assert.deepEqual(f.store.snapshot().resetBoundaries, valid ? [["main", 0]] : undefined);
 		assert.ok(!f.operations.includes("send:slate-hard-handoff"));
 		reset.options.onComplete!({ ...own.compaction, summary });
 		await reset.done();
+		assert.equal(f.notices.length, 1);
+		assert.match(f.notices[0]!, valid ? /reset complete/ : /replacement compaction/);
 		assert.equal(f.store.paused, !valid);
 		assert.equal(f.operations.includes("send:slate-hard-handoff"), valid);
 	});
+}
+
+async function prepareNoticeReset(f: ReturnType<typeof fixture>, kind: "hard" | "normal") {
+	let done: Promise<unknown>;
+	if (kind === "normal") {
+		f.accept("fixture brief");
+		await f.event("agent_settled");
+		done = Promise.resolve(f.marker());
+		await tick();
+	} else done = (await f.start()).done();
+	const options = f.pending()!;
+	const result = await f.compact("manual", options.customInstructions);
+	return { done, options, compaction: result.compaction };
+}
+
+for (const scenario of ["overlap", "replacement", "hidden send failure", "warning delivery failure"] as const) {
+	test(`normal reset reports ${scenario} before showing its warning`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		t.after(() => f.endReset());
+		const warn = t.mock.method(console, "warn", () => {});
+		const { done, options, compaction } = await prepareNoticeReset(f, "normal");
+		if (scenario === "hidden send failure") f.broken("send");
+		if (scenario !== "replacement") f.countRun();
+		f.entries.push({ type: "compaction", id: "fresh", firstKeptEntryId: "fresh",
+			summary: scenario === "replacement" ? "Another summary" : compaction.summary });
+		await f.event("session_compact", { reason: "manual" });
+		const report = scenario === "replacement" ? /could not verify the stored compaction/ : /a run started before Pi stored the reset/;
+		assert.match(warn.mock.calls[0]!.arguments[0], report);
+		assert.equal(f.messages.length, 1);
+		assert.match(f.messages[0]!.content, report);
+		assert.equal(f.messages[0]!.customType, "slate-handoff-failure");
+		assert.equal(f.messages[0]!.triggerTurn, false);
+		assert.equal(f.messages[0]!.display, false);
+		assert.equal(f.notices.length, 0);
+		if (scenario === "hidden send failure") assert.match(warn.mock.calls[1]!.arguments[0], /could not send the hidden handoff report/);
+		const notify = scenario === "warning delivery failure" ? t.mock.method(f.ctx.ui, "notify", () => { throw new Error("chat refused"); }) : undefined;
+		if (scenario === "replacement") options.onError!(new Error("Compaction fault"));
+		else options.onComplete!(compaction);
+		await done;
+		await tick();
+		assert.equal(f.notices.filter(message => report.test(message)).length, notify ? 0 : 1);
+		if (notify) {
+			assert.equal(notify.mock.callCount(), 2);
+			assert.equal(f.messages.length, 1);
+			assert.equal(warn.mock.callCount(), 2);
+		}
+		if (scenario === "hidden send failure") assert.equal(f.notices.filter(message => message.includes("could not send the hidden handoff report")).length, 1);
+	});
+}
+
+for (const kind of ["normal", "hard"] as const) {
+	for (const outcome of ["next owner", "reload", "replacement", "invalid context", "throwing chat", "headless"] as const) {
+		if (kind === "hard" && (outcome === "next owner" || outcome === "replacement" || outcome === "invalid context")) continue;
+		test(`${kind} reset completion delivery: ${outcome}`, { timeout: 2000 }, async t => {
+			const f = fixture(t);
+			t.after(() => f.endReset());
+			const warn = t.mock.method(console, "warn", () => {});
+			const log = t.mock.method(console, "log", () => {});
+			const { done, options, compaction } = await prepareNoticeReset(f, kind);
+			if (outcome === "headless") Object.defineProperty(f.ctx, "hasUI", { value: false });
+			f.entries.push({ type: "compaction", id: "fresh", firstKeptEntryId: "fresh", summary: compaction.summary });
+			if (outcome === "throwing chat") t.mock.method(f.ctx.ui, "notify", () => { throw new Error("chat refused"); });
+			await f.event("session_compact", { reason: "manual" });
+			const complete = new RegExp(`${kind} handoff reset complete`);
+			assert.equal(f.store.paused, false);
+			assert.deepEqual(f.notices, []);
+			assert.equal(log.mock.callCount(), outcome === "headless" ? 1 : 0);
+			if (outcome === "headless") assert.match(log.mock.calls[0]!.arguments[0], complete);
+			if (outcome === "next owner") {
+				f.countRun();
+				assert.equal(f.ownsNormalReset(), false);
+				f.accept("next brief");
+			}
+			if (outcome === "reload") {
+				if (kind === "normal") f.countRun();
+				f.endReset(f.ctx);
+			}
+			if (outcome === "replacement" || outcome === "invalid context") {
+				f.countRun();
+				assert.equal(f.ownsNormalReset(), false);
+				if (outcome === "replacement") f.session("next");
+				else f.broken("session id");
+			}
+			options.onComplete!(compaction);
+			await done;
+			await tick();
+			if (outcome === "throwing chat" || outcome === "headless") {
+				if (kind === "normal") await f.marker();
+				await tick();
+				assert.deepEqual(f.messages.map(message => message.customType), [`slate-${kind}-handoff`]);
+			} else assert.deepEqual(f.messages, []);
+			assert.equal(f.notices.filter(message => complete.test(message)).length, outcome === "next owner" ? 1 : 0);
+			assert.equal(f.ownsNormalReset(), outcome === "next owner");
+			assert.equal(warn.mock.callCount(), outcome === "throwing chat" ? 1 : 0);
+			if (outcome === "throwing chat") assert.match(warn.mock.calls[0]!.arguments[0], /could not show the notice/);
+			assert.equal(log.mock.callCount(), outcome === "headless" ? 1 : 0);
+		});
+	}
+
+	for (const paused of [false, true]) for (const failure of ["cancel", "error"] as const) {
+		test(`${kind} reset ${failure} choices with pause ${paused}`, { timeout: 2000 }, async t => {
+			const f = fixture(t);
+			f.store.paused = paused;
+			const { done, options } = await prepareNoticeReset(f, kind);
+			options.onError!(new Error(failure === "cancel" ? "Compaction cancelled" : "Compaction failed"));
+			await done;
+			assert.equal(f.store.paused, paused);
+			assert.equal(f.notices.length, 1);
+			const original = `slate: ${kind === "normal" ? "Pi" : "pi"} reported a ${kind} handoff compaction error: Error: Compaction ${failure === "cancel" ? "cancelled" : "failed"}`;
+			const choices = ". Run /slate handoff to try again or /slate resume to continue without a handoff.";
+			assert.equal(f.notices[0], original + (paused ? choices : ""));
+			if (kind === "normal") assert.equal(f.messages[0]?.content, f.notices[0]);
+		});
+	}
 }
 
 test("hard handoff reads the newest saved purpose and the latest nonempty brief", { timeout: 2000 }, async t => {

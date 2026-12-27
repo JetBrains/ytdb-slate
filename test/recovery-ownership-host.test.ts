@@ -3516,8 +3516,23 @@ export default (pi: any) => {
   });
 }
 
-for (const terminalCase of ["original", "equivalent result without details", "manual abort"] as const)
-test(`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 15_000 }, t => {
+for (const terminalCase of ["original", "equivalent result without details", "manual abort", "hard screen", "normal screen"] as const)
+test(terminalCase.endsWith("screen") ? `real Pi reset notice on the active screen: ${terminalCase}` :
+	`real Pi hard handoff: ${terminalCase === "manual abort" ? "terminal /compact aborts an unstored reset" : `terminal queues input until the reset is stored${terminalCase === "original" ? "" : ` (${terminalCase})`}`}`, { timeout: 15_000 }, t => {
+	const screen = terminalCase === "hard screen" || terminalCase === "normal screen";
+	const kind = terminalCase === "normal screen" ? "normal" : "hard";
+	let tmux: string | undefined;
+	if (screen) {
+		if (process.platform !== "linux" && process.platform !== "darwin") { t.skip("tmux screen checks require Linux or macOS"); return; }
+		for (const tool of ["tmux", "python3"]) {
+			const lookup = spawnSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8", timeout: 2000 });
+			if (lookup.status !== 0) {
+				if (/^(true|1|yes|on)$/i.test(process.env.CI?.trim() ?? "")) assert.fail(`tmux screen checks require ${tool} in CI`);
+				t.skip(`tmux screen checks require ${tool}`); return;
+			}
+			if (tool === "tmux") tmux = lookup.stdout.trim();
+		}
+	}
 	const root = mkdtempSync(join(tmpdir(), "slate-reset-terminal-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const agent = join(root, "agent");
@@ -3543,11 +3558,21 @@ export default (pi) => {
     models: [{ id: "fixture", name: "Queue fixture", reasoning: false, input: ["text"], contextWindow: 100000,
       maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(model, ctx) {
-      appendFileSync("requests.jsonl", JSON.stringify(ctx.messages.filter(m => m.role !== "system").map(m => m.content)) + "\\n");
+      const input = JSON.stringify(ctx.messages.filter(m => m.role !== "system").map(m => m.content));
+      appendFileSync("requests.jsonl", input + "\\n");
       const stream = createAssistantMessageEventStream();
+      const brief = ${kind === "normal"} && input.includes("The user requested a handoff") && !input.includes("fixture brief");
       const reply = { role: "assistant", provider: model.provider, model: model.id, api: model.api,
-        content: [{ type: "text", text: "Terminal reply" }], stopReason: "stop", timestamp: Date.now(), usage: ${JSON.stringify(usage)} };
-      queueMicrotask(() => { stream.push({ type: "done", reason: "stop", message: reply }); stream.end(); });
+        content: brief ? [{ type: "toolCall", id: "fixture-handoff", name: "handoff", arguments: { brief: "fixture brief" } }]
+          : [{ type: "text", text: "Terminal reply" }],
+        stopReason: brief ? "toolUse" : "stop", timestamp: Date.now(), usage: ${JSON.stringify(usage)} };
+      const send = () => { stream.push({ type: "done", reason: reply.stopReason, message: reply }); stream.end(); };
+      if (${screen} && input.includes("The conversation history before this point was compacted")) {
+        const watcher = watch(".", (_kind, file) => {
+          if (file === "reply") { watcher.close(); send(); }
+        });
+        writeFileSync("next-run", "");
+      } else queueMicrotask(send);
       return stream;
     }
   });
@@ -3559,14 +3584,26 @@ export default (pi) => {
       writeFileSync("before-ordinary.jsonl", readFileSync(ctx.sessionManager.getSessionFile()));
       return { compaction: { summary: event.customInstructions, firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } };
     }
-    if (!event.customInstructions?.startsWith("slate-hard-handoff:")) return;
+    if (!event.customInstructions?.startsWith("slate-${kind}-handoff:")) return;
     event.signal.addEventListener("abort", () => process.stderr.write("RESET_ABORTED\\n"), { once: true });
     await new Promise(resolve => {
       const watcher = watch(".", (_kind, file) => {
         if (file === "release") { watcher.close(); resolve(); }
       });
-      process.stderr.write("HOLD_FOR_QUEUE\\n");
+      if (${screen}) writeFileSync("hold", "");
+      else process.stderr.write("HOLD_FOR_QUEUE\\n");
     });
+    if (${terminalCase === "hard screen"}) {
+      const sm = ctx.sessionManager;
+      const save = sm.appendCustomEntry;
+      sm.appendCustomEntry = function (type, data) {
+        if (type === "slate-state" && !data.paused) {
+          sm.appendCustomEntry = save;
+          throw new Error("SCREEN_SAVE_FAULT");
+        }
+        return save.call(this, type, data);
+      };
+    }
     if (${terminalCase === "equivalent result without details"}) return { compaction: {
       summary: "A hard handoff reset the conversation in this session. This is an abnormal situation.\\n\\nHandoff purpose: user-request.\\n\\nCheck your Slate records before continuing. The records may be incomplete.\\n\\n${resetLookup}\\n\\nHandoff brief:\\nEarlier reply",
       firstKeptEntryId: null, tokensBefore: event.preparation.tokensBefore,
@@ -3629,13 +3666,23 @@ finally:
 `;
 	const file = sm.getSessionFile()!;
 	const before = readFileSync(file, "utf8");
-	const result = spawnSync("python3", ["-c", controller, terminalCase, process.execPath,
-		resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"), "-e", fixture,
-		"--model", "queue-test/fixture", "--session", file], {
+	const piArgs = [process.execPath, resolve("node_modules/.bin/pi"), "--no-extensions", "-e", resolve("extension/index.ts"),
+		"-e", fixture, "--model", "queue-test/fixture", "--session", file];
+	const result = spawnSync("python3", [...(screen
+		? [resolve("test/fixtures/reset-notice-screen.py"), tmux!, kind]
+		: ["-c", controller, terminalCase]), ...piArgs], {
 		cwd: root, encoding: "utf8", timeout: 12_000,
-		env: { ...process.env, HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
+		env: { ...(screen ? { PATH: process.env.PATH, LANG: "C.UTF-8" } : process.env),
+			HOME: root, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", TERM: "xterm-256color" },
 	});
 	assert.equal(result.status, 0, `${result.error ?? ""} ${result.stderr}`);
+	if (screen) {
+		const rows = readFileSync(join(root, "requests.jsonl"), "utf8").trim().split("\n");
+		assert.match(rows.at(-1)!, new RegExp(`A ${kind} handoff reset`));
+		assert.doesNotMatch(rows.at(-1)!, /EARLIER_TERMINAL_/);
+		if (kind === "hard") assert.match(rows.at(-1)!, /TERMINAL_QUEUE_INPUT/);
+		return;
+	}
 	if (terminalCase === "manual abort") {
 		const originalEntries = before.trim().split("\n").map(line => JSON.parse(line));
 		const beforeOrdinary = readFileSync(join(root, "before-ordinary.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -4067,7 +4114,7 @@ export default (pi: any) => slate(pi);`);
 				assert.equal(requests.length, 0);
 				assert.equal(kickoffRequests, 0);
 				assert.equal(ownCancelled, true);
-				assert.deepEqual(notices, ["slate: could not prepare the hard handoff: Error: entry count unavailable"]);
+				assert.deepEqual(notices, ["slate: could not prepare the hard handoff: Error: entry count unavailable. Run /slate handoff to try again or /slate resume to continue without a handoff."]);
 				assert.equal(readFileSync(file, "utf8"), before);
 				assert.match(statuses.at(-1)!, /PAUSED/);
 				unsub();
