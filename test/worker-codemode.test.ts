@@ -223,13 +223,35 @@ test('heartbeat renders bounded labels and counts omitted output characters', ()
   call.update({ content: [part('drop\nstay\nthird'), part('fourth\nlast\u2028\u2029')] });
   const first = call.describe();
   assert.match(first, /^x{98}… .*…\n/);
-  assert.match(first, /\nstay\nthird\nfourth\nlast\\u\{2028\}\\u\{2029\}\n\[5 output characters omitted\]$/);
+  assert.match(first, /\nstay\nthird\nfourth\nlast\\u\{2028\}\\u\{2029\}\n\[5 characters omitted from the latest update\]$/);
   assert.doesNotMatch(first, /drop|\u2028|\u2029|\uD83D(?!\uDE00)/u);
   advance(5_000);
   call.update({ content: [{ type: 'image' }, part('') ] });
   assert.match(call.describe(), /Last output 5 s ago/);
   call.update({ content: [part('😀'.repeat(600))] });
-  assert.match(call.describe(), /\n😀{512}\n\[88 output characters omitted\]$/u);
+  assert.match(call.describe(), /\n😀{512}\n\[88 characters omitted from the latest update\]$/u);
+});
+
+test('heartbeat counts omissions through the last nonempty line', () => {
+  const { clock } = manualHeartbeatClock();
+  const output = (...blocks: string[]) => {
+    const call = heartbeatCall('hold', {}, clock);
+    call.update({ content: blocks.map(text => ({ type: 'text', text })) });
+    return call.describe().split('\n').slice(2).join('\n');
+  };
+  assert.deepEqual([
+    output('compiling\n'),
+    output('one\ntwo\nthree\nfour\n'),
+    output('one\r\ntwo\r\n'),
+    output('skip\none\ntwo\nthree\nfour\n'),
+    output('skip\none\ntwo\nthree\nfour\n \r\n', ' \n'),
+  ], [
+    'compiling',
+    'one\ntwo\nthree\nfour',
+    'one\\u{d}\ntwo',
+    'one\ntwo\nthree\nfour\n[5 characters omitted from the latest update]',
+    'one\ntwo\nthree\nfour\n[5 characters omitted from the latest update]',
+  ]);
 });
 
 test('blank output updates only the output age and keeps recent lines', () => {
@@ -658,7 +680,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
             assert.ok(heartbeat?.type === 'custom_message' && Array.isArray(heartbeat.content));
             const sample = heartbeatText(heartbeat.content);
             assert.doesNotMatch(sample, /\nleaf /);
-            assert.match(sample, /\[4 output characters omitted\]/);
+            assert.match(sample, /\[4 characters omitted from the latest update\]/);
             if (mode === 'batch') t.diagnostic(sample);
             const compressor = requests.find(item => JSON.stringify(item).includes('Transcript:'));
             assert.ok(compressor);

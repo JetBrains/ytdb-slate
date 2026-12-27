@@ -80,6 +80,7 @@ export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock
 				if (!Array.isArray(content)) return;
 				let tail = "";
 				let total = 0;
+				let totalThroughLastLine = 0;
 				let lastLine: string | undefined;
 				for (const part of content) {
 					if (part?.type !== "text" || typeof part.text !== "string") continue;
@@ -91,6 +92,7 @@ export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock
 					const start = text.lastIndexOf("\n", lastNonspace - 1) + 1;
 					const newline = text.indexOf("\n", lastNonspace);
 					const end = newline === -1 ? text.length : newline - Number(text[newline - 1] === "\r");
+					totalThroughLastLine = total - characters(text.slice(end));
 					lastLine = text.slice(start, end);
 					const combined = (tail ? tail + "\n" : "") + snippet(text, Math.max(0, end - 1024), end);
 					tail = snippet(combined, Math.max(0, combined.length - 1024), combined.length);
@@ -102,8 +104,8 @@ export function heartbeatCall(name: string, args: unknown, clock: HeartbeatClock
 				const digest = createHash("sha256").update(lastLine).digest("hex");
 				if (digest !== line) { line = digest; lineSince = now; }
 				const lines = tail.split("\n").slice(-4).join("\n");
-				const omitted = total - characters(lines);
-				recent = "\n" + visible(lines) + (omitted > 0 ? `\n[${omitted} output characters omitted]` : "");
+				const omitted = totalThroughLastLine - characters(lines);
+				recent = "\n" + visible(lines) + (omitted > 0 ? `\n[${omitted} characters omitted from the latest update]` : "");
 			} catch { recent = "\n[Output unavailable]"; }
 		},
 		describe() {
