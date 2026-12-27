@@ -271,6 +271,26 @@ if (mode) {
       });`);
     });
   }
+  test("A successful startup request leaves the tool check active for the task", { timeout: 10000 }, async () => {
+    await fixture(async (ctx, path, declarations) => {
+      const instance = manager(path);
+      try {
+        const result = await instance.dispatch({ model: 'fixture', reason: 'check task tools', task: 'must not run', type: 'general' }, ctx, undefined);
+        assert.equal(declarations.length, 1, "only the startup request reaches the provider");
+        assert.ok(declarations[0]!.includes('codemode'));
+        assert.ok(declarations[0]!.includes('codemode_cancel'));
+        assert.equal(result.episode.status, 'failed');
+        assert.ok(result.episodeText.includes(prefix));
+      } finally { await instance.disposeAll(); }
+    }, `pi.on('session_start', async () => {
+      await pi.sendUserMessage('startup request');
+    });
+    pi.on('input', event => {
+      if (event.text !== 'startup request') {
+        pi.setActiveTools(pi.getActiveTools().filter(tool => tool !== 'codemode'));
+      }
+    });`);
+  });
   for (const name of ['codemode', 'codemode_cancel']) for (const startup of [false, true]) {
     test(`external ${name} is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
       await fixture(async (ctx, path) => {

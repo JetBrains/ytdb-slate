@@ -19,6 +19,25 @@ test("Linux process rows use the last closing parenthesis and safe whole identif
   }
 });
 
+test("The process listing keeps state words and rejects damaged rows", () => {
+  const listing = "1 0 Ss\n204 33 R+\n206 33 ?\n207 33 ?E\n208 33 SXEs+\n209 33 SX\n213 33 X\n\n205 204 Zs\n";
+  const rows = [live(1, 0), live(204, 33), live(206, 33), live(207, 33), live(208, 33),
+    live(209, 33), live(213, 33), { ...live(205, 204), ended: true }];
+  assert.deepEqual(readPsListing(listing, true), { rows, complete: true });
+  for (const damaged of ["210 33", "211 xx S", "212 33 S extra", "9007199254740993 33 S"]) {
+    assert.deepEqual(readPsListing(listing + damaged, true), { rows, complete: false }, damaged);
+  }
+});
+
+test("A shell with a question mark in its state and its child receive signals", () => {
+  const listing = () => readPsListing("100 99 ?E\n101 100 S\n102 99 ?\n", true);
+  const signals: string[] = [];
+  const complete = stopShellTrees(new Set([100]), listing,
+    (pid, sig) => { signals.push(`${pid}:${sig}`); return true; }, () => 0, 99);
+  assert.deepEqual(signals, ["100:SIGSTOP", "101:SIGSTOP", "101:SIGKILL", "100:SIGKILL"]);
+  assert.equal(complete, true);
+});
+
 test("one search closes two trees in depth order and leaves unrelated processes alone", () => {
   const own = process.pid;
   const initial = [live(100, own), live(101, own), live(102, 200), live(200, 100), live(300, own), live(301, 300)];

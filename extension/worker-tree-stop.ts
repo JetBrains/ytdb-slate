@@ -45,8 +45,8 @@ export function readPsListing(text: string, complete: boolean): Listing {
 	const rows: Row[] = [];
 	for (const line of text.split("\n")) {
 		if (!line.trim()) continue;
-		const fields = /^\s*(\d+)\s+(\d+)\s+([A-Z])\S*\s*$/u.exec(line);
-		const entry = fields && row(fields[1]!, fields[2]!, fields[3]!);
+		const fields = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/u.exec(line);
+		const entry = fields && row(fields[1]!, fields[2]!, fields[3]!.startsWith("Z") ? "Z" : "");
 		if (entry) rows.push(entry);
 		else complete = false;
 	}
