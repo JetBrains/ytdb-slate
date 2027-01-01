@@ -23,6 +23,8 @@ import { SLATE_TOOL_NAMES } from "../extension/worker-extensions.ts";
 import { createWorkerScripts, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 import { bashScriptGuidance, createWorkerCodemodeComponent, WORKER_CODEMODE_COMPONENT_NAME } from "../extension/worker-codemode.ts";
 import { SHELL_STOP_WARNING } from "../extension/worker-tree-stop.ts";
+const EXPECTED_SCRIPT_WAIT_RULE = 'If a script still runs and you have no other work, end your turn now with a short final answer, for example "Waiting for the script." This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive.';
+
 type TestWorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & { shutdownWorker(): Promise<void> };
 type Arguments = Extract<AssistantMessage["content"][number], { type: "toolCall" }>["arguments"];
 
@@ -354,7 +356,8 @@ test('heartbeat rechecks runner return, drops failed sends, and samples current 
   await scripts.deliverHeartbeats(parts => { sample = heartbeatText(parts); });
   assert.ok(Buffer.byteLength(sample) <= 4096 && Buffer.byteLength(sample) > 4000);
   assert.match(sample, /Last output 1 s ago. Last line unchanged for 1 s.\nchanged/);
-  assert.match(sample, /\[\d+ bytes omitted\]\nEnd Script data ([\w-]+)\.\nReport only after/);
+  const footer = /\[\d+ bytes omitted\]\nEnd Script data [\w-]+\.\n([\s\S]*)$/.exec(sample)?.[1];
+  assert.equal(footer, EXPECTED_SCRIPT_WAIT_RULE);
   assert.equal(Buffer.from(sample).toString("utf8"), sample);
   assert.equal([...sample.matchAll(/Script data ([\w-]+)/g)].map(match => match[1]).every(value => value === sample.match(/Script data ([\w-]+)/)?.[1]), true);
   for (const call of more) { call.closed(); call.end(); }
@@ -1557,7 +1560,9 @@ for (const id of ['duplicate', '']) {
           return { action: 'end' };
         };
         await session.prompt('Return two numbers');
-        assert.deepEqual(results.map(text => /Script ([0-9]) is still running\. Pending reply\./.exec(text)?.[1]), ['1', '2']);
+        assert.deepEqual(results.map(text => JSON.parse(text).content), [1, 2].map(number => [
+          { type: 'text', text: `Script ${number} is still running. ${EXPECTED_SCRIPT_WAIT_RULE} Pending reply.` },
+        ]));
         assert.deepEqual(outcomes, [false, false]);
         assert.equal(scripts.waiting(), false);
       } finally { listener(); }
@@ -2097,10 +2102,11 @@ test("worker cancellation stops a real Bash descendant outside the shell group",
   }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read', 'bash']);
 });
 
-for (const fault of ['drop', 'reject', 'throw', 'off-branch', 'append-after'] as const) {
-  test('Pi must commit the hidden result: ' + fault, { timeout: 10000 }, async () => {
+for (const mode of ['drop', 'reject', 'throw', 'off-branch', 'append-after', 'cancel-ready'] as const) {
+  test('Pi must commit the hidden result: ' + mode, { timeout: 10000 }, async () => {
     const held = gate(), entered = gate(), parked = gate();
     let expire!: () => void;
+    let settleBeforeCancel: (() => Promise<void>) | undefined;
     const key = Symbol.for('slate-test-hidden');
     (globalThis as Record<symbol, unknown>)[key] = { held: held.promise, entered: entered.resolve };
     try {
@@ -2116,12 +2122,13 @@ for (const fault of ['drop', 'reject', 'throw', 'off-branch', 'append-after'] as
         host._commitBoundaryDrafts = drafts => {
           if (drafts[0]?.customType !== 'slate-worker-script-result') return commit(drafts);
           attempts++;
-          if (fault === 'reject') return Promise.reject(new Error('injected commit failure'));
-          if (fault === 'throw') throw new Error('injected commit failure');
-          if (fault === 'drop') return;
+          if (mode === 'reject') return Promise.reject(new Error('injected commit failure'));
+          if (mode === 'throw') throw new Error('injected commit failure');
+          if (mode === 'drop') return;
+          if (mode === 'cancel-ready') return commit(drafts);
           const before = session.sessionManager.getLeafId();
           commit(drafts);
-          if (fault === 'off-branch') session.sessionManager.branch(before!);
+          if (mode === 'off-branch') session.sessionManager.branch(before!);
           session.sessionManager.appendCustomEntry('fixture', { appended: true });
           return undefined;
         };
@@ -2134,18 +2141,38 @@ for (const fault of ['drop', 'reject', 'throw', 'off-branch', 'append-after'] as
         const run = session.prompt('Start hidden work');
         try {
           await entered.promise;
+          if (mode === 'cancel-ready') {
+            settleBeforeCancel = async () => { held.resolve(); await scripts.join(); };
+            setNext([{ type: 'toolCall', id: 'cancel-ready', name: 'codemode_cancel', arguments: { number: 1 } }]);
+          }
           expire();
-          await parked.promise;
+          if (mode !== 'cancel-ready') {
+            await parked.promise;
+            held.resolve();
+          }
+          await run;
         } finally { held.resolve(); }
-        await run;
+        const committed = mode === 'append-after' || mode === 'cancel-ready';
         assert.equal(attempts, 1);
-        assert.equal(requests.length, fault === 'append-after' ? 3 : 2);
-        assert.equal(scripts.failure(), fault === 'append-after' ? undefined : 'worker script result delivery failed');
-        if (fault === 'append-after') {
+        assert.equal(requests.length, committed ? 3 : 2);
+        assert.equal(scripts.failure(), committed ? undefined : 'worker script result delivery failed');
+        if (committed) {
           assert.equal(session.sessionManager.getLeafEntry()?.type, 'message');
           assert.match(JSON.stringify(requests[2]?.messages), /Script 1 finished/);
         }
-      }, false, undefined, false, fire => { expire = fire; return () => {}; });
+        if (mode === 'cancel-ready') {
+          const messages = requests[2]!.messages;
+          const cancel = messages.findIndex(message => message.role === 'toolResult' && message.toolCallId === 'cancel-ready');
+          const reply = messages[cancel];
+          assert.ok(reply?.role === 'toolResult');
+          assert.equal(reply.isError, true);
+          assert.deepEqual(reply.content, [{ type: 'text', text: 'Script 1 already finished. Slate sends you its result next.' }]);
+          const result = messages.findIndex(message => JSON.stringify(message).includes('Script 1 finished.'));
+          assert.ok(result > cancel);
+          assert.doesNotMatch(JSON.stringify(requests[1]?.messages), /Script 1 finished[.]/);
+        }
+      }, false, undefined, false, fire => { expire = fire; return () => {}; },
+      undefined, undefined, undefined, (_message, requestNumber) => requestNumber === 2 ? settleBeforeCancel?.() : undefined);
     } finally { held.resolve(); delete (globalThis as Record<symbol, unknown>)[key]; }
   });
 }
@@ -2562,7 +2589,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             const messages = opened!.messages;
             const pending = messages.find(message => message.role === 'toolResult' && message.toolName === 'codemode');
             assert.ok(pending?.role === 'toolResult');
-            assert.deepEqual(pending.content, [{ type: 'text', text: 'Script 1 is still running.' }]);
+            assert.deepEqual(pending.content, [{ type: 'text', text: `Script 1 is still running. ${EXPECTED_SCRIPT_WAIT_RULE}` }]);
             const cancelled = messages.find(message => message.role === 'toolResult' && message.toolCallId === 'cancel-after-retry');
             assert.ok(cancelled?.role === 'toolResult' && cancelled.toolName === 'codemode_cancel' && !cancelled.isError);
             assert.equal(stopped, true, 'the cancel tool signalled the original script');
@@ -2592,7 +2619,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               status,
               { type: 'text', text: 'RAW-OUTPUT' },
               { type: 'text', text: `\nEnd ${boundary}.` },
-              { type: 'text', text: 'Report only after all scripts finish and their results arrive.' },
+              { type: 'text', text: EXPECTED_SCRIPT_WAIT_RULE },
             ]);
             const delivered = sent[0]!.messages.find(message => message.role === 'user' && JSON.stringify(message).includes(boundary));
             assert.ok(delivered?.role === 'user');
