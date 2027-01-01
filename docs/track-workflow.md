@@ -696,7 +696,7 @@ Only the user deletes a delivered or abandoned change folder.
 Use the § Confirmation gate paths. Report failed or incomplete preparation.
 Say "not written" only for proved no-write. If unknown, say the write could not be verified.
 Put the recovery stop and pending repair steps first in the brief.
-After the handoff, follow [record-write-recovery.md](record-write-recovery.md).
+If the brief names a recovery stop or pending repair steps, follow [record-write-recovery.md](record-write-recovery.md) after the handoff.
 The root state summary names the proved focus areas and risk-record location, current track, current implementer report location, last boundary marker, live registers, open findings, checks run, next action, and the last shown or fallback approved comparison versions.
 A context-budget handoff, user-requested handoff, or session end with unfinished work triggers this summary.
 

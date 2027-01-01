@@ -116,7 +116,7 @@ test("record guidance bounds failure briefs, transfers and repair targets", () =
   const workflow = doc("track-workflow");
   assert.match(workflow, /Brief after verified saves\. On failed or unverified save, give a failure brief and write no further handoff entry\./);
   assert.match(workflow, /Put the recovery stop and pending repair steps first in the brief\./);
-  assert.match(doc("change-records"), /A handoff may carry an unknown record tool write with its recovery stop\./);
+  assert.match(doc("change-records"), /A handoff may carry an unknown record write with its recovery stop\./);
   const recovery = doc("record-write-recovery");
   assert.match(recovery, /Do not hand off, switch sessions, close the change or fork while the task runs\./);
   assert.match(recovery, /Repair only one research log or `status\.md`/);

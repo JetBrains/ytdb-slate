@@ -496,14 +496,15 @@ const handoffReadGrowth = [892, 847] as const;
 const approvedPhaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
   .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + (side === 0 ? 1279 : 2871) + reviewPhaseDelta(key, side) + [458, 2540][side]! + reviewLayoutDelta(key, side) + (side === 1 ? designLayoutMaximumGrowth + workflowConsistencyRationaleDelta + concurrencyNoteRationaleDelta + separationRationaleGrowth : 0) + explanationReadGrowth[side]! + requestReadGrowth(key, side) + handoffReadGrowth[side]!)]));
 
+const recoverySummaryGrowth = 59;
 const fixedReadReduction = (key: string) => [
   key.endsWith(" nested") ? 223 : 215,
   key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
 ];
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]!)]));
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth)]));
 const atApproval = (key: string, pair: readonly number[]) =>
-  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]!);
+  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth);
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -1138,7 +1139,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93373, maximumBytes: 178997, withFivePercentReserve: [98042, 187947] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93432, maximumBytes: 179056, withFivePercentReserve: [98104, 188009] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1180,7 +1181,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 14794);
   for (const [id, label, size] of [
-    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62246],
+    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62305],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17371],
     ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 37409],
     ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7777],

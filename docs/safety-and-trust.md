@@ -30,7 +30,10 @@ The hard command reuses the saved purpose of an unfinished handoff or uses `user
 Without a user command, the orchestrator calls `handoff` at the model input limit with `context-budget`.
 It uses `track-boundary` at a planned work boundary and `post-check` after a check that requires another handoff.
 A purpose alone proves no transfer.
-The orchestrator finishes and checks active record writes before a handoff.
+The orchestrator finishes and checks its record writes before calling the `handoff` tool.
+A hard reset does not wait for those checks.
+The hard reset message warns that records can be incomplete.
+Check the records before continuing after a hard reset.
 See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for the required records and proof.
 
 ### Read the result
@@ -43,46 +46,85 @@ When [background workers](configuration.md#background-workers) are enabled, the 
 
 In the terminal, the completion notice and result warnings appear after Pi redraws the chat.
 Without a chat, Slate reports the result through the console.
-Slate does not save these notices in session history.
-Slate can warn that a final step failed after a successful reset.
-This warning does not mean that the reset failed.
+Slate does not save the terminal notices in session history.
+For a normal reset, Slate also saves a hidden report of each reset warning or failure for the model to read.
+An export can contain a hidden report.
+A final step can fail after either command has reset the conversation.
+Use the reset message to check whether the reset took effect.
 
 | Outcome | What to do |
 | --- | --- |
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
-| Pi refuses because the history is too short to compact. | Continue in the same session. Both command forms can receive this refusal. At a mandatory boundary, work can proceed. |
+| Pi refuses a normal or hard reset because the history is too short to compact. | Slate starts no run after the refusal. If a pause remains, run `/slate resume` first. Send a message to continue in the same session. Work can proceed at a mandatory boundary. |
 | Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |
-| A reset fails or is cancelled before completion. | Retry the handoff. Any existing pause stays in effect. |
+| A normal or hard reset fails or is cancelled before completion. | Any existing pause stays in effect. Retry with `/slate handoff`, then use `/slate handoff --hard` if the normal command does not help. To continue without a handoff, clear any pause with `/slate resume`, then send a message. |
 
 ### Continue from a pause
 
+Slate pauses when the model input reaches its [limit](context-budget.md).
 A pause stops ordinary prompts.
 The status line shows `PAUSED — waiting for handoff`.
-Run `/slate handoff` to try again or `/slate resume` to continue without a transfer.
-If the model provider fails during a pause, the recovery notice names both commands.
-Without a pause, an abort or new input to the run that accepted the brief cancels a pending normal reset.
+First, wait for the orchestrator to save its records and start the handoff without a command.
+If the orchestrator stops and no reset follows, run `/slate handoff`.
+If the normal command does not produce a reset, run `/slate handoff --hard`.
+Use `/slate resume` only to continue without a handoff.
+The command ends the pause and transfers nothing.
+When you reopen a session saved during a pause, no handoff starts on its own.
+Run one of these commands to choose how to continue.
+A session from an [older saved handoff](#open-an-older-saved-handoff) can pause because it needs a permitted model.
+
+After a provider failure, Slate can switch to another model.
+If the pause then stops recovery, the notice names `/slate handoff` and `/slate resume`.
+If recovery cannot use any permitted route, Slate asks you to choose a permitted model.
+
+An abort of the run that accepted the brief cancels a pending normal reset with or without a pause.
+New input to that run cancels the reset only without a pause.
+During a pause, Slate refuses ordinary prompts.
+After cancellation, use the [result table](#read-the-result) to retry or continue without a handoff.
 
 ### Read earlier messages
 
 Use `/tree` to list earlier messages.
 Change the tree filter if it hides entries you need.
-Selecting an earlier point moves the active branch.
-Selecting a user message puts its text in the editor.
+Selecting an earlier point moves the active branch, which is the path through the session history that Pi uses.
+Selecting a user message moves the active branch to the point before that message.
+Pi puts the message text in the editor only if the editor is empty.
 Choose **No summary** if Pi offers a summary and you only want to move to the selected point.
 
-Use `/export [path]` to write a Hypertext Markup Language (HTML) file with all stored messages, including those from before the reset.
+For a saved session, use `/export` or give `/export` a path ending in `.html`.
+Pi writes a Hypertext Markup Language (HTML) file with all stored messages, including messages from before the reset.
+A path ending in `.jsonl` writes only the active branch in JavaScript Object Notation Lines (JSON Lines) format.
 The export does not move the active branch.
 The file can contain private session text.
 
 ### Print and JSON modes
 
 In print mode and JavaScript Object Notation (JSON) mode, Pi exits when its work ends.
-The normal command cannot finish the reset there.
-The hard command can finish the reset before exit.
+The normal command cannot finish the reset in either mode.
+Use the hard command to finish a reset before Pi exits.
 Slate then requests another run but does not wait for a model reply.
 
+For print mode, run:
+
+```sh
+pi -p --session '<session file>' '/slate on' '/slate handoff --hard'
+```
+
+For JSON mode, run:
+
+```sh
+pi --mode json --session '<session file>' '/slate on' '/slate handoff --hard'
+```
+
+Replace `<session file>` with the path to a saved session that has enough history to compact.
+Pi runs the two commands in order.
+Omit `/slate on` if the session already has orchestrator mode on.
+
 ### Open an older saved handoff
+
+Run `/resume` in Pi and select the saved session.
+`/slate resume` is a different command that ends a pause in the current session.
 
 Slate can open a session saved by a handoff to another session.
 Slate reads the `slate-handoff` entry from the active branch without using project trust.

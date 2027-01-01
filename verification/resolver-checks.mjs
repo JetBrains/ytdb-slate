@@ -3571,12 +3571,12 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "dc7f66040f60a27f35527396d6d341a4b0cf37e261cf98319a44f31b0fb9d833" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "dcebc59fb527acc0e58c0c1428be3d53e604ab3151f7592519e74c88db05f490" },
 				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "578d4012396ca5d3c57ff1005f885777aace5c94955250e7afedc4d07ffbf695" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
 				{ id: "resume-order", source: workflow, start: "## Resume order and reconciliation", extract: headingUnit("## Resume order and reconciliation"), expected: recordDigest(resumeOrderExpected) },
-				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "94df6c0d05ed6a3e7a1191ee85b6bcc130e14107e07ae8a75cf3dd4d0c8105ac" },
+				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "058efa133e1b163abd5e6ce82cf15a14eb4818799be1410797c9177152f7f680" },
 				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "f9939b6a7844c8653525c3a50dd043adee26ebbf4b99d322b95ef3e2a3ec65fd" },
 			];
 			const acceptsRecordUnit = (unit, source) => {
@@ -3587,7 +3587,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "dc7f66040f60a27f35527396d6d341a4b0cf37e261cf98319a44f31b0fb9d833" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "dcebc59fb527acc0e58c0c1428be3d53e604ab3151f7592519e74c88db05f490" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3635,7 +3635,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "264f15f4095f8b34c217ade2edd461a97fbbde30571ae578a574e4a04764036b";
+			const completeCommonDigest = "a3de5f15145d6e69abd5fe879d0a310b10ca3a812863b2fa2e8931312b7de2d8";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3873,8 +3873,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
 				["action-scratch-scope-narrowed", "action scratch."],
 				["lasting-file-in-action-folder", "write only assigned records and action scratch."],
-				["temporary-owner-transfer-rule-removed", "Finish writes and checked result logging before change start or close, fork, handoff, session switch, tree navigation or ownership transfer.\nExcept at a handoff, no action may own a temporary folder then."],
-				["unknown-record-tool-transfer-rule-removed", "A handoff may carry an unknown record tool write with its recovery stop."],
+				["temporary-owner-transfer-rule-removed", "\n\n::records-finish Finish writes and checked result logging before change start or close, fork, handoff, session switch, tree navigation or ownership transfer.\nExcept at a handoff, no action may own a temporary folder then."],
+				["unknown-record-tool-transfer-rule-removed", "A handoff may carry an unknown record write with its recovery stop.\n\n"],
 				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence."],
 				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files."],
 			];
@@ -4973,7 +4973,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "ac781a77f1f3cfe27c0d7090a94fcd1cce3856b3dfbb979d464107bd247f6399";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "1308d44bd0c47c436c123a71440f8e3718ca27ec5011dda1a9728fa1361abef0";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
