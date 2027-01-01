@@ -254,15 +254,16 @@ The panel includes a hint when the separator has at least 67 columns.
 
 A worker calls `slate_step` with two required strings: `label` and `longDescription`.
 The label names the next group of actions.
-Slate cuts the label to 120 characters and the long description to 1,000 characters.
+The running row shows at most 120 characters of the label.
+Slate shows at most 1,000 characters of the long description.
 A blank label leaves the current step and its time in place.
 Each accepted step replaces both descriptions and the step time, even when the label repeats.
 A blank long description leaves only the label visible.
 Both forms of a running row show the label in the `Step:` line.
 The long form shows the long step description below that line.
-The `[transcript]` link has its own line below the descriptions and step.
-In the transcript dialog, click a step to show its long description below the divider.
-The `o` key and the tool output key also switch forms in the dialog.
+In fullscreen mode, the `[transcript]` link has its own line below the descriptions and step when the link fits.
+In the transcript dialog, press `o` or the tool output key to show the long step descriptions below the dividers.
+In fullscreen mode, you can also click a step to show its long description.
 The compact form shows the latest activity until the worker sends a step.
 Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.

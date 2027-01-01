@@ -96,7 +96,7 @@ export function isJudgementThreadType(type: unknown): type is (typeof JUDGEMENT_
 export const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64;
 
 // Configuration permission gates writing guidance in both role forms.
-// These thread types receive the reviewer evidence charter.
+// Reviewer and adversarial workers receive the reviewer evidence charter.
 export const WORKER_PREAMBLE = [
 	"You are a worker thread executing ONE bounded action for an orchestrator.",
 	"Do the action fully, then stop.",

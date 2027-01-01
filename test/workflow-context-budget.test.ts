@@ -503,7 +503,7 @@ const fixedReadReduction = (key: string) => [
   key.endsWith(" nested") ? 223 : 215,
   key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
 ];
-const descriptionGuidanceMaximumDelta = -161;
+const descriptionGuidanceMaximumDelta = -124;
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
   .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
 const atApproval = (key: string, pair: readonly number[]) =>
@@ -1021,7 +1021,7 @@ test("both worker reminder publications match the measured representations", () 
   const timestamp = 1730000000000;
   const rows = [
     ["Tools only", "", 0, 0, 415, 468, 494, 584],
-    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1553, 1536, 1951, 2023, 2049, 2139],
+    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1659, 1642, 2057, 2129, 2155, 2245],
   ] as const;
   const docs = [paths.CONTEXT_BUDGET_DOC, join(directory, "../verification/README.md")].map((file) => readFileSync(file, "utf8"));
   for (const [form, body, standaloneBytes, addedBytes, ...expected] of rows) {
@@ -1161,7 +1161,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93431, maximumBytes: 180494, withFivePercentReserve: [98103, 189519] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93431, maximumBytes: 180531, withFivePercentReserve: [98103, 189558] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);

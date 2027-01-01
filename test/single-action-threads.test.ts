@@ -5221,14 +5221,21 @@ test("thread descriptions are required and checked before dispatch", async () =>
   for (const [field, limit] of [["description", 200], ["longDescription", 1000]] as const) {
     const missing: Record<string, unknown> = { ...valid };
     delete missing[field];
-    for (const input of [missing, ...["", " \t\n\u200b", "🧪".repeat(limit + 1), 123, null].map(value => ({ ...valid, [field]: value }))]) {
+    const blank = ["", " \t\n\u200b"].map(value => ({ ...valid, [field]: value }));
+    const invalid = ["🧪".repeat(limit + 1), 123, null].map(value => ({ ...valid, [field]: value }));
+    for (const input of [missing, ...invalid]) {
       assert.equal(Check(tool.parameters, input), false);
       assert.ok(Errors(tool.parameters, input).some(error => error.instancePath === `/${field}` || error.message?.includes(field)), field);
+    }
+    for (const input of blank) assert.ok(Check(tool.parameters, input));
+    for (const input of [...blank, ...invalid]) {
+      assert.throws(() => tool.prepareArguments?.(input), new RegExp(field + " must be visible text"));
+    }
+    for (const input of [missing, ...blank, ...invalid]) {
       const result = await tool.execute("invalid", input, undefined, undefined, {} as ExtensionToolContext);
       assert.equal(result.isError, true);
       assert.match(JSON.stringify(result.content), new RegExp(field + " must be visible text"));
     }
-    for (const invalid of [123, null]) assert.throws(() => tool.prepareArguments?.({ ...valid, [field]: invalid }), new RegExp(field));
   }
   assert.equal(store.threads.size, 0);
 });

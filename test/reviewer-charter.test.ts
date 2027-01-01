@@ -62,9 +62,9 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 
 const PREAMBLE_HASHES = [
   "88207299b39a6fae68e9dab951d0e533de8db4eaa65e2fb952570c9b5bb703e5",
-  "a6c6bf738acea6fd3af43c5542e041fefbdd5310cea9ffe2f3b9ca1b49455cb7",
+  "97d8d2a48991b75deb4a3dd5e088f36296e1b01f4beb01d6c2378958805966e3",
   "531d7ffb9245e6302d9a28e56fdd3ca22d0470598cf193e896f19e1cce8331e9",
-  "b63d04a6c1570865d9ba54b959089cf89fcd880103b0bebecbfa1fe21406fc17",
+  "784a419168daf2722b798ba18542f0479da08b1f637969d0dfb385ed1a57c41c",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -75,7 +75,7 @@ const COST_REASON_SENTENCES = [
   "Cumulative token cost grows with the square of the number of turns because each turn resends the conversation history.",
 ] as const;
 
-test("workerPreamble keeps unchanged reviewer guidance independent of writing trust", () => {
+test("workerPreamble includes the reviewer charter whether settings allow writing guidance", () => {
   const untrusted = workerPreamble(false, false);
   const trusted = workerPreamble(true, false);
   const untrustedReviewer = workerPreamble(false, true);
@@ -92,10 +92,10 @@ test("workerPreamble keeps unchanged reviewer guidance independent of writing tr
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1317, 2852, 3472, 5007],
+    [1317, 2958, 3472, 5113],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
-  assert.equal(digest(WORKER_WRITING_GUIDANCE), "974868bc14780cd3390ea6b2f8c962ecdc7939d0704b9c69f5c2678458af9c76");
+  assert.equal(digest(WORKER_WRITING_GUIDANCE), "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b");
   assert.equal(untrustedReviewer.match(/^- /gm)?.length, 10);
   assert.equal(trustedReviewer.match(/^- /gm)?.length, 20);
   assert.doesNotMatch(untrusted, /Trace, don't guess/);

@@ -2100,15 +2100,44 @@ test("a dialog draw error closes the overlay and reports one notice", { timeout:
 });
 
 
+test("Slate's step parameters give exact description guidance", () => {
+	const { properties } = stepTool().parameters as { properties: Record<"label" | "longDescription", { description: string }> };
+	const guidance = "Use plain text for the user, not Markdown. Follow the writing guidance for workflow details. Name the work and its purpose in plain words. Put what matters to the user before any identifier. Name an identifier or workflow term only if the user needs it, and explain it first. Do not describe work through internal record names, file locations or hashes. In the long description, explain what the work will do and why it matters. Do not just repeat the short description. Do not report results of the work, ask for decisions or add diagrams.";
+	assert.equal(properties.label.description, `Short step description, at most 120 characters. ${guidance}`);
+	assert.equal(properties.longDescription.description, `Long step description, at most 1,000 characters. ${guidance}`);
+});
+
 test("Slate's step schema requires both texts and accepts long input for display truncation", () => {
 	const { description, parameters } = stepTool();
 	assert.equal(Buffer.byteLength(description), 177);
-	assert.equal(Buffer.byteLength(JSON.stringify(parameters)), 1132);
+	assert.equal(Buffer.byteLength(JSON.stringify(parameters)), 1344);
 	assert.equal(Check(parameters, { label: "Read" }), false);
 	assert.equal(Check(parameters, { longDescription: "Read the guide" }), false);
 	assert.equal(Check(parameters, { label: "Read", longDescription: false }), false);
 	assert.equal(Check(parameters, { label: "Read", longDescription: "" }), true);
 	assert.equal(Check(parameters, { label: "Read", longDescription: "🧪".repeat(1001) }), true);
+});
+
+test("a saved step shows only its first 1,000 description characters", { timeout: 2000 }, async t => {
+	const f = commands(t);
+	f.size(22);
+	const name = "slate_step";
+	const id = "long-step";
+	const prefix = "🧪" + "x".repeat(998) + "Y";
+	appendFileSync(f.file,
+		line({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name,
+			arguments: { label: "Saved step", longDescription: prefix + "Z" } }] } }) +
+		line({ type: "custom", customType: "slate-transcript-tool", data: { toolCallId: id, toolName: name } }) +
+		line({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: name,
+			content: [{ type: "text", text: "Step received." }], details: {}, isError: false } }));
+	await f.send("t1");
+	await immediate();
+	const dialog = f.overlay!;
+	dialog.handleInput("o");
+	const lines = dialog.render(1100).map(text => strip(text).trimEnd());
+	const divider = lines.findIndex(text => text.includes("── Saved step ─"));
+	assert.ok(divider > 0);
+	assert.equal(lines[divider + 1], "  " + prefix);
 });
 
 for (const via of ["o", "tool output key", "click"]) {

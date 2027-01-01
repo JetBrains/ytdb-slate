@@ -75,6 +75,30 @@ test("registered record results hide imitations returned by a blocking hook", { 
   assert.deepEqual(displayed, Array(2 * cases.length).fill("Record result unavailable."));
 });
 
+for (const [field, value, limit] of [
+  ["description", " ", 200],
+  ["description", "x".repeat(201), 200],
+  ["longDescription", " ", 1000],
+  ["longDescription", "x".repeat(1001) + "PRIVATE_LONG_TEXT", 1000],
+  ["longDescription", { text: "PRIVATE_LONG_TEXT" }, 1000],
+] as const) {
+  test(`thread refuses ${field} (${typeof value}, ${typeof value === "string" ? value.length : "object"}) without echoing arguments`, { timeout: 3000 }, async t => {
+    const result = await recordInvoker(harness(t))("thread", {
+      description: "Read the guide",
+      longDescription: "PRIVATE_LONG_TEXT",
+      task: "PRIVATE_TASK_TEXT",
+      type: "general",
+      model: "fixture",
+      reason: "Test refusal",
+      [field]: value,
+    });
+    assert.equal(result.isError, true);
+    const content = JSON.stringify(result.result.content);
+    assert.doesNotMatch(content, /PRIVATE_TASK_TEXT|PRIVATE_LONG_TEXT|Received arguments:/);
+    assert.deepEqual(result.result.content, [{ type: "text", text: `${field} must be visible text of at most ${limit} characters.` }]);
+  });
+}
+
 test("registered change description states the close order", t => {
   const f = harness(t);
   const tool = f.tools.get("slate_change") as Tool & { description: string };

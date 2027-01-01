@@ -241,7 +241,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "fe3209e9ebfcdbd80f9571e7ef10abb409231397e1ab55f34e5e0add329de7db";
+	const digest = "d496b493fdc1c1f78e2eb74b78d4259433fc2730ad0bdcd5fbf90e65d4cad149";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -2085,8 +2085,8 @@ test("worker role selection renders the exact cadence form in the real provider 
 			const entry = JSON.parse(line);
 			return [entry.content, entry.display];
 		}), [[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false]], role);
-		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, 2139], role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, 2049], role);
+		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, 2245], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, 2155], role);
 	}
 });
 

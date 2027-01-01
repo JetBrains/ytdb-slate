@@ -220,7 +220,7 @@ test("due writing waits through nested results and never sends at turn end", () 
 
 test("worker forms and the standalone byte boundary include the header", () => {
 	for (const [body, standaloneBytes, incrementBytes, combinedBytes] of [
-		[WORKER_WRITING_GUIDANCE, 1553, 1536, 1866],
+		[WORKER_WRITING_GUIDANCE, 1659, 1642, 1972],
 	] as const) {
 		const fixture = reminderFixture(undefined, { interval: 1, standalone: header + body });
 		fixture.completedTurn("stop");

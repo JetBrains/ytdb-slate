@@ -262,11 +262,15 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
             const live = updates.at(-1)!;
             assert.equal(live.displayStatus, "running");
             assert.equal(live.displayStep, "Inspect fixture");
+            assert.equal(live.displayLongStep, "Read the fixture to check its content.");
             assert.ok(updates.every(u => u.displayActivity === "" && u.displayPreview === "" && u.lines.length === 0));
             for (const expanded of [false, true]) {
               const row = renderCompactResult("thread", { details: live }, { expanded, isPartial: true },
                 { fg: (_, text) => text, bold: text => text });
-              assert.match(row.render(80).join("\n"), /^Step: Inspect fixture/m);
+              const text = row.render(80).map(line => line.trimEnd()).join("\n");
+              assert.match(text, /^Step: Inspect fixture/m);
+              if (expanded) assert.match(text, /^  Read the fixture to check its content\.$/m);
+              else assert.doesNotMatch(text, /Read the fixture to check its content\./);
             }
           } else {
             assert.ok(updates.some(update => update.displayActivity?.includes("slate_step")));

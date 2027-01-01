@@ -107,7 +107,7 @@ The fourth surface needs `writing.showStatus: true`:
    In the full prompt, the interaction rule follows the design rule.
 3. **The worker preamble guidance.**
    With permitted settings, every worker receives the full writing guidance in its preamble and writing reminders.
-   The guidance includes the ten requirements, scope exclusion, current-state rule and rules for thread and step descriptions.
+   The guidance includes the ten requirements, scope exclusion, [current-state rule](#current-state-documentation-rule) and rules for thread and step descriptions.
    Maps, designs and package drafts are governed prose.
    A high-level design stays governed inside a research log.
 4. **The turn status line.**

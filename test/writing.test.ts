@@ -52,7 +52,7 @@ test("worker writing guidance uses shared writing exports without design require
   assert.deepEqual(lines.slice(16), ["", `Thread and step descriptions: ${shared.DESCRIPTION_RULES}`]);
   assert.equal(lines.length, 18);
   assert.doesNotMatch(WORKER_WRITING_GUIDANCE, /Give diagrams, tables and prose equal value/);
-  assert.equal(Buffer.byteLength(WORKER_WRITING_GUIDANCE), 1534);
+  assert.equal(Buffer.byteLength(WORKER_WRITING_GUIDANCE), 1640);
   for (const { text } of DESIGN_REQUIREMENTS) assert.equal(WORKER_WRITING_GUIDANCE.includes(text), false);
 });
 

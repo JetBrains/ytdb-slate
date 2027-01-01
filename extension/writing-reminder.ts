@@ -58,10 +58,11 @@ const WORKER_CURRENT_STATE_GUIDANCE = "Describe only the current state in the RE
 export const DESCRIPTION_RULES = [
 	"Name the work and its purpose in plain words.",
 	"Put what matters to the user before any identifier.",
-	"Explain each identifier or workflow term before naming it.",
+	"Name an identifier or workflow term only if the user needs it, and explain it first.",
 	"Do not describe work through internal record names, file locations or hashes.",
-	"Explain what happens and why it matters in the long description.",
+	"In the long description, explain what the work will do and why it matters.",
 	"Do not just repeat the short description.",
+	"Do not report results of the work, ask for decisions or add diagrams.",
 ].join(" ");
 
 export function descriptionParameter(subject: string): string {

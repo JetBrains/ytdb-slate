@@ -50,6 +50,8 @@ interface RegisteredThreadTool {
   parameters: {
     properties: {
       type: { description: string };
+      description: { description: string };
+      longDescription: { description: string };
       reviewPerspectives: { description: string; items: { type: string; description: string } };
     };
   };
@@ -91,6 +93,13 @@ function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: Registere
 
 const ctx = { sessionManager: { getSessionId: () => "thread-type" }, modelRegistry: { find: (provider: string, id: string) => provider === "test" && id === "worker" ? { provider, id } : undefined, hasConfiguredAuth: () => true, getAvailable: async () => [] } } as unknown as ExtensionContext;
 
+test("thread parameters give exact description guidance", () => {
+  const properties = registeredThreadTool().tool.parameters.properties;
+  const guidance = "Use plain text for the user, not Markdown. Follow the writing guidance for workflow details. Name the work and its purpose in plain words. Put what matters to the user before any identifier. Name an identifier or workflow term only if the user needs it, and explain it first. Do not describe work through internal record names, file locations or hashes. In the long description, explain what the work will do and why it matters. Do not just repeat the short description. Do not report results of the work, ask for decisions or add diagrams.";
+  assert.equal(properties.description.description, `Short thread description. ${guidance}`);
+  assert.equal(properties.longDescription.description, `Long thread description. ${guidance}`);
+});
+
 test("thread tool enforces the creation type and publishes the closed vocabulary", { timeout: 3_000 }, async () => {
   const { tool, calls } = registeredThreadTool();
   const allowed = "researcher, reviewer, adversarial, implementer, general";
@@ -116,10 +125,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
   assert.equal(descriptionBytes, 973, "thread description byte budget changed; update docs/context-budget.md in the same commit");
-  assert.equal(parameterSchemaBytes, 3_427, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
+  assert.equal(parameterSchemaBytes, 3_435, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    4_400,
+    4_408,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 

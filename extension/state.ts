@@ -323,7 +323,6 @@ export function displayLabel(value: unknown, limit = Infinity): string {
 
 export const MAX_THREAD_DESCRIPTION_CHARACTERS = 200;
 export const MAX_LONG_DESCRIPTION_CHARACTERS = 1000;
-export const VISIBLE_DESCRIPTION_PATTERN = String.raw`[^\p{White_Space}\p{Mark}\u2800\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]`;
 
 export function threadDescription(value: unknown, limit = MAX_THREAD_DESCRIPTION_CHARACTERS): string | undefined {
 	if (typeof value !== "string" || value.length > limit * 2 || [...value].length > limit) return undefined;
