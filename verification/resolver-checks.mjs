@@ -64,7 +64,6 @@ const wants = (id) => !ONLY || SELECTED.has(id);
 // statement. The independent JSON pin below protects the approved ceilings from
 // a synchronized enforcement-and-publication increase.
 const DOCTRINE_LIMITS = Object.freeze({
-	routingRuleChars: 19400,
 	routingRuleLines: 105,
 	routingFixedProseChars: 6700,
 	largestModelRowChars: 1800,
@@ -135,7 +134,6 @@ const reviewPerspectivesLoad = await tryImport("extension/review-perspectives.ts
 const workerReminderLoad = await tryImport("extension/worker-reminder.ts");
 const logicalDefinitionsLoad = await tryImport("extension/logical-model-definitions.ts");
 const logicalResolverLoad = await tryImport("extension/logical-model-resolver.ts");
-const logicalRenderLoad = await tryImport("extension/logical-model-render.ts");
 const logicalRecoveryLoad = await tryImport("extension/logical-model-recovery.ts");
 const logicalAdaptersLoad = await tryImport("extension/logical-model-adapters.ts");
 const logicalRuntimeLoad = await tryImport("extension/logical-model-runtime.ts");
@@ -153,7 +151,6 @@ const reviewPerspectives = reviewPerspectivesLoad.module;
 const workerReminder = workerReminderLoad.module;
 const logicalDefinitions = logicalDefinitionsLoad.module;
 const logicalResolver = logicalResolverLoad.module;
-const logicalRender = logicalRenderLoad.module;
 const logicalRecovery = logicalRecoveryLoad.module;
 const logicalAdapters = logicalAdaptersLoad.module;
 const logicalRuntime = logicalRuntimeLoad.module;
@@ -463,7 +460,7 @@ const DOCTRINE_CONTRACT_IDS = [
  * (see the episode section for what each stub does and why it is faithful).
  */
 const EPISODE_IDS = ["episode-header"];
-const LOGICAL_IDS = ["logical-defaults", "logical-resolution", "logical-render", "logical-recovery", "logical-runtime", "logical-activation", "logical-import-guard"];
+const LOGICAL_IDS = ["logical-defaults", "logical-resolution", "logical-recovery", "logical-runtime", "logical-activation", "logical-import-guard"];
 /** Checks that need extension/base-model.ts — the orchestrator base-model tracker. */
 const BASE_IDS = [
 	"base-seed",
@@ -1428,12 +1425,11 @@ try {
 			{ path: "/fixture/search", source: "npm:pi-web-search@1.6.0", isDirectory: true, tools: [{ name: "web_search", description: "Search the web and return cited results." }, { name: "web_fetch", description: "Fetch one web page and return readable content." }] },
 			{ path: "/fixture/mcp", source: "npm:pi-mcp-adapter@7.0.1", isDirectory: true, tools: [{ name: "mcp", description: "Search and call tools on Model Context Protocol servers." }] },
 		], paths: [], toolNames: [] };
-		const dogRuntime = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: dogConfig, documentationDirectory: docsDirectory });
+		const dogRuntime = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: dogConfig });
 		const openChange = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` };
 		const linkedChange = { ...openChange, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
 		const dogText = await doctrine(dogExtensions, () => dogRuntime, true, dogConfig);
 		const rendered = {
-			prompt: metrics(activeRuntime.promptText()),
 			trusted: metrics(await doctrineFor()),
 			untrusted: metrics(await doctrineFor(EMPTY_EXT, activeRuntime, false)),
 			draft: metrics(await doctrine(EMPTY_EXT, () => activeRuntime, true, { workflow: { draftPRs: true } })),
@@ -1450,7 +1446,7 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 7830, lines: 82, paths: 5 },
+			trusted: { portable: 7830, lines: 82, paths: 5 },
 			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 7900, lines: 83, paths: 6 },
 			extensions: { portable: 9177, lines: 92, paths: 5 }, allTails: { portable: 9247, lines: 93, paths: 6 },
 			followUp: { portable: 9251, lines: 93, paths: 5 }, routing: { portable: 9230, lines: 93, paths: 5 },
@@ -1460,17 +1456,12 @@ try {
 			dogfood: { portable: 9986, lines: 120, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
-		const shippedLimit = 10000;
-		const withinShippedLimit = (text) => text.length <= shippedLimit && text.split("\n").length <= 9;
-		const shipped = activeRuntime.promptText();
-		const atShippedLimit = shipped + "x".repeat(Math.max(0, shippedLimit - shipped.length));
-		const fifth = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [...logicalDefinitions.DEFAULT_LOGICAL_MODEL_NAMES, "gpt-6-astra"] } } } }).promptText();
 		checkAll("doctrine-budget", "exact production renders match published portable baselines and every current baseline keeps five-percent reserve", [
 			["project doctrine cites the configured workflow structure charter", dogConfig.reviewPerspectivesPath === dogCharter
 				&& dogText.includes(`\n   Project-specific review perspectives are defined in ${dogCharter} —\n`), dogCharter],
 			["all exact fixture literals match", JSON.stringify(rendered) === JSON.stringify(exact), { rendered, exact }],
 			["published doctrine rows match the production renders", (() => {
- const labels = ["shipped logical section", "trusted shipped-default doctrine", "untrusted doctrine without a home configuration file",
+ const labels = ["trusted shipped-default doctrine", "untrusted doctrine without a home configuration file",
  "draft pull requests, shipped policy", "capped workers, shipped policy", "draft plus capped workers",
  "deferred issues plus capped workers", "routing recommendations plus capped workers",
  "draft plus deferred issues and capped workers", "draft plus routing recommendations and capped workers",
@@ -1481,15 +1472,6 @@ try {
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));
  })(), "all published baseline rows"],
-			["Shipped model policy exceeds its limit. See docs/context-budget.md. Shorten or remove cautions.", rendered.prompt.portable <= shippedLimit, rendered.prompt],
-			["Shipped model policy exceeds nine lines. See docs/context-budget.md. A fifth default model needs a new user approval.", rendered.prompt.lines <= 9, rendered.prompt.lines],
-			["10,000 characters accepted", atShippedLimit.length === 10000 && withinShippedLimit(atShippedLimit), atShippedLimit.length],
-			["10,001 characters rejected", !withinShippedLimit(atShippedLimit + "x")],
-			["tenth line rejected", (shipped + "\nextra row").split("\n").length === 10 && !withinShippedLimit(shipped + "\nextra row")],
-			["fifth shipped model rejected", fifth.split("\n").length === 10 && !withinShippedLimit(fifth)],
-			["both publications require approval for a fifth default model", ["docs/context-budget.md", "verification/README.md"]
-				.every((path) => readFileSync(join(REPO, path), "utf8").includes("A fifth default model needs a new user approval."))],
-			["logical prompt keeps five-percent runtime reserve", Math.ceil(rendered.prompt.portable * 1.05) <= DOCTRINE_LIMITS.routingRuleChars, rendered.prompt],
 			["every doctrine baseline keeps five-percent whole-doctrine reserve", doctrineBaselines.every((item) => Math.ceil(item.portable * 1.05) <= DOCTRINE_LIMITS.maximalChars), doctrineBaselines],
 			["all-tail baseline keeps five-percent reserve under its unchanged bound", Math.ceil(rendered.allTails.portable * 1.05) <= DOCTRINE_LIMITS.allTailsChars, rendered.allTails],
 		]);
@@ -1500,21 +1482,13 @@ try {
 			{ path: "/fixture/a", source: "x".repeat(128), isDirectory: true, tools: [{ name: "a".repeat(64), description: "d".repeat(140) }, { name: "b".repeat(64), description: "e".repeat(140) }] },
 			{ path: "/fixture/b", source: "y".repeat(128), isDirectory: true, tools: [{ name: "c".repeat(64), description: "f".repeat(140) }, { name: "d".repeat(64), description: "g".repeat(140) }] },
 		], paths: [], toolNames: [] };
-		const replace = (size) => ({ router: { models: { replace: [{ model: "luna-6", guidelines: ["x".repeat(size)], cautions: [] }] } } });
-		const seed = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: replace(1), documentationDirectory: docsDirectory });
-		const boundarySize = DOCTRINE_LIMITS.routingRuleChars - seed.promptText().length + 1;
-		const atChars = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: replace(boundarySize), documentationDirectory: docsDirectory });
-		const aboveChars = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: replace(boundarySize + 1), documentationDirectory: docsDirectory });
-		const lineRuntime = (count) => logicalRuntime.createLogicalRuntime({ trusted: true, documentationDirectory: docsDirectory, projectConfig: { router: { models: { add: Array.from({ length: count }, (_, i) => ({ model: `m${i}`, capabilityRating: 1, effort: "off", costRating: 1, preferredProvider: "p", providers: { p: `m${i}` }, guidelines: [], cautions: [] })) } } } });
-		const atLines = lineRuntime(96);
-		const aboveLines = lineRuntime(97);
 		const change = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}`, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
-		const featureOffDraft = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true } }, change);
-		const featureOffTight = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true } }, change);
-		const routingWithoutDrafts = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { routingRecommendations: true } }, change);
-		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { followUpIssues: true, routingRecommendations: true } }, change);
-		const routing = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, routingRecommendations: true } }, change);
-		const deferred = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const featureOffDraft = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true } }, change);
+		const featureOffTight = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true } }, change);
+		const routingWithoutDrafts = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { routingRecommendations: true } }, change);
+		const routingWithFollowUp = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { followUpIssues: true, routingRecommendations: true } }, change);
+		const routing = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, routingRecommendations: true } }, change);
+		const deferred = await doctrine(capped, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const largeRoster = (count) => ({ units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: count }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] });
 		const over = await doctrine(largeRoster(94), () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
@@ -1524,18 +1498,14 @@ try {
 		});
 		const whole = (labelSize) => {
 			const roster = largeRoster(93);
-			return doctrine({ ...roster, units: [...roster.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true,
+			return doctrine({ ...roster, units: [...roster.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => activeRuntime, true,
 				{ workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		};
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
 		const wholeAt = await whole(labelAt);
 		const wholeAbove = await whole(labelAt + 1);
-		checkAll("doctrine-budget-boundaries", "runtime equality, first-over-limit rejection, maximum composition, and valid-router doctrine growth remain discriminatory", [
-			["19,400 accepted", atChars.promptText().length === 19400 && atChars.criticalErrors.length === 0, { length: atChars.promptText()?.length, errors: atChars.criticalErrors }],
-			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.length === 0 && aboveChars.admit() !== undefined, aboveChars.criticalErrors],
-			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
-			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.length === 0 && aboveLines.admit() !== undefined, aboveLines.criticalErrors],
+		checkAll("doctrine-budget-boundaries", "whole-doctrine equality, first-over-limit rejection, maximum composition, and valid-router doctrine growth remain discriminatory", [
 			["whole-doctrine padding stays inside the supported label cap", labelAt >= 1 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
 			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 9676 && portable(featureOffTight) === 9750 && portable(routingWithoutDrafts) === 9659 && portable(routingWithFollowUp) === 9733 && portable(routing) === 9725 && portable(deferred) === 9799 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
@@ -1589,27 +1559,26 @@ try {
 		};
 		await verifyReference(reference);
 		const basePrefix = reference.directory;
-		const runtimes = (factory, directory) => {
-			const replace = (n) => ({ router: { models: { ...(factory === reference.create ? samePolicy.router.models : {}), replace: [...(factory === reference.create ? samePolicy.router.models.replace.filter((row) => row.model !== "luna-6") : []), { model: "luna-6", guidelines: ["x".repeat(n)], cautions: [] }] } } });
-			const create = (projectConfig) => factory({ trusted: true, projectConfig: projectConfig === undefined && factory === reference.create ? samePolicy : projectConfig, documentationDirectory: directory });
-			const projectRoster = { router: { models: { include: ["sol-6.1"], replace: [{ model: "sol-6.1", guidelines: ["x"], cautions: [] }] } } };
-			return [create(), undefined, create({ router: { compressor: { models: [] } } }), create(replace(19401 - create(replace(1)).promptText().length)), create(projectRoster)];
-		};
-		const samePolicy = { router: { models: {
-			include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
-			exclude: ["astra-6.2", "fable-5-2"],
-			replace: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
-			add: logicalDefinitions.SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
-		} } };
-		const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(logicalRuntime.createLogicalRuntime, prefix);
-		oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
-		const ordinaryInput = (runtime) => JSON.stringify(runtime.policy.ordinary.map(
-			({ model, capabilityRating, costRating, effort, preferredProvider, providers, guidelines, cautions }) =>
-				({ model, capabilityRating, costRating, effort, preferredProvider, providers: Object.entries(providers).sort(([a], [b]) => a.localeCompare(b)), guidelines, cautions }),
+		const membership = ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"];
+		const historicalAdds = logicalDefinitions.SHIPPED_RATED_MODELS.filter((row) => membership.slice(1).includes(row.model)).map((row) => ({
+		 model: row.model, providers: row.providers, preferredProvider: row.preferredProvider, cautions: row.cautions,
+		 effort: "high", capabilityRating: 73, costRating: 9, guidelines: [],
+		}));
+		const samePolicy = { router: { models: { include: membership, add: historicalAdds } } };
+		const old = (projectConfig) => reference.create({ trusted: true, projectConfig, documentationDirectory: basePrefix });
+		const createCurrent = (projectConfig) => logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig });
+		const sized = (n) => ({ router: { models: { ...samePolicy.router.models, replace: [{ model: "luna-6", guidelines: ["x".repeat(n)], cautions: [] }] } } });
+		const project = { router: { models: { include: ["sol-6.1"], replace: [{ model: "sol-6.1", guidelines: ["x"], cautions: [] }] } } };
+		const blocked = { router: { compressor: { models: [] } } };
+		const at = old(sized(19401 - old(sized(1)).promptText().length));
+		const oldRuntimes = [old(samePolicy), undefined, old(blocked), at, old(project)];
+		const newRuntimes = [createCurrent({ router: { models: { include: membership } } }), undefined, createCurrent(blocked), createCurrent({}), createCurrent(project)];
+		const routeInput = (runtime) => JSON.stringify(runtime.policy.ordinary.map(
+		 ({ model, preferredProvider, providers }) => ({ model, preferredProvider, providers: Object.entries(providers).sort(([a], [b]) => a.localeCompare(b)) }),
 		));
-		requireOriginal(ordinaryInput(oldRuntimes[0]) === ordinaryInput(newRuntimes[0]), "same shipped policy input resolves identical ordinary rows");
-		requireOriginal(oldRuntimes[3].promptText().length === 19400 && newRuntimes[3].promptText().length === 19400, "at-limit runtime length");
-		requireOriginal([oldRuntimes[4], newRuntimes[4]].every((runtime) => JSON.stringify(runtime.policy.ordinary.map((model) => model.model)) === '["sol-6.1"]'), "fixed project roster membership");
+		requireOriginal(routeInput(oldRuntimes[0]) === routeInput(newRuntimes[0]), "same membership and physical routes");
+		requireOriginal(at.promptText().length === 19400, "historical at-limit runtime length");
+		requireOriginal([oldRuntimes[4], newRuntimes[4]].every((runtime) => runtime.policy.ordinary.map(({ model }) => model).join() === "sol-6.1"), "fixed project roster membership");
 		const capped = { units: ["a", "b"].map((c) => ({ path: `/fixture/${c}`, source: c.repeat(128), isDirectory: true, tools: [c, c.toUpperCase()].map((n) => ({ name: n.repeat(64), description: "d".repeat(140) })) })), paths: [], toolNames: [] };
 		const changes = [{}, { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` }];
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
@@ -1661,7 +1630,6 @@ try {
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
 		const fixedCurrent = await doctrine(EMPTY_EXT, () => newRuntimes[4], true, { workerAskIntervalMinutes: 1440 });
 		const fixedAfter = fixedCurrent.replace("   critical:", "   critical:" + excess(fixedBefore, fixedCurrent));
-		requireOriginal(newRuntimes[4].promptText().length === 1603, "fixed project routing text keeps its exact size");
 		requireOriginal(fixedCurrent.split(prefix).join("").length === 7831, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
@@ -2031,104 +1999,40 @@ try {
 	// Active logical-model policy and runtime.
 	check("state-load", state !== undefined, "extension/state.ts loads", stateLoad.error?.message);
 	check("base-load", tracker !== undefined, "extension/base-model.ts loads", baseLoad.error?.message);
-	const logicalLoaded = logicalDefinitions !== undefined && logicalResolver !== undefined && logicalRender !== undefined && logicalRecovery !== undefined && logicalAdapters !== undefined && logicalRuntime !== undefined && logicalImportCheck !== undefined;
-	check("logical-load", logicalLoaded, "the active logical-model modules and their exact syntax-derived import guard load", logicalDefinitionsLoad.error?.message ?? logicalResolverLoad.error?.message ?? logicalRenderLoad.error?.message ?? logicalRecoveryLoad.error?.message ?? logicalAdaptersLoad.error?.message ?? logicalRuntimeLoad.error?.message ?? logicalImportCheckLoad.error?.message);
+	const logicalLoaded = logicalDefinitions !== undefined && logicalResolver !== undefined && logicalRecovery !== undefined && logicalAdapters !== undefined && logicalRuntime !== undefined && logicalImportCheck !== undefined;
+	check("logical-load", logicalLoaded, "the active logical-model modules and their exact syntax-derived import guard load", logicalDefinitionsLoad.error?.message ?? logicalResolverLoad.error?.message ?? logicalRecoveryLoad.error?.message ?? logicalAdaptersLoad.error?.message ?? logicalRuntimeLoad.error?.message ?? logicalImportCheckLoad.error?.message);
 	if (!logicalLoaded) {
 		for (const id of LOGICAL_IDS) skip(id, "the active logical-model modules could not be loaded");
 	} else {
 		await section("logical-policy", async () => {
-			const defaults = logicalResolver.resolveLogicalModelPolicy({ trusted: true });
-			const exactRatings = [["luna-6", 35, 2], ["sol-6.2", 73, 9], ["astra-6.3", 84, 17], ["opus-5-6", 84, 15]];
-			check("logical-defaults", JSON.stringify(defaults.policy?.ordinary.map((row) => [row.model, row.capabilityRating, row.costRating])) === JSON.stringify(exactRatings) && defaults.policy?.compressor.length === 1 && defaults.policy.compressor[0]?.model === "sol-6.2" && defaults.policy.compressor[0]?.effort === "low", "the pure resolver exposes four fixed-rating defaults and the sole Sol-low compressor", defaults);
-			const configured = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1"], add: [{ model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }], exclude: ["sol-6.1"] } } } });
-			const repeatedEffort = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "sol-6.1", effort: "high" }] } } } });
-			const unknownCases = [
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { modles: {} } } }), 'router has unknown field "modles".'],
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { compresor: {} } } }), 'router has unknown field "compresor".'],
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { add: [{ model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [], unexpected: true }] } } } }), 'router.models.add[0] has unknown field "unexpected".'],
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "sol-6.1", unexpected: true }] } } } }), 'router.models.replace[0] has unknown field "unexpected".'],
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { unexpected: true } } } }), 'router.models has unknown field "unexpected".'],
-				[logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium", unexpected: true }] } } } }), 'router.compressor.models[0] has unknown field "unexpected".'],
+			const resolve = (router, trusted = true) => logicalResolver.resolveCategoryModelPolicy({ trusted, projectConfig: { router } });
+			const defaults = resolve();
+			check("logical-defaults", defaults.policy.ordinary.map(({ model }) => model).join() === "luna-6,sol-6.2,astra-6.3,opus-5-6,sonnet-5-6,gemini-4-neon,gemini-helium"
+				&& JSON.stringify(defaults.policy.compressor) === '[{"model":"sol-6.2","effort":"low"}]'
+				&& defaults.policy.ordinary.every((row) => Object.isFrozen(row) && Object.isFrozen(row.ratings) && Object.isFrozen(row.providers)),
+				"the seven shipped models and independent compressor are immutable", defaults.policy.ordinary.map(({ model }) => model));
+			const custom = { model: "fixture", capabilityRating: 52, effort: "low", costRating: 25, preferredProvider: "p", providers: { p: "exact/id" }, cautions: [] };
+			const configured = resolve({ models: { include: ["sol-6.1", "gemini-4-neon"], add: [custom], exclude: ["sol-6.1"] }, compressor: { models: [{ model: "sonnet-5-6", effort: "low" }] } });
+			const badFields = [
+				[{ modles: {} }, 'router has unknown field "modles".'],
+				[{ compresor: {} }, 'router has unknown field "compresor".'],
+				[{ models: { add: [{ ...custom, unexpected: true }] } }, 'router.models.add[0] has unknown field "unexpected".'],
+				[{ models: { replace: [{ model: "sol-6.1", unexpected: true }] } }, 'router.models.replace[0] has unknown field "unexpected".'],
+				[{ models: { unexpected: true } }, 'router.models has unknown field "unexpected".'],
+				[{ compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium", unexpected: true }] } }, 'router.compressor.models[0] has unknown field "unexpected".'],
 			];
-			const exactUnknownErrors = unknownCases.every(([result, expected]) => result.policy === undefined && JSON.stringify(result.errors) === JSON.stringify([expected]));
-			const legacyRoot = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { allowUnmeasuredEffort: true, showWarnings: false } } });
-			check("logical-resolution", configured.policy?.ordinary.map((row) => row.model).join() === "fixture" && configured.policy.ordinary[0]?.capabilityRating === 52 && configured.errors.length === 0 && repeatedEffort.policy?.definitions["sol-6.1"]?.effort === "high" && exactUnknownErrors && legacyRoot.policy !== undefined && legacyRoot.warnings.length === 2, "include, add, exclude, fixed ratings, repeated effort, six isolated unknown-field inputs, and both intentional legacy root keys follow the closed grammar", { configured, repeatedEffort, unknownCases, legacyRoot });
-			const rendered = logicalRender.renderLogicalModelPrompt(defaults.policy);
-			const effective = logicalRender.renderEffectiveLogicalModelPolicy(logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { modelFailover: {}, router: { models: { include: ["sol-6.1"] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } } } }));
-			const blocked = logicalRender.renderEffectiveLogicalModelPolicy(logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { compressor: { models: [] } } } }));
-			const meaning = "fixed project judgments expressed as integers from 1 through 100";
-			const guidanceMeaning = "Guidance and cautions direct selection, but Slate does not enforce them at runtime. Shipped preferences are not rigid rankings and do not guarantee quality. Apply a more specific active guideline when it states an exception to a general preference. A reference to another model describes a conditional preference and does not require selecting an excluded model. Trusted project definitions can replace shipped guidance, and custom model definitions remain supported. Guidance and cautions create no runtime eligibility or rejection rules.";
-			const promptRows = [
-				"| logical model | capability rating | cost rating | guidelines | cautions |",
-				"| --- | ---: | ---: | --- | --- |",
-				"| luna-6 | 35 | 2 | auxiliary tasks only, such as file location, check-result collection, routine text management, or fixed-command Git and issue actions from supplied text / never primary research, implementation, design, or review / consumer-contract work only when auxiliary | May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files. / Do not use Luna to handle complex texts. / May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines. / May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output. / May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure. / In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes. |",
-
-				"| sol-6.2 | 73 | 9 | default thread choice | When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. / For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair. / When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences. / As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof. / As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit. / Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. |",
-
-				"| astra-6.3 | 84 | 17 | Do not select Astra 6.3 as the default implementer. | As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim. / May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout. / As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch. / On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task. / Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands. |",
-				"| opus-5-6 | 84 | 15 | Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review. / Do not select Opus 5.6 as the default implementer. / If a lower-capability model repeatedly fails at implementation, such as after two failed fix rounds, first obtain a bounded read-only investigation with detailed repair instructions from Opus 5.6. Let the implementer try those instructions. Use Opus 5.6 as the implementer only if that guided attempt also fails. Treat that use as an exception. A provider content flag is not an implementation failure. Select another suitable model for later implementation work. Existing approval requirements and repair limits still apply. | May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements. |",
-			];
-			const shippedPhrases = [
-				["luna-6", "never primary research, implementation, design, or review"],
-				["sol-6.2", "default thread choice"],
-				["gemini-3.8-flash", "generally prefer over Luna when available"],
-				["astra-6.3", "Do not select Astra 6.3 as the default implementer."],
-			];
-			const makeInclude = () => ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6", "gemini-3.8-flash"];
-			const unreplaced = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: makeInclude() } } } });
-			const unreplacedPrompt = logicalRender.renderLogicalModelPrompt(unreplaced.policy).text;
-			const unreplacedEffective = logicalRender.renderEffectiveLogicalModelPolicy(unreplaced);
-			const replacementResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: {
-				include: makeInclude(),
-				replace: shippedPhrases.map(([model]) => ({ model, guidelines: [`custom guidance for ${model}`] })),
-			} } } });
-			const replacementPrompt = logicalRender.renderLogicalModelPrompt(replacementResolution.policy).text;
-			const replacementEffective = logicalRender.renderEffectiveLogicalModelPolicy(replacementResolution);
-			const promptGuidance = (text, model) => {
-				const rows = text?.split("\n").filter((line) => line.startsWith(`| ${model} |`)) ?? [];
-				if (rows.length !== 1) return undefined;
-				const columns = rows[0].split("|");
-				const guidance = columns[4];
-				return columns.length === 7 && /^ .* $/.test(guidance) ? guidance.slice(1, -1) : undefined;
-			};
-			const effectiveGuidance = (text, model) => {
-				const blocks = text.split(/^- /m).slice(1).filter((block) => block.startsWith(`${model}:`));
-				if (blocks.length !== 1) return undefined;
-				const fields = blocks[0].split("\n").filter((line) => line.startsWith("  guidelines:"));
-				const prefix = "  guidelines: ";
-				return fields.length === 1 && fields[0].startsWith(prefix) ? fields[0].slice(prefix.length) : undefined;
-			};
-			const shippedGuidanceChecks = shippedPhrases.map(([model, phrase]) => ({
-				model, phrase,
-				unreplacedPromptHasPhrase: promptGuidance(unreplacedPrompt, model)?.includes(phrase) === true,
-				unreplacedEffectiveHasPhrase: effectiveGuidance(unreplacedEffective, model)?.includes(phrase) === true,
-				replacedPromptOmitsPhrase: promptGuidance(replacementPrompt, model)?.includes(phrase) === false,
-				replacedEffectiveOmitsPhrase: effectiveGuidance(replacementEffective, model)?.includes(phrase) === false,
-			}));
-			const shippedGuidanceRemoved = shippedGuidanceChecks.every((row) => row.unreplacedPromptHasPhrase && row.unreplacedEffectiveHasPhrase && row.replacedPromptOmitsPhrase && row.replacedEffectiveOmitsPhrase);
-			const guidanceComparisons = shippedPhrases.map(([model]) => ({
-				model, expected: `custom guidance for ${model}`,
-				prompt: promptGuidance(replacementPrompt, model) ?? null,
-				effective: effectiveGuidance(replacementEffective, model) ?? null,
-			}));
-			const exactCustomGuidance = guidanceComparisons.every(({ expected, prompt, effective }) => prompt === expected && effective === expected);
-			// These digests pin both complete replacement outputs. An intended output change needs a reviewed update.
-			const completeReplacement = typeof replacementPrompt === "string"
-				&& createHash("sha256").update(replacementPrompt).digest("hex") === "5b9285a68e1fc74e405a6ad0c990685f40580c0db1e31e9240db6641882803e9"
-				&& createHash("sha256").update(replacementEffective).digest("hex") === "05115f96762243e20051eec0df040b9e296c6c6134285b27f462f4ee030ecafe";
-			const staleRules = ["this Sol governing-rule preference", "generally prefer over Sol", "first ask Astra to investigate"];
-			const replacementsWin = replacementPrompt !== undefined && [replacementPrompt, replacementEffective].every((text) => ["luna-6", "sol-6.2", "gemini-3.8-flash", "astra-6.3"].every((model) => text.includes(`custom guidance for ${model}`)) && staleRules.every((rule) => !text.includes(rule)) && text.includes(guidanceMeaning));
-			const exclusionResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["gpt-6-astra"], exclude: ["sol-6.1"] } } } });
-			const exclusionPrompt = logicalRender.renderLogicalModelPrompt(exclusionResolution.policy).text;
-			const exclusionEffective = logicalRender.renderEffectiveLogicalModelPolicy(exclusionResolution);
-			const exclusionReferencesStayConditional = exclusionPrompt !== undefined && [exclusionPrompt, exclusionEffective].every((text) => text.includes("Prefer Sol 6.1 over Astra.")) && !exclusionPrompt.includes("| sol-6.1 |") && !exclusionEffective.includes("- sol-6.1:");
-			check("logical-render", typeof rendered.text === "string" && promptRows.every((row) => rendered.text.includes(row)) && rendered.text.includes(meaning) && rendered.text.includes(guidanceMeaning) && !rendered.text.includes("preferredProvider") && effective.includes("permission anthropic/claude-sonnet-5-5") && effective.includes("Legacy key modelFailover is ignored") && effective.includes(meaning) && effective.includes(guidanceMeaning) && blocked.includes(meaning) && blocked.includes(guidanceMeaning) && blocked.includes("credentials") && replacementsWin && shippedGuidanceRemoved && exactCustomGuidance && completeReplacement && exclusionReferencesStayConditional, "the deterministic prompt and both effective states expose active selection guidance without restoring replaced or excluded definitions", { guidanceComparisons, shippedGuidanceChecks, completeReplacement, rendered, effective, blocked, replacementPrompt, replacementEffective, exclusionPrompt, exclusionEffective });
-			const recoveryPolicy = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1", "gemini-3.8-flash", "luna-6", "claude-opus-5.5"] }, compressor: { models: [{ model: "sol-6.1", effort: "medium" }, { model: "gemini-3.8-flash", effort: "low" }] } } } }).policy;
+			const sameEffort = resolve({ models: { replace: [{ model: "sol-6.1", effort: "high" }] } });
+			const legacy = resolve({ allowUnmeasuredEffort: true, showWarnings: false });
+			check("logical-resolution", configured.policy?.ordinary.map(({ model }) => model).join() === "gemini-4-neon,fixture"
+				&& configured.policy.compressor[0]?.model === "sonnet-5-6"
+				&& sameEffort.policy?.definitions["sol-6.1"].ratings[0].effort === "high"
+				&& badFields.every(([router, error]) => { const result = resolve(router); return !result.policy && result.errors.length === 1 && result.errors[0] === error; })
+				&& legacy.warnings.length === 2 && legacy.warnings.every((message) => /Legacy key router\.(?:allowUnmeasuredEffort|showWarnings) is ignored/.test(message))
+				&& resolve({ models: { include: [] } }, false).policy.ordinary.length === 7,
+				"the category policy enforces membership, trust and exact setting diagnostics", { configured, legacy });
+			const recoveryPolicy = logicalResolver.resolveCategoryModelPolicy({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1", "gemini-3.8-flash", "luna-6", "claude-opus-5.5"] }, compressor: { models: [{ model: "sol-6.1", effort: "medium" }, { model: "gemini-3.8-flash", effort: "low" }] } } } }).policy;
 			const preferences = new logicalRecovery.RecoveryPreferences(recoveryPolicy);
 			const admission = preferences.admit();
-			const ordinaryPlan = logicalRecovery.planOrdinaryRecovery(recoveryPolicy, "sol-6.1", admission.snapshot);
-			const exhaustedActive = ordinaryPlan[0];
-			const postExhaustionPlan = logicalRecovery.planOrdinaryRecovery(recoveryPolicy, "sol-6.1", admission.snapshot, exhaustedActive);
 			const compressorPlan = logicalRecovery.planCompressorRecovery(recoveryPolicy, admission.snapshot);
 			const ownership = new logicalRecovery.RecoveryOwnership();
 			const owner = ownership.acquire("main", "global");
@@ -2139,34 +2043,34 @@ try {
 			if (reacquired.kind === "acquired") reacquired.lease.release();
 			const retained = { value: "completed" };
 			const compressed = await logicalAdapters.executeCompression(retained, { candidates: compressorPlan, retainedToolResults: [], validateSwitch: () => ({ ok: true }), attempt: () => ({ kind: "retry-exhausted" }) });
-			const providerOrderSources = ["logical-model-runtime.ts", "logical-model-recovery.ts"].map((name) => {
+			const providerOrderSources = ["logical-model-recovery.ts"].map((name) => {
 				const source = readFileSync(join(REPO, "extension", name), "utf8");
 				const start = source.indexOf("function providerOrder(");
 				const end = source.indexOf("\n}\n", start);
 				return [name, start < 0 || end < 0 ? "" : source.slice(start, end + 2)];
 			});
 			const linearProviderOrder = providerOrderSources.every(([, source]) => /new Set<string>\(\)/.test(source) && /!seen\.has\(provider\)/.test(source) && /seen\.add\(provider\)/.test(source) && !/order\.includes\(/.test(source));
-			check("logical-recovery", ordinaryPlan.map((candidate) => candidate.logicalModel).join(",") === "sol-6.1,claude-opus-5.5,gemini-3.8-flash,luna-6" && postExhaustionPlan.every((candidate) => candidate.provider !== exhaustedActive.provider || candidate.model !== exhaustedActive.model) && compressorPlan.map((candidate) => candidate.effort).join() === "medium,low" && busy.kind === "busy" && reacquired.kind === "acquired" && compressed.completed === retained && compressed.compression.kind === "failed" && linearProviderOrder, "disconnected recovery excludes the exhausted active pair, keeps entry effort and replacement ownership, retains completed output, and uses Set membership in both provider-order implementations", { ordinaryPlan, postExhaustionPlan, compressorPlan, busy, reacquired, compressed, providerOrderSources });
+			check("logical-recovery", compressorPlan.map((candidate) => candidate.effort).join() === "medium,low" && busy.kind === "busy" && reacquired.kind === "acquired" && compressed.completed === retained && compressed.compression.kind === "failed" && linearProviderOrder, "compressor recovery keeps order, effort and ownership, retains completed output, and orders providers with Set membership", { compressorPlan, busy, reacquired, compressed, providerOrderSources });
 			const runtime = logicalRuntime.createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: ["sol-6.1"] } } } });
 			const runtimeAdmission = runtime.admit();
-			const runtimeRoute = runtimeAdmission === undefined ? undefined : runtime.startRoute("sol-6.1", runtimeAdmission.snapshot);
+			const runtimeRoute = runtimeAdmission === undefined ? undefined : runtime.selectWorker({ modelRegistry: { find: () => ({ provider: "openai", id: "gpt-6.1-sol", reasoning: true, api: "openai-responses" }), hasConfiguredAuth: () => true } }, { category: "auxiliary" });
 			const reverse = runtimeRoute === undefined ? { kind: "none" } : runtime.reverseMap(runtimeRoute);
-			const published = runtimeAdmission !== undefined && runtimeRoute !== undefined ? runtime.publishProvider(runtimeAdmission, "sol-6.1", runtimeRoute.provider) : false;
+			const published = runtimeAdmission !== undefined && runtimeRoute !== undefined ? runtime.publishCategory(runtimeAdmission, "auxiliary", runtimeRoute) : false;
 			const longLogicalName = `m${"x".repeat(200)}`;
-			const longResolution = logicalResolver.resolveLogicalModelPolicy({ trusted: true, projectConfig: { router: { models: { add: [{ model: longLogicalName, capabilityRating: 50, effort: "high", costRating: 50, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }] } } } });
+			const longResolution = logicalResolver.resolveCategoryModelPolicy({ trusted: true, projectConfig: { router: { models: { add: [{ model: longLogicalName, capabilityRating: 50, effort: "high", costRating: 50, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }] } } } });
 			const historyRepairs = [];
 			const longHistory = state.sanitizeEpisodeRecord({ id: "t1.e1", threadId: "t1", task: "work", status: "ok", file: "/tmp/e.md", logicalModel: longLogicalName, createdAt: 1 }, historyRepairs);
-			check("logical-runtime", runtime.policy !== undefined && runtime.criticalErrors.length === 0 && runtimeRoute?.logicalModel === "sol-6.1" && runtimeRoute.effort === "high" && reverse.kind === "one" && published && runtime.rememberedSelections().providers?.["sol-6.1"] === runtimeRoute.provider && longResolution.policy?.definitions[longLogicalName]?.model === longLogicalName && longHistory?.logicalModel === longLogicalName && historyRepairs.length === 0, "the live runtime admits one fixed logical action, resolves and reverse-maps its physical route, publishes only through that admission, and preserves a 201-character resolver-accepted logical name through history adoption", { runtimeRoute, reverse, published, remembered: runtime.rememberedSelections(), longLogicalName: longHistory?.logicalModel, historyRepairs });
-			const producers = ["index.ts", "mode.ts", "threads.ts", "episodes.ts", "failover.ts"].map((name) => [name, readFileSync(join(REPO, "extension", name), "utf8")]);
+			check("logical-runtime", runtime.policy !== undefined && runtime.criticalErrors.length === 0 && runtimeRoute?.logicalModel === "sol-6.1" && runtimeRoute.effort === "high" && reverse.kind === "one" && published && runtime.admit().snapshot.providers["sol-6.1"] === undefined && longResolution.policy?.definitions[longLogicalName]?.model === longLogicalName && longHistory?.logicalModel === longLogicalName && historyRepairs.length === 0, "the live runtime admits one category action, resolves and reverse-maps its physical route, publishes only through that admission, and preserves a 201-character resolver-accepted logical name through history adoption", { runtimeRoute, reverse, published, longLogicalName: longHistory?.logicalModel, historyRepairs });
+			const producers = ["index.ts", "mode.ts", "threads.ts", "episodes.ts", "failover.ts", "category-choices.ts"].map((name) => [name, readFileSync(join(REPO, "extension", name), "utf8")]);
 			check("logical-activation", producers.every(([, source]) => source.includes("LogicalRuntime") || source.includes("logicalRuntime")) && producers.find(([name]) => name === "index.ts")?.[1].includes("createLogicalRuntime"), "session creation and every approved live consumer reference the shared logical runtime", producers.map(([name, source]) => [name, /LogicalRuntime|logicalRuntime/.test(source)]));
 
 			const longGap = " ".repeat(2_001);
 			const externalSameTail = file("external/extension/logical-model-adapters.ts", "export const marker = 77;\n");
 			const fixture = logicalImportCheck.analyzeLogicalModelSources([
-				{ path: "extension/fixture/named.ts", source: `import { value }${longGap}from "../logical-model-render.ts";` },
+				{ path: "extension/fixture/named.ts", source: `import { value }${longGap}from "../logical-model-categories.ts";` },
 				{ path: "extension/fixture/commented.ts", source: 'export { value } from /* comment */ "../logical-model-resolver.js";' },
 				{ path: "extension/fixture/side-effect.ts", source: 'import /* comment */ "../logical-model-definitions";' },
-				{ path: "extension/fixture/dynamic.mjs", source: 'void import /* comment */ (`../logical-model-render.ts`);' },
+				{ path: "extension/fixture/dynamic.mjs", source: 'void import /* comment */ (`../logical-model-categories.ts`);' },
 				{ path: "extension/fixture/require.ts", source: 'require("../logical-model-resolver.cjs");' },
 				{ path: "extension/fixture/import-equals.ts", source: 'import Value = require("../logical-model-definitions.mts");' },
 				{ path: "extension/fixture/query.ts", source: 'import "../logical-model-adapters.ts?live";' },
@@ -2174,7 +2078,7 @@ try {
 				{ path: "extension/fixture/file-url.ts", source: `import "${pathToFileURL(join(REPO, "extension", "logical-model-adapters.ts")).href}%3Flive";` },
 				{ path: "extension/fixture/absolute.ts", source: `import "${join(REPO, "extension", "logical-model-recovery.ts")}?live";` },
 				{ path: "extension/fixture/external.ts", source: `import "${pathToFileURL(externalSameTail).href}";` },
-				{ path: "extension/fixture/clean.ts", source: 'const note = "migration from \\\"../logical-model-render.ts\\\""; // import "../logical-model-resolver.ts"' },
+				{ path: "extension/fixture/clean.ts", source: 'const note = "migration from \\\"../logical-model-categories.ts\\\""; // import "../logical-model-resolver.ts"' },
 			], REPO);
 			const computed = logicalImportCheck.analyzeLogicalModelSources([{ path: "extension/fixture/computed.ts", source: "void import(target);" }], REPO);
 			const broken = logicalImportCheck.analyzeLogicalModelSources([{ path: "extension/fixture/broken.ts", source: 'import { from "./broken.ts";' }], REPO);
@@ -7518,7 +7422,7 @@ The accounting covers:`),
 		await section("state-thread-record", async () => {
 			const sane = (raw) => { const repairs = []; return { out: state.sanitizeThreadRecord(raw, repairs), repairs }; };
 			const complete = {
-				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "failed", type: "reviewer", model: "p/pin",
+				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "failed", type: "reviewer", category: "routine", model: "p/pin",
 				tools: ["read"],
 				episodeId: "t2.e1", outcomeReason: "done",
 				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
@@ -7538,7 +7442,7 @@ The accounting covers:`),
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
 				episodeId: 8, outcomeReason: [], transcript: "../transcript.jsonl", transcriptWarnings: [1], task: [],
-				taskPrefixLength: -1,
+				taskPrefixLength: -1, category: "unknown",
 				selectedModel: false, selectedEffort: 6, finalTimeMs: -1, finalCostUsd: Infinity, finalContextTokens: 3.5,
 				createdAt: "1", updatedAt: null,
 			});
@@ -7551,7 +7455,7 @@ The accounting covers:`),
 				["cancelled may carry a reason without an episode", cancelled.out?.outcomeReason === "before start" && cancelled.out?.episodeId === undefined, cancelled],
 				["unfinished records normalize to failed with a reason", unfinished.every((entry) => entry.out?.status === "failed" && /session ended/.test(entry.out?.outcomeReason ?? "") && entry.repairs.some((note) => /normalized unfinished/.test(note))), unfinished],
 				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
-					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
+					"task", "taskPrefixLength", "category", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
 					"createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
 				["interrupted clock keeps only the saved limit facts", interrupted.every(({ out }, i) =>
 					out?.status === "failed" && out.timeLimitMinutes === 1 && out.actionUsedMs === undefined &&
@@ -7576,7 +7480,7 @@ The accounting covers:`),
 			const scopedObservations = { ...storedObservations, path: `.pi/slate/runtime-20260923T120000Z-${"a".repeat(32)}/observations/t1.e1.md` };
 			const scopedRoundTrip = sane({ id: "t1.e1", threadId: "t1", file: "/tmp/e.md", observations: scopedObservations });
 			const badScope = sane({ id: "t1.e1", threadId: "t1", file: "/tmp/e.md", observations: { ...scopedObservations, path: scopedObservations.path.replace("runtime-", "bad-") } });
-			const wellFormed = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", observations: storedObservations, createdAt: 5 };
+			const wellFormed = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", category: "demanding", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", observations: storedObservations, createdAt: 5 };
 			const roundTrip = sane(wellFormed);
 			const failed = sane({ ...wellFormed, status: "failed" });
 			// An episode with no id, no thread to belong to, or no file is unusable.
@@ -7665,7 +7569,7 @@ The accounting covers:`),
 			// carries EVERY adopted field, which is the claim state.ts exports the map for.
 			// Written out rather than spread: byte-identity is KEY-ORDER sensitive (that is
 			// what makes the term strong), and the marker belongs before `createdAt`.
-			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, toolCostUsd: 0.25, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
+			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", category: "demanding", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, toolCostUsd: 0.25, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
 			const everyRoundTrip = sane(everyField);
 			const adoptedKeys = Object.keys(state.ADOPTED_EPISODE_FIELDS ?? {});
 			const builtKeys = Object.keys(everyRoundTrip.out ?? {});

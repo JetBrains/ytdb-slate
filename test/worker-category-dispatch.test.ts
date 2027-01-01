@@ -266,7 +266,7 @@ test("last admission wins across three actions even when the first finishes last
   await a;
   assert.deepEqual(f.requests, ["first/one@off", "second/two@off", "second/two@off"]);
   assert.equal(f.runtime.selectCategory(f.ctx, "auxiliary")?.provider, "second");
-  assert.deepEqual({ ...f.runtime.rememberedSelections().providers }, {});
+  assert.deepEqual({ ...f.runtime.admit()!.snapshot.providers }, {});
 });
 
 test("concrete calls pin a provider and do not switch or remember", { timeout: 3000 }, async (t) => {
@@ -557,10 +557,11 @@ test("an empty pool gives both call forms configuration advice", { timeout: 3000
   assert.deepEqual(f.requests, []);
 });
 
-test("both readers report the same effective minimum ratings", () => {
+test("invalid minimum ratings report the effective values", () => {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { minimumRatings: { routine: 60, demanding: 58, critical: 64 } } } });
   assert.deepEqual(runtime.criticalErrors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical. The effective values are auxiliary 1, routine 60, demanding 58, critical 64. Missing values come from the defaults."]);
-  assert.deepEqual(runtime.resolution.errors, runtime.criticalErrors);
+  assert.equal(runtime.policy, undefined);
+  assert.equal(runtime.admit(), undefined);
 });
 
 for (const choice of [auxiliary, { model: "fixture", effort: "off" }]) {
@@ -650,6 +651,46 @@ for (const billed of [false, true]) {
     });
   }
 }
+
+test("fixed failed episode bounds provider text when the worker answer is empty", { timeout: 3000 }, async (t) => {
+  const f = testPool(t);
+  const providerText = "invalid credential " + "x".repeat(700);
+  f.hooks.answer = "";
+  f.hooks.billed = true;
+  f.hooks.request = async () => providerText;
+  const result = await registeredThread(f).execute(auxiliary);
+  const text = result.content.find((item) => item.type === "text")!.text;
+  const stored = f.store.episodes.get("t1.e1")!;
+  assert.equal(stored.status, "failed");
+  assert.match(readFileSync(stored.file, "utf8"), new RegExp(providerText));
+  assert.ok(text.includes(JSON.stringify(providerText.slice(0, 500) + "…")), text);
+  assert.ok(!text.includes(providerText.slice(0, 501)), text);
+});
+
+test("an include list admits a new rated model and stores its category", { timeout: 3000 }, async (t) => {
+  const f = fixture(t, {
+    find: (provider: string, id: string) => provider === "google" && id === "gemini-4-neon" ? workerModel(provider, id) : undefined,
+    hasConfiguredAuth: () => true,
+    getApiKeyAndHeaders: async () => ({ ok: true }),
+  }, { router: { models: { include: ["gemini-4-neon"] } } });
+  const routed = await f.dispatch({ category: "critical" });
+  assert.equal(routed.episode.status, "ok");
+  assert.deepEqual(f.requests, ["google/gemini-4-neon@high"]);
+  assert.equal(f.store.threads.get("t1")?.category, "critical");
+  assert.equal(routed.episode.category, "critical");
+  assert.equal(routed.episode.logicalModel, "gemini-4-neon");
+  assert.equal(routed.episode.requestedModel, "google/gemini-4-neon");
+  assert.equal(routed.episode.requestedEffort, "high");
+  const fixed = await f.dispatch({ model: "gemini-4-neon", effort: "high" });
+  assert.ok(!Object.hasOwn(f.store.threads.get("t2")!, "category"));
+  assert.ok(!Object.hasOwn(fixed.episode, "category"));
+  let threads!: import("@earendil-works/pi-coding-agent").ToolDefinition;
+  registerSlateTools({ registerTool(tool: typeof threads) { if (tool.name === "threads") threads = tool; } } as ExtensionAPI, f.store, () => f.manager);
+  const listed = await threads.execute("list", { detail: true }, undefined, undefined, f.ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+  const detail = listed.content.find((part) => part.type === "text")?.text ?? "";
+  assert.match(detail, /^t1 .*category=critical .*logical=gemini-4-neon/m);
+  assert.doesNotMatch(detail, /^t2 .*category=/m);
+});
 
 test("blocking and independent tools bound the provider line without shortening the stored fallback", { timeout: 3000 }, async (t) => {
   const f = testPool(t);
@@ -758,17 +799,14 @@ test("fixture cleanup releases and joins a waiting dispatch before deleting its 
   });
 });
 
-test("either policy reader blocks admission, and equal warning text appears once", () => {
+test("the category reader runs once and blocks invalid input", () => {
   let reads = 0;
-  // Inject an error for only the second policy reader.
-  const categoryError = { get priceRange() { return ++reads === 1 ? 0.30 : -1; } };
-  for (const router of [{ models: { include: ["gemini-helium"] } }, categoryError]) {
-    const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router } });
-    assert.ok(runtime.criticalErrors.length > 0);
-    assert.equal(runtime.admit(), undefined);
-  }
-  const warnings: string[] = [];
-  const runtime = createLogicalRuntime({ trusted: true, projectConfig: { modelFailover: {} }, warn: (text) => warnings.push(text) });
-  assert.deepEqual(warnings, runtime.warnings);
-  assert.equal(warnings.filter((text) => text.includes("Legacy key modelFailover is ignored")).length, 1);
+  const router = { get priceRange() { reads++; return -1; } };
+  const blocked = createLogicalRuntime({ trusted: true, projectConfig: { router } });
+  assert.equal(reads, 1);
+  assert.deepEqual(blocked.criticalErrors, ["router.priceRange must be a finite number in US dollars, zero or more."]);
+  assert.equal(blocked.admit(), undefined);
+  const newPool = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: ["gemini-helium"] } } } });
+  assert.deepEqual(newPool.policy?.ordinary.map(({ model }) => model), ["gemini-helium"]);
+  assert.ok(newPool.admit());
 });

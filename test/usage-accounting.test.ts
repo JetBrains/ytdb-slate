@@ -1697,9 +1697,9 @@ test("included work settles before one final outcome and provider preference sav
         return settlementPromise;
       };
       const base = fixtureRuntime();
-      const runtime = { ...base, publishWorker(...args: Parameters<typeof base.publishWorker>) {
+      const runtime = { ...base, publishCategory(...args: Parameters<typeof base.publishCategory>) {
         if (args[2].logicalModel === "fixture") published++;
-        return base.publishWorker(...args);
+        return base.publishCategory(...args);
       } };
       compressorStub.complete = async () => completeResponse({ input: 1, output: 1, cost: { total: 0 } });
       const sharedStore = store();
@@ -1784,9 +1784,9 @@ test("Pi retries supersede only their own failed attempt before final classifica
     }, ran);
     let published = 0;
     const base = fixtureRuntime();
-    const runtime = { ...base, publishWorker(...args: Parameters<typeof base.publishWorker>) {
+    const runtime = { ...base, publishCategory(...args: Parameters<typeof base.publishCategory>) {
       published++;
-      return base.publishWorker(...args);
+      return base.publishCategory(...args);
     } };
     const result = await managerWithSessions([session], {}, runtime).dispatch(
       { timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture", task: "recovered attempt", type: "general" }, context(cwd, [ran]), undefined,
@@ -2744,9 +2744,9 @@ test("multi-hop recovery clears its exhausted chain but keeps unrelated included
       model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "primary",
       providers: { primary: "one", middle: "two", last: "three" }, guidelines: [], cautions: [],
     }] } } } });
-    const basePublish = runtime.publishWorker.bind(runtime);
+    const basePublish = runtime.publishCategory.bind(runtime);
     let published = 0;
-    const tracked = { ...runtime, publishWorker(...args: Parameters<typeof runtime.publishWorker>) {
+    const tracked = { ...runtime, publishCategory(...args: Parameters<typeof runtime.publishCategory>) {
       published++;
       return basePublish(...args);
     } };

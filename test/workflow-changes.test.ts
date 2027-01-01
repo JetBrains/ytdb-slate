@@ -1002,7 +1002,7 @@ test("close checks live ownership before saving and dispatch rejects captured dr
   for (const phase of ["validation", "first-yield", "closed"]) {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const route = Object.freeze({ ...runtime, async validateWorker() {
+    const route = Object.freeze({ ...runtime, async validateVariant() {
       if (phase === "validation") await gate;
       return { ok: true } as const;
     } });

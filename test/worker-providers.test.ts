@@ -488,7 +488,7 @@ test("public dispatch records a failed episode when provider inheritance fails",
 			},
 		} as unknown as ExtensionAPI);
 		const logicalRuntime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "broken-dispatch", providers: { "broken-dispatch": "model" }, guidelines: [], cautions: [] }] } } } });
-		const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateWorker: async () => ({ ok: true } as const) }));
+		const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateVariant: async () => ({ ok: true } as const) }));
 		const progress: DispatchProgress[] = [];
 
 		const result = await manager.dispatch(

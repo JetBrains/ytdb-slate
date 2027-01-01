@@ -425,6 +425,8 @@ test("invalid object settings warn and complete real entry startup through eithe
         warnRemovedCacheKeyShards(parsed.cacheKeyShards, warn);
         sanitizeWorkflowConfig(parsed.workflow, warn);
         const api = new Api();
+        const tools = new Map<string, ToolDefinition>();
+        api.registerTool = (tool) => { tools.set(tool.name, tool); };
         const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
           isIdle: () => true,
           sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
@@ -437,9 +439,8 @@ test("invalid object settings warn and complete real entry startup through eithe
           assert.deepEqual(f.warnings, expectedWarnings);
           const loaded = f.load(trusted);
           assert.equal(sanitizeCacheKeyEnabled(loaded.cacheKeyEnabled, () => {}), true);
-          await api.commands.get("slate").handler("effective", ctx);
-          assert.match(f.warnings.at(-1)!, /sol-6\.2/);
-          assert.doesNotMatch(f.warnings.at(-1)!, /Status: blocked|No parent-session runtime/);
+          const prepare = tools.get("thread")!.prepareArguments!;
+          assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.2", effort: null }), { message: "Supply a rated effort for sol-6.2: low, medium, high, xhigh, max." });
         } finally { await api.emit("session_shutdown", {}, ctx); }
       });
     }
@@ -545,9 +546,8 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   assert.ok(doctrine.includes(join(f.agent, "role.md")));
   assert.match(doctrine, /which deferred items become tracked issues/);
   assert.match(doctrine, /Check user-facing prose before delivery/);
-  await api.commands.get("slate").handler("effective", ctx);
-  assert.match(f.warnings.at(-1)!, /sol-6\.1/);
-  assert.doesNotMatch(f.warnings.at(-1)!, /Status: blocked/);
+  assert.match(doctrine, /Every `thread` call supplies either `category`/);
+  assert.throws(() => workerTools.get("thread")!.prepareArguments!({ timeLimitMinutes: 1, model: "luna-6", effort: null }), { message: "Choose a model in the active pool: sol-6.1." });
   const message = { role: "assistant", content: [{ type: "text", text: "Read the file." }], stopReason: "stop" };
   await api.emit("message_end", { message }, ctx);
   await api.emit("turn_end", { message, toolResults: [] }, ctx);
@@ -558,8 +558,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   f.put(f.home, { orchestratorModeDefault: true, router: null });
   assert.match(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /HOME ROLE CONTENT/);
   await api.emit("session_start", {}, ctx);
-  await api.commands.get("slate").handler("effective", ctx);
-  assert.match(f.warnings.at(-1)!, /Status: blocked/);
+  assert.match(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /Logical model work is blocked.*router must be an object/);
   assert.doesNotMatch(JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)), /HOME ROLE CONTENT/);
   // Trusted project values override the same home view before validation.
   writeFileSync(join(f.cwd, "role.md"), "PROJECT ROLE CONTENT");

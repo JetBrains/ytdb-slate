@@ -3,25 +3,16 @@ import {
 	LOGICAL_MODEL_EFFORTS,
 	NEW_RATED_MODELS,
 	SHIPPED_COMPRESSOR_MODELS,
-	SHIPPED_LOGICAL_MODELS,
-	SHIPPED_VARIANT_RATINGS,
+	SHIPPED_RATED_MODELS,
+	DEFAULT_REPLACEMENT_EFFORT,
 	isLogicalModelName,
-	type LogicalCompressorEntry,
-	type LogicalFieldSource,
-	type LogicalModelDefinition,
 	type LogicalModelEffort,
-	type LogicalModelSource,
 	type RatedModel,
 } from "./logical-model-definitions.ts";
 import { DEFAULT_MINIMUM_RATINGS, MODEL_CATEGORIES, type CategoryModelPolicy, type ModelCategory } from "./logical-model-categories.ts";
 
-export interface LogicalModelPolicy {
-	definitions: Readonly<Record<string, Readonly<LogicalModelDefinition>>>;
-	ordinary: readonly Readonly<LogicalModelDefinition>[];
-	compressor: readonly Readonly<LogicalCompressorEntry>[];
-}
-export interface LogicalPolicyResolution {
-	policy?: Readonly<LogicalModelPolicy>;
+export interface CategoryPolicyResolution {
+	policy?: CategoryModelPolicy;
 	errors: readonly string[];
 	warnings: readonly string[];
 }
@@ -92,7 +83,7 @@ function validPreferred(value: unknown, providers: Readonly<Record<string, strin
 	else return true;
 	return false;
 }
-function definition(input: UnknownRecord, path: string, errors: string[], optionalGuidelines = false): LogicalModelDefinition | undefined {
+function readAddition(input: UnknownRecord, path: string, errors: string[]) {
 	for (const key of keys(input, path, errors)) if (!DEFINITION_KEYS.has(key)) errors.push(`${path} has unknown field ${JSON.stringify(key)}.`);
 	const model = read(input, "model", errors, path);
 	const capabilityRating = read(input, "capabilityRating", errors, path);
@@ -100,7 +91,7 @@ function definition(input: UnknownRecord, path: string, errors: string[], option
 	const costRating = read(input, "costRating", errors, path);
 	const preferredProvider = read(input, "preferredProvider", errors, path);
 	const providers = providerMap(read(input, "providers", errors, path), `${path}.providers`, errors);
-	const guidelines = optionalGuidelines && !own(input, "guidelines") ? [] : textList(read(input, "guidelines", errors, path), `${path}.guidelines`, errors);
+	const guidelines = !own(input, "guidelines") ? [] : textList(read(input, "guidelines", errors, path), `${path}.guidelines`, errors);
 	const cautions = textList(read(input, "cautions", errors, path), `${path}.cautions`, errors);
 	if (!isLogicalModelName(model)) errors.push(`${path}.model must be one provider-free logical name.`);
 	if (!rating(capabilityRating)) errors.push(`${path}.capabilityRating must be an integer from 1 through 100.`);
@@ -137,25 +128,6 @@ function objectArray(value: unknown, path: string, errors: string[]): UnknownRec
 		else { seen.add(model); result.push(item); }
 	}
 	return result;
-}
-function cloneFieldSource(value: LogicalFieldSource): LogicalFieldSource { return { ...value }; }
-function cloneSource(value: LogicalModelSource): LogicalModelSource {
-	return {
-		...(value.capabilityRating ? { capabilityRating: cloneFieldSource(value.capabilityRating) } : {}),
-		...(value.costRating ? { costRating: cloneFieldSource(value.costRating) } : {}),
-		...(value.guidelines ? { guidelines: cloneFieldSource(value.guidelines) } : {}),
-	};
-}
-function cloneProviders(value: Readonly<Record<string, string>>): Record<string, string> {
-	const result = Object.create(null) as Record<string, string>;
-	for (const [provider, model] of Object.entries(value)) result[provider] = model;
-	return result;
-}
-function cloneDefinition(value: LogicalModelDefinition): LogicalModelDefinition {
-	return { ...value, providers: cloneProviders(value.providers), guidelines: [...value.guidelines], cautions: [...value.cautions], ...(value.source ? { source: cloneSource(value.source) } : {}) };
-}
-function sameStrings(left: readonly string[], right: readonly string[]): boolean {
-	return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 function readCurrentConfig(projectConfig: unknown, errors: string[], warnings: string[]): UnknownRecord | undefined {
 	const root = record(projectConfig);
@@ -203,18 +175,12 @@ function readCategorySettings(router: UnknownRecord | undefined, errors: string[
 	return { minimumRatings, priceRange };
 }
 
-type Entries<T> = {
-	shipped: readonly T[];
-	fromAdd: (parsed: LogicalModelDefinition, warnings: string[]) => T;
-	replace: (base: T, patch: UnknownRecord, path: string, errors: string[], warnings: string[]) => T | undefined;
-};
-
-function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInput, entries: Entries<T>, categorized = false) {
+export function resolveCategoryModelPolicy(input: ResolveLogicalPolicyInput): Readonly<CategoryPolicyResolution> {
 	const errors: string[] = [];
 	const warnings: string[] = [];
 	const router = input.trusted ? readCurrentConfig(input.projectConfig, errors, warnings) : undefined;
 	const settings = readCategorySettings(router, errors);
-	const definitions = new Map(entries.shipped.map((item) => [item.model, item]));
+	const definitions = new Map(SHIPPED_RATED_MODELS.map((item) => [item.model, item]));
 	const modelsValue = router && own(router, "models") ? read(router, "models", errors, "router") : undefined;
 	let models: UnknownRecord | undefined;
 	if (modelsValue !== undefined) {
@@ -234,9 +200,9 @@ function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInpu
 	for (let index = 0; index < (add?.length ?? 0); index++) {
 		const item = add![index]!;
 		const name = read(item, "model", errors, `router.models.add[${index}]`);
-		if (typeof name === "string" && definitions.has(name) && !(categorized && NEW_MODEL_NAMES.includes(name))) { errors.push(`router.models.add cannot replace existing model ${JSON.stringify(name)}. Use replace.`); continue; }
-		const parsed = definition(item, `router.models.add[${index}]`, errors, categorized);
-		if (parsed) { definitions.set(parsed.model, entries.fromAdd(parsed, warnings)); addedNames.push(parsed.model); }
+		if (typeof name === "string" && definitions.has(name) && !NEW_MODEL_NAMES.includes(name)) { errors.push(`router.models.add cannot replace existing model ${JSON.stringify(name)}. Use replace.`); continue; }
+		const parsed = readAddition(item, `router.models.add[${index}]`, errors);
+		if (parsed) { definitions.set(parsed.model, addRated(parsed, warnings)); addedNames.push(parsed.model); }
 	}
 	let replacesProviders = false;
 	const replacedNames = new Set<string>();
@@ -254,7 +220,7 @@ function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInpu
 			else if (key !== "model") patch[key] = read(item, key, errors, path);
 		}
 		if (own(patch, "providers")) replacesProviders = true;
-		const updated = entries.replace(base, patch, path, errors, warnings);
+		const updated = replaceRated(base, patch, path, errors, warnings);
 		if (updated) { definitions.set(name, updated); replacedNames.add(name); }
 	}
 	const excluded = new Set(exclude ?? []);
@@ -285,9 +251,9 @@ function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInpu
 		}
 	}
 	if (compressor.length === 0 && !errors.some((message) => message.includes("compressor.models must not be empty"))) errors.push("No usable compressor entry remains.");
-	if (errors.length > 0) return { errors, warnings, settings };
+	if (errors.length > 0) return deepFreeze({ errors, warnings });
 	let initial = include ?? DEFAULT_LOGICAL_MODEL_NAMES;
-	if (categorized && !include) {
+	if (!include) {
 		const restricted = excluded.size > 0 || addedNames.length > 0 || replacesProviders;
 		const namesNewModel = NEW_MODEL_NAMES.some((name) => !addedNames.includes(name)
 			&& (excluded.has(name) || replacedNames.has(name) || compressor.some((item) => item.model === name)));
@@ -299,35 +265,8 @@ function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInpu
 		} else initial = [...initial, ...NEW_MODEL_NAMES];
 	}
 	const ordinary = [...new Set([...initial, ...addedNames])].filter((name) => !excluded.has(name)).map((name) => definitions.get(name)!);
-	const definitionObject = Object.assign(Object.create(null) as Record<string, T>, Object.fromEntries(definitions));
-	return { policy: { definitions: definitionObject, ordinary, compressor }, errors, warnings, settings };
-}
-
-function replaceLive(base: LogicalModelDefinition, patch: UnknownRecord, path: string, errors: string[]) {
-	const effortChanged = effort(patch.effort) && patch.effort !== base.effort;
-	if (effortChanged && (!own(patch, "capabilityRating") || !own(patch, "costRating"))) errors.push(`${path} changes effort and must also supply capabilityRating and costRating.`);
-	const { source, ...fields } = base;
-	const parsed = definition({ ...fields, ...patch }, path, errors);
-	if (!parsed) return undefined;
-	const inherited = source ? cloneSource(source) : undefined;
-	if (inherited) {
-		if (effortChanged || parsed.capabilityRating !== base.capabilityRating) delete inherited.capabilityRating;
-		if (effortChanged || parsed.costRating !== base.costRating) delete inherited.costRating;
-		if (!sameStrings(parsed.guidelines, base.guidelines)) delete inherited.guidelines;
-	}
-	return { ...parsed, ...(inherited && Object.keys(inherited).length > 0 ? { source: inherited } : {}) };
-}
-
-export function resolveLogicalModelPolicy(input: ResolveLogicalPolicyInput): Readonly<LogicalPolicyResolution> {
-	const { policy, errors, warnings } = readPolicy(input, {
-		shipped: SHIPPED_LOGICAL_MODELS,
-		fromAdd: (parsed) => parsed,
-		replace: replaceLive,
-	});
-	if (!policy) return deepFreeze({ errors, warnings });
-	const definitions = Object.create(null) as Record<string, LogicalModelDefinition>;
-	for (const [name, item] of Object.entries(policy.definitions)) definitions[name] = cloneDefinition(item);
-	return deepFreeze({ policy: { definitions, ordinary: policy.ordinary.map(cloneDefinition), compressor: policy.compressor }, errors, warnings });
+	const definitionObject = Object.assign(Object.create(null) as Record<string, RatedModel>, Object.fromEntries(definitions));
+	return deepFreeze({ policy: { definitions: definitionObject, ordinary, compressor, ...settings }, errors, warnings });
 }
 
 const CAPABILITY_ANCHORS = [[35, 32], [73, 56], [84, 64]] as const;
@@ -346,15 +285,6 @@ function convertRating(value: number, anchors: readonly (readonly [number, numbe
 function convertedCapability(value: number): number { return Math.min(100, convertRating(value, CAPABILITY_ANCHORS)); }
 function convertedCost(value: number): number { return convertRating(value, COST_ANCHORS); }
 
-function ratedShippedModels(): RatedModel[] {
-	return [...SHIPPED_LOGICAL_MODELS, ...NEW_RATED_MODELS].map((definition) => {
-		const { model, providers, preferredProvider, cautions } = definition;
-		const rows = SHIPPED_VARIANT_RATINGS[model];
-		const ratings = rows?.map(([effort, capability, costCents]) => ({ effort, capability, costCents }))
-			?? ("effort" in definition ? [{ effort: definition.effort, capability: convertedCapability(definition.capabilityRating), costCents: convertedCost(definition.costRating) }] : []);
-		return { model, providers, preferredProvider, cautions, ratings };
-	});
-}
 function warnConverted(warnings: string[], name: string, capability: number | undefined, costCents: number | undefined): void {
 	const values = [];
 	if (capability !== undefined) values.push(`capability ${capability}`);
@@ -364,7 +294,7 @@ function warnConverted(warnings: string[], name: string, capability: number | un
 function warnGuidelines(warnings: string[], name: string, guidelines: readonly string[] | undefined): void {
 	if (guidelines?.length) warnings.push(`Ignored guidelines for ${JSON.stringify(name)}.`);
 }
-function addRated(parsed: LogicalModelDefinition, warnings: string[]): RatedModel {
+function addRated(parsed: NonNullable<ReturnType<typeof readAddition>>, warnings: string[]): RatedModel {
 	const { model, providers, preferredProvider, cautions, guidelines, effort } = parsed;
 	const capability = convertedCapability(parsed.capabilityRating);
 	const costCents = convertedCost(parsed.costRating);
@@ -386,9 +316,9 @@ function replaceRated(base: RatedModel, patch: UnknownRecord, path: string, erro
 	const suppliesEffort = own(patch, "effort");
 	const suppliesRating = own(patch, "capabilityRating") || own(patch, "costRating");
 	if (suppliesEffort || suppliesRating) {
-		const former = SHIPPED_LOGICAL_MODELS.find((item) => item.model === model);
-		const level = suppliesEffort ? patch.effort : former?.effort;
-		if (!suppliesEffort && !former) errors.push(`${path} must supply effort when replacing ratings for ${JSON.stringify(model)}.`);
+		const defaultEffort = DEFAULT_REPLACEMENT_EFFORT[model];
+		const level = suppliesEffort ? patch.effort : defaultEffort;
+		if (!suppliesEffort && !defaultEffort) errors.push(`${path} must supply effort when replacing ratings for ${JSON.stringify(model)}.`);
 		else if (!effort(level)) errors.push(`${path}.effort must be one of: ${LOGICAL_MODEL_EFFORTS.join(", ")}.`);
 		if (own(patch, "capabilityRating")) {
 			if (rating(patch.capabilityRating)) capability = convertedCapability(patch.capabilityRating);
@@ -411,15 +341,4 @@ function replaceRated(base: RatedModel, patch: UnknownRecord, path: string, erro
 	warnConverted(warnings, model, capability, costCents);
 	warnGuidelines(warnings, model, guidelines);
 	return { model, providers, preferredProvider, cautions, ratings };
-}
-
-export function resolveCategoryModelPolicy(input: ResolveLogicalPolicyInput): Readonly<{
-	policy?: CategoryModelPolicy;
-	errors: readonly string[];
-	warnings: readonly string[];
-}> {
-	const { policy, errors, warnings, settings } = readPolicy(input, {
-		shipped: ratedShippedModels(), fromAdd: addRated, replace: replaceRated,
-	}, true);
-	return deepFreeze(policy ? { policy: { ...policy, ...settings }, errors, warnings } : { errors, warnings });
 }

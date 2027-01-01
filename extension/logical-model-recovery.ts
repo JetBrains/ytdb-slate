@@ -1,6 +1,5 @@
-import type { LogicalModelDefinition, LogicalModelEffort } from "./logical-model-definitions.ts";
-import type { ModelCategory, ModelVariant } from "./logical-model-categories.ts";
-import type { LogicalModelPolicy } from "./logical-model-resolver.ts";
+import type { RatedModel, LogicalModelEffort } from "./logical-model-definitions.ts";
+import type { CategoryModelPolicy, ModelCategory, ModelVariant } from "./logical-model-categories.ts";
 
 export interface PhysicalRoute {
 	provider: string;
@@ -39,10 +38,10 @@ function physicalKey(route: PhysicalRoute): string {
 	return `${route.provider.length}:${route.provider}${route.model}`;
 }
 
-function providerOrder(definition: Readonly<LogicalModelDefinition>, remembered: string | undefined, active: string | undefined = undefined): string[] {
+export function providerOrder(definition: Readonly<RatedModel>, remembered: string | undefined): string[] {
 	const order: string[] = [];
 	const seen = new Set<string>();
-	for (const provider of [active, remembered, definition.preferredProvider, ...Object.keys(definition.providers)]) {
+	for (const provider of [remembered, definition.preferredProvider, ...Object.keys(definition.providers)]) {
 		if (provider !== undefined && Object.hasOwn(definition.providers, provider) && !seen.has(provider)) {
 			seen.add(provider);
 			order.push(provider);
@@ -51,63 +50,8 @@ function providerOrder(definition: Readonly<LogicalModelDefinition>, remembered:
 	return order;
 }
 
-function configuredIndex(policy: Readonly<LogicalModelPolicy>, model: string): number {
-	return policy.ordinary.findIndex((candidate) => candidate.model === model);
-}
-
-function costOrder(policy: Readonly<LogicalModelPolicy>, models: readonly Readonly<LogicalModelDefinition>[]): Readonly<LogicalModelDefinition>[] {
-	return [...models].sort((left, right) => left.costRating - right.costRating || configuredIndex(policy, left.model) - configuredIndex(policy, right.model));
-}
-
-export function ordinaryModelRecoveryOrder(
-	policy: Readonly<LogicalModelPolicy>,
-	activeLogicalModel: string,
-): readonly Readonly<LogicalModelDefinition>[] {
-	const active = policy.ordinary.find((candidate) => candidate.model === activeLogicalModel);
-	if (!active) return Object.freeze([]);
-	const byRating = new Map<number, Readonly<LogicalModelDefinition>[]>();
-	for (const model of policy.ordinary) {
-		const group = byRating.get(model.capabilityRating) ?? [];
-		group.push(model);
-		byRating.set(model.capabilityRating, group);
-	}
-	const order: Readonly<LogicalModelDefinition>[] = [active];
-	order.push(...costOrder(policy, (byRating.get(active.capabilityRating) ?? []).filter((model) => model.model !== active.model)));
-	const higher = [...byRating.keys()].filter((rating) => rating > active.capabilityRating).sort((a, b) => a - b);
-	const lower = [...byRating.keys()].filter((rating) => rating < active.capabilityRating).sort((a, b) => b - a);
-	for (let index = 0; index < Math.max(higher.length, lower.length); index++) {
-		const high = higher[index];
-		if (high !== undefined) order.push(...costOrder(policy, byRating.get(high) ?? []));
-		const low = lower[index];
-		if (low !== undefined) order.push(...costOrder(policy, byRating.get(low) ?? []));
-	}
-	return Object.freeze(order);
-}
-
-export function planOrdinaryRecovery(
-	policy: Readonly<LogicalModelPolicy>,
-	activeLogicalModel: string,
-	snapshot: RecoveryPreferenceSnapshot,
-	activeRoute?: PhysicalRoute,
-): readonly RecoveryCandidate[] {
-	const candidates: RecoveryCandidate[] = [];
-	for (const definition of ordinaryModelRecoveryOrder(policy, activeLogicalModel)) {
-		for (const provider of providerOrder(definition, snapshot.providers[definition.model])) {
-			const route = { provider, model: definition.providers[provider]! };
-			if (activeRoute !== undefined && physicalKey(route) === physicalKey(activeRoute)) continue;
-			candidates.push(Object.freeze({
-				kind: "ordinary",
-				logicalModel: definition.model,
-				effort: definition.effort,
-				...route,
-			}));
-		}
-	}
-	return Object.freeze(candidates);
-}
-
 export function planCompressorRecovery(
-	policy: Readonly<LogicalModelPolicy>,
+	policy: Readonly<CategoryModelPolicy>,
 	snapshot: RecoveryPreferenceSnapshot,
 ): readonly RecoveryCandidate[] {
 	const candidates: RecoveryCandidate[] = [];
@@ -149,25 +93,17 @@ export class RecoveryOperation {
 }
 
 export class RecoveryPreferences {
-	readonly #policy: Readonly<LogicalModelPolicy>;
+	readonly #policy: Readonly<CategoryModelPolicy>;
 	readonly #providers = new Map<string, ProviderPreference>();
 	readonly #categories = new Map<ModelCategory, { variant: ModelVariant; sequence: number }>();
 	#compressor: CompressorPreference | undefined;
 	#nextSequence = 0;
 	#resetEpoch = 0;
 
-	constructor(policy: Readonly<LogicalModelPolicy>) {
+	constructor(policy: Readonly<CategoryModelPolicy>) {
 		this.#policy = policy;
 	}
 
-	remembered(): Readonly<{ providers: Readonly<Record<string, string>>; compressorIndex?: number }> {
-		const providers = Object.create(null) as Record<string, string>;
-		for (const [model, preference] of this.#providers) providers[model] = preference.provider;
-		return Object.freeze({
-			providers: Object.freeze(providers),
-			...(this.#compressor === undefined ? {} : { compressorIndex: this.#compressor.index }),
-		});
-	}
 
 	snapshot(): RecoveryPreferenceSnapshot {
 		const providers = Object.create(null) as Record<string, string>;
@@ -179,7 +115,7 @@ export class RecoveryPreferences {
 		return Object.freeze({ sequence: ++this.#nextSequence, snapshot: this.snapshot() });
 	}
 
-	publishProvider(admission: RecoveryAdmission, logicalModel: string, provider: string): boolean {
+	publishCompressorProvider(admission: RecoveryAdmission, logicalModel: string, provider: string): boolean {
 		if (admission.snapshot.resetEpoch !== this.#resetEpoch) return false;
 		const definition = this.#policy.definitions[logicalModel];
 		if (!definition || !Object.hasOwn(definition.providers, provider)) return false;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { categoryForCapability, selectCategoryVariant, type ModelCategory, type ModelVariant } from "../extension/logical-model-categories.ts";
+import { categoryForCapability, isModelCategory, selectCategoryVariant, type ModelCategory, type ModelVariant } from "../extension/logical-model-categories.ts";
 import type { RatedModel } from "../extension/logical-model-definitions.ts";
-import { resolveCategoryModelPolicy, resolveLogicalModelPolicy } from "../extension/logical-model-resolver.ts";
+import { resolveCategoryModelPolicy } from "../extension/logical-model-resolver.ts";
 
 const resolve = (router?: unknown) => resolveCategoryModelPolicy({ trusted: true, projectConfig: { router } });
 function policy(router?: unknown) {
@@ -36,8 +36,6 @@ test("all shipped model variants match the approved ratings", () => {
 		["fable-5-2", "anthropic", [["anthropic", "claude-fable-5-2"]], [["high", 58, 996]]],
 		["astra-6.2", "openai", [["openai", "gpt-6.2-astra"]], [["high", 64, 434]]],
 	]);
-	const live = resolveLogicalModelPolicy({ trusted: true }).policy!;
-	for (const [name, model] of Object.entries(live.definitions)) assert.deepEqual(defaults.definitions[name]?.cautions, model.cautions);
 	assert.deepEqual(defaults.definitions["sonnet-5-6"]?.cautions, ["May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."]);
 	assert.deepEqual(defaults.definitions["gemini-4-neon"]?.cautions, []);
 	assert.deepEqual(defaults.definitions["gemini-helium"]?.cautions, []);
@@ -69,6 +67,11 @@ test("first choices and full switch orders for every provider set", () => {
 			assert.equal(selectCategoryVariant(defaults, category, (provider) => usable.has(provider)), undefined);
 		}
 	}
+});
+
+test("history category names require an exact category", () => {
+	for (const name of ["auxiliary", "routine", "demanding", "critical"]) assert.equal(isModelCategory(name), true, name);
+	for (const value of [undefined, null, {}, 0, "Critical", "routine "]) assert.equal(isModelCategory(value), false, String(value));
 });
 
 test("category minimums include equality and assign at most one category", () => {

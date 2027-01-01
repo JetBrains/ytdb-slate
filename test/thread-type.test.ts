@@ -16,7 +16,7 @@ interface ManagerInternals {
 
 function fixtureRuntime() {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateWorker: async () => ({ ok: true } as const) });
+  return Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
 }
 
 function internals(manager: ThreadManager): ManagerInternals {

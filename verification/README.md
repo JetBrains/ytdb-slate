@@ -573,7 +573,7 @@ Three drive modes, chosen per rung:
 | `R8` | the retry budget is bounded: it abandons and reports instead of hanging |
 | `G1` | the **macrotask** yield survives a deep write queue — *with teeth*, see below |
 | `G2` | a transient write failure retries and writes back the ORIGINAL pre-switch reference, never a value re-read after the failed attempt |
-| `G4a` | a same-provider production switch writes zero bytes; its explicit persisted model-only fixture restores |
+| `G4a` | a production switch to another provider writes zero bytes. A separate persisted model-only switch on the same provider restores |
 | `G4b` | Main recovery changes model and thinking level without changing the settings bytes or adding an absent thinking level. The explicit persistent switch adds the key with the guard off. The guard restores the original bytes and absence when enabled. |
 | `P5a` | a third party changing **one half** of the provider/model pair ⇒ the whole pair is left alone (no mixed pair pi could never produce) |
 | `P5b` | the same with the pre-switch pair absent — no `defaultModel` left with no `defaultProvider` |
@@ -974,9 +974,9 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
-A clean full run reports 241 expected checks plus the `roster` audit for 242
-result lines. Excluding both original-base checks reports 240 passes and two
-exclusions in the same 242 lines.
+A clean full run reports 240 expected checks plus the `roster` audit for 241
+result lines. Excluding both original-base checks reports 239 passes and two
+exclusions in the same 241 lines.
 
 `test/safe-record-write.test.ts` checks current proof, precedence, delegation,
 occupant protection, creation hash, interrupted edit, retention history, and
@@ -1239,7 +1239,6 @@ exact current production renders are:
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| shipped logical section | 0 | 7213 | 9 |
 | trusted shipped-default doctrine | 5 | 7830 | 82 |
 | untrusted doctrine | 4 | 2707 | 33 |
 | draft pull requests, shipped policy | 6 | 7900 | 83 |
@@ -1254,7 +1253,7 @@ exact current production renders are:
 | maximal baseline with an open change | 6 | 9568 | 96 |
 | maximal baseline with source and legacy root log | 6 | 9798 | 98 |
 | dogfood config, extension roster, issue rule and project review | 6 | 9986 | 120 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 9676 | 96 |
+| shipped policy plus draft, source and legacy log | 6 | 9676 | 96 |
 | same policy plus draft and deferred issues, source and legacy log | 6 | 9750 | 97 |
 | same policy plus routing recommendations, source and legacy log | 5 | 9659 | 96 |
 | same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 9733 | 97 |
@@ -1282,7 +1281,7 @@ The canonical 9,370-character baseline uses all three workflow options and the c
 The cause-neutral paused addendum measures 485 portable characters and 13 lines.
 A context-budget pause names its purpose and measures 496 characters and 12 lines.
 
-The legacy logical-model renderer accepts 19,400 portable characters or 105 lines. It rejects 19,401 characters or 106 lines without blocking routing. Six boundary compositions use that exact-size policy, the current change, direct source, and legacy root log. The largest composition measures 9,799 characters. The equality fixture uses 93 capped worker tools and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
+Six boundary compositions use the shipped policy, the current change, direct source, and legacy root log. The largest composition measures 9,799 characters. The equality fixture uses 93 capped worker tools and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
 
 The over-cap control adds 94 capped worker tools to the valid shipped policy. With an open change, source, and legacy log, it measures 28,745 characters. The whole-doctrine ceiling rejects that fixture.
 
@@ -1292,21 +1291,12 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/doctrine-contract.test.ts`, `test/config-loading.test.ts`,
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
-The logical limits remain 19,400 characters and 105 lines. The all-tail limit
-remains 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
+The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
 
-See [What the always-loaded doctrine costs the budget](../docs/context-budget.md#what-the-always-loaded-doctrine-costs-the-budget)
-for the shipped model policy section limits. A fifth default model needs a new user approval.
-
-For the comparison with the fixed earlier commit, both sides receive the same
-candidate shipped policy input. The earlier code uses explicit default membership and adds candidate definitions
-that it does not define. Trusted project configuration supplies these rows. A check requires equal resolved ordinary policy rows in the same order.
-The check compares model names, both ratings, effort, preferred providers,
-permitted provider routes, guidelines and cautions. It excludes source metadata.
-This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 2389 added portable characters in the full doctrine.
-The reduced doctrine allows no growth. Separate controls reject excess text
-added per caution row or only when several rows appear.
+The historical comparison matches model names and permitted provider routes.
+The full doctrine allows up to 2,389 extra portable characters.
+The reduced doctrine allows no growth.
+Separate controls reject excess text in the category rule or only when paused.
 
 ## Workflow rule reader
 

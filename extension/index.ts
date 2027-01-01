@@ -208,7 +208,7 @@ export default function (pi: ExtensionAPI) {
 		// when there is one.
 		baseModel = createBaseModelTracker({ warn });
 		baseModel.seed(ctx.model, ctx.model ? readLiveEffort(pi) : undefined);
-		// Resolve both policies once. Consumers share the parent session's preference owner.
+		// Resolve the model policy once. Consumers share the parent session's preference owner.
 		const warnPolicy = (message: string) => {
 			try { warn(message); }
 			catch {

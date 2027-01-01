@@ -37,6 +37,7 @@ import {
 import { stripVTControlCharacters } from "node:util";
 import type { TUI } from "@earendil-works/pi-tui";
 import { TranscriptRows } from "../extension/transcript-rows.ts";
+import { CATEGORY_CHOICES_TYPE, registerCategoryChoices } from "../extension/category-choices.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
@@ -429,6 +430,105 @@ export default (pi: any) => {
 	}
 });
 
+test("real Pi delivers, stores, and refreshes current category choices", { timeout: 12_000 }, async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "slate-context-storage-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const model: Model<string> = {
+		provider: "context-fixture", id: "fixture", name: "fixture", api: "slate-context-fixture", baseUrl: "http://127.0.0.1:9",
+		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
+	};
+	const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json") });
+	const type = CATEGORY_CHOICES_TYPE;
+	const policy = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: ["first", "second"].map((name) => ({
+		model: name, capabilityRating: 35, costRating: 2, effort: "off", preferredProvider: model.provider, providers: { [model.provider]: model.id }, cautions: [],
+	})) } } } });
+	let active = false;
+	let phase: "idle" | "retry" | "compact" = "idle";
+	let failNext = true;
+	let compactions = 0;
+	let toolCalls = 0;
+	const copiesAtRequest: string[][] = [];
+	const storedAtRequest: number[] = [];
+	const manager = SessionManager.inMemory(root);
+	const stored = () => manager.getBranch().filter((entry) => entry.type === "custom_message" && entry.customType === type);
+	const stream: ProviderStreams["stream"] = (selected, context) => {
+		copiesAtRequest.push(context.messages.flatMap((message) => message.role !== "user" ? [] : typeof message.content === "string" ? [message.content] : message.content.flatMap((part) => part.type === "text" ? [part.text] : [])).filter((text) => text.startsWith("Current models for Slate categories:")));
+		storedAtRequest.push(stored().length);
+		const fail = phase === "retry" && failNext;
+		if (fail) failNext = false;
+		const call = phase === "compact" && toolCalls === 0;
+		const message: AssistantMessage = {
+			role: "assistant", provider: selected.provider, model: selected.id, api: selected.api, timestamp: Date.now(),
+			content: fail ? [] : call ? [{ type: "toolCall", id: "cut", name: "cut_context", arguments: {} }] : [{ type: "text", text: "done" }],
+			stopReason: fail ? "error" : call ? "toolUse" : "stop",
+			...(fail ? { errorMessage: "Connection error." } : {}),
+			usage: { input: call ? 99_000 : 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: call ? 99_001 : 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		};
+		const events = createAssistantMessageEventStream();
+		queueMicrotask(() => {
+			if (fail) events.push({ type: "error", reason: "error", error: message });
+			else events.push({ type: "done", reason: call ? "toolUse" : "stop", message });
+			events.end();
+		});
+		return events;
+	};
+	runtime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
+		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+	} } }));
+	const services = await createAgentSessionServices({ cwd: root, agentDir: root, modelRuntime: runtime,
+		settingsManager: SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 2_000, keepRecentTokens: 1 }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }, { projectTrusted: true }),
+		resourceLoaderOptions: { noExtensions: true, extensionFactories: [{ name: "context-storage-fixture", factory: (pi) => {
+			registerCategoryChoices(pi, () => policy, () => active);
+			pi.registerTool({ name: "cut_context", label: "Cut context", description: "Return a result before compaction.", parameters: Type.Object({}), async execute() {
+				toolCalls++;
+				return { content: [{ type: "text", text: "tool result" }], details: undefined };
+			} });
+			pi.on("session_before_compact", (event) => {
+				if (event.reason === "threshold") compactions++;
+				const keep = manager.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "toolUse");
+				assert.ok(keep);
+				return { compaction: { summary: "Fixture compaction", firstKeptEntryId: keep.id, tokensBefore: event.preparation.tokensBefore } };
+			});
+		} }] },
+	});
+	const { session } = await createAgentSessionFromServices({ services, model, sessionManager: manager });
+	try {
+		await session.bindExtensions({ mode: "print" });
+		session.setActiveToolsByName(["cut_context"]);
+		await within(session.prompt("Mode off."), "a request with mode off");
+		assert.deepEqual(copiesAtRequest, [[]]);
+		assert.equal(stored().length, 0);
+		active = true;
+		phase = "retry";
+		await within(session.prompt("Trigger one error and one retry."), "the prompt and its retry");
+		assert.deepEqual(copiesAtRequest.map((copies) => copies.length), [0, 1, 1]);
+		assert.deepEqual(storedAtRequest, [0, 0, 1], "the request copy is not stored, but the error turn stores the queued message");
+		const first = copiesAtRequest[1]![0]!;
+		assert.match(first, /auxiliary: first at off via context-fixture/);
+		assert.match(first, /routine: no usable variant/);
+		assert.deepEqual(copiesAtRequest[2], [first]);
+		assert.equal(stored().find((entry) => entry.type === "custom_message")?.display, false);
+		phase = "idle";
+		await within(session.prompt("Keep the same choices."), "the next prompt");
+		assert.deepEqual(copiesAtRequest[3], [first]);
+		assert.equal(stored().length, 1);
+		assert.equal(policy.publishCategory(policy.admit()!, "auxiliary", { kind: "ordinary", logicalModel: "second", provider: model.provider, model: model.id, effort: "off" }), true);
+		await within(session.prompt("Use the new choice."), "delivery of the changed choices");
+		phase = "compact";
+		await within(session.prompt("Run the tool, compact, then reply."), "a tool turn with threshold compaction");
+		assert.equal(compactions, 1);
+		assert.equal(toolCalls, 1);
+		assert.equal(copiesAtRequest.length, 7, "nothing starts a request outside the script");
+		const changed = copiesAtRequest[4]?.at(-1);
+		assert.match(changed ?? "", /auxiliary: second at off via context-fixture/);
+		assert.deepEqual(copiesAtRequest[4], [first, changed]);
+		assert.deepEqual(copiesAtRequest[5], [first, changed]);
+		assert.deepEqual(copiesAtRequest[6], [changed], "compaction removes the old choices and triggers one new copy");
+		assert.equal(stored().length, 3);
+	} finally { await session.dispose(); }
+});
+
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-ownership-host-"));
 	const project = join(root, "project");
@@ -437,15 +537,20 @@ test("real Slate factory keeps recovery ownership across Pi session replacement"
 	mkdirSync(join(project, ".pi"), { recursive: true });
 	mkdirSync(agent, { recursive: true });
 	mkdirSync(home, { recursive: true });
-	writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 0, baseDelayMs: 0 } }));
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }));
 	writeFileSync(join(project, ".pi", "settings.json"), "{}\n");
 	writeFileSync(join(project, ".pi", "slate.json"), JSON.stringify({
+		orchestratorModeDefault: true,
 		router: {
 			models: {
+				include: ["luna-6", "gemini-4-neon"],
 				replace: [{
-					model: "luna-6",
+					model: "luna-6", effort: "max", capabilityRating: 84,
 					preferredProvider: "ownership-primary",
-					providers: { "ownership-primary": "primary", "ownership-fallback": "fallback" },
+					providers: { "ownership-primary": "primary" },
+				}, {
+					model: "gemini-4-neon", preferredProvider: "ownership-fallback",
+					providers: { "ownership-fallback": "fallback" },
 				}],
 			},
 		},
@@ -460,6 +565,7 @@ test("real Slate factory keeps recovery ownership across Pi session replacement"
 		primaryStreams: 0,
 		fallbackStreams: 0,
 		continuationIds: [] as string[],
+		choiceCounts: [] as number[],
 		authEntered: authEntered.resolve,
 		authGate: authGate.promise,
 	};
@@ -476,7 +582,7 @@ function model(provider: string, id: string): Model<any> {
   return {
     provider, id, name: id, api: "slate-ownership-host-api", baseUrl: "http://127.0.0.1:9",
     reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 1000, maxTokens: 20, thinkingLevelMap: { max: "max" },
+    contextWindow: 100000, maxTokens: 20, thinkingLevelMap: { max: "max" },
   } as Model<any>;
 }
 function message(selected: Model<any>, stopReason: "error" | "stop"): AssistantMessage {
@@ -488,7 +594,8 @@ function message(selected: Model<any>, stopReason: "error" | "stop"): AssistantM
     stopReason, ...(stopReason === "error" ? { errorMessage: "Connection error." } : {}), timestamp: Date.now(),
   };
 }
-function stream(selected: Model<any>) {
+function stream(selected: Model<any>, context: any) {
+  state.choiceCounts.push(context.messages.filter((message: any) => message.role === "user" && (typeof message.content === "string" ? message.content : message.content[0]?.text)?.startsWith("Current models for Slate categories:")).length);
   if (selected.provider === "ownership-primary") state.primaryStreams += 1;
   else state.fallbackStreams += 1;
   const output = message(selected, selected.provider === "ownership-primary" ? "error" : "stop");
@@ -548,7 +655,7 @@ export default function (pi: ExtensionAPI) {
 				agentDir,
 				modelRuntime,
 				settingsManager: SettingsManager.inMemory(
-					{ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 0, baseDelayMs: 0 } },
+					{ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } },
 					{ projectTrusted: true },
 				),
 				resourceLoaderOptions: {
@@ -566,7 +673,7 @@ export default function (pi: ExtensionAPI) {
 				thinkingLevel: "max",
 				noTools: "all",
 			});
-			await created.session.bindExtensions({ mode: "print" });
+			await created.session.bindExtensions({ mode: "tui" });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 		runtime = await createAgentSessionRuntime(createRuntime, {
@@ -583,7 +690,7 @@ export default function (pi: ExtensionAPI) {
 		await within(runtime.newSession(), "Pi to replace the session while old recovery is parked");
 		const successor = runtime.session;
 		await within(successor.prompt("prove replacement overlap is refused"), "the replacement busy refusal");
-		assert.equal(state.primaryStreams, 2);
+		assert.equal(state.primaryStreams, 4);
 		assert.equal(state.fallbackAuthEntries, 1, "the successor must not enter route validation while the old lease is active");
 		assert.equal(state.fallbackStreams, 0);
 		assert.ok(warnings.some((message) => message.includes("main recovery is busy on saved-default")), warnings.join("\n"));
@@ -596,9 +703,11 @@ export default function (pi: ExtensionAPI) {
 		assert.ok(warnings.some((message) => message.includes("session was replaced during route validation")), warnings.join("\n"));
 
 		await within(successor.prompt("recover after actual old-operation completion"), "the successor recovery after release");
-		await waitUntil(() => state.fallbackStreams === 1, "the recovery continuation on the fallback provider");
-		assert.equal(state.primaryStreams, 3);
+		await waitUntil(() => state.fallbackStreams === 1, "the recovery continuation on the fallback provider").catch((error) => { throw new Error(JSON.stringify({ warnings, state }), { cause: error }); });
+		assert.equal(state.primaryStreams, 6);
 		assert.equal(state.fallbackStreams, 1);
+		assert.deepEqual(state.choiceCounts, [1, 1, 1, 1, 1, 1, 1]);
+		assert.ok(warnings.every((message) => !message.includes("could not deliver or store")), warnings.join("\n"));
 		assert.equal(successor.model?.provider, "ownership-fallback");
 		assert.equal(state.continuationIds.length, 1, "one correlated recovery continuation started");
 		assert.match(state.continuationIds[0]!, /^[0-9a-f-]{36}$/);

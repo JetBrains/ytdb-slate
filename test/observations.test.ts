@@ -24,7 +24,7 @@ import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 function fixtureRuntime(atCompression?: () => void) {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] },
     ...(atCompression ? { compressor: { models: [{ model: "fixture", effort: "off" }] } } : {}) } } });
-  return Object.freeze({ ...runtime, validateWorker: async () => ({ ok: true } as const), validateRoute: async (_ctx, candidate) => {
+  return Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const), validateCompressor: async (_ctx, candidate) => {
     if (!atCompression || candidate.compressorIndex === undefined) return { ok: true } as const;
     atCompression?.();
     return { ok: false, kind: "unavailable", reason: "fixture compression route" } as const;

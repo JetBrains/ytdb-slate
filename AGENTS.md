@@ -6,7 +6,7 @@ This repo is a [pi package](https://pi.dev/docs/latest/packages). It provides th
 
 The shipped doctrine uses eleven risk-defined focus areas as workflow triggers. Orchestrator-judged proofs select gates and routine implementation reviewers. A track with at least one proved area gets one general Reviewer I plus its required specialists. An implementer's approximate size above 100 counted lines also adds Reviewer I, except on documentation-only tracks. Before implementation, an orchestrator estimate above 100 counted lines requires a high-level design even for documentation-only tracks. Counted lines exclude lockfiles, migration files and generated output. With neither review trigger, a track gets no routine implementation reviewer. Each change uses one branch and one optional draft pull request. Levels group planning only. Root final acceptance follows every required whole-subtree acceptance and precedes merge handoff. Record the accepted final head before handoff and verify the host merged that head before root closure.
 
-Worker dispatch uses category routing or an explicit logical model and rated effort. Category routing selects a permitted provider, physical model and thinking level from the trusted parent-session policy. Worker recovery stays in the requested category and keeps separate category preferences. Main recovery, `/slate effective` and compression use the fixed-effort logical model policy. `router.compressor.models` is an independent ordered list. An error from either policy reader blocks worker dispatch and main recovery. Reference: `docs/model-routing.md`.
+Worker dispatch uses a category or a logical model and rated thinking level. One policy controls worker and main-session recovery, the routing prompt, the context-window check and compression. Main-session recovery stays in its category, with routine as the minimum. It may send retained conversation content to any usable provider in that category. When Pi has a Google credential and the active pool permits a Google model in that category, recovery may send the conversation to Google. Workers and main recovery share category preferences. The compressor uses its independent ordered list, `router.compressor.models`. An invalid policy blocks model work. Reference: `docs/model-routing.md`.
 
 - Extension entry point: `extension/index.ts`
 - Shipped doctrine docs: `docs/` — `track-workflow.md`, `review-rules.md`, `design-principles.md`, `pr-publishing.md` and (since routing shipped) `model-routing.md` are cited by ABSOLUTE path resolved inside the installed package (`extension/paths.ts`)
@@ -232,7 +232,7 @@ The closed roster includes these current areas:
 - worker-extension selection, load units, barriers, collisions, and doctrine
   rendering
 - logical-model definitions, configuration resolution, runtime activation,
-  exact reviewed imports, fixed effort, recovery planning, and effective output
+  exact reviewed imports, category recovery and compressor order
 - logical doctrine trust, sanitation, numbering, exact portable render sizes,
   runtime rejection boundaries, and whole-doctrine growth controls
 - state snapshot sanitation, episode headers, base-model reduction, writing
@@ -257,8 +257,8 @@ results for every check it reaches, including `NOT RUN` results. A startup
 import failure stops the run before the check bodies. The run then reports
 the driver failure and the roster result. Exit 2 means the wrapper refused
 to start. Full runs report each expected name once. A clean full run reports
-241 expected checks plus the `roster` audit for 242 result lines. Excluding both
-original-base checks reports 240 passes and two exclusions in the same 242 lines.
+240 expected checks plus the `roster` audit for 241 result lines. Excluding both
+original-base checks reports 239 passes and two exclusions in the same 241 lines.
 With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
@@ -449,9 +449,9 @@ doctrine source, workflow contract, import edge, or published budget figure.
 `verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
-`docs/` directory prefix and keeps each filename. Canonical measured baselines must retain five-percent reserve. The legacy renderer accepts exactly 19,400 characters and 105 lines and rejects 19,401 and 106 without blocking routing. The category rule uses fixed text. A valid policy with an enlarged worker-tool roster exercises the separate 28,624 whole-doctrine ceiling.
+`docs/` directory prefix and keeps each filename. Canonical measured baselines must retain five-percent reserve. The category rule uses fixed text. A valid policy with an enlarged worker-tool roster exercises the separate 28,624 whole-doctrine ceiling.
 
-The suite loads the seven `logical-model-*` modules, `mode.ts`, `paths.ts`,
+The suite loads the six `logical-model-*` modules, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and
 reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder after changes to the shared switch wrapper in `extension/base-model.ts`, failover or private project model application, worker session opening or switching, or saved-default protection.
 

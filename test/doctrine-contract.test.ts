@@ -9,7 +9,7 @@ import { after, test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import slateExtension from "../extension/index.ts";
 import { createLogicalRuntime, type LogicalRuntime } from "../extension/logical-model-runtime.ts";
-import { SHIPPED_LOGICAL_MODELS } from "../extension/logical-model-definitions.ts";
+import { SHIPPED_RATED_MODELS } from "../extension/logical-model-definitions.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { BLAST_RADIUS_DOC, CHANGE_RECORDS_DOC, DESIGN_PRINCIPLES_DOC, PR_PUBLISHING_DOC, RECURSIVE_WORKFLOW_DOC, REVIEW_RULES_DOC, TRACK_WORKFLOW_DOC, WRITING_GUIDANCE_DOC } from "../extension/paths.ts";
 import { SlateStore, type SlateConfig } from "../extension/state.ts";
@@ -123,13 +123,12 @@ test("rule 9 directs built-in implementation reviews without growing doctrine", 
 
 test("logical doctrine production renders match published portable measurements", { timeout: 5000 }, async () => {
   const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
-  const runtime = createLogicalRuntime({ trusted: true, documentationDirectory: docsDirectory });
+  const runtime = createLogicalRuntime({ trusted: true });
   const capped = { units: [
     { path: "/fixture/a", source: "x".repeat(128), isDirectory: true, tools: [{ name: "a".repeat(64), description: "d".repeat(140) }, { name: "b".repeat(64), description: "e".repeat(140) }] },
     { path: "/fixture/b", source: "y".repeat(128), isDirectory: true, tools: [{ name: "c".repeat(64), description: "f".repeat(140) }, { name: "d".repeat(64), description: "g".repeat(140) }] },
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
-  assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
   assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 7830, lines: 82, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
   assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 9370, lines: 95, paths: 6 });
@@ -186,28 +185,26 @@ test("every declared doctrine composition fits the original production hook", { 
   };
   await verifyReference(reference);
   const basePrefix = reference.directory;
-  const runtimes = (create: typeof createLogicalRuntime, directory: string) => {
-    const replace = (n: number): SlateConfig => ({ router: { models: { ...(create === reference.create ? samePolicy.router!.models : {}), replace: [...(create === reference.create ? samePolicy.router!.models!.replace!.filter((row) => row.model !== "luna-6") : []), { model: "luna-6", guidelines: ["x".repeat(n)], cautions: [] }] } } });
-    const runtime = (projectConfig?: SlateConfig) => create({ trusted: true, projectConfig: projectConfig === undefined && create === reference.create ? samePolicy : projectConfig, documentationDirectory: directory });
-    const projectRoster: SlateConfig = { router: { models: { include: ["sol-6.1"], replace: [{ model: "sol-6.1", guidelines: ["x"], cautions: [] }] } } };
-    return [runtime(), null, runtime({ router: { compressor: { models: [] } } }), runtime(replace(19401 - runtime(replace(1)).promptText()!.length)), runtime(projectRoster)];
-  };
-  const samePolicy = { router: { models: {
-    include: ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"],
-    exclude: ["astra-6.2", "fable-5-2"],
-    replace: SHIPPED_LOGICAL_MODELS.filter((row) => !["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
-    add: SHIPPED_LOGICAL_MODELS.filter((row) => ["sol-6.2", "astra-6.2", "astra-6.3", "fable-5-2", "opus-5-6"].includes(row.model)).map(({ source, ...row }) => row),
-  } } };
-  const oldRuntimes = runtimes(reference.create, basePrefix), newRuntimes = runtimes(createLogicalRuntime, prefix);
-  oldRuntimes[0] = reference.create({ trusted: true, projectConfig: samePolicy, documentationDirectory: basePrefix });
-  const ordinaryInput = (runtime: Readonly<LogicalRuntime>) => JSON.stringify(runtime.policy!.ordinary.map(
-    ({ model, capabilityRating, costRating, effort, preferredProvider, providers, guidelines, cautions }) =>
-      ({ model, capabilityRating, costRating, effort, preferredProvider, providers: Object.entries(providers).sort(([a], [b]) => a.localeCompare(b)), guidelines, cautions }),
+  const membership = ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"];
+  const historicalAdds = SHIPPED_RATED_MODELS.filter((row) => membership.slice(1).includes(row.model)).map((row) => ({
+   model: row.model, providers: row.providers, preferredProvider: row.preferredProvider, cautions: row.cautions,
+   effort: "high", capabilityRating: 73, costRating: 9, guidelines: [],
+  }));
+  const samePolicy = { router: { models: { include: membership, add: historicalAdds } } };
+  const old = (projectConfig: SlateConfig) => reference.create({ trusted: true, projectConfig, documentationDirectory: basePrefix });
+  const createCurrent = (projectConfig: SlateConfig) => createLogicalRuntime({ trusted: true, projectConfig });
+  const sized = (n: number) => ({ router: { models: { ...samePolicy.router.models, replace: [{ model: "luna-6", guidelines: ["x".repeat(n)], cautions: [] }] } } });
+  const project = { router: { models: { include: ["sol-6.1"], replace: [{ model: "sol-6.1", guidelines: ["x"], cautions: [] }] } } };
+  const blocked = { router: { compressor: { models: [] } } };
+  const at = old(sized(19401 - old(sized(1)).promptText().length));
+  const oldRuntimes = [old(samePolicy), null, old(blocked), at, old(project)];
+  const newRuntimes = [createCurrent({ router: { models: { include: membership } } }), null, createCurrent(blocked), createCurrent({}), createCurrent(project)];
+  const routeInput = (runtime: Readonly<LogicalRuntime>) => JSON.stringify(runtime.policy!.ordinary.map(
+   ({ model, preferredProvider, providers }) => ({ model, preferredProvider, providers: Object.entries(providers).sort(([a], [b]) => a.localeCompare(b)) }),
   ));
-  assert.equal(ordinaryInput(oldRuntimes[0]!), ordinaryInput(newRuntimes[0]!), "same shipped policy input resolves identical ordinary rows");
-  assert.equal(oldRuntimes[3]!.promptText()!.length, 19400);
-  assert.equal(newRuntimes[3]!.promptText()!.length, 19400);
-  for (const runtime of [oldRuntimes[4], newRuntimes[4]]) assert.deepEqual(runtime!.policy!.ordinary.map((model) => model.model), ["sol-6.1"]);
+  assert.equal(routeInput(oldRuntimes[0]!), routeInput(newRuntimes[0]!), "same membership and physical routes");
+  assert.equal(at.promptText().length, 19400);
+  for (const runtime of [oldRuntimes[4], newRuntimes[4]]) assert.deepEqual(runtime!.policy!.ordinary.map((model: { model: string }) => model.model), ["sol-6.1"]);
   const capped = { units: ["a", "b"].map((c) => ({ path: `/fixture/${c}`, source: c.repeat(128), isDirectory: true, tools: [c, c.toUpperCase()].map((n) => ({ name: n.repeat(64), description: "d".repeat(140) })) })), paths: [], toolNames: [] };
   const current = `change-20260101T000000Z-${"a".repeat(32)}`, source = `change-20260101T000001Z-${"b".repeat(32)}`;
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
@@ -264,7 +261,6 @@ test("every declared doctrine composition fits the original production hook", { 
   const fixed = await renderDoctrine(newRuntimes[4]!);
   assert.deepEqual(comparison(fixedBefore, fixed, true), [true, true, true, true]);
   assert.equal(comparison(fixedBefore, fixed.replace("   critical:", "   critical:" + excess(fixedBefore, fixed)), true)[0], false, "fixed project input exposes category rule growth");
-  assert.equal(newRuntimes[4]!.promptText()!.length, 1603, "fixed project routing text keeps its exact size");
   assert.equal(fixed.split(prefix).join("").length, 7830, "fixed project doctrine keeps its exact size");
   for (const paused of domains.paused) {
     const pausedBefore = await renderDoctrine(oldRuntimes[0], {}, true, paused, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
@@ -341,30 +337,24 @@ test("blocked logical policy renders a visible doctrine refusal", { timeout: 500
   assert.doesNotMatch(doctrine, /Model routing policy:/);
 });
 
-test("effective command reads current preferences without policy or provider work", async () => {
+test("effective reports removal without changing mode or reading policy", { timeout: 2000 }, async () => {
   const api = new FakeExtensionApi();
   const store = new SlateStore(api as unknown as ExtensionAPI);
-  const runtime = createLogicalRuntime({
-    trusted: true,
-    projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "openai", providers: { openai: "gpt-6-luna", second: "luna-2" } }] } } },
-  });
-  const admission = runtime.admit();
-  assert.ok(admission);
-  assert.equal(runtime.publishProvider(admission, "luna-6", "second"), true);
-  registerSlateMode(
-    api as unknown as ExtensionAPI,
-    store,
-    { effectiveContextBudget: () => undefined } as any,
-    () => ({}),
-    () => EMPTY_WORKER_EXTENSION_SET,
-    () => runtime,
-  );
+  registerSlateMode(api as unknown as ExtensionAPI, store, { effectiveContextBudget: () => undefined } as any,
+    () => ({}), () => EMPTY_WORKER_EXTENSION_SET, () => assert.fail("the removed command read routing policy"));
   const notices: string[] = [];
   const ctx = extensionContext(scratch, notices);
-  await api.commands.get("slate")!.handler("effective", ctx);
-  assert.equal(notices.length, 1);
-  assert.match(notices[0]!, /preferredProvider=openai; rememberedProvider=second/);
-  assert.match(notices[0]!, /Remembered compressor selection: none/);
+  const log = console.log;
+  console.log = (message: string) => notices.push(message);
+  try {
+    for (const hasUI of [true, false]) for (const enabled of [true, false]) {
+      store.orchestratorMode = enabled;
+      Object.assign(ctx, { hasUI });
+      await api.commands.get("slate")!.handler("effective", ctx);
+      assert.equal(store.orchestratorMode, enabled);
+    }
+  } finally { console.log = log; }
+  assert.deepEqual(notices, Array(4).fill("Slate removed /slate effective. No policy was printed. The mode did not change."));
 });
 
 test("project startup settings merge causally and select claude-opus-5-6 at xhigh when unscoped", { timeout: 5000 }, async () => {
@@ -1064,10 +1054,10 @@ test("entry configuration reports legacy keys and blocks invalid current policy"
   assert.equal(notices.some((message) => /Legacy key episodeModel is ignored/.test(message)), true);
   assert.equal(notices.some((message) => /router.allowUnmeasuredEffort is ignored/.test(message)), true);
   assert.equal(notices.some((message) => /logical model policy blocked.*compressor.models must not be empty/i.test(message)), true);
-  notices.length = 0;
-  await api.commands.get("slate")!.handler("effective", ctx);
-  assert.match(notices[0] ?? "", /Status: blocked/);
-  assert.match(notices[0] ?? "", /No hidden compressor fallback is approved/);
+  await api.commands.get("slate")!.handler("on", ctx);
+  const text = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
+  assert.match(text, /Logical model work is blocked/);
+  assert.match(text, /No hidden compressor fallback is approved/);
 });
 
 test("entry configuration rejects every non-object JSON root", { timeout: 5000 }, async () => {

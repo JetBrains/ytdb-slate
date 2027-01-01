@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { buildSessionProjection, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { WorkerRetryEvidence, executeRecovery, type CompressorRetryPolicy } from "./logical-model-adapters.ts";
-import { checkWorkerChoice, describeWorkerRoute, type LogicalRuntime, type WorkerChoice, type WorkerChoiceInput } from "./logical-model-runtime.ts";
+import { checkWorkerChoice, describeRoute, type LogicalRuntime, type WorkerChoice, type WorkerChoiceInput } from "./logical-model-runtime.ts";
 import type { ModelCategory } from "./logical-model-categories.ts";
 import type { RecoveryAdmission, RecoveryCandidate } from "./logical-model-recovery.ts";
 import {
@@ -163,7 +163,7 @@ function workerRefusal(runtime: LogicalRuntime, ctx: ExtensionContext, category:
 	route: RecoveryCandidate, excluded: ReadonlySet<string>, error: string | undefined, credential = false): string {
 	const next = category === undefined ? undefined : runtime.selectCategory(ctx, category, new Set([...excluded, route.provider]));
 	return [
-		`Variant refused: ${describeWorkerRoute(route)}.`,
+		`Variant refused: ${describeRoute(route)}.`,
 		next === undefined ? "No usable variant remains in the same category at another provider. Ask the user how to continue."
 			: `Next usable variant: model=${JSON.stringify(next.logicalModel)}, effort=${JSON.stringify(next.effort)}, provider=${JSON.stringify(next.provider)}.`,
 		...(credential ? [`Reason: ${error}`, ...(next ? ["You may continue with that variant in a concrete call. Tell the user."] : [])]
@@ -699,7 +699,7 @@ export class ThreadManager {
 		const initialRoute = "route" in choice ? choice.route : runtime.selectWorker(ctx, choice);
 		const capturedChange = this.store.currentChange;
 		const capturedOwner = this.store.changeOwnerSessionId;
-		const validation = await runtime.validateWorker(ctx, initialRoute);
+		const validation = await runtime.validateVariant(ctx, initialRoute);
 		if (!validation.ok) throw new Error(workerRefusal(runtime, ctx, choice.category, initialRoute, new Set(), validation.reason, true));
 		if (this.teardownStarted) {
 			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
@@ -737,7 +737,7 @@ export class ThreadManager {
 		let actionMessage: ReturnType<typeof actionTemporaryMessage> | undefined;
 		try {
 			if (temporary) actionMessage = actionTemporaryMessage(`slate-changes/${capturedChange}/tmp/${basename(temporary.path)}`);
-			thread = this.createThread(accepted, sessionId, fields);
+			thread = this.createThread(accepted, sessionId, "route" in choice ? undefined : choice.category, fields);
 		} catch (error) {
 			if (temporary) {
 				const message = retainedActionTemporary(temporary.path, error);
@@ -760,7 +760,7 @@ export class ThreadManager {
 		return { type, tools };
 	}
 
-	private createThread(opts: DispatchOptions, sessionId: string, prepared?: ReturnType<ThreadManager["threadFields"]> & { name: string | undefined }): ThreadRecord {
+	private createThread(opts: DispatchOptions, sessionId: string, category: ThreadRecord["category"], prepared?: ReturnType<ThreadManager["threadFields"]> & { name: string | undefined }): ThreadRecord {
 		const id = this.store.claimNextThreadId();
 		const { type, tools } = prepared ?? this.threadFields(opts);
 		const now = Date.now();
@@ -770,6 +770,7 @@ export class ThreadManager {
 			name: (prepared ? prepared.name : opts.name?.trim()) || id,
 			...(opts.description === undefined ? {} : { description: opts.description }),
 			status: "queued",
+			...(category === undefined ? {} : { category }),
 			timeLimitMinutes: opts.timeLimitMinutes,
 			actionUsedMs: null,
 			task: opts.task,
@@ -1788,12 +1789,12 @@ export class ThreadManager {
 			const excluded = new Set<string>();
 			const refusal = (route: RecoveryCandidate, error?: string, credential = false) =>
 				reportFailure(workerRefusal(runtime, ctx, choice.category, route, excluded, error, credential));
-			const queuedValidation = await runtime.validateWorker(ctx, logicalRoute);
+			const queuedValidation = await runtime.validateVariant(ctx, logicalRoute);
 			if (independent && signal?.aborted) throw new DispatchStop(cancellationReason());
 			if (this.teardownStarted) throw new DispatchStop("Logical worker startup was cancelled during session teardown.");
 			if (!queuedValidation.ok) throw new DispatchAbort(refusal(logicalRoute, queuedValidation.reason, true));
 			startedRoute = finalRoute = logicalRoute;
-			workerSelection = `${category === undefined ? "Selected concrete variant" : `Selected for category ${category}`}: ${describeWorkerRoute(logicalRoute)}`;
+			workerSelection = `${category === undefined ? "Selected concrete variant" : `Selected for category ${category}`}: ${describeRoute(logicalRoute)}`;
 			thread.selectedModel = logicalRoute.logicalModel;
 			thread.selectedEffort = logicalRoute.effort;
 			try { this.saveAction(thread, ctx, independent, "save running state"); }
@@ -1895,7 +1896,7 @@ export class ThreadManager {
 			catch (error) {
 				throw new DispatchAbort(`Logical worker startup could not apply fixed effort: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`);
 			}
-			const appliedValidation = await runtime.validateWorker(ctx, logicalRoute);
+			const appliedValidation = await runtime.validateVariant(ctx, logicalRoute);
 			if (!independent && signal?.aborted && appliedValidation.ok) throw new Error("aborted before worker start");
 			if (!independent && this.teardownStarted) {
 				observeCancellation("session teardown");
@@ -1990,7 +1991,7 @@ export class ThreadManager {
 						contextWindow: recoverySession.model?.contextWindow,
 					});
 			if (initialAttempt.kind === "retry-exhausted" && category !== undefined) {
-				const failed = [describeWorkerRoute(logicalRoute)];
+				const failed = [describeRoute(logicalRoute)];
 				const skipped: string[] = [];
 				excluded.add(logicalRoute.provider);
 				const candidates = function* () {
@@ -2003,8 +2004,8 @@ export class ThreadManager {
 				};
 				const stoppedRecovery = () => isAborted() || this.live.get(thread.id) !== recoverySession;
 				const warnUnusable = (route: RecoveryCandidate, reason: string) => {
-					skipped.push(describeWorkerRoute(route));
-					routeWarn(`Slate skipped ${describeWorkerRoute(route)} during recovery: ${reason}`);
+					skipped.push(describeRoute(route));
+					routeWarn(`Slate skipped ${describeRoute(route)} during recovery: ${reason}`);
 				};
 				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter(isWorkResult);
 				const recoveryAttempts = new Set<WorkerAssistantMsg>();
@@ -2014,7 +2015,7 @@ export class ThreadManager {
 					retainedToolResults,
 					validateSwitch: async (candidate) => {
 						if (stoppedRecovery()) return { ok: true };
-						const validation = await runtime.validateWorker(ctx, candidate);
+						const validation = await runtime.validateVariant(ctx, candidate);
 						if (stoppedRecovery()) return { ok: true };
 						if (!validation.ok) warnUnusable(candidate, validation.reason);
 						return validation;
@@ -2033,7 +2034,7 @@ export class ThreadManager {
 							return { kind: "terminal-fault" as const, reason: `The recovery route could not be applied: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.` };
 						}
 						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
-						const recoveryValidation = await runtime.validateWorker(ctx, candidate);
+						const recoveryValidation = await runtime.validateVariant(ctx, candidate);
 						if (stoppedRecovery()) return { kind: "cancelled" as const };
 						if (!recoveryValidation.ok) {
 							warnUnusable(candidate, recoveryValidation.reason);
@@ -2067,7 +2068,7 @@ export class ThreadManager {
 							contextWindow: recoverySession.model?.contextWindow,
 						});
 						if (classified.kind === "retry-exhausted") {
-							failed.push(describeWorkerRoute(candidate));
+							failed.push(describeRoute(candidate));
 							if (retryOutcome.final !== undefined) recoveryAttempts.add(retryOutcome.final);
 						}
 						if (classified.kind === "terminal-fault" && classified.permanentProviderRefusal) {
@@ -2100,7 +2101,7 @@ export class ThreadManager {
 				}
 			} else if (initialAttempt.kind === "retry-exhausted") {
 				status = "failed";
-				diagnostics = reportFailure([`Variant failed: ${describeWorkerRoute(logicalRoute)}.`,
+				diagnostics = reportFailure([`Variant failed: ${describeRoute(logicalRoute)}.`,
 					"Slate does not switch a concrete call.", providerErrorLine(outcome.final?.errorMessage)].join("\n"));
 			} else if (initialAttempt.kind === "terminal-fault" && initialAttempt.permanentProviderRefusal) {
 				status = "failed";
@@ -2415,6 +2416,7 @@ export class ThreadManager {
 			const episode: EpisodeRecord = {
 				id: episodeId, threadId: thread.id, task: opts.task, status: "failed", file: failed.file,
 				reason: opts.reason!,
+				...(category === undefined ? {} : { category }),
 				...(startedRoute ? { logicalModel: startedRoute.logicalModel, requestedModel: `${startedRoute.provider}/${startedRoute.model}`, requestedEffort: startedRoute.effort } : {}),
 				...(actualModel ? { model: actualModel } : {}),
 				...(actualEffort ? { effort: actualEffort } : {}),
@@ -2607,6 +2609,7 @@ export class ThreadManager {
 			status,
 			file: compressed.file,
 			reason: opts.reason!,
+			...(category === undefined ? {} : { category }),
 			...(startedRoute ? { logicalModel: startedRoute.logicalModel, requestedModel: `${startedRoute.provider}/${startedRoute.model}`, requestedEffort: startedRoute.effort } : {}),
 			...(actualModel ? { model: actualModel } : {}),
 			...(actualEffort ? { effort: actualEffort } : {}),
@@ -2634,7 +2637,7 @@ export class ThreadManager {
 		}
 
 		if (status === "ok" && category !== undefined && finalRoute && !this.teardownStarted) {
-			this.logicalRuntime!.publishWorker(admission, category, finalRoute);
+			this.logicalRuntime!.publishCategory(admission, category, finalRoute);
 		}
 		if (status === "failed") display.failed(diagnostics, compressed.text);
 		emit(true, status);

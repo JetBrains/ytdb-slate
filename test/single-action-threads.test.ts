@@ -54,7 +54,7 @@ function deferred<T = void>() {
 
 function fixtureRuntime() {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateWorker: async () => ({ ok: true } as const) });
+  return Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
 }
 
 function recoveryRuntime(crossLogical = false) {
@@ -994,7 +994,7 @@ test("logical worker recovery retains tool results and records logical and physi
     const remembered = runtime.admit();
     assert.ok(remembered);
     assert.equal(runtime.selectCategory(ctx, "auxiliary")?.provider, "backup");
-    assert.equal(runtime.startRoute("luna-6", remembered.snapshot)?.provider, "test");
+    assert.equal(remembered.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1176,7 +1176,7 @@ test("async initial effort drift after credential validation cannot reach prompt
     await assertNoDurableEpisodeConsumers(recoveryContext(root, { registry: true, auth: true }), "t1.e1", snapshots.at(-1));
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1221,7 +1221,7 @@ test("recovery route mismatches do not prompt or publish and keep initial execut
       assert.match(result.episodeText, /completed partial output/, mismatch);
       const next = runtime.admit();
       assert.ok(next);
-      assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test", mismatch);
+      assert.equal(next.snapshot.providers["luna-6"], undefined, mismatch);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 });
@@ -1274,7 +1274,7 @@ test("async recovery model drift after credential validation cannot reach prompt
     assert.match(result.episodeText, /retained initial output/);
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1287,13 +1287,13 @@ test("post-open validation failure waits at a deterministic barrier and starts n
     let validations = 0;
     const runtime = Object.freeze({
       ...original,
-      async validateWorker(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+      async validateVariant(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
         validations++;
         if (validations === 3) {
           entered.resolve();
           await release.promise;
         }
-        return original.validateWorker(ctx, candidate);
+        return original.validateVariant(ctx, candidate);
       },
     });
     const state = { registry: true, auth: true };
@@ -1341,17 +1341,17 @@ test("recovery validation failure, caller cancellation, and session replacement 
       let compressorValidations = 0;
       const runtime = Object.freeze({
         ...original,
-        async validateWorker(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+        async validateVariant(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
           validations++;
           if (validations === 5) {
             entered.resolve();
             await release.promise;
           }
-          return original.validateWorker(ctx, candidate);
+          return original.validateVariant(ctx, candidate);
         },
-        async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+        async validateCompressor(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
           compressorValidations++;
-          return original.validateRoute(ctx, candidate);
+          return original.validateCompressor(ctx, candidate);
         },
       });
       const state = { registry: true, auth: true };
@@ -1446,7 +1446,7 @@ test("a transient worker retry followed by billing stops before another provider
     assert.equal(result.episode.status, "failed");
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test");
+    assert.equal(next.snapshot.providers["luna-6"], undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -2331,7 +2331,7 @@ test("a refused compaction inside a recovery prompt is not overwritten by the re
     assert.equal(session.messages.filter((message) => message === toolResult).length, 1);
     const next = runtime.admit();
     assert.ok(next);
-    assert.equal(runtime.startRoute("luna-6", next.snapshot)?.provider, "test", "a refused action publishes no remembered provider");
+    assert.equal(next.snapshot.providers["luna-6"], undefined, "a refused action publishes no remembered provider");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2538,16 +2538,19 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   const manager = new ThreadManager(store, { maxConcurrent, workflow }, undefined, {
     ...base,
     planCompressor(snapshot) {
-      const route = hooks.compress ? base.startRoute(recovery ? "luna-6" : "fixture", snapshot) : undefined;
+      const definition = base.policy?.ordinary.find(({ model }) => model === (recovery ? "luna-6" : "fixture"));
+      const provider = definition?.preferredProvider;
+      const route = hooks.compress && definition && provider ? { kind: "compressor" as const, logicalModel: definition.model,
+        provider, model: definition.providers[provider]!, effort: definition.ratings[0]!.effort } : undefined;
       return route ? [route] : base.planCompressor(snapshot);
     },
-    async validateWorker(ctx, candidate) {
+    async validateVariant(ctx, candidate) {
       if (++validations === 3) {
         const rejection = await hooks.validation();
         if (rejection) return rejection;
       }
       await hooks.route(candidate);
-      return base.validateWorker(ctx, candidate);
+      return base.validateVariant(ctx, candidate);
     },
   }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file), clock ?? { now: () => 0, schedule: () => () => {} });
   const listeners = new Set<(event: Record<string, unknown>) => void>();

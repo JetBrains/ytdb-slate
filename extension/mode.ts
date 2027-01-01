@@ -41,6 +41,7 @@ import {
 	WRITING_GUIDANCE_DOC,
 } from "./paths.ts";
 import { DEFAULT_WORKER_ASK_INTERVAL_MINUTES, permitsSlateConfig } from "./config.ts";
+import { registerCategoryChoices } from "./category-choices.ts";
 import { warnLowContextWindows } from "./context-window-check.ts";
 import { classifyRunOutcome } from "./run-outcome.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
@@ -485,8 +486,9 @@ export function registerSlateMode(
 	};
 	pi.on("model_select", (event, ctx) => checkContextWindows(ctx, event.model, false));
 
-	const writingIsActive = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
-	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && writingIsActive(ctx) && getConfig().writing?.showStatus === true;
+	const permitsOrchestratorContext = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
+	registerCategoryChoices(pi, getRuntime, permitsOrchestratorContext);
+	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && permitsOrchestratorContext(ctx) && getConfig().writing?.showStatus === true;
 
 	const updateStatus = () => {
 		if (!uiCtx?.hasUI) return;
@@ -713,7 +715,7 @@ export function registerSlateMode(
 	});
 
 	pi.registerCommand("slate", {
-		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume | effective (no arg toggles)",
+		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume (no arg toggles)",
 		handler: async (args, ctx) => {
 			const trimmed = args?.trim() ?? "";
 			const [verb, ...rest] = trimmed.split(/\s+/);
@@ -804,8 +806,7 @@ export function registerSlateMode(
 				return;
 			}
 			if (arg === "effective") {
-				const runtime = getRuntime();
-				const text = runtime?.effectiveText(runtime.rememberedSelections()) ?? "Effective logical model policy\nStatus: blocked. No parent-session runtime is available.";
+				const text = "Slate removed /slate effective. No policy was printed. The mode did not change.";
 				if (ctx.hasUI) ctx.ui.notify(text, "info");
 				else console.log(text);
 				return;
@@ -896,7 +897,7 @@ export function registerSlateMode(
 		previousTurnHadTools = false;
 		latestTurnHasFinding = false;
 		uiCtx = ctx;
-		if (!writingIsActive(ctx)) return;
+		if (!permitsOrchestratorContext(ctx)) return;
 		const bytes = assistantTextBytes(event.message);
 		if (bytes !== undefined && bytes > WRITING_TURN_MAX_BYTES) {
 			writingCounters.latest = undefined;

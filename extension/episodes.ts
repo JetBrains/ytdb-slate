@@ -817,7 +817,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			retainedToolResults: [],
 			validateSwitch: (candidate) => stopped()
 				? { ok: false, kind: "unsupported", reason: "Compression stopped." }
-				: opts.logicalRuntime.validateRoute(ctx, candidate),
+				: opts.logicalRuntime.validateCompressor(ctx, candidate),
 			attempt: ({ candidate }) => attemptCompression(ctx, candidate, request, opts.retryPolicy, opts.signal,
 				measured, () => { requestStarted = true; }, opts.stopWithoutRequest),
 		});
@@ -826,7 +826,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		} else if (recovery.kind === "success") {
 			body = recovery.value;
 			compressor = `${recovery.candidate.provider}/${recovery.candidate.model}`;
-			opts.logicalRuntime.publishProvider(opts.admission, recovery.candidate.logicalModel, recovery.candidate.provider);
+			opts.logicalRuntime.publishCompressorProvider(opts.admission, recovery.candidate.logicalModel, recovery.candidate.provider);
 			if (recovery.candidate.compressorIndex !== undefined) opts.logicalRuntime.publishCompressor(opts.admission, recovery.candidate.compressorIndex);
 		} else if (recovery.kind === "unknown" || recovery.kind === "terminal-fault") {
 			failureNotice = `${recovery.reason} The bounded completed result was retained.`;

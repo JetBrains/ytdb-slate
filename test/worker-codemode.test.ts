@@ -4374,11 +4374,11 @@ for (const startup of ["queued validation", "opening", "applied validation"] as 
           const manager = new ThreadManager(store, { workflow: { asyncThreadScheduling: true } },
             () => ({ units: [], paths: [path], toolNames: [] }), {
               ...runtime,
-              async validateWorker(ctx, candidate) {
+              async validateVariant(ctx, candidate) {
                 validations++;
                 if (startup === "queued validation" && validations === 2 ||
                     startup === "applied validation" && validations === 3) await control.hold();
-                return runtime.validateWorker(ctx, candidate);
+                return runtime.validateVariant(ctx, candidate);
               },
             });
           control.pause = startup === "opening";

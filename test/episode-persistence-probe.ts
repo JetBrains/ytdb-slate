@@ -48,7 +48,7 @@ const logicalRuntime = createLogicalRuntime({ trusted: true, projectConfig: { ro
   models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "anthropic", providers: { anthropic: "claude-sonnet-5-5" } }] },
   compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] },
 } } });
-const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateRoute: async () => ({ ok: true } as const) }), { enabled: false, maxRetries: 0, baseDelayMs: 0 });
+const manager = new ThreadManager(store, {}, undefined, Object.freeze({ ...logicalRuntime, validateCompressor: async () => ({ ok: true } as const) }), { enabled: false, maxRetries: 0, baseDelayMs: 0 });
 const messages: unknown[] = [];
 const subscribers = new Set<(event: unknown) => void>();
 const session = {

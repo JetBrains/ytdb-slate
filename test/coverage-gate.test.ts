@@ -803,7 +803,7 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
   }
   mkdirSync(join(repo, "test"));
   writeFileSync(join(repo, "test/recovery-ownership-host.test.ts"), "import test from 'node:test'; test('host partition fixture', () => {});\n");
-  for (const name of ["doctrine-contract.test.ts", "logical-model-policy.test.ts", "logical-model-recovery.test.ts"]) {
+  for (const name of ["doctrine-contract.test.ts", "logical-model-policy.test.ts", "logical-model-recovery.test.ts", "logical-model-categories.test.ts"]) {
     cpSync(join(CHECKOUT, "test", name), join(repo, "test", name));
   }
   const policyPath = join(repo, "test/logical-model-policy.test.ts");
@@ -827,7 +827,7 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
     symlinkSync(realpathSync(join(CHECKOUT, source)), join(repo, target), "dir");
   }
 
-  const renderPath = join(repo, "extension/logical-model-render.ts");
+  const renderPath = join(repo, "extension/logical-model-categories.ts");
   const resolverPath = join(repo, "extension/logical-model-resolver.ts");
   const renderSource = readFileSync(renderPath, "utf8");
   const resolverSource = readFileSync(resolverPath, "utf8");
@@ -856,7 +856,7 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
   assert.equal(prewarm.status, 0, `resolver prewarm failed\n${subprocessDetails(prewarm)}`);
   const sharedCache = join(outerTmp, "jiti");
   const warmedNames = readdirSync(sharedCache);
-  assert.ok(warmedNames.some((name) => name.startsWith("extension-logical-model-render.")), "prewarm did not cache logical-model-render");
+  assert.ok(warmedNames.some((name) => name.startsWith("extension-logical-model-categories.")), "prewarm did not cache logical-model-categories");
   assert.ok(warmedNames.some((name) => name.startsWith("extension-logical-model-resolver.")), "prewarm did not cache logical-model-resolver");
 
   const isolated = spawnSync("bash", ["verification/run-tests.sh", "--base", base], {
@@ -864,7 +864,7 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
   });
   const details = subprocessDetails(isolated);
   assert.equal(isolated.status, 0, details);
-  assert.match(isolated.stdout, /logical-model-render\.ts: lines ([1-9]\d*)\/\1=100\.00%/, details);
+  assert.match(isolated.stdout, /logical-model-categories\.ts: lines ([1-9]\d*)\/\1=100\.00%/, details);
   assert.match(isolated.stdout, /logical-model-resolver\.ts: lines ([1-9]\d*)\/\1=100\.00%/, details);
   assert.match(isolated.stdout, /RUN VERDICT: PASS — tests passed and coverage gate accepted the patch/, details);
 });

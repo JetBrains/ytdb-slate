@@ -2,6 +2,10 @@ import type { LogicalCompressorEntry, LogicalModelEffort, RatedModel, VariantRat
 
 export const MODEL_CATEGORIES = Object.freeze(["auxiliary", "routine", "demanding", "critical"] as const);
 export type ModelCategory = (typeof MODEL_CATEGORIES)[number];
+
+export function isModelCategory(value: unknown): value is ModelCategory {
+	return MODEL_CATEGORIES.some((category) => category === value);
+}
 export const DEFAULT_MINIMUM_RATINGS = Object.freeze({ auxiliary: 1, routine: 52, demanding: 58, critical: 64 });
 
 export interface CategoryModelPolicy {

@@ -331,6 +331,7 @@ function threadPageRow(thread: ThreadRecord, store: SlateStore, getManager: () =
 
 	const last = thread.episodeId === undefined ? undefined : store.episodes.get(thread.episodeId);
 	const marks: string[] = [];
+	if (thread.category) marks.push(`category=${thread.category}`);
 	if (last?.logicalModel) marks.push(`logical=${routingLabel(last.logicalModel, 80)}`);
 	const requestedModel = isModelSpec(last?.requestedModel) ? last.requestedModel : undefined;
 	if (requestedModel) {
@@ -713,7 +714,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			"Set before to a thread ID to list up to 20 older threads from all sessions. " +
 			"Use only one of before or parentSession: true. Follow the next call to list older threads. " +
 			"Lists and totals use only the thread records available in this session. The totals include the current session count. " +
-			"Set detail to true to see model choices, effort, the reason for the choice, and update times.",
+			"Set detail to true to see categories, model choices, effort, reasons, and update times.",
 		promptSnippet: "List worker threads and their episodes",
 		parameters: threadsParameters,
 		prepareArguments: prepareThreadsArguments,

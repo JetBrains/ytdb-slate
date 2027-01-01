@@ -5,6 +5,12 @@ Tokens are units of model input.
 A handoff resets the conversation in the same session.
 This document is reference documentation, not workflow doctrine.
 
+Main session recovery can switch to any usable provider in its recovery category.
+A category groups models by capability at a thinking level.
+The new provider receives the retained conversation.
+For example, recovery can send the conversation to Google if the policy enables a
+Google model in that category and Pi has a Google credential.
+
 ## Why absolute tokens, not a percentage
 
 pi registers `anthropic/claude-sonnet-5-5` and `anthropic/claude-opus-5-5`
@@ -198,7 +204,7 @@ The project fixture uses relative labels for the issue rule and the review chart
 A trusted session that loads the project configuration uses absolute paths for both labels.
 For that session, add twice the length of the project root path and its trailing separator.
 
-The legacy logical-model renderer accepts 19,400 portable characters and 105 lines. It rejects 19,401 characters or 106 lines without blocking routing. The five-percent reserve applies to measured doctrine baselines, not to inputs that test a size boundary.
+The five-percent reserve applies to measured doctrine baselines, not to inputs that test a size boundary.
 
 These measurements execute the real `before_agent_start` doctrine hook. The
 capped worker fixture has two units and four tools. Unit labels use 128
@@ -206,7 +212,6 @@ characters. Tool names use 64 characters. Descriptions use 140 characters.
 
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
-| shipped logical section | 0 | 7,213 | 9 |
 | trusted shipped-default doctrine | 5 | 7,830 | 82 |
 | untrusted doctrine without a home configuration file | 4 | 2,707 | 33 |
 | draft pull requests, shipped policy | 6 | 7,900 | 83 |
@@ -237,7 +242,7 @@ project preferences can.
 
 The canonical maximal baseline uses all three workflow options and the fixed capped worker roster. Its largest variant has an open change, one direct source folder, and a legacy root log. Its five-percent requirement is `ceil(9,798 × 1.05) = 10,288`. The 28,624 whole-doctrine ceiling exceeds it. The table pins all eight combinations of the three workflow options with the capped worker roster. The project fixture reads `.pi/slate.json`. Render the doctrine again when that file, `.pi/issue-workflow.md` or `.pi/review-perspectives/workflow-structure.md` changes.
 
-The six boundary-composition controls combine a policy whose legacy renderer accepts 19,400 characters with supported doctrine tails. The live category rule uses fixed text. The equality fixture uses 93 capped worker tools and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
+The six boundary checks use the shipped policy and vary the optional workflow instructions. The category rule uses fixed text. The equality fixture uses 93 capped worker tools and a second unit. One label reaches 28,624 characters. A label one character longer reaches 28,625 and fails.
 
 The over-cap control uses a valid shipped policy and one unit with 94 capped worker tools. It also includes an open change, its source, and the legacy root log. Its 28,745 portable characters exceed the whole-doctrine ceiling by 121.
 
@@ -248,23 +253,12 @@ Update matching copies in `docs/context-budget.md` (including the phase-row tabl
 `test/doctrine-contract.test.ts`, `test/config-loading.test.ts`,
 `test/logical-model-policy.test.ts`, and `test/focused-decisions-contract.test.ts`.
 Check the phase-row table with `test/workflow-context-budget.test.ts`.
-The logical-section limits remain 19,400 characters and 105 lines. The
-all-tail limit remains 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
+The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 characters.
 
-The shipped model policy section has a hard limit of 10,000 portable characters
-and nine lines. The approval date is 2026-12-17. Do not raise the character limit.
-Shorten or remove cautions when new text would exceed the limit.
-A fifth default model needs a new user approval.
-
-For the comparison with the fixed earlier commit, both sides receive the same
-candidate shipped policy input. The earlier code uses explicit default membership and adds candidate definitions
-that it does not define. Trusted project configuration supplies these rows. A check requires equal resolved ordinary policy rows in the same order.
-The check compares model names, both ratings, effort, preferred providers,
-permitted provider routes, guidelines and cautions. It excludes source metadata.
-This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 2,389 added portable characters in the full doctrine.
-The reduced doctrine allows no growth. Separate controls reject excess text
-added to a category rule or its signal list.
+The historical comparison matches model names and permitted provider routes.
+The full doctrine allows up to 2,389 extra portable characters.
+The reduced doctrine allows no growth.
+Separate controls reject excess text in the category rule or only when paused.
 
 The review-rules cap is 24,403 UTF-8 bytes, enforced by the resolver checks.
 A separate checked ceiling limits the delivered review rules to 24,203 bytes.

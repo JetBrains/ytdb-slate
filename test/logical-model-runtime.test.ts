@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Model } from "@earendil-works/pi-ai";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	captureSessionBaseline,
 	createLogicalRuntime,
@@ -9,7 +9,8 @@ import {
 	decideModelSwitch,
 	planSessionOpen,
 } from "../extension/logical-model-runtime.ts";
-import { sanitizeEpisodeRecord } from "../extension/state.ts";
+import { CATEGORY_CHOICES_TYPE, registerCategoryChoices } from "../extension/category-choices.ts";
+import { sanitizeEpisodeRecord, sanitizeThreadRecord } from "../extension/state.ts";
 import { executeWithRecoveryOwnership } from "../extension/logical-model-adapters.ts";
 import { RecoveryOwnership } from "../extension/logical-model-recovery.ts";
 
@@ -50,65 +51,37 @@ function registry(model: Model<any> | undefined, auth: "ok" | "missing" | "throw
 	} as unknown as Pick<ExtensionContext, "modelRegistry">["modelRegistry"];
 }
 
-test("runtime freezes one usable policy and keeps prompt, effective view, and defaults aligned", () => {
-	const warnings: string[] = [];
-	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { modelFailover: {}, router: {} }, warn: (message) => warnings.push(message) });
-	assert.ok(Object.isFrozen(runtime));
-	assert.ok(Object.isFrozen(runtime.policy));
-	assert.deepEqual(runtime.criticalErrors, []);
-	assert.equal(runtime.policy?.ordinary.length, 4);
-	assert.equal(runtime.definition("sol-6.1")?.capabilityRating, 66);
-	assert.equal(runtime.effortFor("claude-sonnet-5.5"), "high");
-	assert.match(runtime.promptText() ?? "", /\| astra-6\.3 \|/);
-	assert.doesNotMatch(runtime.promptText() ?? "", /\| astra-6\.2 \|/);
-	assert.match(runtime.effectiveText(), /fixedEffort=max/);
-	assert.equal(warnings.length, 1);
-	assert.match(warnings[0]!, /Legacy key modelFailover is ignored/);
+test("runtime freezes one policy and reports legacy warnings once", () => {
+ const warnings: string[] = [];
+ const runtime = createLogicalRuntime({ trusted: true, projectConfig: { modelFailover: {}, router: {} }, warn: (message) => warnings.push(message) });
+ assert.ok(Object.isFrozen(runtime));
+ assert.ok(Object.isFrozen(runtime.policy));
+ assert.deepEqual(runtime.criticalErrors, []);
+ assert.equal(runtime.policy?.ordinary.length, 7);
+ assert.equal(warnings.length, 1);
+ assert.match(warnings[0]!, /Legacy key modelFailover is ignored/);
 });
 
 test("untrusted configuration cannot alter policy or inject warnings", () => {
-	const runtime = createLogicalRuntime({ trusted: false, projectConfig: { router: { models: { include: [] } }, episodeModel: "bad" } });
-	assert.deepEqual(runtime.criticalErrors, []);
-	assert.equal(runtime.policy?.ordinary.length, 4);
-	assert.deepEqual(runtime.warnings, []);
+ const runtime = createLogicalRuntime({ trusted: false, projectConfig: { router: { models: { include: [] } }, episodeModel: "bad" } });
+ assert.deepEqual(runtime.criticalErrors, []);
+ assert.equal(runtime.policy?.ordinary.length, 7);
+ assert.deepEqual(runtime.warnings, []);
 });
 
-test("the former renderer refuses overflow without blocking dispatch or inspection", () => {
-	const runtime = createLogicalRuntime({
-		trusted: true,
-		projectConfig: { router: { models: { replace: [{ model: "luna-6", cautions: ["x".repeat(20_000)] }] } } },
-	});
-	assert.ok(runtime.policy);
-	assert.equal(runtime.promptText(), undefined);
-	assert.ok(runtime.admit());
-	assert.deepEqual(runtime.criticalErrors, []);
-	assert.doesNotMatch(runtime.effectiveText(), /Status: blocked/);
-});
-
-test("routes use remembered, preferred, then declared providers and publish only admitted values", () => {
-	const runtime = createLogicalRuntime({
-		trusted: true,
-		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "openai", providers: { openai: "gpt-6-luna", second: "luna-2" } }] } } },
-	});
-	const first = runtime.admit();
-	assert.ok(first);
-	assert.equal(runtime.startRoute("luna-6", first.snapshot)?.provider, "openai");
-	assert.deepEqual({ ...runtime.rememberedSelections().providers }, {});
-	assert.equal(runtime.publishProvider(first, "luna-6", "second"), true);
-	const second = runtime.admit();
-	assert.ok(second);
-	assert.equal(runtime.startRoute("luna-6", second.snapshot)?.provider, "second");
-	assert.deepEqual({ ...runtime.rememberedSelections().providers }, { "luna-6": "second" });
-	assert.match(runtime.effectiveText(runtime.rememberedSelections()), /preferredProvider=openai; rememberedProvider=second/);
-	assert.equal(runtime.publishProvider(second, "luna-6", "invented"), false);
-	assert.equal(runtime.startRoute("not-present", second.snapshot), undefined);
-
-	const manyProviders = Object.fromEntries(Array.from({ length: 12_000 }, (_, index) => [`p${index}`, `model-${index}`]));
-	const large = createLogicalRuntime({
-		trusted: true,
-		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: manyProviders }] } } },
-	});
-	assert.equal(large.startRoute("luna-6", { providers: { "luna-6": "p11999" }, compressorIndex: 0, resetEpoch: 0 })?.provider, "p11999");
+test("compressor routes use remembered, preferred, then declared providers", () => {
+ const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+  models: { include: [], replace: [{ model: "gemini-4-neon", preferredProvider: "google", providers: { google: "gemini-4-neon", second: "neon-2", third: "neon-3" } }] },
+  compressor: { models: [{ model: "gemini-4-neon", effort: "low" }] },
+ } } });
+ const first = runtime.admit()!;
+ assert.deepEqual(runtime.planCompressor(first.snapshot).map(row => [row.logicalModel, row.provider, row.effort]), [
+  ["gemini-4-neon", "google", "low"], ["gemini-4-neon", "second", "low"], ["gemini-4-neon", "third", "low"],
+ ]);
+ assert.equal(runtime.publishCompressorProvider(first, "gemini-4-neon", "second"), true);
+ const next = runtime.admit()!;
+ assert.deepEqual(runtime.planCompressor(next.snapshot).map(row => row.provider), ["second", "google", "third"]);
+ assert.equal(runtime.publishCompressorProvider(next, "gemini-4-neon", "invented"), false);
 });
 
 test("reverse mapping reports zero, one, and many and accepts only a matching trusted identity", () => {
@@ -131,7 +104,6 @@ test("reverse mapping reports zero, one, and many and accepts only a matching tr
 
 test("older physical routes have no default dispatch or reverse mapping", () => {
   const defaults = createLogicalRuntime({ trusted: true });
-  const admission = defaults.admit()!;
   for (const [name, provider, model] of [
     ["sol-6.1", "openai", "gpt-6.1-sol"],
     ["gpt-6-astra", "openai", "gpt-6-astra"],
@@ -140,10 +112,10 @@ test("older physical routes have no default dispatch or reverse mapping", () => 
     ["fable-5-2", "anthropic", "claude-fable-5-2"],
     ["gemini-3.8-flash", "google-vertex", "gemini-3.8-flash"],
   ]) {
-    assert.equal(defaults.startRoute(name!, admission.snapshot), undefined);
+    assert.equal(defaults.policy?.ordinary.find((entry) => entry.model === name), undefined);
     assert.deepEqual(defaults.reverseMap({ provider: provider!, model: model! }), { kind: "none" });
     const included = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [name] } } } });
-    assert.equal(included.startRoute(name!, included.admit()!.snapshot)?.model, model);
+    assert.equal(included.policy?.ordinary[0]?.providers[provider!], model);
     assert.deepEqual(included.reverseMap({ provider: provider!, model: model! }), { kind: "one", logicalModel: name, source: "exact-route" });
   }
 });
@@ -152,20 +124,20 @@ test("route validation uses exact policy permission, Pi registry, credentials, a
 	const runtime = createLogicalRuntime({ trusted: true });
 	const throwingRegistry = registry(undefined);
 	throwingRegistry.find = () => { throw new Error("registry unavailable"); };
-	assert.deepEqual(await runtime.validateRoute({ modelRegistry: throwingRegistry }, route()), {
+	assert.deepEqual(await runtime.validateCompressor({ modelRegistry: throwingRegistry }, route()), {
 		ok: false, kind: "unavailable", reason: "The permitted physical route is absent from Pi's model registry.",
 	});
-	assert.deepEqual(await runtime.validateRoute({ modelRegistry: registry(undefined) }, route()), {
+	assert.deepEqual(await runtime.validateCompressor({ modelRegistry: registry(undefined) }, route()), {
 		ok: false, kind: "unavailable", reason: "The permitted physical route is absent from Pi's model registry.",
 	});
-	const missing = await runtime.validateRoute({ modelRegistry: registry(fakeModel(), "missing") }, route());
+	const missing = await runtime.validateCompressor({ modelRegistry: registry(fakeModel(), "missing") }, route());
 	assert.equal(missing.ok ? undefined : missing.kind, "unavailable");
-	const thrown = await runtime.validateRoute({ modelRegistry: registry(fakeModel(), "throw") }, route());
+	const thrown = await runtime.validateCompressor({ modelRegistry: registry(fakeModel(), "throw") }, route());
 	assert.equal(thrown.ok ? undefined : thrown.kind, "unavailable");
-	const unsupported = await runtime.validateRoute({ modelRegistry: registry(fakeModel({ thinkingLevelMap: { max: null } })) }, route());
+	const unsupported = await runtime.validateCompressor({ modelRegistry: registry(fakeModel({ thinkingLevelMap: { max: null } })) }, route());
 	assert.equal(unsupported.ok ? undefined : unsupported.kind, "unsupported");
-	assert.deepEqual(await runtime.validateRoute({ modelRegistry: registry(fakeModel()) }, route()), { ok: true });
-	const forbidden = await runtime.validateRoute({ modelRegistry: registry(fakeModel()) }, { ...route(), provider: "other" });
+	assert.deepEqual(await runtime.validateCompressor({ modelRegistry: registry(fakeModel()) }, route()), { ok: true });
+	const forbidden = await runtime.validateCompressor({ modelRegistry: registry(fakeModel()) }, { ...route(), provider: "other" });
 	assert.equal(forbidden.ok ? undefined : forbidden.kind, "unavailable");
 });
 
@@ -174,7 +146,7 @@ test("replacement runtimes share active saved-default ownership but reset prefer
 	const first = createLogicalRuntime({ trusted: true, ownership: new RecoveryOwnership(scope) });
 	const admission = first.admit();
 	assert.ok(admission);
-	assert.equal(first.publishProvider(admission, "luna-6", "openai"), true);
+	assert.equal(first.publishCompressorProvider(admission, "luna-6", "openai"), true);
 	const held = first.ownership.acquire("old-session", "saved-default");
 	assert.equal(held.kind, "acquired");
 	first.resetPreferences();
@@ -192,11 +164,11 @@ test("preference resets invalidate snapshots but never force-release an active o
 	const runtime = createLogicalRuntime({ trusted: true });
 	const before = runtime.admit();
 	assert.ok(before);
-	assert.equal(runtime.publishProvider(before, "luna-6", "openai"), true);
+	assert.equal(runtime.publishCompressorProvider(before, "luna-6", "openai"), true);
 	const acquired = runtime.ownership.acquire("session", "defaults");
 	assert.equal(acquired.kind, "acquired");
 	runtime.resetPreferences();
-	assert.equal(runtime.publishProvider(before, "luna-6", "openai"), false);
+	assert.equal(runtime.publishCompressorProvider(before, "luna-6", "openai"), false);
 	assert.deepEqual(runtime.ownership.acquire("session", "defaults"), { kind: "busy", resource: "execution-session", key: "session" });
 	if (acquired.kind === "acquired") acquired.lease.release();
 	assert.equal(runtime.ownership.acquire("session", "defaults").kind, "acquired");
@@ -210,6 +182,67 @@ test("preference resets invalidate snapshots but never force-release an active o
 	releaseInner?.();
 	assert.equal((await operation).kind, "completed");
 	assert.equal(runtime.ownership.acquire("held", "shared").kind, "acquired");
+});
+
+
+test("main recovery matches only rated active routes and uses routine as its minimum", () => {
+	const runtime = createLogicalRuntime({ trusted: true, projectConfig: policyWithSharedRoute() });
+	const physical = { provider: "openai", model: "gpt-6-luna" };
+	assert.deepEqual(runtime.recoveryCategory(physical, "minimal"), { kind: "unmatched", reason: "has no rating at this thinking level" });
+	assert.deepEqual(runtime.recoveryCategory(physical, undefined), { kind: "unmatched", reason: "has no rating at this thinking level" });
+	assert.deepEqual(runtime.recoveryCategory(physical, "max", "another"), { kind: "unmatched", reason: "matches several definitions without a trusted identity" });
+	assert.deepEqual(runtime.recoveryCategory(physical, "max", "luna-6"), { kind: "matched", category: "routine" });
+	assert.deepEqual(runtime.recoveryCategory(physical, "high", "shared-alias"), { kind: "matched", category: "routine" });
+	assert.deepEqual(runtime.recoveryCategory({ provider: "elsewhere", model: physical.model }, "max"), { kind: "unmatched", reason: "is not in the active pool" });
+	const restricted = createLogicalRuntime({ trusted: true, projectConfig: { router: { minimumRatings: { auxiliary: 33 } } } });
+	assert.deepEqual(restricted.recoveryCategory(physical, "max"), { kind: "matched", category: "routine" });
+	assert.deepEqual(restricted.recoveryCategory({ provider: "google", model: "gemini-4-neon" }, "high"), { kind: "matched", category: "critical" });
+});
+
+test("history adopts only known categories and leaves older records absent", () => {
+	const fixtures = [
+		{ sanitize: sanitizeThreadRecord, record: { id: "t1", name: "test", type: "general", status: "failed", createdAt: 1, updatedAt: 2 }, note: "thread t1: ignoring category (string)" },
+		{ sanitize: sanitizeEpisodeRecord, record: { id: "t1.e1", threadId: "t1", task: "test", status: "ok", file: "/tmp/episode.md", createdAt: 1 }, note: "episode t1.e1: ignoring category (string)" },
+	];
+	for (const { sanitize, record, note } of fixtures) {
+		const repairs: string[] = [];
+		const old = sanitize(record, repairs);
+		assert.ok(old);
+		assert.equal(Object.hasOwn(old, "category"), false);
+		assert.deepEqual(repairs, []);
+		assert.equal(sanitize({ ...record, category: "demanding" }, repairs)?.category, "demanding");
+		assert.deepEqual(repairs, []);
+		assert.deepEqual(sanitize({ ...record, category: "invented" }, repairs), old);
+		assert.deepEqual(repairs, [note]);
+	}
+});
+
+test("category choices tolerate a lost or failed write and warn once per session", { timeout: 2_000 }, async () => {
+	const runtime = createLogicalRuntime({ trusted: true });
+	const notices: string[] = [];
+	const handlers = new Map<string, (event: any, ctx: ExtensionContext) => any>();
+	const ctx = {
+		hasUI: true, ui: { notify: (message: string) => notices.push(message) },
+		modelRegistry: { find: () => undefined },
+		sessionManager: { getLeafId: () => "user", getLeafEntry: () => ({ id: "reply", parentId: "user" }), getEntry: () => ({ id: "user" }) },
+	} as unknown as ExtensionContext;
+	let fail = false;
+	const pi = {
+		on: (name: string, fn: (event: any, ctx: ExtensionContext) => any) => handlers.set(name, fn),
+		sendMessage: () => { if (fail) throw new Error("fixture write failure"); },
+	} as unknown as ExtensionAPI;
+	registerCategoryChoices(pi, () => runtime, () => true);
+	const event = { messages: [] };
+	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
+	assert.deepEqual(notices, []);
+	handlers.get("agent_settled")!({}, ctx);
+	assert.match(notices[0] ?? "", /could not deliver or store/);
+	fail = true;
+	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
+	assert.equal(notices.length, 1);
+	handlers.get("session_start")!({}, ctx);
+	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
+	assert.equal(notices.length, 2);
 });
 
 test("session mechanics preserve opening baseline on both axes", () => {
@@ -238,10 +271,8 @@ test("session normalization fails closed and covers every keep and switch decisi
 
 test("blocked runtime surfaces remain inert and remember no compressor", () => {
 	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { compressor: { models: [] } } } });
-	assert.deepEqual(runtime.rememberedSelections(), {});
-	assert.deepEqual(runtime.planOrdinary("luna-6", { providers: {}, compressorIndex: 0, resetEpoch: 0 }), []);
 	assert.deepEqual(runtime.planCompressor({ providers: {}, compressorIndex: 0, resetEpoch: 0 }), []);
-	assert.equal(runtime.publishProvider({ sequence: 1, resetEpoch: 0, snapshot: { providers: {}, compressorIndex: 0, resetEpoch: 0 } } as never, "luna-6", "openai"), false);
+	assert.equal(runtime.publishCompressorProvider({ sequence: 1, resetEpoch: 0, snapshot: { providers: {}, compressorIndex: 0, resetEpoch: 0 } } as never, "luna-6", "openai"), false);
 	assert.equal(runtime.publishCompressor({} as never, 0), false);
 	runtime.resetPreferences();
 });
@@ -252,7 +283,7 @@ test("logical action history preserves every resolver-accepted name and rejects 
 		trusted: true,
 		projectConfig: { router: { models: { add: [{ model: longName, capabilityRating: 50, effort: "high", costRating: 50, preferredProvider: "p", providers: { p: "exact/id" }, guidelines: [], cautions: [] }] } } },
 	});
-	assert.equal(longRuntime.definition(longName)?.model, longName, "the resolver accepts the 201-character name");
+	assert.equal(longRuntime.policy?.definitions[longName]?.model, longName, "the resolver accepts the 201-character name");
 	const physical = {
 		id: "t1.e1", threadId: "t1", task: "work", status: "ok", file: "/tmp/e.md",
 		logicalModel: longName, requestedModel: "openai/gpt-6.1-sol", requestedEffort: "high",
