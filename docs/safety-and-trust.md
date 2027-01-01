@@ -69,11 +69,14 @@ The status line shows `PAUSED — waiting for handoff`.
 First, wait for the orchestrator to save its records and start the handoff without a command.
 If the orchestrator stops and no reset follows, run `/slate handoff`.
 If the normal command does not produce a reset, run `/slate handoff --hard`.
-Use `/slate resume` only to continue without a handoff.
-The command ends the pause and transfers nothing.
-When you reopen a session saved during a pause, no handoff starts on its own.
+`/slate resume` only ends a pause. The command opens no session.
+You do not need to change the model or thinking level.
+If Slate cannot save the end of the pause, the pause stays in effect.
+Run `/slate resume` again to end it.
+
+A saved pause stays in effect when you reopen the session.
+No handoff starts on its own.
 Run one of these commands to choose how to continue.
-A session from an [older saved handoff](#open-an-older-saved-handoff) can pause because it needs a permitted model.
 
 After a provider failure, Slate can switch to another model.
 If the pause then stops recovery, the notice names `/slate handoff` and `/slate resume`.
@@ -86,12 +89,18 @@ After cancellation, use the [result table](#read-the-result) to retry or continu
 
 ### Read earlier messages
 
+Run `/resume` in Pi to open a saved session.
 Use `/tree` to list earlier messages.
 Change the tree filter if it hides entries you need.
 Selecting an earlier point moves the active branch, which is the path through the session history that Pi uses.
 Selecting a user message moves the active branch to the point before that message.
 Pi puts the message text in the editor only if the editor is empty.
 Choose **No summary** if Pi offers a summary and you only want to move to the selected point.
+
+Slate restores its records from the latest saved state on the active branch.
+After you use `/tree` to select a point, run `/reload` before doing other work.
+Slate then loads the records for that point.
+The displayed cost stays the same when the active branch moves.
 
 For a saved session, use `/export` or give `/export` a path ending in `.html`.
 Pi writes a Hypertext Markup Language (HTML) file with all stored messages, including messages from before the reset.
@@ -121,37 +130,6 @@ pi --mode json --session '<session file>' '/slate on' '/slate handoff --hard'
 Replace `<session file>` with the path to a saved session that has enough history to compact.
 Pi runs the two commands in order.
 Omit `/slate on` if the session already has orchestrator mode on.
-
-### Open an older saved handoff
-
-Run `/resume` in Pi and select the saved session.
-`/slate resume` is a different command that ends a pause in the current session.
-
-Slate can open a session saved by a handoff to another session.
-Slate reads the `slate-handoff` entry from the active branch without using project trust.
-The entry holds `sessionId`, `snapshot` and optional `purpose`, `kickoff`, `model`, `thinkingLevel`, `logicalModel` and `summaryVisible`.
-Slate requires a matching session identifier and a supported snapshot format.
-A saved `slate-state` entry takes precedence.
-An older entry can omit the purpose.
-The saved state uses `context-budget` or `adoption` as its pause reason when it has one.
-An older Slate version can drop scoped records from a saved state when it restores that state.
-The files remain on disk.
-
-Slate restores the saved thinking level when it restores the model.
-If the level is missing or invalid, Slate uses the fixed level from the model routing policy if available.
-Slate warns about an invalid level.
-If adoption pauses, neither handoff command can reset the session.
-Choose a permitted model and run `/slate resume`.
-Resume accepts any thinking level.
-It saves the unpaused state before sending the kickoff, which is the saved continuation message.
-A failed save keeps the pause.
-Budget pauses and older pauses without a reason can resume on any model.
-
-The hidden `slate-kickoff-claimed` entry records the delivery claim before Slate sends the hidden `slate-kickoff` message.
-Reload does not replay a claimed kickoff.
-The resume status confirms only that the pause cleared.
-The send returns no delivery promise, and remote procedure call (RPC) mode can suppress a late send error.
-After a claimed send fails, ask the model to continue.
 
 ### Main recovery
 
@@ -207,4 +185,4 @@ Slate excludes untrusted project Slate configuration and content selected throug
 
 Home preferences do not change Pi's project-trust decision. Slate does not change how Pi loads instructions. For example, Slate does not filter the `AGENTS.md` context files that Pi loads. Worker Pi settings do not persist.
 
-See [Open an older saved handoff](#open-an-older-saved-handoff) for the saved entry and its validation.
+Slate restores saved records even when the project is untrusted.

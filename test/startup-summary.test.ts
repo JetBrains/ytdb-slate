@@ -407,11 +407,11 @@ test("copied and already restored handoff entries do not change automatic displa
 	writeFileSync(join(f.project, ".pi", "slate.json"), '{"orchestratorModeDefault":true}');
 	f.handoff({ sessionId: "original", summaryVisible: false, snapshot: snapshot() });
 	await f.start("fork");
-	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL, "a copied entry belongs to the original session");
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL, "a copied handoff entry does not control the panel");
 	f.resetUI();
 	f.handoff({ sessionId: "successor", summaryVisible: false, snapshot: snapshot() }, snapshot());
 	await f.start("reload");
-	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL, "saved slate state prevents readoption");
+	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL, "saved panel preference controls display after reload");
 });
 
 test("saved state and panel preference control the summary of a completed session", { timeout: 10000 }, async t => {
@@ -1528,7 +1528,7 @@ test("the startup summary uses the reset route in each display", async (t) => {
 	assert.equal(f.notices.at(-1)?.text, PANEL.join("\n"));
 });
 
-test("session start reports the removed handoff setting once from permitted sources", async (t) => {
+test("session start reports the ignored handoff setting once from permitted sources", async (t) => {
 	const expected = "slate: workflow.inSessionHandoff is a removed setting and has no effect. Remove it from slate.json. Every handoff resets the conversation in the same session.";
 	for (const [name, home, project, trusted, count] of [
 		["true", {}, { workflow: { inSessionHandoff: true } }, true, 1],

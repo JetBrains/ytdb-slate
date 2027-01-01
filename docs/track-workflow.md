@@ -677,7 +677,7 @@ Do not add them to an ignore file or a pull request.
 Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract.
 Use the common record rules for supplied action folders and temporary-reader exclusions.
 Never overwrite a record from a stale in-memory copy.
-When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder.
+When a session restores a change owned by a different Pi session identifier, Slate starts a new folder.
 Its log first names the direct source folder as a read-only earlier log.
 Each source log's first entry links to its own source.
 Follow those links to read the full history.
@@ -685,7 +685,6 @@ The source remains in place without copying.
 A resume or reload with the same identifier continues the current folder.
 A /tree move to parent history with a different owner creates a new folder on reload.
 A handoff reset keeps the session and the folder owner.
-Only adoption of an older saved replacement handoff transfers folder ownership.
 If folder allocation fails, Slate saves no open change and reports the failure.
 If that save fails, Slate reports it too.
 A legacy root `research-log.md` remains read-only.

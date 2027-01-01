@@ -347,7 +347,7 @@ function harness(t: import("node:test").TestContext, trusted = true) {
   };
 }
 
-test("start, close, resume, reload and handoff preserve one visible change without deletion", { timeout: 10000 }, async (t) => {
+test("start, close and saved session restore preserve the change folder", { timeout: 10000 }, async (t) => {
   const f = harness(t);
   await f.start("startup");
   assert.ok(!f.active().includes("slate_change"), "mode off hides the action");
@@ -371,10 +371,10 @@ test("start, close, resume, reload and handoff preserve one visible change witho
     await f.start(reason);
     assert.equal(snapshot().currentChange, name, `${reason} continues the folder`);
   }
-  const handoff = structuredClone(snapshot());
-  f.branchTo(handoff);
+  const savedState = structuredClone(snapshot());
+  f.branchTo(savedState);
   await f.start("startup");
-  assert.equal(snapshot().currentChange, name, "saved successor state continues the folder");
+  assert.equal(snapshot().currentChange, name, "saved state for the same session continues the folder");
   await f.action("close");
   assert.equal(snapshot().currentChange, undefined);
   assert.equal(existsSync(log), true, "close deletes nothing");

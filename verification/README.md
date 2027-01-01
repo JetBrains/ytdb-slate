@@ -874,9 +874,6 @@ Three things appear in `<lab>/out/*.err` on a perfectly healthy run:
   escape sequences included. That is pi, not slate; `P8` asserts only that
   *slate's* own line is sanitised.
 
-A long wall clock on the `R5*` rungs is also expected: an unreadable settings
-file hides `retry.enabled: false`, so pi falls back to its own retry backoff.
-
 Also expected, and not a harness problem:
 
 - `mkdir: cannot create directory …: File exists` immediately before a
@@ -1524,12 +1521,12 @@ The need principle approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 180,837 bytes with publishing off and 192,349 with publishing on.
 Publishing-off ordinary maximum limits are 216,946 bytes in phases 2–4 and 268,993 in phases 5–6.
-The nested research resume maxima are 225,684 bytes with publishing off and 237,196 with publishing on.
+The nested research resume maxima are 225,485 bytes with publishing off and 236,997 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 228,458 bytes in phases 2–4 and 280,505 in phases 5–6.
-Publishing-off ordinary research measures 93,431 required and 180,531 maximum bytes.
+Publishing-off ordinary research measures 93,353 required and 180,332 maximum bytes.
 The separate child research reservation limits are 93,588 required and 180,837 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -1719,9 +1716,8 @@ tracking, episode headers, writing or reminder modules, worker prompt wiring, or
 any workflow contract read by the harness. Track-size or draft-publishing rule
 changes require the strict suite because it compares the bounded units with
 independent expectations.
-A model-switch or handoff change can
-also require the full ladder. The package and writing checks remain separate
-nets.
+Re-run the ladder after changes to failover or private project model application, worker session opening or switching, or saved-default protection.
+Run the package and writing checks separately.
 
 # Writing-reminder integration check — `run-writing-reminder-check.sh`
 
@@ -1846,9 +1842,8 @@ Re-run the harness after changes to:
 - `verification/writing-reminder-canary.mjs` or the harness itself.
 - The pinned pi version or any asserted RPC and JSONL shape.
 
-A change to `extension/handoff.ts` still requires the full ladder. Run the
-resolver suite too after changes to the reminder policy, writing config, mode
-wiring, doctrine rendering, or handoff ordering contract.
+Run the pure-resolver checks after changes to reminder policy, writing configuration, mode wiring, doctrine rendering, or reset order.
+Run `npm test` after changes to `extension/handoff.ts`. It runs the normal and hard reset tests in `test/recovery-ownership-host.test.ts`.
 
 ## Files
 

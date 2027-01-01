@@ -504,10 +504,11 @@ const fixedReadReduction = (key: string) => [
   key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
 ];
 const descriptionGuidanceMaximumDelta = -124;
+const handoffTextDelta = [-78, -199] as const;
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0) + handoffTextDelta[side]!)]));
 const atApproval = (key: string, pair: readonly number[]) =>
-  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0));
+  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0) - handoffTextDelta[side]!);
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -1161,7 +1162,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93431, maximumBytes: 180531, withFivePercentReserve: [98103, 189558] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93353, maximumBytes: 180332, withFivePercentReserve: [98021, 189349] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1203,7 +1204,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 14793);
   for (const [id, label, size] of [
-    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62305],
+    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62227],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17370],
     ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 38860],
     ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7777],
