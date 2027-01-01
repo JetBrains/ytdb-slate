@@ -1975,7 +1975,8 @@ network operation. This setup is not an operating-system network sandbox.
 Re-run this harness after changes to the worker reminder, shared writing
 forms or cadence validation, worker settings, factory loading or loader-error
 reporting in `extension/worker.ts`, completed-turn input, observation capture,
-warning detection or episode filtering. Re-run it after changes to configuration
+warning detection or episode filtering. Re-run it after changes to compressor
+instructions or request layout in `extension/episodes.ts`. Re-run it after changes to configuration
 source merging or permission checks for worker writing in `extension/config.ts`.
 Re-run it after changes to custom messages, steer delivery, either harness file,
 the Pi pin, or the asserted RPC, provider evidence or JSON Lines shapes.

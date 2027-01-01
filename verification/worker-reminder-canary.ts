@@ -39,20 +39,14 @@ function compressedEpisode(texts: string[]) {
 		const position = input.indexOf(marker);
 		return ["- " + input.slice(position, position + marker.length)];
 	}).join("\n");
-	return `## Intent
-Complete the deterministic worker reminder canary action.
-
-## Actions Taken
-- Read both independent canary fixtures in one tool-bearing turn.
+	return `## Outcome
+The worker read both independent canary fixtures.
 
 ## Key Findings
 ${findings}
 
-## Artifacts Changed
-None.
-
-## Open Issues
-None.`;
+## Steps
+- Read both independent canary fixtures in one tool-bearing turn.`;
 }
 
 const evidence: { calls: Array<{ kind: string; ordinal: number; provider: string; model: string; context: ReturnType<typeof snapshot> }>; registrations: { host: number; runtime: number }; expected: Record<string, string> } = { calls: [], registrations: { host: 0, runtime: 0 }, expected: { API, PROVIDER, MODEL, WORKER_TASK, WORKER_SUCCESS, HOST_SUCCESS, REMINDER_TYPE, REMINDER_TEXT } };
@@ -110,6 +104,7 @@ function countedBytes(value: unknown) {
 
 function snapshot(context: TranscriptContext) {
 	return {
+		systemPrompt: getCurrentSystemPrompt(context.messages),
 		tools: getCurrentTools(context.messages).map((tool) => tool.name),
 		messages: context.messages.map((item) => {
 			const value = item as unknown as Record<string, unknown>;
@@ -127,10 +122,11 @@ function snapshot(context: TranscriptContext) {
 }
 
 function classify(context: TranscriptContext) {
-	if (getCurrentSystemPrompt(context.messages)?.startsWith("You are a context summarization assistant.")) return "summary";
+	const systemPrompt = getCurrentSystemPrompt(context.messages);
+	if (systemPrompt?.startsWith("You are a context summarization assistant.")) return "summary";
+	if (systemPrompt?.startsWith("You are the **Episode Compressor**")) return "compressor";
 	const texts = context.messages.map((item) => textOf(item?.content));
 	const tools = getCurrentTools(context.messages).map((tool) => tool.name);
-	if (texts.some((text) => text.includes("You are compressing one completed action of a worker thread"))) return "compressor";
 	if (tools.includes("thread")) return "orchestrator";
 	if (texts.some((text) => text.includes(WORKER_TASK) || text === HANDLER_GUIDANCE || text.startsWith("Reminder: ALL INDEPENDENT TOOL CALLS") ||
 		(OVERFLOW && text.startsWith("The conversation history before this point was compacted") && text.includes("WORKER_HISTORY_SUMMARY_51c824")))) return "worker";

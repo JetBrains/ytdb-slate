@@ -29,6 +29,19 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
+test("join publishes a script whose reply was not recorded", { timeout: 2000 }, async () => {
+	const facts: ScriptFact[] = [];
+	const scripts = createWorkerScripts(fact => facts.push(fact));
+	const input = { code: 'text("join result");', heartbeatMinutes: 3 };
+	const result = scriptReply("join result");
+	await scripts.submit(async () => result, undefined, () => {}, undefined, input);
+	assert.deepEqual(facts, []);
+	await scripts.join();
+	assert.deepEqual(facts, [{ number: 1, outcome: "success", cause: undefined, result, input }]);
+	await scripts.join();
+	assert.equal(facts.length, 1);
+});
+
 function fixture() {
 	const facts: ScriptFact[] = [];
 	const timers = new Set<() => void>();
