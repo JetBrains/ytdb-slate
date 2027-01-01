@@ -30,7 +30,6 @@ See the [reviewer input contract](../../docs/review-rules.md#reviewer-input-cont
 ## Review criteria
 
 ::ws-review-criteria Judge the change by each applicable principle in this list: P11, P13, P14, P15, P16, P17, P18, P19 and P20.
-Under P20, judge each line separately.
 The user can justify a line with evidence of a model failure.
 See the [design principles](../../docs/design-principles.md).
 Do not check the consistency record that `../../docs/design-principles.md::dp-workflow-consistency` requires.

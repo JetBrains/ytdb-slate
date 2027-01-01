@@ -278,7 +278,7 @@ test("the separation principle and changed review rules match their exact text",
     "tw-worker-read": "13b54331aa540e444f080a8244ea1f8cdd1cb6d1cf510c8f9efe0c8f196fdf3e",
     "ws-review-trigger": "154a7824a8d13868893d90a6bc6f077d5a99af6dacd18db65d72e84fadc4fe35",
     "ws-review-scope": "b1760d85d80bbd4c67360244c179f59fc3e0fe263ea9ba347e0b2eb98a6e3ee4",
-    "ws-review-criteria": "f560d395a936efed205ce40d1c0ae6bef64be9321e5d4dc7c5e0591be7d0fa66",
+    "ws-review-criteria": "cd52846627be6587c96f3ee43d471aa9e2d4a5dba1fabd1e6fac7c4f22660a9c",
   };
   for (const [id, digest] of Object.entries(expected)) {
     const rule = rules.get(id);
