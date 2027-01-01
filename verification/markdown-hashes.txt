@@ -22,13 +22,13 @@ fe1bd57951487f65dd180317348750ce119cf77b64f17f7f5c06f21e79710609  README.md
 
 5f6686d817765f099f6607804c71569511359bd9c882c1d25a92fa3ac0a4b802  docs/configuration.md
 
-d299f9a30998fe547cdff6ff321054c8df05fb8c28c5f08eb24861518c6746aa  docs/context-budget.md
+d5470b4f1e76b65177f9dfd48a7e0d5b1934a9cccd5455886f70b224ab5b20c8  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
 dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-format.md
 
-f2f94db3a5e5fcecdb1d527edc5092ac0f8de9a872f7618d417622c46df3f352  docs/design-principles.md
+9f907a5d3b9a8af2fd69fed5a370dbb933b5fd0919645517d7b05b271d185dc2  docs/design-principles.md
 
 177293a1498afc333012de497da49865675027233d1730f189582148f7ae9b6d  docs/diagram-rules.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-87dd547be330960988b7cc6986e9b0c1e78b8699c349dcad075fa9b8cc813626  verification/README.md
+c5598d3846354381944d96d0bc874d6e50ae7446f204b6fa7d2297db3000d2aa  verification/README.md

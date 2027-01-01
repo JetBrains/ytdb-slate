@@ -202,7 +202,7 @@ Authors may use any structure for workflow documents outside this set.
 The two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates) are exempt from P17.
 
 ::dp-rule-owner State each rule in one authoritative place, which is the source that governs the action.
-Refer to that place from elsewhere instead of restating the rule.
+Refer to that place from elsewhere instead of restating the rule, unless a check requires a copy.
 
 ::dp-rule-unit Give each rule a unique identifier across all Slate workflow documents.
 Identify one complete duty, normally one paragraph or list item.
