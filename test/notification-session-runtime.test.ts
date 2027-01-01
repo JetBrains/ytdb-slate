@@ -11,13 +11,6 @@ import { createAssistantMessageEventStream, type AssistantMessage } from "@earen
 import { registerNotificationEvents } from "../extension/notification-events.ts";
 import { bindNotificationSettings } from "../extension/notification-config.ts";
 import { NotificationDispatcher, type NotificationMessage } from "../extension/notification-dispatcher.ts";
-import { registerSlateHandoff } from "../extension/handoff.ts";
-import { registerSlateMode } from "../extension/mode.ts";
-import { SlateStore } from "../extension/state.ts";
-import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
-import { createBaseModelTracker } from "../extension/base-model.ts";
-import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
-import { InteractiveMode } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js";
 
 function deferred() {
 	let resolve!: () => void;
@@ -32,7 +25,7 @@ async function within<T>(promise: Promise<T>): Promise<T> {
 	finally { clearTimeout(timer); }
 }
 
-async function live(t: TestContext, before: ExtensionFactory, after: ExtensionFactory, options: { tool?: boolean; handoff?: boolean; persisted?: boolean } = {}) {
+async function live(t: TestContext, before: ExtensionFactory, after: ExtensionFactory, options: { tool?: boolean; persisted?: boolean } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "slate-notification-runtime-")), agent = join(root, "agent");
 	mkdirSync(agent);
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: null,
@@ -62,13 +55,6 @@ async function live(t: TestContext, before: ExtensionFactory, after: ExtensionFa
 		});
 		pi.on("session_start", (_event, ctx) => { events.retire(); events.start(config, ctx); });
 		pi.on("session_shutdown", events.retire); events.registerSettlement();
-		if (options.handoff) {
-			const store = new SlateStore(pi); store.orchestratorMode = true;
-			const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", effort: "off", capabilityRating: 40, costRating: 40, preferredProvider: "notification-offline", providers: { "notification-offline": "main" } }] } } } });
-			const hooks = registerSlateHandoff(pi, store, () => config, () => createBaseModelTracker({ warn: assert.fail }), () => logical, events.ownReplacement);
-			registerSlateMode(pi, store, hooks, () => config, () => EMPTY_WORKER_EXTENSION_SET);
-			pi.registerCommand("fixture-replacement", { handler: async (_args, ctx) => hooks.startHandoff(ctx) });
-		}
 	};
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
@@ -156,22 +142,6 @@ test("real newSession abort wait retires an open dialog before shutdown", { time
 // Pi exposes no final cancellation event for replacements Slate did not start.
 // Idle interactive input can restore policy while a later before-handler awaits a decision.
 // This approved limit is documented, not asserted as a suppression guarantee.
-test("real cancelled /fixture-replacement restores dialog notifications without a submission", { timeout: 5000 }, async (t) => {
-	let decisions = 0, inputs = 0;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("session_before_switch", () => { decisions++; return { cancel: true }; });
-		pi.on("input", () => { inputs++; });
-	}, { handoff: true });
-	const session = f.runtime.session;
-	await session.extensionRunner.emit({ type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm", title: "old dialog" });
-	await within(session.prompt("/fixture-replacement"));
-	assert.equal(decisions, 1); assert.equal(inputs, 0); assert.equal(f.runtime.session, session);
-	await f.flush(); assert.equal(f.delivered.length, 0, "old dialog cannot return");
-	await session.extensionRunner.emit({ type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm", title: "new dialog" });
-	await f.flush(); assert.equal(f.delivered.length, 1); assert.equal(f.delivered[0]!.title, "Input needed");
-	assert.equal(inputs, 0, "confirmation restores before any user input");
-});
-
 test("a tool dialog uses the final message replacement before turn_end", { timeout: 5000 }, async (t) => {
 	const entered = deferred(), gate = deferred();
 	let session: Awaited<ReturnType<typeof live>>["runtime"]["session"];
@@ -273,181 +243,10 @@ for (const operation of ["new", "fork"] as const) {
 	});
 }
 
-// These fixtures use Pi's editor submission and main-loop input code. Rendering is stubbed.
-function editorHost(f: Awaited<ReturnType<typeof live>>) {
-	const editor = { setText() {}, addToHistory() {}, async onSubmit(_text: string) {} };
-	const ui = Object.create(InteractiveMode.prototype);
-	Object.assign(ui, { runtimeHost: f.runtime, defaultEditor: editor, editor, ui: { requestRender() {} },
-		pendingUserInputs: [], flushPendingBashComponents() {}, updatePendingMessagesDisplay() {},
-		clearStatusIndicator() {}, showStatus() {}, showError() {}, getCrashExtensionHint() {},
-		recordCrash: () => false, stop() {}, chatContainer: { addChild() {} } });
-	ui.setupEditorSubmitHandler();
-	return { editor, ui };
-}
 const dialog = (session: Awaited<ReturnType<typeof live>>["runtime"]["session"], title: string) =>
 	session.extensionRunner.emit({ type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm", title });
 const dialogEnd = (session: Awaited<ReturnType<typeof live>>["runtime"]["session"], title: string) =>
 	session.extensionRunner.emit({ type: "ui_prompt_end", reason: "ui_prompt", kind: "confirm", title });
-
-test("a second Slate handoff owns its real idle wait before any replacement event", { timeout: 5000 }, async (t) => {
-	const firstEntered = deferred(), firstGate = deferred(), runEntered = deferred(), runGate = deferred();
-	const waitEntered = deferred(), secondEntered = deferred(), secondGate = deferred();
-	let decisions = 0, holdRun = true;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("agent_start", async () => { if (holdRun) { runEntered.resolve(); await runGate.promise; } });
-		pi.on("session_before_switch", async () => {
-			if (++decisions === 1) { firstEntered.resolve(); await firstGate.promise; }
-			else { secondEntered.resolve(); await secondGate.promise; }
-			return { cancel: true };
-		});
-	}, { handoff: true });
-	const session = f.runtime.session, first = session.prompt("/fixture-replacement");
-	let running: Promise<void> | undefined, second: Promise<void> | undefined;
-	try {
-		await within(firstEntered.promise);
-		running = session.prompt("hold the agent while another handoff waits"); await within(runEntered.promise);
-		assert.equal(session.isStreaming, true);
-		const realWait = session.waitForIdle;
-		t.mock.method(session, "waitForIdle", function (this: typeof session) { waitEntered.resolve(); return realWait.call(this); });
-		second = session.prompt("/fixture-replacement"); await within(waitEntered.promise);
-		assert.equal(decisions, 1, "the second request has not emitted session_before_switch");
-		firstGate.resolve(); await within(first);
-		assert.equal(session.isStreaming, true, "the second request still awaits the real agent run");
-		await dialog(session, "second handoff waiting for idle"); await f.flush();
-		assert.equal(f.delivered.length, 0, "the first cancellation cannot restore during the second idle wait");
-		await dialogEnd(session, "second handoff waiting for idle");
-		holdRun = false; runGate.resolve(); await within(running); await within(secondEntered.promise);
-		assert.equal(decisions, 2);
-		await within(session.prompt("idle input while the second replacement awaits a decision"));
-		await f.flush(); assert.equal(f.delivered.length, 0);
-		secondGate.resolve(); await within(second);
-		await dialog(session, "both handoffs cancelled"); await f.flush(); assert.equal(f.delivered.length, 1);
-	} finally {
-		holdRun = false; firstGate.resolve(); runGate.resolve(); secondGate.resolve();
-		await within(first); if (running) await within(running); if (second) await within(second);
-	}
-});
-
-test("streaming Slate handoff stays suspended across idle input until its result", { timeout: 5000 }, async (t) => {
-	const runEntered = deferred(), runGate = deferred(), entered = deferred(), gate = deferred();
-	let blockRun = true, resolved = false;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("agent_start", async () => { if (blockRun) { runEntered.resolve(); await runGate.promise; } });
-		pi.on("session_before_switch", async () => { entered.resolve(); await gate.promise; resolved = true; return { cancel: true }; });
-	}, { handoff: true });
-	const session = f.runtime.session, { editor, ui } = editorHost(f);
-	const mainLoop = (async () => {
-		await session.prompt("first run");
-		await f.runtime.session.prompt(await ui.getUserInput());
-	})();
-	let handoff: Promise<void> | undefined;
-	try {
-		await within(runEntered.promise); assert.equal(session.isStreaming, true);
-		handoff = editor.onSubmit("/fixture-replacement");
-		blockRun = false; runGate.resolve(); await within(entered.promise);
-		await editor.onSubmit("next human prompt"); await within(mainLoop); await f.flush();
-		assert.equal(resolved, false); assert.equal(f.delivered.length, 0);
-		await dialog(session, "pending handoff"); await f.flush(); assert.equal(f.delivered.length, 0);
-		await dialogEnd(session, "pending handoff");
-		gate.resolve(); await within(handoff);
-		assert.equal(resolved, true); assert.equal(f.runtime.session, session);
-		await dialog(session, "cancelled handoff"); await f.flush(); assert.equal(f.delivered.length, 1);
-	} finally { blockRun = false; runGate.resolve(); gate.resolve(); if (handoff) await within(handoff); await within(mainLoop); }
-});
-
-test("cancelled Slate handoff cannot restore while editor /new remains pending", { timeout: 5000 }, async (t) => {
-	const entered = deferred(), gate = deferred(); let decisions = 0, inputs = 0, firstResolved = false;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("session_before_switch", async () => {
-			if (++decisions === 1) { entered.resolve(); await gate.promise; firstResolved = true; }
-			return { cancel: true };
-		});
-		pi.on("input", () => { inputs++; });
-	}, { handoff: true });
-	const session = f.runtime.session, { editor, ui } = editorHost(f);
-	const mainLoop = (async () => { await session.prompt(await ui.getUserInput()); })();
-	const pending = editor.onSubmit("/new");
-	try {
-		await within(entered.promise); await editor.onSubmit("/fixture-replacement"); await within(mainLoop);
-		assert.equal(decisions, 2); assert.equal(inputs, 0); assert.equal(firstResolved, false);
-		await dialog(session, "pending /new"); await f.flush(); assert.equal(f.delivered.length, 0);
-		await dialogEnd(session, "pending /new");
-		gate.resolve(); await within(pending);
-		await dialog(session, "cancelled /new before input"); await f.flush(); assert.equal(f.delivered.length, 0);
-		await dialogEnd(session, "cancelled /new before input");
-		await within(session.prompt("next idle input")); await dialog(session, "after input"); await f.flush();
-		assert.equal(f.delivered.length, 1);
-	} finally { gate.resolve(); await within(pending); }
-});
-
-test("reverse overlap retains foreign suspension after the Slate request cancels", { timeout: 5000 }, async (t) => {
-	const entered = deferred(), gate = deferred(); let decisions = 0;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("session_before_switch", async () => {
-			if (++decisions === 1) { entered.resolve(); await gate.promise; }
-			return { cancel: true };
-		});
-	}, { handoff: true });
-	const session = f.runtime.session, { editor, ui } = editorHost(f);
-	const mainLoop = (async () => { await session.prompt(await ui.getUserInput()); })();
-	await editor.onSubmit("/fixture-replacement");
-	try {
-		await within(entered.promise); await within(editor.onSubmit("/new")); assert.equal(decisions, 2);
-		gate.resolve(); await within(mainLoop);
-		await dialog(session, "both cancelled"); await f.flush(); assert.equal(f.delivered.length, 0);
-		await dialogEnd(session, "both cancelled");
-		await within(session.prompt("next idle input")); await dialog(session, "after input"); await f.flush();
-		assert.equal(f.delivered.length, 1);
-	} finally { gate.resolve(); await within(mainLoop); }
-});
-
-for (const earlier of ["delay", "cancel"] as const) {
-	test(`Slate handoff ownership survives an earlier handler's ${earlier}`, { timeout: 5000 }, async (t) => {
-		const entered = deferred(), gate = deferred();
-		const f = await live(t, (pi) => {
-			pi.on("session_before_switch", async () => {
-				entered.resolve(); await gate.promise;
-				return earlier === "cancel" ? { cancel: true } : undefined;
-			});
-		}, (pi) => { pi.on("session_before_switch", () => ({ cancel: true })); }, { handoff: true });
-		const session = f.runtime.session, pending = session.prompt("/fixture-replacement");
-		try {
-			await within(entered.promise); gate.resolve(); await within(pending);
-			assert.equal(f.runtime.session, session);
-			await dialog(session, "after result"); await f.flush(); assert.equal(f.delivered.length, 1);
-		} finally { gate.resolve(); await within(pending); }
-	});
-}
-
-test("proceeding Slate handoff retires old waits and starts successor policy", { timeout: 5000 }, async (t) => {
-	const f = await live(t, () => {}, () => {}, { handoff: true }), outgoing = f.runtime.session;
-	await dialog(outgoing, "old dialog");
-	await within(outgoing.prompt("/fixture-replacement")); assert.notEqual(f.runtime.session, outgoing);
-	await f.flush(); assert.equal(f.delivered.length, 1, "only the successor's completed kickoff run notifies");
-	assert.match(f.delivered[0]!.body, /provider original/);
-	f.delivered.length = 0;
-	await dialog(f.runtime.session, "successor dialog"); await f.flush(); assert.equal(f.delivered.length, 1);
-});
-
-test("foreign proceed fences a late cancelled Slate handoff", { timeout: 5000 }, async (t) => {
-	const entered = deferred(), gate = deferred(); let decisions = 0, shutdowns = 0;
-	const f = await live(t, () => {}, (pi) => {
-		pi.on("session_before_switch", async () => {
-			if (++decisions === 1) { entered.resolve(); await gate.promise; return { cancel: true }; }
-			return undefined;
-		});
-		pi.on("session_shutdown", () => { shutdowns++; });
-	}, { handoff: true });
-	const outgoing = f.runtime.session, { editor, ui } = editorHost(f);
-	const mainLoop = (async () => { await outgoing.prompt(await ui.getUserInput()); })();
-	await editor.onSubmit("/fixture-replacement");
-	try {
-		await within(entered.promise); await within(editor.onSubmit("/new"));
-		assert.equal(shutdowns, 1); assert.notEqual(f.runtime.session, outgoing);
-		gate.resolve(); await within(mainLoop); await f.flush(); assert.equal(f.delivered.length, 0);
-		await dialog(f.runtime.session, "successor dialog"); await f.flush(); assert.equal(f.delivered.length, 1);
-	} finally { gate.resolve(); await within(mainLoop); }
-});
 
 for (const cancel of [true, false]) {
 	test(`another extension's replacement command ${cancel ? "cancels until idle input" : "proceeds to fresh policy"}`, { timeout: 5000 }, async (t) => {
@@ -456,7 +255,7 @@ for (const cancel of [true, false]) {
 			pi.registerCommand("other-new", { description: "Replace the fixture session", handler: async (_args, ctx) => {
 				result = await ctx.newSession();
 			} });
-		}, (pi) => { pi.on("session_before_switch", () => { decisions++; return cancel ? { cancel: true } : undefined; }); }, { handoff: true });
+		}, (pi) => { pi.on("session_before_switch", () => { decisions++; return cancel ? { cancel: true } : undefined; }); });
 		const outgoing = f.runtime.session;
 		await dialog(outgoing, "old dialog"); await within(outgoing.prompt("/other-new"));
 		assert.equal(decisions, 1); assert.equal(result?.cancelled, cancel);
@@ -512,37 +311,51 @@ test("a foreign replacement retires notifications while another foreign result i
 });
 
 for (const origin of ["inside", "outside"] as const) {
-	test(`a foreign timer ${origin} the Slate handoff context keeps replacement policy suspended`, { timeout: 5000 }, async (t) => {
-		const entered = deferred(), gate = deferred(), foreignEntered = deferred(), foreignGate = deferred();
-		let captured: ExtensionCommandContext | undefined, decisions = 0;
-		let timer: NodeJS.Timeout | undefined, foreign: Promise<{ cancelled: boolean }> | undefined;
-		const schedule = () => { timer = setTimeout(() => { foreign = captured!.newSession(); }, 0); };
-		const f = await live(t, (pi) => {
-			pi.registerCommand("capture", { description: "Capture the fixture command context", handler: async (_args, ctx) => { captured = ctx; } });
+	test(`two cancelled replacements keep notifications suspended with a timer started ${origin} the first handler`, { timeout: 5000 }, async t => {
+		const entered = deferred(), firstGate = deferred(), secondEntered = deferred(), secondGate = deferred();
+		let captured!: ExtensionCommandContext, count = 0;
+		let timer: NodeJS.Timeout | undefined, second: Promise<{ cancelled: boolean }> | undefined;
+		const schedule = () => { timer = setTimeout(() => { second = captured.newSession(); }, 0); };
+		const f = await live(t, pi => {
+			pi.registerCommand("capture", { handler: async (_args, ctx) => { captured = ctx; } });
 			pi.on("session_before_switch", () => { if (origin === "inside" && !timer) schedule(); });
-		}, (pi) => {
+		}, pi => {
 			pi.on("session_before_switch", async () => {
-				if (++decisions === 1) { entered.resolve(); await gate.promise; }
-				else { foreignEntered.resolve(); await foreignGate.promise; }
+				if (++count === 1) { entered.resolve(); await firstGate.promise; }
+				else { secondEntered.resolve(); await secondGate.promise; }
 				return { cancel: true };
 			});
-		}, { handoff: true });
-		const session = f.runtime.session; await within(session.prompt("/capture"));
-		const handoff = session.prompt("/fixture-replacement");
+		});
+		const session = f.runtime.session;
+		await within(session.prompt("/capture"));
+		const first = captured.newSession();
 		try {
-			await within(entered.promise); if (origin === "outside") schedule();
-			await within(foreignEntered.promise); assert.equal(decisions, 2);
-			gate.resolve(); await within(handoff); assert.equal(f.runtime.session, session);
-			await dialog(session, "foreign timer replacement still pending"); await f.flush();
-			assert.equal(f.delivered.length, 0, "only the first before-event belongs to the Slate request");
-			await dialogEnd(session, "foreign timer replacement still pending");
-			foreignGate.resolve(); assert.equal((await within(foreign!)).cancelled, true);
-			await dialog(session, "foreign timer cancelled before input"); await f.flush(); assert.equal(f.delivered.length, 0);
-			await dialogEnd(session, "foreign timer cancelled before input");
-			await within(session.prompt("next idle interactive input")); await f.flush(); assert.equal(f.delivered.length, 1);
+			await within(entered.promise);
+			if (origin === "outside") schedule();
+			await within(secondEntered.promise);
+			assert.equal(count, 2);
+			firstGate.resolve();
+			assert.equal((await within(first)).cancelled, true);
+			assert.equal(f.runtime.session, session);
+			await dialog(session, "second replacement still pending");
+			await f.flush();
+			assert.equal(f.delivered.length, 0);
+			await dialogEnd(session, "second replacement still pending");
+			secondGate.resolve();
+			assert.equal((await within(second!)).cancelled, true);
+			await dialog(session, "second replacement cancelled before input");
+			await f.flush();
+			assert.equal(f.delivered.length, 0);
+			await dialogEnd(session, "second replacement cancelled before input");
+			await within(session.prompt("next idle interactive input"));
+			await f.flush();
+			assert.equal(f.delivered.length, 1);
 		} finally {
-			if (timer) clearTimeout(timer); gate.resolve(); foreignGate.resolve();
-			await within(handoff); if (foreign) await within(foreign);
+			if (timer) clearTimeout(timer);
+			firstGate.resolve();
+			secondGate.resolve();
+			await within(first);
+			if (second) await within(second);
 		}
 	});
 }
@@ -577,25 +390,18 @@ for (const operation of ["fork", "resume", "import"] as const) {
 	}
 }
 
-test("Slate handoff restores after an exception before teardown", { timeout: 5000 }, async (t) => {
-	const f = await live(t, () => {}, () => {}, { handoff: true }), session = f.runtime.session;
-	const teardown = t.mock.method(f.runtime as unknown as { teardownCurrent(): Promise<void> }, "teardownCurrent", async () => {
-		throw new Error("fixture before teardown");
-	});
-	await dialog(session, "old dialog");
-	await within(session.prompt("/fixture-replacement"));
-	assert.equal(teardown.mock.callCount(), 1); assert.equal(f.runtime.session, session);
-	await f.flush(); assert.equal(f.delivered.length, 0);
-	await dialog(session, "after exception"); await f.flush(); assert.equal(f.delivered.length, 1);
-});
-
 for (const operation of ["shutdown", "reload"] as const) {
-	test(`real ${operation} fences a late Slate result`, { timeout: 5000 }, async (t) => {
+	test(`real ${operation} fences a late replacement result`, { timeout: 5000 }, async (t) => {
 		const entered = deferred(), gate = deferred();
-		const f = await live(t, () => {}, (pi) => {
+		let captured!: ExtensionCommandContext;
+		const f = await live(t, pi => {
+			pi.registerCommand("capture", { handler: async (_args, ctx) => { captured = ctx; } });
+		}, (pi) => {
 			pi.on("session_before_switch", async () => { entered.resolve(); await gate.promise; return { cancel: true }; });
-		}, { handoff: true });
-		const session = f.runtime.session, pending = session.prompt("/fixture-replacement");
+		});
+		const session = f.runtime.session;
+		await within(session.prompt("/capture"));
+		const pending = captured.newSession();
 		try {
 			await within(entered.promise);
 			if (operation === "shutdown") await f.runtime.dispose();

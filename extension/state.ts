@@ -214,9 +214,9 @@ export interface SlateSnapshot {
 	sourceChange?: string;
 	orchestratorMode: boolean;
 	paused: boolean;
-	pauseReason?: "context-budget" | "adoption";
+	pauseReason?: "context-budget";
 	workerCostUsd: number;
-	carriedCostUsd: number; // orchestrator spend banked from ancestor sessions at handoff
+	carriedCostUsd: number; // Saved orchestrator cost from earlier sessions.
 }
 
 /**
@@ -912,7 +912,7 @@ export interface SlateConfig {
 	workerPromptDocs?: string[]; // role-guideline docs appended to worker system prompts (source-relative paths resolved by config.ts)
 	workflow?: WorkflowConfig | SanitizedWorkflowConfig; // raw or session-sanitized workflow controls (both default false)
 	modelFailover?: unknown; // legacy key, ignored visibly by logical policy resolution
-	preserveGlobalModelDefault?: boolean; // restore the user's GLOBAL pi model defaults (defaultProvider/defaultModel/defaultThinkingLevel) after a slate-initiated model switch — failover and handoff adoption (default true; only an explicit false disables it) — see model-default.ts
+	preserveGlobalModelDefault?: boolean; // restore the user's GLOBAL pi model defaults (defaultProvider/defaultModel/defaultThinkingLevel) after a slate-initiated model switch — main recovery (default true; only an explicit false disables it) — see model-default.ts
 	doctrineExtraPath?: string; // source-relative markdown appended to the orchestrator doctrine
 	reviewPerspectivesPath?: string; // source-relative markdown with additional review perspectives
 	router?: LogicalRouterConfig; // trusted logical-model policy, validated as one blocking unit
@@ -940,9 +940,9 @@ export class SlateStore {
 	runtimeFolder = createRuntimeStorageFolder();
 	startRuntime(): void { this.runtimeFolder = createRuntimeStorageFolder(); }
 	orchestratorMode = false;
-	/** When true with orchestratorMode (context budget exceeded), the pi input hook refuses new user prompts. Worker dispatch and the owner's slate_log stay open for handoff preparation. */
+	/** When true with orchestratorMode, Pi refuses user prompts. Worker dispatch and the owner's slate_log stay available. */
 	paused = false;
-	pauseReason: "context-budget" | "adoption" | undefined;
+	pauseReason: "context-budget" | undefined;
 	/**
 	 * Cumulative USD spend of worker threads this session. Includes the episode
 	 * compressor's LLM calls, so the "workers" figure shown in the status line covers
@@ -1078,8 +1078,7 @@ export class SlateStore {
 
 	/**
 	 * Replace all state with a snapshot (undefined clears), dropping records
-	 * whose files vanished. Shared by restore() and the cross-session handoff
-	 * adoption in handoff.ts.
+	 * whose files vanished.
 	 */
 	adoptSnapshot(latest: SlateSnapshot | undefined, ctx: ExtensionContext): void {
 		this.recordAdmission.invalidate();
@@ -1099,7 +1098,7 @@ export class SlateStore {
 
 		this.orchestratorMode = latest.orchestratorMode ?? false;
 		this.paused = latest.paused ?? false;
-		this.pauseReason = latest.pauseReason === "context-budget" || latest.pauseReason === "adoption" ? latest.pauseReason : undefined;
+		this.pauseReason = latest.pauseReason === "context-budget" ? latest.pauseReason : undefined;
 		// ?? 0: old snapshots lack the cost fields.
 		this.workerCostUsd = latest.workerCostUsd ?? 0;
 		this.carriedCostUsd = latest.carriedCostUsd ?? 0;

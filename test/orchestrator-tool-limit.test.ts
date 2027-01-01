@@ -40,7 +40,7 @@ function harness(initial: string[], options: { seedDefault?: boolean; registered
 	const store = new SlateStore(api as unknown as ExtensionAPI);
 	registerSlateMode(
 		api as unknown as ExtensionAPI, store,
-		{ startHandoff: async () => {}, effectiveContextBudget: () => undefined },
+		{ effectiveContextBudget: () => undefined },
 		() => ({ orchestratorModeDefault: options.seedDefault, workflow: sanitizeWorkflowConfig(options, assert.fail) }),
 		() => EMPTY_WORKER_EXTENSION_SET,
 	);
@@ -76,7 +76,7 @@ test("real official codemode stays outside the orchestrator tool limit", { timeo
 				{ name: "orchestrator", factory(pi) {
 					const store = new SlateStore(pi);
 					store.orchestratorMode = true;
-					registerSlateMode(pi, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
+					registerSlateMode(pi, store, { effectiveContextBudget: () => undefined },
 						() => ({}), () => EMPTY_WORKER_EXTENSION_SET);
 				} },
 			] });
@@ -100,7 +100,7 @@ test("record tool collisions report a diagnostic and keep the first registration
 	const slate = { name: "slate", factory(pi: ExtensionAPI) {
 		const store = new SlateStore(pi);
 		store.orchestratorMode = true;
-		registerSlateMode(pi, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
+		registerSlateMode(pi, store, { effectiveContextBudget: () => undefined },
 			() => ({}), () => EMPTY_WORKER_EXTENSION_SET);
 	} };
 	const other = { name: "other", factory(pi: ExtensionAPI) {

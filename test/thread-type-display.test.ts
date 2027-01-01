@@ -126,7 +126,7 @@ test("mode refresh keeps pause on the status line and does not add a widget in R
   registerSlateMode(
     pi,
     store,
-    { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
+    { effectiveContextBudget: (window: number) => window },
     () => ({ writing }),
     () => EMPTY_WORKER_EXTENSION_SET,
     undefined, undefined, undefined, undefined, undefined, undefined, panel.setMode,
@@ -150,8 +150,8 @@ test("mode refresh keeps pause on the status line and does not add a widget in R
   store.save();
   const base = `${plain} ⋅ writing 0 fail, 0 style / 10 turns`;
   assert.deepEqual(statuses.at(-1), { key: "slate", text: base });
-  for (const reason of ["context-budget", "adoption"] as const) {
-    store.pauseReason = reason;
+  {
+    store.pauseReason = "context-budget";
     store.paused = true;
     store.save();
     assert.deepEqual(statuses.at(-1), { key: "slate", text: base.replace("slate: orchestrator", "slate: orchestrator ⋅ ⛔ PAUSED — waiting for handoff") });
@@ -177,7 +177,7 @@ test("TUI status themes each segment and hides writing without showStatus", asyn
   store.orchestratorMode = true;
   const writing = { showStatus: false };
   registerSlateMode(pi, store,
-    { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
+    { effectiveContextBudget: (window: number) => window },
     () => ({ writing }), () => EMPTY_WORKER_EXTENSION_SET);
   const sessionStart = handlers.get("session_start");
   assert.ok(sessionStart);
@@ -202,8 +202,8 @@ test("TUI status themes each segment and hides writing without showStatus", asyn
   store.save();
   const withWriting = `${base} ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>`;
   assert.deepEqual(statuses.at(-1), { key: "slate", text: withWriting });
-  for (const reason of ["context-budget", "adoption"] as const) {
-    store.pauseReason = reason;
+  {
+    store.pauseReason = "context-budget";
     store.paused = true;
     store.save();
     assert.deepEqual(statuses.at(-1), {
@@ -253,7 +253,7 @@ function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg" |
     sessionManager: { getBranch: () => [], getEntries: () => [] },
   } as unknown as ExtensionContext;
   registerSlateMode(pi, store,
-    { startHandoff: async () => {}, effectiveContextBudget: (window: number) => window },
+    { effectiveContextBudget: (window: number) => window },
     () => ({ writing }), () => EMPTY_WORKER_EXTENSION_SET);
   const sessionStart = handlers.get("session_start");
   assert.ok(sessionStart);

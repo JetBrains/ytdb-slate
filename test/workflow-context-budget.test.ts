@@ -304,7 +304,7 @@ async function render(publishing: boolean): Promise<string> {
   const store = new SlateStore(api as unknown as ExtensionAPI);
   store.orchestratorMode = true;
   store.currentChange = "change-20261016T000000Z-00000000000000000000000000000000";
-  registerSlateMode(api as unknown as ExtensionAPI, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
+  registerSlateMode(api as unknown as ExtensionAPI, store, { effectiveContextBudget: () => undefined } as any,
     () => ({ workflow: { draftPRs: publishing, followUpIssues: false, routingRecommendations: false } }),
     () => EMPTY_WORKER_EXTENSION_SET, () => createLogicalRuntime({ trusted: true, documentationDirectory: directory }));
   const result = await handlers.get("before_agent_start")({ systemPrompt: "" }, { cwd: scratch, isProjectTrusted: () => true } as unknown as ExtensionContext);

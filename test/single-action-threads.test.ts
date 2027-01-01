@@ -27,7 +27,6 @@ import { actionTemporaryMessage, ACTION_TEMPORARY_MESSAGE_TYPE, MAX_CONTEXT_EPIS
 import { openWorkerSession, type WorkerSession, changeGuidance, isJudgementThreadType, workerSystemPromptBlocks, WORKER_REQUEST_CONTRACT_ERROR, type WorkerRequestContract } from "../extension/worker.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 import { registerSlateHandoff } from "../extension/handoff.ts";
-import { createBaseModelTracker } from "../extension/base-model.ts";
 
 const gateCleanup = new WeakMap<TestContext, () => void>();
 
@@ -5120,45 +5119,6 @@ test("independent terminal save warning limits the episode storage error", { tim
   }
 });
 
-test("handoff takes its snapshot after blocking worker cleanup", { timeout: 3_000 }, async (t) => {
-  const f = startFixture(t), closing = f.gate();
-  f.hooks.closing = closing.hold;
-  let tool!: ToolDefinition;
-  const pi = { on() {}, appendEntry() {}, registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as unknown as ExtensionAPI;
-  registerSlateTools(pi, f.store, () => f.manager);
-  const handoff = registerSlateHandoff(pi, f.store, () => f.manager.getConfig(), () => createBaseModelTracker({ warn() {} }));
-  const parent = SessionManager.inMemory(f.ctx.cwd), successor = SessionManager.inMemory(f.ctx.cwd);
-  const running = f.joinOnCleanup(Promise.resolve(tool.execute("blocking", f.opts, undefined, undefined, f.ctx as ExtensionToolContext)));
-  await closing.entered;
-  let idle = false, idleChecks = 0;
-  void running.then(() => { idle = true; }, () => {});
-  const slotsAtSnapshot: number[] = [];
-  const readSnapshot = f.store.snapshot.bind(f.store);
-  t.mock.method(f.store, "snapshot", () => {
-    slotsAtSnapshot.push(f.internals.semaphore.active);
-    return readSnapshot();
-  });
-  const ctx = {
-    ...f.ctx, sessionManager: parent, isProjectTrusted: () => false, isIdle: () => idle,
-    async waitForIdle() { idleChecks++; await running; },
-    async newSession(options: { setup(session: SessionManager): Promise<void> }) {
-      assert.equal(f.internals.semaphore.active, 0, "handoff reached the snapshot before blocking cleanup ended");
-      await options.setup(successor);
-      return { cancelled: false };
-    },
-  } as unknown as ExtensionCommandContext;
-  const transfer = f.joinOnCleanup(handoff.startHandoff(ctx));
-  await nextTurn();
-  assert.equal(idleChecks, 1);
-  assert.deepEqual(successor.getEntries(), []);
-  assert.deepEqual(slotsAtSnapshot, []);
-  closing.release();
-  await transfer;
-  assert.deepEqual(slotsAtSnapshot, [0]);
-  const entry = successor.getEntries().find((item) => item.type === "custom" && item.customType === "slate-handoff");
-  assert.ok(entry?.type === "custom");
-  assert.partialDeepStrictEqual(entry.data, { snapshot: { threads: [{ id: "t1", status: "successful" }] } });
-});
 
 test("hard reset saves the finished worker after blocking cleanup", { timeout: 3000 }, async t => {
   let session!: SessionManager;
@@ -5175,7 +5135,7 @@ test("hard reset saves the finished worker after blocking cleanup", { timeout: 3
     registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; },
   } as unknown as ExtensionAPI;
   registerSlateTools(pi, f.store, () => f.manager);
-  const handoff = registerSlateHandoff(pi, f.store, () => f.manager.getConfig(), () => createBaseModelTracker({ warn() {} }));
+  const handoff = registerSlateHandoff(pi, f.store, () => f.manager.getConfig());
   t.after(() => handoff.endReset());
   const worker = f.joinOnCleanup(Promise.resolve(tool.execute("blocking", f.opts, undefined, undefined, f.ctx as ExtensionToolContext)));
   await closing.entered;

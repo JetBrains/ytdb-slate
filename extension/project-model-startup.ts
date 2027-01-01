@@ -44,8 +44,6 @@ export async function applyPrivateProjectModel(
 	// The file header identifies a fork child even when Pi reopens it.
 	if (event.reason === "startup" && session.getSessionFile() && session.getHeader()?.parentSession) return;
 	const entries = session.getEntries();
-	if (entries.some((entry) => entry?.type === "custom" && entry.customType === "slate-handoff" &&
-		(entry.data as { sessionId?: unknown } | null)?.sessionId === session.getSessionId())) return;
 	// A damaged message still counts because the session is not provably empty.
 	if (entries.some((entry) => entry?.type === "message" || entry?.type === "custom_message" ||
 		entry?.type === "compaction" || (entry?.type === "branch_summary" && entry.summary))) return;

@@ -69,7 +69,7 @@ function extensionContext(cwd: string, warnings: string[] = [], trusted = true):
   } as unknown as ExtensionContext;
 }
 
-async function renderDoctrine(runtime: Readonly<LogicalRuntime> | null = createLogicalRuntime({ trusted: true }), config: SlateConfig = {}, trusted = true, paused = false, model?: { provider: string; id: string }, extensions = EMPTY_WORKER_EXTENSION_SET, change?: { current?: string; source?: string; legacy?: boolean }, register = registerSlateMode, pauseReason?: "context-budget" | "adoption"): Promise<string> {
+async function renderDoctrine(runtime: Readonly<LogicalRuntime> | null = createLogicalRuntime({ trusted: true }), config: SlateConfig = {}, trusted = true, paused = false, model?: { provider: string; id: string }, extensions = EMPTY_WORKER_EXTENSION_SET, change?: { current?: string; source?: string; legacy?: boolean }, register = registerSlateMode, pauseReason?: "context-budget"): Promise<string> {
   const api = new FakeExtensionApi();
   const store = new SlateStore(api as unknown as ExtensionAPI);
   store.orchestratorMode = true;
@@ -83,7 +83,7 @@ async function renderDoctrine(runtime: Readonly<LogicalRuntime> | null = createL
     api as unknown as ExtensionAPI,
     store,
     {
-      startHandoff: async () => {},
+
       effectiveContextBudget: () => undefined,
     } as any,
     () => config,
@@ -362,7 +362,7 @@ test("effective command reads current preferences without policy or provider wor
   registerSlateMode(
     api as unknown as ExtensionAPI,
     store,
-    { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
+    { effectiveContextBudget: () => undefined } as any,
     () => ({}),
     () => EMPTY_WORKER_EXTENSION_SET,
     () => runtime,
@@ -945,7 +945,7 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
   registerSlateMode(
     api as unknown as ExtensionAPI,
     store,
-    { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
+    { effectiveContextBudget: () => undefined } as any,
     () => ({}),
     () => EMPTY_WORKER_EXTENSION_SET,
     () => undefined,
@@ -965,7 +965,7 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
   registerSlateMode(
     configuredApi as unknown as ExtensionAPI,
     configuredStore,
-    { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
+    { effectiveContextBudget: () => undefined } as any,
     () => ({ writing: { remindTurns: 6 } }),
     () => EMPTY_WORKER_EXTENSION_SET,
     () => undefined,
@@ -992,11 +992,10 @@ Stop saves on failure or unknown result. Explain it in the brief.
 Say "not written" only for proved no-write.
 Start the brief with the recovery stop and pending repair steps.
 Give goal, thread states with episode ids and next actions.`;
-  for (const reason of [undefined, "context-budget", "adoption"] as const) {
+  for (const reason of [undefined, "context-budget"] as const) {
     const paused = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
     assert.ok(paused.startsWith(running));
     const addendum = paused.slice(running.length);
-    if (reason === "adoption") { assert.equal(addendum, ""); continue; }
     assert.deepEqual([addendum.length, addendum.split("\n").length], reason === "context-budget" ? [496, 12] : [485, 13]);
     assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
     assert.equal(addendum, expected + (reason === "context-budget"
@@ -1012,7 +1011,7 @@ test("turning slate off clears both the pause and its cause", { timeout: 5000 },
   store.orchestratorMode = true;
   store.paused = true;
   store.pauseReason = "context-budget";
-  registerSlateMode(api as unknown as ExtensionAPI, store, { startHandoff: async () => {} } as any, () => ({}), () => EMPTY_WORKER_EXTENSION_SET, () => undefined);
+  registerSlateMode(api as unknown as ExtensionAPI, store, {} as any, () => ({}), () => EMPTY_WORKER_EXTENSION_SET, () => undefined);
   await api.commands.get("slate")!.handler("off", extensionContext("/tmp") as any);
   assert.equal(store.paused, false);
   assert.equal(store.pauseReason, undefined);

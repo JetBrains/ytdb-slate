@@ -27,7 +27,6 @@ export const RECORD_WRITE_REASONS = Object.freeze([
 	"missing or unsafe record file",
 	"open owned change required",
 	"orchestrator mode required",
-	"ownership transfer active",
 	"publication comparison failed",
 	"record already exists",
 	"record check failed",
@@ -69,11 +68,10 @@ export class RecordWriteError extends Error {
 export class RecordAdmission {
 	private readonly queues = new Map<string, { tail: Promise<void>; generation: number }>();
 	private active = 0;
-	private transitioning = false;
 	private epoch = 0;
 
 	assertIdle(): void {
-		if (this.active || this.transitioning) throw new Error("Slate cannot change ownership while a record operation or transfer is active.");
+		if (this.active) throw new Error("Slate cannot change ownership while a record operation or transfer is active.");
 	}
 
 	invalidate(): void {
@@ -81,18 +79,11 @@ export class RecordAdmission {
 		this.epoch++;
 	}
 
-	beginTransfer(): () => void {
-		this.invalidate();
-		this.transitioning = true;
-		return () => { this.transitioning = false; };
-	}
-
 	async run<T>(store: SlateStore, sessionId: () => string, name: string, signal: AbortSignal | undefined,
 		write: (folder: string, source: string | undefined, recheck: () => void) => T | Promise<T>): Promise<T> {
 		if (!store.orchestratorMode) throw new RecordWriteError("orchestrator mode required");
 		const { currentChange: folder, changeOwnerSessionId: owner, sourceChange: source } = store;
 		if (!isChangeFolder(folder) || !owner || owner !== sessionId()) throw new RecordWriteError("open owned change required");
-		if (this.transitioning) throw new RecordWriteError("ownership transfer active");
 		const epoch = this.epoch;
 		const key = `${folder}/${name}`;
 		const queue = this.queues.get(key) ?? { tail: Promise.resolve(), generation: 0 };
@@ -106,7 +97,7 @@ export class RecordAdmission {
 		try {
 			if (queue.generation !== generation) throw new RecordWriteError("earlier write is unknown");
 			const recheck = () => {
-				if (this.transitioning || this.epoch !== epoch || !store.orchestratorMode || store.currentChange !== folder ||
+				if (this.epoch !== epoch || !store.orchestratorMode || store.currentChange !== folder ||
 					store.changeOwnerSessionId !== owner || store.sourceChange !== source || sessionId() !== owner) {
 					throw new RecordWriteError("change ownership changed");
 				}

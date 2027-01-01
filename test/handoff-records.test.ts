@@ -31,7 +31,7 @@ for (const scenario of ["root only", "subtree first", "unknown subtree result"])
       sendMessage(message: { content: string }) { pause = message.content; } } as unknown as ExtensionAPI;
     const store = new SlateStore(pi);
     Object.assign(store, { orchestratorMode: true, currentChange: folder, changeOwnerSessionId: "owner" });
-    const handoff = registerSlateHandoff(pi, store, () => ({ contextBudget: { tokens: 100 } }), () => ({}) as never);
+    const handoff = registerSlateHandoff(pi, store, () => ({ contextBudget: { tokens: 100 } }));
     registerSlateMode(pi, store, handoff, () => ({}), () => EMPTY_WORKER_EXTENSION_SET);
     const ctx = { cwd, hasUI: false, sessionManager: { getSessionId: () => "owner" } } as unknown as ExtensionToolContext;
     assert.deepEqual(await hooks.get("session_before_compact")({reason: "threshold"}, ctx), { cancel: true });
@@ -79,35 +79,18 @@ for (const scenario of ["root only", "subtree first", "unknown subtree result"])
   });
 }
 
-test("handoff keeps recovery steps at the front of the retained brief", { timeout: 5000 }, async t => {
+test("a budget pause asks for recovery steps first in the brief", { timeout: 5000 }, async t => {
   const cwd = mkdtempSync(join(tmpdir(), "slate-handoff-brief-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const parent = SessionManager.inMemory(cwd);
-  const successor = SessionManager.inMemory(cwd);
   const hooks = new Map();
   let pause = "";
   const pi = { on: hooks.set.bind(hooks), appendEntry() {}, sendMessage(message: { content: string }) { pause = message.content; } } as unknown as ExtensionAPI;
   const store = new SlateStore(pi);
   store.orchestratorMode = true;
-  const handoff = registerSlateHandoff(pi, store, () => ({}), () => ({}) as never);
-  const stop = "Pause affected work. The write could not be verified. Inspect after stop confirmation. Log the result first.\n";
-  const ctx = {
-    cwd, hasUI: false, isProjectTrusted: () => false, sessionManager: parent, waitForIdle: async () => {},
-    newSession: async (options: { setup(manager: typeof successor): Promise<void> }) => {
-      await options.setup(successor);
-      return { cancelled: false };
-    },
-  } as unknown as Parameters<typeof handoff.startHandoff>[0];
+  registerSlateHandoff(pi, store, () => ({}));
+  const ctx = { cwd, hasUI: false, sessionManager: SessionManager.inMemory(cwd) };
   await hooks.get("session_before_compact")({ reason: "threshold" }, ctx);
   assert.equal(store.paused, true);
-  parent.appendMessage({ role: "assistant", content: [{ type: "text", text: stop + "Thread details. ".repeat(450) + "END OF BRIEF" }] } as Parameters<typeof parent.appendMessage>[0]);
-  await handoff.startHandoff(ctx);
-  const entry = successor.getBranch().find(item => item.type === "custom" && item.customType === "slate-handoff");
-  assert.ok(entry?.type === "custom");
-  const { kickoff } = entry.data as { kickoff: string };
-  assert.ok(kickoff.includes(stop));
-  assert.match(kickoff, /\[\.\.\. brief truncated\]/);
-  assert.ok(!kickoff.includes("END OF BRIEF"));
   assert.match(pause, /Put the recovery stop and pending repair steps first in the brief/);
 });
 

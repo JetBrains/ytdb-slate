@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices,
-	CURRENT_SESSION_VERSION, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, type AgentSession, type ExtensionAPI,
+	CURRENT_SESSION_VERSION, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, type AgentSession,
 	type ExtensionContext, type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import { createBaseModelTracker, type BaseModelTracker } from "../extension/base-model.ts";
@@ -47,7 +47,7 @@ const timeout = { timeout: 10000 };
 
 async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 	sessionCase: boolean | "reopened-fork" | "damaged-message" = false,
-	prepare?: (cwd: string) => SessionManager) {
+	prepare?: (cwd: string) => SessionManager, mapInitial = true) {
 	const slate = await loadSlate();
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "slate-project-model-entry-")));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -66,7 +66,7 @@ async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 	writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
 		orchestratorModeDefault,
 		router: { models: { include: [], add: [
-			{ model: "initial-model", providers: { [provider]: "initial" }, preferredProvider: provider, effort: "low", capabilityRating: 40, costRating: 40, guidelines: [], cautions: [] },
+			...(mapInitial ? [{ model: "initial-model", providers: { [provider]: "initial" }, preferredProvider: provider, effort: "low", capabilityRating: 40, costRating: 40, guidelines: [], cautions: [] }] : []),
 			{ model: "stored-model", providers: { [provider]: "stored" }, preferredProvider: provider, effort: "medium", capabilityRating: 40, costRating: 40, guidelines: [], cautions: [] },
 		] } },
 	}));
@@ -370,35 +370,6 @@ test("a real Pi append failure after model assignment warns and seeds the live s
 	assert.deepEqual(f.errors, []);
 });
 
-test("the preference excludes successor records, not a plain new session after either adoption outcome", timeout, async (t) => {
-	const f = await fixture(t, false);
-	await f.bind();
-	f.save("medium");
-	for (const valid of [true, false]) {
-		f.notices.length = 0;
-		f.events.length = 0;
-		const snapshot = new SlateStore({} as ExtensionAPI).snapshot();
-		const result = await f.runtime.newSession({ setup: async (successor) => {
-			successor.appendCustomEntry("slate-handoff", {
-				sessionId: successor.getSessionId(), snapshot: valid ? snapshot : null,
-				model: { provider, id: "initial" }, thinkingLevel: "low", logicalModel: "initial-model",
-			});
-		} });
-		assert.equal(result.cancelled, false);
-		assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
-		assert.ok(!f.notices.some(([message]) => message.includes("private project model")));
-		assert.ok(!f.events.includes("stored"));
-		assert.equal(f.notices.some(([message]) => message.includes("invalid successor handoff state")), !valid);
-		assert.equal(f.runtime.session.sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "slate-state"), valid);
-		f.notices.length = 0;
-		await f.runtime.newSession();
-		assert.deepEqual(tracked(), [stored, "medium", "stored-model"]);
-		assert.deepEqual(f.events, ["stored"]);
-		assert.ok(f.notices.some(([message, severity]) => message === notice("medium") && severity === "info"));
-	}
-	assert.deepEqual(f.errors, []);
-});
-
 test("completed session keeps its records, cost and Pi model across open, reload and copies", timeout, async (t) => {
 	const folder = `change-20261008T000000Z-${"1".repeat(32)}`;
 	const source = `change-20261008T000000Z-${"2".repeat(32)}`;
@@ -427,8 +398,7 @@ test("completed session keeps its records, cost and Pi model across open, reload
 		session.appendModelChange(provider, "initial");
 		session.appendThinkingLevelChange("low");
 		early = session.appendCustomEntry("slate-handoff", { sessionId: owner, model: { provider, id: "initial" },
-			thinkingLevel: "low", logicalModel: "initial-model", kickoff: "Continue the work", summaryVisible: false, snapshot: { ...expected, threads: [], episodes: [],
-				currentChange: undefined, changeOwnerSessionId: undefined, sourceChange: undefined } });
+			thinkingLevel: "low", logicalModel: "initial-model", kickoff: "Continue the work", summaryVisible: false, snapshot: { ...expected, threads: expected.threads.slice(0, 1), episodes: expected.episodes.slice(0, 1) } });
 		session.appendCustomEntry("slate-state", { ...expected, paused: true, pauseReason: "adoption" });
 		session.appendCustomEntry("slate-state", { ...expected, workerCostUsd: 1, carriedCostUsd: 3 });
 		session.appendCustomMessageEntry("slate-kickoff-claimed", "", false, { sessionId: owner });
@@ -493,6 +463,11 @@ test("completed session keeps its records, cost and Pi model across open, reload
 	assert.equal(workerAtRestore, 2, "ordinary restore must keep the worker cost before the first saved state");
 	assert.equal(carriedAtRestore, 4, "ordinary restore must keep the carried cost before the first saved state");
 	assert.equal(store.carriedCostUsd, 4);
+	assert.partialDeepStrictEqual(store.snapshot(), { threads: [], episodes: [], paused: false });
+	assert.equal(store.currentChange, undefined);
+	assert.equal(store.sourceChange, undefined);
+	assert.equal(store.changeOwnerSessionId, undefined);
+	assert.equal(store.pauseReason, undefined);
 	assert.match(f.statuses.at(-1) ?? "", /total \$6\.5000/);
 	session.sessionManager.branch(later);
 	await session.reload();
@@ -502,6 +477,52 @@ test("completed session keeps its records, cost and Pi model across open, reload
 	assert.ok(f.notices.some(([message]) => message === notice("medium")));
 	assert.deepEqual(f.errors, []);
 });
+
+for (const paused of [true, false]) {
+	test(`saved handoff history does not send a pending first message with paused=${paused}`, timeout, async t => {
+		let saved!: SlateSnapshot;
+		const f = await fixture(t, true, false, cwd => {
+			const session = SessionManager.create(cwd, join(cwd, "sessions"));
+			const dir = join(cwd, ".pi", "slate", "episodes");
+			mkdirSync(dir, { recursive: true });
+			const file = join(dir, "t1.e1.md");
+			writeFileSync(file, "Saved report\n");
+			saved = { format: "single-action-v1", orchestratorMode: true, paused, workerCostUsd: 2, carriedCostUsd: 4,
+				threads: [{ id: "t1", name: "Saved task", type: "general", status: "successful", episodeId: "t1.e1", createdAt: 1, updatedAt: 1 }],
+				episodes: [{ id: "t1.e1", threadId: "t1", file, task: "Saved task", status: "ok", createdAt: 1 }] };
+			session.appendCustomEntry("slate-handoff", { sessionId: session.getSessionId(), kickoff: "Do not replay this message", snapshot: saved });
+			session.appendCustomEntry("slate-state", { ...saved, ...(paused ? { pauseReason: "adoption" } : {}) });
+			session.appendMessage({ role: "user", content: "Saved request", timestamp: 1 });
+			return SessionManager.open(session.getSessionFile()!, join(cwd, "sessions"));
+		}, false);
+		let store!: SlateStore;
+		const restore = SlateStore.prototype.restore;
+		t.mock.method(SlateStore.prototype, "restore", function (this: SlateStore, ctx: ExtensionContext) {
+			restore.call(this, ctx);
+			store = this;
+		});
+		await f.bind();
+		const session = f.runtime.session;
+		const noMessage = () => {
+			assert.equal(f.turns(), 0);
+			assert.ok(!session.sessionManager.getEntries().some(entry => entry.type === "custom_message"));
+			assert.deepEqual(f.errors, []);
+		};
+		assert.deepEqual(tracked(), [initial, "low", undefined]);
+		assert.partialDeepStrictEqual(store.snapshot(), saved);
+		assert.equal(store.pauseReason, undefined);
+		noMessage();
+		await session.prompt("/slate resume");
+		await session.waitForIdle();
+		noMessage();
+		assert.partialDeepStrictEqual(store.snapshot(), { ...saved, paused: false });
+		assert.equal(store.pauseReason, undefined);
+		const snapshot = session.sessionManager.getBranch().findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
+		assert.ok(snapshot?.type === "custom");
+		assert.partialDeepStrictEqual(JSON.parse(JSON.stringify(snapshot.data)), { ...saved, paused: false });
+		assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(snapshot.data)), "pauseReason"), false);
+	});
+}
 
 test("non-interactive sessions still seed the base model, thinking level, and logical identity", timeout, async (t) => {
 	const f = await fixture(t, false);

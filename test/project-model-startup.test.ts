@@ -142,20 +142,6 @@ test("an empty branch summary still permits application", timeout, async (t) => 
 	assert.deepEqual(f.calls, ["model", "high"]);
 });
 
-test("a successor is excluded even if its handoff record cannot be adopted", timeout, async (t) => {
-	const f = fixture(t);
-	f.manager.appendCustomEntry("slate-handoff", { sessionId: f.manager.getSessionId(), snapshot: null });
-	await f.start({ type: "session_start", reason: "new" });
-	assertUntouched(f);
-});
-
-test("an entry with another session ID is not this session's handoff", timeout, async (t) => {
-	const f = fixture(t);
-	f.manager.appendCustomEntry("slate-handoff", { sessionId: "other" });
-	await f.start({ type: "session_start", reason: "new" });
-	assert.deepEqual(f.calls, ["model", "high"]);
-});
-
 const argvCases: Array<[string[], ThinkingLevel | undefined]> = [
 	[["--model", "offline/default"], undefined],
 	[["--provider", "offline", "--model", "default:low"], undefined],

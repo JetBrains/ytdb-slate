@@ -17,46 +17,22 @@
  * The handoff tool resets the conversation in the current session.
  * /slate handoff [focus] asks the orchestrator to call the tool.
  * /slate handoff --hard [focus] can reset without a new model reply.
- *
- * Adoption: session replacement tears down this extension instance. The new
- * instance reads the successor-bound entry only when no `slate-state` entry
- * exists on its current branch. A fork or clone has a different session ID.
- * Then it restores the captured model/thinking level — the fresh session does
- * not inherit them: startup CLI flags (-m/--thinking) are re-applied to the
- * replacement runtime, enabledModels scoping picks its first entry, and a
- * parent resumed with a non-default session-file model falls back to the
- * settings default. A model restore that SUCCEEDS also re-seeds slate's
- * base-model tracker (base-model.ts): a handoff adoption is a deliberate move of
- * the orchestrator's base model, unlike a failover fallback.
  */
 
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import * as piAi from "@earendil-works/pi-ai";
 import {
-	CONFIG_DIR_NAME,
 	getAgentDir,
 	SettingsManager,
-	SessionManager,
 	type ExtensionAPI,
 	type ExtensionCommandContext,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { currentModelSpec, readLiveEffort, type BaseModelTracker } from "./base-model.ts";
-import { SAVED_DEFAULT_RESOURCE_KEY } from "./failover.ts";
-import type { LogicalRuntime } from "./logical-model-runtime.ts";
-import { withGlobalModelDefaultRestored } from "./model-default.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import {
-	isThinkingLevel,
-	orchestratorCostUsd,
-	SLATE_STATE_FORMAT,
 	type ContextBudgetObject,
 	type ContextBudgetOverride,
 	type SlateConfig,
-	type SlateSnapshot,
 	type SlateStore,
 } from "./state.ts";
 
@@ -75,44 +51,18 @@ const FALLBACK_RESERVE_TOKENS = 16_384;
 const BRIEF_MAX_CHARS = 6000;
 const resetThreadLookup = "Call `threads({parentSession: true})` to list the newest earlier threads. To list threads further back, call `threads` with `before` set to the oldest thread identifier shown. To read a report, pass its episode identifier from the list to `episode`.";
 
-// pi-coding-agent does not re-export ThinkingLevel (it lives in the transitive
-// pi-agent-core package, which is not one of our peer deps) — derive it.
-type ThinkingLevel = ReturnType<ExtensionAPI["getThinkingLevel"]>;
-
-/** Stable custom session entry: `slate-handoff`. Copied entries retain this successor ID. */
 export type HandoffPurpose = "track-boundary" | "post-check" | "context-budget" | "user-request";
 
-interface SessionHandoff {
-	purpose?: HandoffPurpose;
-	kickoff?: string;
-	sessionId: string;
-	// No model fields when the parent session had no model.
-	model?: { provider: string; id: string };
-	thinkingLevel?: ThinkingLevel;
-	logicalModel?: string;
-	summaryVisible?: boolean;
-	snapshot: SlateSnapshot;
-}
-
 export interface SlateHandoffHooks {
-	startHandoff(ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void>;
 	startHardHandoff?(ctx: ExtensionCommandContext, focus?: string): Promise<void>;
 	requestHandoff?(ctx: ExtensionCommandContext, focus?: string): void;
 	clearHandoffRequest?(): void;
 	refuseDuringReset?(ctx: ExtensionCommandContext): boolean;
 	resume?(ctx: ExtensionCommandContext): Promise<boolean>;
-	takeSummaryVisibility?(): boolean | undefined;
 	effectiveContextBudget(contextWindow: number, ctx: ExtensionContext): number | undefined;
 }
 
-// Console-first reporting for the model-adoption block below, and for FAILURES
-// ONLY: the console line is unconditional, so the failure surfaces in headless
-// runs and at teardown too — the has-UI branch is exactly the one that vanishes
-// there — and the UI notification is the extra. Informational notices (the
-// "handoff state restored" line, the pause notices) keep their plain has-UI
-// gate, since an unconditional stderr write scribbles pi-tui's differentially
-// rendered frame. ctx.hasUI is a getter that THROWS on a stale context, so it
-// is guarded: an unguarded check would be a crash, not a test.
+// Report failures even when the session has no user interface.
 function reportFailure(ctx: ExtensionContext, message: string): void {
 	console.warn(message);
 	try {
@@ -273,103 +223,10 @@ function lastAssistantText(ctx: ExtensionCommandContext): string {
 	return text.length > BRIEF_MAX_CHARS ? `${text.slice(0, BRIEF_MAX_CHARS)}\n[... brief truncated]` : text;
 }
 
-// Trust gate: the project-supplied kickoff template is a project-derived
-// read injected into the fresh session's first prompt, so it is honored
-// only for trusted projects; untrusted → built-in kickoff text.
-function buildKickoff(cwd: string, trusted: boolean, brief: string, focus?: string): string {
-	const template = join(cwd, CONFIG_DIR_NAME, "slate-handoff.md");
-	let base: string | undefined;
-	if (trusted) {
-		// existsSync alone is not enough: the path may be a directory or
-		// unreadable. Fall back to the default kickoff text.
-		try {
-			if (existsSync(template)) base = readFileSync(template, "utf8").trim();
-		} catch {
-			/* unreadable template → default kickoff */
-		}
-	}
-	// Only the project-supplied template is trust-gated. The session entry
-	// follows the same validation as saved state, including in untrusted projects.
-	if (!base) {
-		base = [
-			"Slate orchestrator handoff.",
-			"Orchestrator mode and all worker threads and episodes from the previous session are restored.",
-			"Continue the work.",
-		].join("\n");
-	}
-	const parts = [base];
-	if (brief) parts.push("", "## Handoff brief from the previous orchestrator", "", brief);
-	if (focus) parts.push("", `Immediate focus: ${focus}`);
-	return parts.join("\n");
-}
-
-const SESSION_CLOCK_LIMIT_MS = 3_000;
-const SESSION_CLOCK_POLL_MS = 10;
-
-async function waitForSessionClock(ctx: ExtensionContext, parentFile: string | undefined): Promise<void> {
-	if (!parentFile) return;
-	try {
-		const parent = statSync(parentFile, { throwIfNoEntry: false });
-		if (!parent) return;
-
-		// Pi sorts sessions by modification time. A tie can select the parent.
-		// Measure a write in the session directory before the successor writes.
-		const probe = join(dirname(parentFile), `.slate-handoff-clock-${randomUUID()}.tmp`);
-		const fd = openSync(probe, "wx", 0o600);
-		try {
-			const deadline = performance.now() + SESSION_CLOCK_LIMIT_MS;
-			while (performance.now() < deadline) {
-				writeFileSync(fd, ".");
-				if (fstatSync(fd).mtimeMs > parent.mtimeMs) return;
-				await delay(SESSION_CLOCK_POLL_MS);
-			}
-		} finally {
-			try {
-				closeSync(fd);
-			} catch (error) {
-				reportFailure(ctx, `slate: could not close the handoff clock probe: ${sanitizeForNotify(String(error))}`);
-			}
-			try {
-				unlinkSync(probe);
-			} catch (error) {
-				reportFailure(ctx, `slate: could not delete the handoff clock probe: ${sanitizeForNotify(String(error))}`);
-			}
-		}
-		reportFailure(ctx, `slate: the handoff session file clock did not advance within the ${SESSION_CLOCK_LIMIT_MS / 1_000}-second polling limit.`);
-	} catch (error) {
-		reportFailure(ctx, `slate: could not check the handoff session file clock: ${sanitizeForNotify(String(error))}`);
-	}
-}
-
-type KickoffSender = (message: { customType: string; content: string; display: boolean; details?: { sessionId: string } }, options?: { triggerTurn?: boolean }) => void | Promise<void>;
-
-/** Claim delivery before starting a turn. A claimed kickoff is never replayed on reload. */
-async function deliverKickoff(ctx: ExtensionContext, send: KickoffSender): Promise<void> {
-	try {
-		const branch = ctx.sessionManager.getBranch();
-		const sessionId = ctx.sessionManager.getSessionId();
-		const entry = [...branch].reverse().find((item) => item.type === "custom" && item.customType === "slate-handoff" && (item.data as SessionHandoff)?.sessionId === sessionId);
-		if (!entry || entry.type !== "custom" || typeof (entry.data as SessionHandoff).kickoff !== "string") return;
-		if (branch.some((item) => item.type === "custom_message" && item.customType === "slate-kickoff-claimed" && (item.details as { sessionId?: unknown })?.sessionId === sessionId)) return;
-		const state = [...branch].reverse().find((item) => item.type === "custom" && item.customType === "slate-state");
-		if (!state || state.type !== "custom" || (state.data as SlateSnapshot).paused !== false) {
-			reportFailure(ctx, "slate: handoff adoption is paused. Choose a permitted model, then run /slate resume. The kickoff is pending.");
-			return;
-		}
-		await send({ customType: "slate-kickoff-claimed", content: "", display: false, details: { sessionId } });
-		await send({ customType: "slate-kickoff", content: (entry.data as SessionHandoff).kickoff!, display: false }, { triggerTurn: true });
-	} catch (error) {
-		reportFailure(ctx, `slate: handoff kickoff failed: ${sanitizeForNotify(String(error))}. Run /slate resume, then enter a continuation request if needed.`);
-	}
-}
-
 export function registerSlateHandoff(
 	pi: ExtensionAPI,
 	store: SlateStore,
 	getConfig: () => SlateConfig,
-	getBaseModel: () => BaseModelTracker,
-	getRuntime: () => Readonly<LogicalRuntime> | undefined = () => undefined,
-	replacement: <T>(ctx: ExtensionCommandContext, request: () => Promise<T>) => Promise<T> = (_ctx, request) => request(),
 	getOccupancy?: () => { running: readonly unknown[]; waiting: number },
 ): SlateHandoffHooks & {
 	endReset(reloadContext?: ExtensionContext): void;
@@ -381,12 +238,6 @@ export function registerSlateHandoff(
 	// of caching one model's value. Mid-session file edits remain unobserved.
 	// READ-ONLY: never call a setter on this file-backed settings reader.
 	let cachedSettings: SettingsManager | null | undefined;
-	let adoptedSummaryVisibility: boolean | undefined;
-	const takeSummaryVisibility = () => {
-		const visibility = adoptedSummaryVisibility;
-		adoptedSummaryVisibility = undefined;
-		return visibility;
-	};
 	const reserveTokens = (ctx: ExtensionContext): number => {
 		if (cachedSettings === undefined) {
 			try {
@@ -537,7 +388,6 @@ export function registerSlateHandoff(
 	let run = 0;
 	let sessionLoad = 0;
 	const ownsNormalReset = () => reset?.kind === "normal";
-	const plainHandoffs = new Set<symbol>();
 	let pendingRequest: { sessionId: string; focus?: string } | undefined;
 	const clearHandoffRequest = () => { pendingRequest = undefined; };
 	const withResetChoices = (message: string) => store.paused
@@ -571,14 +421,6 @@ export function registerSlateHandoff(
 	};
 	const requestHandoff = (ctx: ExtensionCommandContext, focus?: string) => {
 		if (refuseDuringReset(ctx)) return;
-		if (plainHandoffs.size > 0) {
-			reportReset(ctx, "slate: a handoff to a replacement session is in progress.");
-			return;
-		}
-		if (store.pauseReason === "adoption") {
-			reportReset(ctx, "slate: handoff is not available during a model adoption pause. Choose a permitted model, then run /slate resume.");
-			return;
-		}
 		const sessionId = ctx.sessionManager.getSessionId();
 		const content = ["[slate] The user requested a handoff in this session. Purpose: user-request.",
 			...(focus ? [`Handoff focus: ${focus}`] : []), ...handoffSaveRules, handoffInstruction("user-request")].join("\n");
@@ -605,7 +447,6 @@ export function registerSlateHandoff(
 		}
 		reset?.stop();
 		reset = undefined;
-		plainHandoffs.clear();
 	};
 
 	const firstStoredCompaction = (ctx: ExtensionContext, request: ResetRequest) => request.firstNewEntry === undefined ? undefined :
@@ -722,8 +563,6 @@ export function registerSlateHandoff(
 		if (reset && (reset.kind !== "normal" || reset.phase !== "accepting" || reset.acceptingRun !== run)) {
 			throw new Error(`A ${reset.kind} handoff reset is in progress.`);
 		}
-		if (plainHandoffs.size > 0) throw new Error("A handoff to a replacement session is in progress.");
-		if (store.paused && store.pauseReason === "adoption") throw new Error("The handoff tool is unavailable during a model adoption pause.");
 		if (!brief.trim()) throw new Error("Provide a brief with nonblank text.");
 		let count = 0;
 		for (const _point of brief) count++;
@@ -913,14 +752,6 @@ export function registerSlateHandoff(
 
 	const startHardHandoff = async (ctx: ExtensionCommandContext, focus?: string): Promise<void> => {
 		if (refuseDuringReset(ctx)) return;
-		if (plainHandoffs.size > 0) {
-			reportFailure(ctx, "slate: a handoff is in progress.");
-			return;
-		}
-		if (store.paused && store.pauseReason === "adoption") {
-			reportFailure(ctx, "slate: hard handoff is not available during a model adoption pause. Run /slate resume.");
-			return;
-		}
 		let stop!: () => void;
 		const stopped = new Promise<void>(resolve => { stop = resolve; });
 		const owner: HardReset = { kind: "hard", sessionId: ctx.sessionManager.getSessionId(), stop };
@@ -1063,325 +894,8 @@ export function registerSlateHandoff(
 		return { cancel: true };
 	});
 
-	// Registered AFTER restore and BEFORE mode. Any saved state, even a malformed
-	// entry, wins over the handoff on every later restore.
-	pi.on("session_start", async (_event, ctx) => {
-		adoptedSummaryVisibility = undefined;
-		let persistedHandoff: SessionHandoff | undefined;
-		try {
-			const branch = ctx.sessionManager.getBranch();
-			if (branch.some((entry) => entry.type === "custom" && entry.customType === "slate-state")) return;
-			const handoffs = branch.filter((item) => item.type === "custom" && item.customType === "slate-handoff");
-			if (handoffs.length === 0) return;
-			const sessionId = ctx.sessionManager.getSessionId();
-			const entry = [...handoffs].reverse().find((item) =>
-				item.type === "custom" && (item.data as { sessionId?: unknown } | null)?.sessionId === sessionId,
-			);
-			if (!entry || entry.type !== "custom") return;
-			const pending = entry.data as SessionHandoff;
-			if (!pending.snapshot || typeof pending.snapshot !== "object" || pending.snapshot.format !== SLATE_STATE_FORMAT) {
-				reportFailure(ctx, "slate: invalid successor handoff state — no state adopted. Reload can retry after repair.");
-				return;
-			}
-			store.adoptSnapshot(pending.snapshot, ctx);
-			// The successor owns the adopted change. A later restore in this same
-			// Pi session continues it instead of allocating another folder.
-			if (store.currentChange) store.changeOwnerSessionId = sessionId;
-			store.writingReminder.forceNext = true;
-			store.writingReminder.adoptedThisSessionStart = true;
-			// Save the state before model adoption. Keep the replacement paused
-			// until adoption confirms a permitted model and the required thinking level.
-			store.paused = true;
-			store.pauseReason = "adoption";
-			try {
-				store.save();
-			} catch (error) {
-				reportFailure(
-					ctx,
-					`slate: could not persist restored handoff state — ${sanitizeForNotify(
-						error instanceof Error ? error.message : String(error),
-					)}. Handoff remains paused. Reload can retry the session entry.`,
-				);
-				return;
-			}
-			persistedHandoff = pending;
-			if (typeof pending.summaryVisible === "boolean") adoptedSummaryVisibility = pending.summaryVisible;
-			getRuntime()?.resetPreferences();
-			if (ctx.hasUI) {
-				const t = store.threads.size;
-				const e = store.episodes.size;
-				ctx.ui.notify(
-					`slate: handoff state restored (${t} thread${t === 1 ? "" : "s"}, ${e} episode${e === 1 ? "" : "s"}).`,
-					"info",
-				);
-			}
-			// Restore the parent's live model + thinking level. The fresh session
-			// does not inherit them: startup CLI flags (-m/--thinking) are
-			// re-applied to the replacement runtime, enabledModels scoping picks
-			// its first entry, and a parent resumed with a non-default
-			// session-file model falls back to the settings default. This sits
-			// AFTER the adoption commit above, in its own try/catch, because
-			// pi.setModel can THROW on a failed live auth check despite its
-			// Promise<boolean> contract — a restore failure must never unwind a
-			// committed adoption.
-			// The session entry can contain edited JSON: honor the captured model only as an
-			// object with non-empty string provider/id — a malformed {"model":{}}
-			// must not count as "already live" via undefined === undefined.
-			const spec = pending.model;
-			if (
-				typeof spec === "object" &&
-				spec !== null &&
-				typeof spec.provider === "string" &&
-				spec.provider !== "" &&
-				typeof spec.id === "string" &&
-				spec.id !== ""
-			) {
-				const { provider, id } = spec;
-				const label = sanitizeForNotify(`${provider}/${id}`);
-				const runtime = getRuntime();
-				const mapping = runtime?.reverseMap({ provider, model: id }, pending.logicalModel);
-				if (!runtime || !mapping || mapping.kind !== "one") {
-					reportFailure(ctx, `slate: handoff state is restored but model ${label} is not one unambiguous allowed logical choice. Handoff remains paused; choose a logical model.`);
-					return;
-				}
-				const savedLevel = pending.thinkingLevel;
-				const validSavedLevel = isThinkingLevel(savedLevel);
-				if (!validSavedLevel && savedLevel !== undefined) {
-					reportFailure(ctx, "slate: the saved handoff thinking level is invalid. Slate will use the fixed level from the model routing policy if available.");
-				}
-				const requiredEffort = validSavedLevel ? savedLevel : runtime.effortFor(mapping.logicalModel);
-				if (!requiredEffort) {
-					reportFailure(ctx, `slate: handoff state is restored but ${label} has no allowed fixed effort. Handoff remains paused; choose a logical model.`);
-					return;
-				}
-				const owner = runtime.ownership.acquire(`slate:handoff:${sessionId}`, SAVED_DEFAULT_RESOURCE_KEY);
-				if (owner.kind === "busy") {
-					reportFailure(ctx, `slate: handoff model adoption is busy on ${owner.resource}. No second model switch was started. Handoff remains paused; retry later.`);
-					return;
-				}
-				let adopted = false;
-				try {
-				// Keep the whole adoption block inside the compatibility restore guard.
-				// Pi 1.10.0 extension setters are session-only, so this is normally a
-				// zero-write no-op. The guard covers hosts that persist switches,
-				// including a thinking-level-only write.
-				await withGlobalModelDefaultRestored(
-					pi,
-					ctx,
-					getConfig(),
-					{ provider, id },
-					async () => {
-						// True once a Pi setter has been called. Pi 1.10.0 does not persist
-						// this call. The compatibility guard also covers hosts where the call
-						// can write a default.
-						let calledSetter = false;
-						try {
-							// Equality guard: avoid a recorded session switch when the fresh
-							// session already resolved to the captured physical model.
-							let restored = ctx.model?.provider === provider && ctx.model?.id === id;
-							if (!restored) {
-								const model = ctx.modelRegistry.find(provider, id);
-								if (model) {
-									calledSetter = true;
-									// Run the switch THROUGH the tracker: ownSwitch declares the (from, to)
-									// pair immediately before the setter and retires the declaration when
-									// the setter SETTLES, so the model_select event pi emits from inside it
-									// is recognised as slate's own for exactly the switch's own duration and
-									// no longer (base-model.ts). It returns the setter's value and re-throws
-									// its error unchanged. The deliberate move of the base is the adopt()
-									// below, which happens only once the restore is confirmed.
-									restored = await getBaseModel().ownSwitch(currentModelSpec(ctx), `${provider}/${id}`, () =>
-										pi.setModel(model),
-									);
-								}
-							}
-							if (restored) {
-								try {
-									// Read the thinking level after the model switch because Pi can change it.
-									// Skip both setters when the model and level already match.
-									// The guard skips its final read when neither setter ran.
-									let actualEffort = readLiveEffort(pi);
-									if (actualEffort !== requiredEffort) {
-										calledSetter = true;
-										pi.setThinkingLevel(requiredEffort);
-										actualEffort = readLiveEffort(pi);
-									}
-									if (actualEffort !== requiredEffort) {
-										reportFailure(ctx, `slate: restored model ${label}, but Pi kept thinking level ${sanitizeForNotify(String(actualEffort))}. The handoff requires ${requiredEffort} and remains paused.`);
-									} else if (runtime.ownership.isCurrentLifecycle()) {
-										getBaseModel().adopt(`${provider}/${id}`, actualEffort);
-										getBaseModel().adoptLogicalIdentity(mapping.logicalModel);
-										adopted = true;
-									}
-								} catch (error) {
-									reportFailure(ctx, `slate: restored model ${label}, but could not apply the required handoff thinking level ${requiredEffort} — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}. Handoff remains paused.`);
-								}
-							} else {
-								reportFailure(
-									ctx,
-									`slate: could not restore model ${label} (unknown or no auth) — keeping the session default.`,
-								);
-							}
-						} catch (error) {
-							// A compatibility host can throw after a persistent write. Treat the
-							// attempted setter as potentially written in the safe direction.
-							calledSetter = true;
-							reportFailure(
-								ctx,
-								`slate: could not restore model ${label} — ${sanitizeForNotify(
-									error instanceof Error ? error.message : String(error),
-								)}. Keeping the session default.`,
-							);
-						}
-						return calledSetter;
-					},
-					// No setter was called ⇒ pi cannot have written anything ⇒ skip the
-					// wrapper's post-switch reads, retries and reporting entirely.
-					(calledSetter) => calledSetter,
-				);
-				} finally {
-					owner.lease.release();
-				}
-				if (adopted && runtime.ownership.isCurrentLifecycle()) {
-					store.paused = false;
-					store.pauseReason = undefined;
-					try {
-						store.save();
-					} catch (error) {
-						store.paused = true;
-						store.pauseReason = "adoption";
-						reportFailure(
-							ctx,
-							`slate: could not persist the unpaused handoff state — ${sanitizeForNotify(
-								error instanceof Error ? error.message : String(error),
-							)}. Handoff remains paused.`,
-						);
-					}
-				}
-			} else {
-				reportFailure(ctx, "slate: handoff state is restored without a usable model identity. Handoff remains paused; choose a logical model.");
-			}
-		} catch (error) {
-			reportFailure(ctx, `slate: could not adopt successor handoff — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
-		} finally {
-			if (store.paused === true && store.pauseReason === "adoption" && typeof persistedHandoff?.kickoff === "string") {
-				pi.sendMessage({ customType: "slate-pause", content: "Handoff model adoption is pending. While paused, do not start a turn. Choose a permitted model, then run /slate resume. Disregard this pause after adoption or resume succeeds.", display: false });
-			}
-		}
-	});
-
-	const performHandoff = async (
-		ctx: ExtensionCommandContext,
-		focus: string | undefined,
-		summaryVisible: boolean | undefined,
-		purpose: HandoffPurpose,
-		onTransfer: (fresh: ExtensionContext) => void,
-	): Promise<void> => {
-		const brief = lastAssistantText(ctx);
-		const parentSession = ctx.sessionManager.getSessionFile();
-		// ctx.model can be undefined (no-model session): capture neither field
-		// then — a thinking level is meaningless without a model to clamp it
-		// against, and adoption skips the whole restore when model is absent.
-		const model = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
-		const handoff = {
-			purpose,
-			model,
-			...(typeof summaryVisible === "boolean" ? { summaryVisible } : {}),
-			thinkingLevel: model ? pi.getThinkingLevel() : undefined,
-			logicalModel: model ? getBaseModel().currentLogicalIdentity() : undefined,
-			// The successor starts paused until adoption confirms its model and thinking level.
-			snapshot: {
-				...store.snapshot(),
-				paused: true,
-				orchestratorMode: true,
-				// The successor's own branch sum starts at zero, so bank the parent's
-				// billed orchestrator spend (plus anything already carried) — the
-				// displayed total must survive repeated handoffs.
-				carriedCostUsd: store.carriedCostUsd + orchestratorCostUsd(ctx),
-			},
-		};
-		const causes = [purpose ? `Handoff purpose: ${purpose}.` : "", store.paused && store.pauseReason === "context-budget" ? "The previous session reached its context budget." : ""].filter(Boolean);
-		const kickoff = [buildKickoff(ctx.cwd, ctx.isProjectTrusted(), brief, focus), ...causes].join("\n");
-		try {
-			const { cancelled } = await ctx.newSession({
-				...(parentSession ? { parentSession } : {}),
-				setup: async (successor) => {
-					const entry: SessionHandoff = { ...handoff, kickoff, sessionId: successor.getSessionId() };
-					successor.appendCustomEntry("slate-handoff", entry as unknown as Record<string, unknown>);
-				},
-				withSession: async (fresh) => {
-					// Finish the parent write after setup and before kickoff.
-					onTransfer(fresh);
-					await waitForSessionClock(fresh, parentSession);
-					await deliverKickoff(fresh, (message, options) => fresh.sendMessage(message, options));
-				},
-			});
-			if (cancelled) {
-				store.paused = false;
-				store.pauseReason = undefined;
-				store.save();
-				if (ctx.hasUI) ctx.ui.notify("slate: handoff cancelled — pause cleared.", "warning");
-			}
-		} catch (error) {
-			// Best-effort: if the replacement partially happened, the old pi/ctx
-			// are stale and these calls themselves throw.
-			try {
-				store.paused = false;
-				store.pauseReason = undefined;
-				store.save();
-				if (ctx.hasUI) {
-					ctx.ui.notify(
-						`slate: handoff failed — ${error instanceof Error ? error.message : String(error)}. Pause cleared.`,
-						"error",
-					);
-				}
-			} catch {
-				/* stale pi/ctx after partial replacement */
-			}
-			throw error;
-		}
-	};
-
-	const startHandoff = async (ctx: ExtensionCommandContext, focus?: string, summaryVisible?: boolean, purpose?: HandoffPurpose): Promise<void> => {
-		if (refuseDuringReset(ctx)) return;
-		const owner = Symbol();
-		plainHandoffs.add(owner);
-		try {
-			await replacement(ctx, async () => {
-				const parentManager = ctx.sessionManager;
-				const sessionId = parentManager.getSessionId();
-				const selected = selectedPurpose(ctx, sessionId, purpose);
-				pi.appendEntry("slate-handoff-purpose", { sessionId, purpose: selected });
-				await ctx.waitForIdle();
-				if (!plainHandoffs.has(owner)) return;
-				const finishTransfer = store.recordAdmission.beginTransfer();
-				try {
-					await performHandoff(ctx, focus, summaryVisible, selected, (fresh) => {
-						if (!(parentManager instanceof SessionManager)) return;
-						try {
-							parentManager.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: selected, consumed: true });
-						} catch (error) {
-							reportFailure(fresh, `slate: could not record the handoff purpose as consumed: ${sanitizeForNotify(String(error))}`);
-						}
-					});
-				} finally { finishTransfer(); }
-			});
-		} finally {
-			plainHandoffs.delete(owner);
-		}
-	};
-
 	const resume = async (ctx: ExtensionCommandContext): Promise<boolean> => {
 		if (refuseDuringReset(ctx)) return false;
-		if (store.paused && store.pauseReason === "adoption") {
-			const runtime = getRuntime();
-			const route = ctx.model && { provider: ctx.model.provider, model: ctx.model.id };
-			const mapped = route && runtime?.reverseMap(route, getBaseModel().currentLogicalIdentity());
-			if (!runtime || !mapped || mapped.kind !== "one") {
-				reportFailure(ctx, "slate: pause remains active. Choose a permitted model, then run /slate resume.");
-				return false;
-			}
-		}
 		const previouslyPaused = store.paused;
 		const previousReason = store.pauseReason;
 		store.paused = false;
@@ -1392,9 +906,8 @@ export function registerSlateHandoff(
 			reportFailure(ctx, `slate: could not save the resumed session: ${String(error)}. Run /slate resume to retry.`);
 			return false;
 		}
-		await deliverKickoff(ctx, (message, options) => { pi.sendMessage(message, options); });
 		return true;
 	};
-	return { startHandoff, startHardHandoff, endReset, acceptNormalHandoff, ownsNormalReset,
-		requestHandoff, clearHandoffRequest, refuseDuringReset, resume, takeSummaryVisibility, effectiveContextBudget };
+	return { startHardHandoff, endReset, acceptNormalHandoff, ownsNormalReset,
+		requestHandoff, clearHandoffRequest, refuseDuringReset, resume, effectiveContextBudget };
 }

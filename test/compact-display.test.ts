@@ -519,7 +519,7 @@ function registeredTools(manager?: ThreadManager) {
   registerSlateTools(pi, store, () => manager ?? ({ liveFailoverModel: () => undefined, getConfig: () => ({}) }) as unknown as ThreadManager);
   createThreadLookupTools(pi, store, () => manager!).setEnabled(true);
   createHandoffTool(pi, () => {}).setEnabled(true);
-  registerSlateMode(pi, store, { startHandoff: async () => {}, effectiveContextBudget: (n: number) => n }, () => ({}), () => EMPTY_WORKER_EXTENSION_SET);
+  registerSlateMode(pi, store, { effectiveContextBudget: (n: number) => n }, () => ({}), () => EMPTY_WORKER_EXTENSION_SET);
   return { registered, store };
 }
 

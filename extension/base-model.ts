@@ -56,8 +56,7 @@
  * at the same instant.
  *
  * ONE-EVENT GRACE AFTER SETTLE. A declaration that settled WITHOUT ever being
- * matched (the setter threw before pi emitted; handoff's equality guard skipped
- * the setter; pi suppressed the emission because the pair was already equal) is
+ * matched (for example, the setter throws before Pi emits) is
  * kept for exactly ONE further observed event, then dropped. That grace exists for
  * a future pi that emits model_select outside the setter — the event is still
  * attributed correctly and REPORTED once, instead of silently re-basing the
@@ -133,12 +132,11 @@
  * (threads.ts and route.ts re-validate anyway, at the module boundary they cross;
  * that is belt-and-braces, not a gap here). The INPUT side is deliberately
  * defensive in the same way for the opposite reason: the specs handed in come
- * from pi's registry, from a config map and — in handoff adoption — from a
- * successor session entry, so none of them is trusted on its declared type.
+ * from Pi's registry or from configuration. The tracker checks both sources.
  *
  * PURE, AND CLOCK-FREE. The tracker touches nothing: no pi, no filesystem, no
  * timers, no clock. It is a reducer over its ingest points (seed, observe,
- * expectOwnSwitch + its settle callback, adopt) plus a warn sink, so a harness can
+ * expectOwnSwitch and its settle callback) plus a warn sink, so a harness can
  * drive every rule above with plain fabricated objects and no session — entry
  * point createBaseModelTracker({ warn }). The two pi-touching helpers
  * (readLiveEffort, currentModelSpec) sit OUTSIDE that reducer — the call sites
@@ -157,9 +155,8 @@ import { isModelSpec } from "./state.ts";
 export type { ThinkingLevel };
 
 /**
- * How many declarations may be outstanding at once. Two is already pathological
- * (a failover firing during a handoff adoption); four leaves room for that plus a
- * settled one waiting out its one-event grace. It is the ONLY bound on a
+ * At most four declarations may be outstanding at once. The limit includes
+ * settled declarations that can still match one event. It bounds a
  * declaration that is never settled — see the header's residual list.
  */
 const MAX_PENDING = 4;
@@ -221,8 +218,6 @@ export interface BaseModelTracker {
 	 * Slate then seeds the tracker from the live state.
 	 */
 	ownSwitch<T>(from: string | undefined, to: string, performSwitch: () => Promise<T>): Promise<T>;
-	/** Called after a handoff adoption SUCCEEDS, to deliberately re-seed the base. */
-	adopt(model: string, effort?: ThinkingLevel): void;
 	/**
 	 * Session-start seed. Takes the session's model as pi hands it over — a Model
 	 * object, or a canonical "provider/id" string — so ABSENCE ("no model, or none
@@ -427,7 +422,7 @@ export function createBaseModelTracker(deps: { warn: (msg: string) => void }): B
 			if (done) return; // idempotent: a caller may settle in both a branch and a finally
 			done = true;
 			const index = pending.indexOf(declaration);
-			if (index < 0) return; // already evicted, or cleared by adopt()
+			if (index < 0) return; // The tracker already removed this declaration.
 			// Its event arrived ⇒ retire it now. It never arrived ⇒ one-event grace, for
 			// a future pi that emits outside the setter (header).
 			if (declaration.matched) pending.splice(index, 1);
@@ -461,29 +456,6 @@ export function createBaseModelTracker(deps: { warn: (msg: string) => void }): B
 		expectOwnSwitch,
 
 		ownSwitch,
-
-		adopt: (model, effort) => {
-			if (!isModelSpec(model)) {
-				warnOnce(
-					"adopt",
-					`slate: ignoring an unusable adopted model ${describeValue(model)} — the orchestrator's base model for new ` +
-						"worker threads is unchanged",
-				);
-				return;
-			}
-			// The adoption's OWN declaration is moot now, so drop every declaration for
-			// THIS target, in flight or settled: handoff's equality guard can skip the
-			// setter entirely, and that declaration would otherwise absorb a later user
-			// switch to the same model. Declarations for other targets are left alone —
-			// a failover switch in flight must still be recognised when its event
-			// arrives. Their settle callbacks become no-ops.
-			// `!` as in dropSettled: the index is this loop's own bound.
-			for (let i = pending.length - 1; i >= 0; i--) {
-				if (pending[i]!.to === model) pending.splice(i, 1);
-			}
-			base = model;
-			baseEffort = effort;
-		},
 
 		observe: (event, effort) => {
 			const next = modelSpecOf(event?.model);

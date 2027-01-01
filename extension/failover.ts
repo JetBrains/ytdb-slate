@@ -143,7 +143,7 @@ export function registerOrchestratorFailover(
 			evidence.reset();
 			try {
 				if (isPaused()) {
-					stop(current, ctx, "slate: recovery stopped because Slate is paused. Run /slate handoff to hand off, or run /slate resume and then ask to continue. An adoption pause requires a permitted model and /slate resume.");
+					stop(current, ctx, "slate: recovery stopped because Slate is paused. Run /slate handoff to hand off, or run /slate resume and then ask to continue.");
 					return;
 				}
 				const attemptId = randomUUID();

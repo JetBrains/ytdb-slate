@@ -96,9 +96,7 @@ export interface WritingReminderRuntime {
 	turnsSinceDelivery: number;
 	findingPending: boolean;
 	sentThisRound: boolean;
-	forceNext: boolean;
 	deliverySequence: number;
-	adoptedThisSessionStart: boolean;
 	pending?: PendingWritingReminder;
 }
 
@@ -119,9 +117,7 @@ export function createWritingReminderRuntime(): WritingReminderRuntime {
 		turnsSinceDelivery: 0,
 		findingPending: false,
 		sentThisRound: false,
-		forceNext: false,
 		deliverySequence: 0,
-		adoptedThisSessionStart: false,
 	};
 }
 
@@ -153,9 +149,8 @@ export function decideWritingReminder(
 	intervalTurns: number,
 	findingPending: boolean,
 	remindOnFinding: boolean,
-	forceNext: boolean,
 ): WritingReminderDecision {
-	return { send: forceNext || turnsSinceDelivery >= intervalTurns || (remindOnFinding && findingPending) };
+	return { send: turnsSinceDelivery >= intervalTurns || (remindOnFinding && findingPending) };
 }
 
 /** Claim a round before queueing. The claim completes cadence delivery. */
@@ -171,7 +166,6 @@ export function claimWritingReminder(
 		turnsSinceDelivery: 0,
 		findingPending: false,
 		sentThisRound: true,
-		forceNext: false,
 		deliverySequence: deliveryId,
 		pending: { deliveryId, expectedContent },
 	};
@@ -213,15 +207,13 @@ export function rearmWritingReminder(runtime: WritingReminderRuntime): WritingRe
 	return { ...runtime, sentThisRound: false, pending: undefined };
 }
 
-/** Reset session cadence and preserve force only for this cycle's adoption. */
+/** Reset session cadence. */
 export function resetWritingReminderSession(runtime: WritingReminderRuntime): WritingReminderRuntime {
 	return {
 		turnsSinceDelivery: 0,
 		findingPending: false,
 		sentThisRound: false,
-		forceNext: runtime.adoptedThisSessionStart && runtime.forceNext,
 		deliverySequence: runtime.deliverySequence,
-		adoptedThisSessionStart: false,
 		pending: undefined,
 	};
 }
