@@ -18,7 +18,7 @@ d66795e44443bcce2807accc746481b230a617ac2be191c929752fe91fc5116b  README.md
 
 5bb46878eaa260d36c46344813d6ef167ef3b369ee711307ac8e8365573c4725  docs/blast-radius.md
 
-118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51  docs/change-records.md
+264f15f4095f8b34c217ade2edd461a97fbbde30571ae578a574e4a04764036b  docs/change-records.md
 
 1381726b33634fd76c3e98892ce9fb2901a009d19ee5afb9e13d6175428b39a3  docs/configuration.md
 
@@ -38,9 +38,9 @@ cf38221f6ba190aae18eeadb891e56a41bca5f198fa72aa7092b65af499b9027  docs/design-pr
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
-69dd2f92d755c2312c4ef2b16c9cd99f4ffafae6a3b70e33f8950f422d086ed8  docs/record-write-recovery.md
+e535a0eebd4d9eb320af82c0267a9cfd9f3e2d602ed07900ceb311cb1b1965c6  docs/record-write-recovery.md
 
-befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba  docs/recursive-workflow.md
+7455f67aec5df1b46f3c0b2162adc94bb4278783f431f5e337f51103f1c7a321  docs/recursive-workflow.md
 
 2269bf9e42b6facec849cb4c47d479814a645608fd1e8047eede2bc479b62286  docs/review-common-policy.md
 
@@ -80,11 +80,11 @@ fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-reco
 
 fe95d17842b2c66ba9dbe5bec37cd67df6611b5a9ef37ab0c670c32a3dbe33e7  docs/safety-and-trust.md
 
-5f8302fae22bb7a06465e3864ad30ca69e9724fd80e98b677e6cf66edf0bb277  docs/track-workflow.md
+56e83b08e24d2990bfc13f5be68094a88976048360ccc2f65687617358eca504  docs/track-workflow.md
 
 150541bec07231953af096a6a23c2877dfcb9fa8da0b7be4983d61d3c99bad85  docs/user-notes.md
 
-a29244b85f8949f742c862f6c41041e2ff0e2074aaba9fd70b5593d4ba58bc34  docs/writing-guidance.md
+61e39c652c08459db29a242cd593cab340885afb8387bb22fa2f83a31d18cf4f  docs/writing-guidance.md
 
 00bd02ef1a308da987b01ff8c6921519fda1b6cc75ffc3026db48488ab4b76e6  research/README.md
 
