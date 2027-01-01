@@ -463,7 +463,8 @@ prerequisite makes them report NOT RUN rather than guess:
 | --- | --- |
 | `P9b` | `R7` **and** `R8` in the same run (it compares their two report verbs) |
 | `P10` | `R5a` in the same run (to confirm failure reports still reach stderr) |
-| `R4a`,`R4b`,`R5a`,`R5b`,`R5c`,`G4b`,`P8`,`P9a` | nothing: each seeds its own successor session JSONL and resumes it — no cross-rung dependency |
+| `R4a`, `R4b`, `P9a` | nothing: each seeds and opens its own successor session file |
+| `R5a`, `R5b`, `R5c`, `G4b`, `P8` | nothing: each starts its own main recovery session |
 | `WK1` | nothing: it launches its own two pi processes and opens its own worker sessions — no cross-rung dependency |
 
 `LAT` is informational: it prints a median wall-clock comparison and never
@@ -531,9 +532,9 @@ enough to satisfy pi's *configured-auth* check offline:
 | `probe-b/beta-1` | no | — |
 | `probe-c/gamma-1` | yes | off…**high** — narrower, so pi must clamp |
 
-Seeded settings always carry `retry: { enabled: false }`: connection-refused is
-classified RETRYABLE, and slate's cancel guard would otherwise suppress the
-failover until pi exhausted its own retries.
+Main recovery uses zero Pi retries so a refused connection can trigger a model switch without waiting for repeated attempts.
+`R5a`, `R5b`, `R5c`, `G4b`, and `P8` set the retry policy in the disposable project settings file.
+Pi reads that policy even when it cannot read the global settings file.
 
 Four drive modes, chosen per rung:
 
@@ -571,21 +572,21 @@ Four drive modes, chosen per rung:
 | `R3b` | production stays session-scoped; an explicit persisted thinking-only divergence restores with the pair untouched |
 | `R4a` | handoff adoption sets thinking without a global write; the explicit thinking-only fixture restores |
 | `R4b` | handoff adoption sets model and thinking without a global write; the explicit persisted fixture restores both |
-| `R5a` | zero-byte settings file ⇒ warn, write nothing, never delete |
-| `R5b` | corrupt settings file ⇒ warn, write nothing, never delete |
-| `R5c` | settings lock held ⇒ warn, write nothing, never delete |
+| `R5a` | Main recovery switches with the guard on and off. The guard names the empty settings file and cause. The file stays present and byte-identical. |
+| `R5b` | Main recovery switches with the guard on and off. The guard names the malformed settings file and cause. The file stays present and byte-identical. |
+| `R5c` | Main recovery switches with the guard on and off while another process holds the settings lock. The guard names the lock and settings file. The file stays byte-identical. |
 | `R6` | a mid-session third-party write survives session end — there is no shutdown backstop |
 | `R7` | a failed restore write is reported with its cause, not swallowed; the process still ends normally |
 | `R8` | the retry budget is bounded: it abandons and reports instead of hanging |
 | `G1` | the **macrotask** yield survives a deep write queue — *with teeth*, see below |
 | `G2` | a transient write failure retries and writes back the ORIGINAL pre-switch reference, never a value re-read after the failed attempt |
 | `G4a` | a same-provider production switch writes zero bytes; its explicit persisted model-only fixture restores |
-| `G4b` | production keeps an absent thinking key absent; the explicit persisted fixture restores it to **absence** |
+| `G4b` | Main recovery changes model and thinking level without changing the settings bytes or adding an absent thinking level. The explicit persistent switch adds the key with the guard off. The guard restores the original bytes and absence when enabled. |
 | `P5a` | a third party changing **one half** of the provider/model pair ⇒ the whole pair is left alone (no mixed pair pi could never produce) |
 | `P5b` | the same with the pre-switch pair absent — no `defaultModel` left with no `defaultProvider` |
 | `P6` | retry pacing bounds real write attempts to tens, not hundreds |
 | `P7` | the budget uses a monotonic clock — established by code inspection; the system clock is deliberately **not** manipulated |
-| `P8` | escape bytes in a corrupt settings file never reach the terminal through slate's own report |
+| `P8` | Main recovery switches and the guard warns. The guard excludes raw escape and bell bytes from its report about the malformed settings file. |
 | `P9a` | when no pi setter ran, the wrapper does no post-switch work, burns no budget and says nothing |
 | `P9b` | when divergence could not be established, the report says "could not check", never an unfounded leak claim |
 | `P10` | success notices stay off stderr (they would scribble pi-tui's frame) while failure reports remain visible in print mode |
