@@ -809,7 +809,7 @@ test("mode changes update the panel before a throwing save", { timeout: 1000 }, 
 	} as unknown as ExtensionAPI;
 	const store = new SlateStore(pi);
 	const mode = (on: boolean, ctx: ExtensionContext) => f.panel.setMode(on, ctx);
-	registerSlateMode(pi, store, { startHandoff: async () => {}, effectiveContextBudget: w => w },
+	registerSlateMode(pi, store, { effectiveContextBudget: w => w },
 		() => ({ orchestratorModeDefault: true }), () => EMPTY_WORKER_EXTENSION_SET,
 		undefined, undefined, undefined, undefined, undefined, undefined, mode);
 	assert.ok(start && command);

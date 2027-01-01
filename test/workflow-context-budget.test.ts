@@ -304,7 +304,7 @@ async function render(publishing: boolean): Promise<string> {
   const store = new SlateStore(api as unknown as ExtensionAPI);
   store.orchestratorMode = true;
   store.currentChange = "change-20261016T000000Z-00000000000000000000000000000000";
-  registerSlateMode(api as unknown as ExtensionAPI, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any,
+  registerSlateMode(api as unknown as ExtensionAPI, store, { effectiveContextBudget: () => undefined } as any,
     () => ({ workerAskIntervalMinutes: 1440, workflow: { draftPRs: publishing, followUpIssues: false, routingRecommendations: false } }),
     () => EMPTY_WORKER_EXTENSION_SET, () => createLogicalRuntime({ trusted: true, documentationDirectory: directory }));
   const result = await handlers.get("before_agent_start")({ systemPrompt: "" }, { cwd: scratch, isProjectTrusted: () => true } as unknown as ExtensionContext);
@@ -505,10 +505,15 @@ const fixedReadReduction = (key: string) => [
 ];
 const descriptionGuidanceMaximumDelta = -124;
 const categoryRuleDelta = -6634;
+const handoffTextDelta = [-78, -199] as const;
+const longWorkTextDelta = 959;
+const phaseTextDelta = (key: string, side: number) =>
+  -fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta
+  + (side === 1 ? descriptionGuidanceMaximumDelta : 0) + handoffTextDelta[side]! + longWorkTextDelta + categoryRuleDelta;
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + 959 + categoryRuleDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes + phaseTextDelta(key, side))]));
 const atApproval = (key: string, pair: readonly number[]) =>
-  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - categoryRuleDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0));
+  pair.map((bytes, side) => bytes - phaseTextDelta(key, side) + longWorkTextDelta);
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -1193,7 +1198,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 87756, maximumBytes: 174856, withFivePercentReserve: [92144, 183599] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 87678, maximumBytes: 174657, withFivePercentReserve: [92062, 183390] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1235,7 +1240,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 14793);
   for (const [id, label, size] of [
-    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62305],
+    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62227],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17370],
     ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 38860],
     ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7777],
@@ -1465,7 +1470,7 @@ test("design-reference permissions do not follow occurrence registration", () =>
 });
 
 function assertEntry(actual: Read[], entry: Entry, scenario: string, maximum: boolean, through = entry.phase): void {
-  // mode.ts doctrine rules require fresh-session rereads and nested resume loading.
+  // The doctrine in mode.ts requires rereads after a reset and on nested resume.
   // track-workflow.md § Resume order and reconciliation steps 4 and 7 and
   // recursive-workflow.md § Resume and folder forks reconcile inherited focus records.
   // blast-radius.md § Focus areas and their gates and § Review coverage and the

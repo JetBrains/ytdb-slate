@@ -54,7 +54,7 @@ Start a new session to apply the setting.
 
 The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. The summary says that the orchestrator calls `handoff` at required boundaries.
 
-`/slate off` and `/slate summary off` remove a visible summary. Toggling orchestrator mode off with `/slate` also removes it. Other slash commands leave it visible unless they reload or replace the session. `/reload`, `/new`, `/resume`, and `/fork` clear the panel when they reload or replace the session. Slate then shows it only when orchestrator mode is on and the saved choice allows automatic display. When Slate opens an older saved handoff with saved panel visibility, the panel uses that visibility instead of the saved choice. Run `/slate summary` to show it on demand in any mode, even when automatic display is off. Run `/slate summary off` to stop automatic display. Run `/slate summary on` to save automatic display for the next opportunity.
+`/slate off` and `/slate summary off` remove a visible summary. Toggling orchestrator mode off with `/slate` also removes it. Other slash commands leave it visible unless they reload or replace the session. `/reload`, `/new`, `/resume`, and `/fork` clear the panel when they reload or replace the session. Slate then shows it only when orchestrator mode is on and the saved choice allows automatic display. Run `/slate summary` to show it on demand in any mode, even when automatic display is off. Run `/slate summary off` to stop automatic display. Run `/slate summary on` to save automatic display for the next opportunity.
 
 Slate stores this choice as the boolean `startupSummary` key in `<getAgentDir()>/slate-preferences.json`. Pi uses `PI_CODING_AGENT_DIR` when that environment variable sets the agent directory. A missing file or key means the summary is off. Invalid values and read errors warn and enable the summary. This file does not grant home configuration permission in untrusted projects. A `startupSummary` key in either `slate.json` has no effect.
 
@@ -65,13 +65,12 @@ Changing the session model does not save a choice.
 Slate keeps the choice in the **private store**, `slate-preferences.json` in the Pi agent directory.
 
 Slate applies the private project model at the start of an interactive main session with no conversation messages on any branch.
-This includes a fresh launch and `/new`, even directly after a handoff.
+A fresh launch and `/new` can meet this condition.
 The rule applies with orchestrator mode on or off.
 
 A handoff reset does not apply a private project model.
-Slate excludes an older saved handoff session even if it cannot restore the saved model.
 Slate also excludes sessions opened by `/resume`, `/fork`, or the `--fork` option.
-Slate still excludes a forked session when you reopen it.
+At startup, Slate skips a saved session whose file names a parent session.
 Slate does not apply the choice on `/reload`.
 Slate does not apply the choice in print mode, JSON mode, remote procedure call (RPC) mode, or worker threads.
 

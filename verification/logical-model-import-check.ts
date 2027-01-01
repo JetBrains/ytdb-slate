@@ -23,7 +23,6 @@ export const REVIEWED_LOGICAL_MODEL_EDGES = Object.freeze([
 	"extension/failover.ts|import|extension/logical-model-adapters",
 	"extension/failover.ts|import|extension/logical-model-runtime",
 	"extension/failover.ts|import|extension/logical-model-recovery",
-	"extension/handoff.ts|import|extension/logical-model-runtime",
 	"extension/index.ts|import|extension/logical-model-adapters",
 	"extension/index.ts|import|extension/logical-model-recovery",
 	"extension/index.ts|import|extension/logical-model-runtime",

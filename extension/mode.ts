@@ -421,10 +421,8 @@ Give goal, thread states with episode ids and next actions.`;
  *
  * It sends no message and starts no turn.
  */
-function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReason"]): void {
-	const message = reason === "adoption"
-		? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
-		: "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
+function reportPausedInput(ctx: ExtensionContext): void {
+	const message = "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
 	try {
 		if (ctx.hasUI) {
 			ctx.ui.notify(message, "warning");
@@ -497,7 +495,7 @@ export function registerSlateMode(
 			return;
 		}
 		// Orchestrator's own spend: summed over ALL entries (billed reality —
-		// abandoned branches still cost money), plus spend carried across handoffs.
+		// abandoned branches still cost money), plus the saved cost from earlier sessions.
 		const orchestratorCost = orchestratorCostUsd(uiCtx);
 		const total = orchestratorCost + store.workerCostUsd + store.carriedCostUsd;
 		const costLine = `total $${total.toFixed(4)}`;
@@ -697,7 +695,7 @@ export function registerSlateMode(
 	// ordinary user input and receives the same pause rule.
 	pi.on("input", async (event, ctx) => {
 		if (store.orchestratorMode && store.paused) {
-			reportPausedInput(ctx, store.pauseReason);
+			reportPausedInput(ctx);
 			return { action: "handled" };
 		}
 		// Registered slash commands return before pi emits input. Extension and
@@ -862,7 +860,7 @@ export function registerSlateMode(
 			...loadDoctrineExtra(ctx.cwd, config, trusted).map((d) => `\n\n${d}`),
 			...docs.map((d) => `\n\n${d}`),
 		];
-		if (store.paused && store.pauseReason !== "adoption") {
+		if (store.paused) {
 			const budget = store.pauseReason === "context-budget";
 			parts.push(PAUSED_ADDENDUM + (budget
 				? "\nCall handoff promptly with the brief and purpose context-budget."
@@ -957,7 +955,6 @@ export function registerSlateMode(
 			config?.remindTurns ?? DEFAULT_REMIND_TURNS,
 			runtime.findingPending,
 			triggerEnabled,
-			runtime.forceNext,
 		);
 		const reminderContent = renderWritingReminderMessage(writingCounters.latest, config?.findings ?? true);
 		Object.assign(runtime, claimWritingReminder(runtime, decision, reminderContent));
@@ -1027,15 +1024,9 @@ export function registerSlateMode(
 		pendingErrorTurn = false;
 		previousTurnHadTools = false;
 		Object.assign(store.writingReminder, resetWritingReminderSession(store.writingReminder));
-		// Preserve force only when the earlier handoff handler marked this cycle.
-		// The reset consumes that marker, so a later generic session_start clears
-		// stale force. Registration order remains index restore, handoff, then mode.
-		// Re-apply the persisted mode to the fresh runtime.
-		//
 		// Config-driven default: seed orchestrator mode ON for a genuinely FRESH
-		// interactive session. Running AFTER restore and handoff adoption means
-		// the seed can neither clobber persisted state nor trip the adoption
-		// guard. "Fresh" = no message entries and no recorded slate state on the
+		// interactive session. Restore runs first.
+		// "Fresh" = no message entries and no recorded slate state on the
 		// branch: metadata-only entries (e.g., session naming) don't suppress the
 		// seed, while resumed/forked real sessions and explicit /slate off
 		// decisions stay untouched. Deliberately NOT saved — persisting would
@@ -1074,18 +1065,11 @@ export function registerSlateMode(
 		}
 		panelMode?.(store.orchestratorMode, ctx);
 		updateStatus();
-		// Restore, handoff adoption, and mode seeding run before the display choice.
-		const carriedVisibility = hooks.takeSummaryVisibility?.();
 		summaryVisible = false;
 		if (ctx.mode !== "tui") return;
 		try {
 			ctx.ui.setWidget(SUMMARY_WIDGET_KEY, undefined);
-			if (carriedVisibility === undefined) showAutomaticSummary(ctx);
-			else {
-				const choice = readStartupSummary();
-				if (choice.warning) warnSummary(ctx, choice.warning);
-				if (carriedVisibility) displaySummary(ctx);
-			}
+			showAutomaticSummary(ctx);
 		} catch (error) { warnSummary(ctx, `slate: could not show the workflow summary: ${String(error)}`); }
 		listedContextWindows = new Set();
 		checkContextWindows(ctx, ctx.model, true);

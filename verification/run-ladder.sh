@@ -3,8 +3,8 @@ unset PI_CODEMODE_MAX_WORKERS
 # =============================================================================
 # slate — verification ladder for the global model-default restore
 # =============================================================================
-# Exercises extension/model-default.ts and its two switch sites
-# (extension/failover.ts, extension/handoff.ts). Prints one
+# Exercises the saved-default guard in extension/model-default.ts through
+# extension/failover.ts and the setter probe. Prints one
 #   RUNG <id> <PASS|FAIL|NOT RUN> — <detail>
 # line per rung, plus a summary. See verification/README.md.
 #
@@ -52,7 +52,7 @@ die() { echo "verification: $*" >&8; exit 2; }
 
 # Every rung id the script knows. --only is validated against this, so a typo
 # cannot silently run nothing (WH7).
-ALL_RUNGS="R1 R2 R3a R3b R4a R4b R5a R5b R5c R6 R7 R8 G1 G2 G4a G4b P5a P5b P6 P7 P8 P9a P9b P10 P11 WK1 LAT"
+ALL_RUNGS="R1 R2 R3a R3b R5a R5b R5c R6 R7 R8 G1 G2 G4a G4b P5a P5b P6 P7 P8 P9b P10 P11 WK1 LAT"
 
 # WH6: an option whose value is missing used to leave `shift 2` failing, which
 # does not shift at all — an infinite busy loop. Now it is a hard error.
@@ -417,18 +417,6 @@ logicalcfg() { # target provider, target model, fixed effort, optional extra roo
   "router": { "models": { "include": [], "add": [{
     "model": "ladder", "capabilityRating": 50, "effort": "$effort", "costRating": 50,
     "preferredProvider": "probe-a", "providers": { "probe-a": "alpha-1", "$provider": "$model" },
-    "guidelines": [], "cautions": []
-  }] } }$extra
-}
-JSON
-}
-handoffcfg() { # provider, model, fixed effort, optional extra root fields
-	local provider="$1" model="$2" effort="$3" extra="${4:-}"
-	cat > "$WORK/.pi/slate.json" <<JSON
-{
-  "router": { "models": { "include": [], "add": [{
-    "model": "ladder", "capabilityRating": 50, "effort": "$effort", "costRating": 50,
-    "preferredProvider": "$provider", "providers": { "$provider": "$model" },
     "guidelines": [], "cautions": []
   }] } }$extra
 }
@@ -823,31 +811,19 @@ runfailover() {
 	snapshot "$label-after.json"
 }
 
-# ------------------------------------------------------- handoff-adoption prep
-SUCCESSOR_FILE=""
-seed_successor() { # $1 provider, $2 id, $3 thinkingLevel or "-"
-	SUCCESSOR_FILE=$(python3 - "$OUT" "$WORK" "$1" "$2" "$3" <<'PY'
-import json,sys,uuid,datetime,os
-out,cwd,prov,mid,think = sys.argv[1:6]
-sid=str(uuid.uuid4()); path=os.path.join(out,"successor-"+sid+".jsonl")
-now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-p={"sessionId":sid,"model":{"provider":prov,"id":mid},"logicalModel":"ladder",
-   "snapshot":{"format":"single-action-v1","threads":[],"episodes":[],"orchestratorMode":True,"paused":True,"workerCostUsd":0,"carriedCostUsd":0}}
-if think != "-": p["thinkingLevel"]=think
-header={"type":"session","version":3,"id":sid,"timestamp":now,"cwd":cwd}
-entry={"type":"custom","customType":"slate-handoff","data":p,"id":uuid.uuid4().hex[:8],"parentId":None,"timestamp":now}
-with open(path,"x") as f:
- for item in (header,entry): f.write(json.dumps(item)+"\n")
-print(path)
-PY
-) || die "cannot seed the successor session"
-}
-runadopt() { # $1 label, rest = extra pi args
-	local label="$1"; shift
-	snapshot "$label-before.json"
-	piexec timeout 180 pi --no-extensions -e "$REPO" -a --session "$SUCCESSOR_FILE" "$@" -p "adopt" \
-		> "$OUT/$label.out" 2> "$OUT/$label.err"
-	snapshot "$label-after.json"
+# Recover from alpha-1 even when the global file cannot supply retry settings.
+# Give each launch its own session directory so switch evidence cannot be stale.
+run_gamma_recovery() {
+	local label="$1" sessions session
+	sessions=$(mktemp -d "$OUT/$label-session.XXXXXX") || die "cannot create a recovery session directory"
+	printf '%s\n' '{"retry":{"enabled":true,"maxRetries":0,"baseDelayMs":0,"provider":{"maxRetries":0}}}' > "$WORK/.pi/settings.json" || die "cannot write project retry settings"
+	runfailover "$label" -a --provider probe-a --model alpha-1 --thinking medium --session-dir "$sessions"
+	rm "$WORK/.pi/settings.json" || die "cannot remove project retry settings"
+	for session in "$sessions"/*.jsonl; do
+		[ -f "$session" ] || continue
+		switch_seen probe-c gamma-1 "$session" && thinking_change_seen high "$session" && return 0
+	done
+	return 1
 }
 
 cd "$WORK" || die "cannot enter the project work dir '$WORK'"
@@ -941,57 +917,26 @@ if want R3b; then
 	else fail R3b "explicit persisted thinking level was not restored: $(triple)"; fi
 fi
 
-# R4a handoff adoption, thinking-level key written ALONE (equality guard skips setModel)
-if want R4a; then
-	handoffcfg probe-a alpha-1 low
-	seed "$CANON"; seed_successor probe-a alpha-1 low; runadopt R4a-site
-	SITE=$(triple); SITE_THINK=no; thinking_change_seen low "$SUCCESSOR_FILE" && SITE_THINK=yes
-	seed "$CANON"; PROBE_SKIP_MODEL=1 PROBE_THINKING=low PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe R4a-off "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
-	OFF=$(triple)
-	seed "$CANON"; PROBE_SKIP_MODEL=1 PROBE_THINKING=low runprobe R4a "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
-	if [ "$SITE_THINK" != yes ]; then fail R4a "the handoff adoption site did not set the thinking level"
-	elif [ "$SITE" != "probe-a/alpha-1:medium" ]; then fail R4a "the handoff thinking setter persisted unexpectedly: $SITE"
-	elif [ "$OFF" != "probe-a/alpha-1:low" ]; then fail R4a "persist:true control did not leak the thinking key alone (got $OFF)"
-	elif ! grep -q '"customType":"slate-state"' "$SUCCESSOR_FILE"; then fail R4a "successor has no adopted slate-state entry"
-	elif cmp -s "$OUT/R4a-before.json" "$OUT/R4a-after.json"; then pass R4a "handoff setter wrote zero bytes; explicit thinking-only leak $OFF restored byte-identically"
-	else fail R4a "explicit persisted thinking level was not restored: $(triple)"; fi
-fi
-
-# R4b handoff adoption, model + thinking
-if want R4b; then
-	handoffcfg probe-c gamma-1 high
-	seed "$CANON_XHIGH"; seed_successor probe-c gamma-1 high; runadopt R4b-site
-	SITE=$(triple); SITE_SW=no; switch_seen probe-c gamma-1 "$SUCCESSOR_FILE" && SITE_SW=yes
-	seed "$CANON_XHIGH"; PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe R4b-off "$REPO/extension/model-default.ts" probe-c/gamma-1 0 none --provider probe-a --model alpha-1
-	OFF=$(triple)
-	seed "$CANON_XHIGH"; runprobe R4b "$REPO/extension/model-default.ts" probe-c/gamma-1 0 none --provider probe-a --model alpha-1
-	if [ "$SITE_SW" != yes ]; then fail R4b "the handoff adoption site did not switch"
-	elif [ "$SITE" != "probe-a/alpha-1:xhigh" ]; then fail R4b "the handoff setters persisted unexpectedly: $SITE"
-	elif [ "$OFF" != "probe-c/gamma-1:high" ]; then fail R4b "persist:true control did not leak model plus thinking (got $OFF)"
-	elif cmp -s "$OUT/R4b-before.json" "$OUT/R4b-after.json"; then pass R4b "handoff setters wrote zero bytes; explicit model-plus-thinking leak $OFF restored byte-identically"
-	else fail R4b "explicit persisted switch was not restored: $(triple)"; fi
-fi
-
 # R5a/b/c untrustworthy reads: stand down, warn, never delete
 seed_empty()   { assert_agent_dir "$AGENT" "truncate the settings fixture"; : > "$SETTINGS"; }
 seed_corrupt() { assert_agent_dir "$AGENT" "write the corrupt settings fixture"
 	printf '%s' '{ "defaultProvider": "probe-a", "defaultModel": ' > "$SETTINGS"; }
 untrustworthy() { # $1 id, $2 seeder-fn, $3 cause-class regex (synonyms, not prose)
-	local id="$1" seeder="$2" frag="$3"
-	handoffcfg probe-c gamma-1 high
-	$seeder; seed_successor probe-c gamma-1 high; runadopt "$id" --provider probe-a --model alpha-1
-	local on_after; on_after=$(sha "$SETTINGS")
-	cp -f "$SETTINGS" "$OUT/$id-on-after.json"
-	handoffcfg probe-c gamma-1 high ', "preserveGlobalModelDefault": false'
-	$seeder; seed_successor probe-c gamma-1 high; runadopt "$id-off" --provider probe-a --model alpha-1
-	local off_after; off_after=$(sha "$SETTINGS")
-	if [ ! -f "$SETTINGS" ]; then fail "$id" "BLOCKER: settings file deleted"
+	local id="$1" seeder="$2" frag="$3" on_sw=no off_sw=no present=no
+	logicalcfg probe-c gamma-1 high
+	$seeder; run_gamma_recovery "$id" && on_sw=yes
+	[ -f "$SETTINGS" ] && present=yes
+	logicalcfg probe-c gamma-1 high ', "preserveGlobalModelDefault": false'
+	$seeder; run_gamma_recovery "$id-off" && off_sw=yes
+	if [ "$on_sw/$off_sw" != yes/yes ]; then fail "$id" "recovery did not switch model and thinking level (guard on=$on_sw off=$off_sw)"
+	elif [ "$present" != yes ] || [ ! -f "$SETTINGS" ]; then fail "$id" "BLOCKER: settings file deleted"
 	elif ! said_something "$OUT/$id.err"; then fail "$id" "slate emitted no report at all"
 	elif ! said "$OUT/$id.err" "$RX_STOOD_DOWN"; then fail "$id" "slate spoke but did not report standing down"
 	elif ! names_settings_file "$OUT/$id.err"; then fail "$id" "the report does not name the settings file it means"
 	elif ! said "$OUT/$id.err" "$frag"; then fail "$id" "the report does not name this cause class (/$frag/)"
-	elif [ "$on_after" != "$off_after" ]; then fail "$id" "slate wrote something the knob-off run did not (on=$on_after off=$off_after)"
-	else pass "$id" "stood down, named the settings file and the cause (/$frag/); file intact and identical to the knob-off run ($on_after)"; fi
+	elif ! cmp -s "$OUT/$id-before.json" "$OUT/$id-after.json"; then fail "$id" "settings changed under an untrustworthy read"
+	elif ! cmp -s "$OUT/$id-after.json" "$OUT/$id-off-after.json"; then fail "$id" "guard-on and guard-off settings differ"
+	else pass "$id" "recovery switched with both guard settings. Guard stood down and named the file and cause (/$frag/). Settings byte-identical."; fi
 }
 # Cause classes as tolerant alternations: the point is that the report says WHY,
 # not that it says it in today's words.
@@ -1006,22 +951,26 @@ const iv = setInterval(() => { const n = new Date(); try { utimesSync(t, n, n); 
   if (Date.now() - t0 > hold) { clearInterval(iv); try { rmSync(t, { recursive: true, force: true }); } catch {} process.exit(0); } }, 500);
 EOF
 	runlocked() { # $1 label, $2 knobcfg
-		handoffcfg probe-c gamma-1 high "$2"; seed "$CANON_XHIGH"; seed_successor probe-c gamma-1 high
+		local switched=no
+		logicalcfg probe-c gamma-1 high "$2"; seed "$CANON_XHIGH"
 		assert_agent_dir "$AGENT" "hold the settings lock"
 		rm -rf "$SETTINGS.lock"; node "$LAB/holdlock.mjs" "$SETTINGS" 40000 2>/dev/null & local lp=$!
-		sleep 0.4; runadopt "$1" --provider probe-a --model alpha-1; kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -rf "$SETTINGS.lock"
+		sleep 0.4; run_gamma_recovery "$1" && switched=yes
+		kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null; rm -rf "$SETTINGS.lock"
+		[ "$switched" = yes ]
 	}
-	runlocked R5c ''; ON=$(sha "$SETTINGS"); cp -f "$SETTINGS" "$OUT/R5c-on-after.json"
-	runlocked R5c-off ', "preserveGlobalModelDefault": false'; OFFH=$(sha "$SETTINGS")
+	R5C_ON=no; runlocked R5c '' && R5C_ON=yes
+	R5C_OFF=no; runlocked R5c-off ', "preserveGlobalModelDefault": false' && R5C_OFF=yes
 	# 'Lock file is already being held' is pi's (proper-lockfile's) wording, not
 	# slate's, so it is matched as a tolerant cause class too.
-	if ! said_something "$OUT/R5c.err"; then fail R5c "slate emitted no report at all"
+	if [ "$R5C_ON/$R5C_OFF" != yes/yes ]; then fail R5c "recovery did not switch model and thinking level (guard on=$R5C_ON off=$R5C_OFF)"
+	elif ! said_something "$OUT/R5c.err"; then fail R5c "slate emitted no report at all"
 	elif ! said "$OUT/R5c.err" "$RX_STOOD_DOWN"; then fail R5c "slate spoke but did not report standing down"
 	elif ! said "$OUT/R5c.err" '[Ll]ock'; then fail R5c "the report does not name the lock as the cause"
 	elif ! names_settings_file "$OUT/R5c.err"; then fail R5c "the report does not name the settings file it means"
-	elif ! cmp -s "$OUT/R5c-before.json" "$OUT/R5c-on-after.json"; then fail R5c "settings modified under a held lock"
-	elif [ "$ON" != "$OFFH" ]; then fail R5c "slate wrote something the knob-off run did not"
-	else pass R5c "stood down under a held lock, naming the lock and the settings file; settings byte-identical ($ON)"; fi
+	elif ! cmp -s "$OUT/R5c-before.json" "$OUT/R5c-after.json"; then fail R5c "settings modified under a held lock"
+	elif ! cmp -s "$OUT/R5c-after.json" "$OUT/R5c-off-after.json"; then fail R5c "guard-on and guard-off settings differ"
+	else pass R5c "recovery switched with both guard settings. Guard stood down and named the lock and file. Settings byte-identical."; fi
 fi
 
 # R6 mid-session third-party change survives session end
@@ -1148,16 +1097,16 @@ if want G4b; then
     "enabled": false
   }
 }'
-	handoffcfg probe-a alpha-1 high
-	seed "$NOTHINK"; seed_successor probe-a alpha-1 high; runadopt G4b-site
+	logicalcfg probe-c gamma-1 high
+	seed "$NOTHINK"; SITE_SW=no; run_gamma_recovery G4b-site && SITE_SW=yes
 	SITE_HAS=$(python3 -c 'import json,sys;print("yes" if "defaultThinkingLevel" in json.load(open(sys.argv[1])) else "no")' "$SETTINGS" 2>/dev/null)
-	SITE_THINK=no; thinking_change_seen high "$SUCCESSOR_FILE" && SITE_THINK=yes
 	seed "$NOTHINK"; PROBE_SKIP_MODEL=1 PROBE_THINKING=high PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe G4b-off "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
 	OFF=$(triple)
 	seed "$NOTHINK"; PROBE_SKIP_MODEL=1 PROBE_THINKING=high runprobe G4b "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
 	HASKEY=$(python3 -c 'import json,sys;print("yes" if "defaultThinkingLevel" in json.load(open(sys.argv[1])) else "no")' "$SETTINGS" 2>/dev/null)
-	if [ "$SITE_THINK" != yes ]; then fail G4b "the handoff adoption site did not set the thinking level"
+	if [ "$SITE_SW" != yes ]; then fail G4b "recovery did not switch model and thinking level"
 	elif [ "$SITE_HAS" != no ]; then fail G4b "the production setter persisted the formerly absent thinking key"
+	elif ! cmp -s "$OUT/G4b-site-before.json" "$OUT/G4b-site-after.json"; then fail G4b "production recovery changed the settings bytes"
 	elif [ "$OFF" != "probe-a/alpha-1:high" ]; then fail G4b "persist:true control did not write the absent thinking key (got $OFF)"
 	elif [ "$HASKEY" != no ]; then fail G4b "defaultThinkingLevel present after explicit restore — absence not restored"
 	elif cmp -s "$OUT/G4b-before.json" "$OUT/G4b-after.json"; then pass G4b "production setter kept absence; explicit persisted key $OFF restored to absence byte-identically"
@@ -1281,8 +1230,8 @@ open(sys.argv[1], "wb").write(b"{ " + q + b"defaultProvider" + q + b": " + q + b
 const {readFileSync}=require("fs");
 try{JSON.parse(readFileSync(process.argv[1],"utf8"));console.log("no-parse-error")}
 catch(e){console.log(e.message.includes("\u001b")||e.message.includes("\u0007")?"raw-escapes-in-parse-error":"no-escapes-in-parse-error")}' "$SETTINGS")
-	handoffcfg probe-c gamma-1 high
-	seed_successor probe-c gamma-1 high; runadopt P8 --provider probe-a --model alpha-1
+	logicalcfg probe-c gamma-1 high
+	P8_SW=no; run_gamma_recovery P8 && P8_SW=yes
 	ESC=$(python3 -c 'import sys
 lines = open(sys.argv[1], "rb").read().split(b"\n")
 mine = [l for l in lines if l.startswith(b"slate:")]
@@ -1292,7 +1241,8 @@ print("yes" if bad else ("no" if mine else "no-slate-line"))' "$OUT/P8.err")
 lines = open(sys.argv[1], "rb").read().split(b"\n")
 others = [l for l in lines if not l.startswith(b"slate:")]
 print("yes" if any((b"\x1b" in l or b"\x07" in l) for l in others) else "no")' "$OUT/P8.err")
-	if [ "$TEETH" != "raw-escapes-in-parse-error" ]; then skip P8 "the JSON parse error for this fixture carries no raw escapes ($TEETH) — rung would pass vacuously"
+	if [ "$P8_SW" != yes ]; then fail P8 "recovery did not switch model and thinking level"
+	elif [ "$TEETH" != "raw-escapes-in-parse-error" ]; then skip P8 "the JSON parse error for this fixture carries no raw escapes ($TEETH) — rung would pass vacuously"
 	elif ! said_something "$OUT/P8.err"; then fail P8 "no stand-down report emitted at all"
 	elif ! said "$OUT/P8.err" "$RX_STOOD_DOWN"; then fail P8 "slate spoke but did not report standing down"
 	elif [ "$ESC" = "no" ]; then pass P8 "parse error carries raw ESC/BEL bytes; slate's own stderr line carries none — sanitised (pi's own 'Warning:' lines DO print them raw: $PIESC — pi defect, outside slate)"
@@ -1300,21 +1250,7 @@ print("yes" if any((b"\x1b" in l or b"\x07" in l) for l in others) else "no")' "
 	else fail P8 "raw escape bytes reached stderr inside slate's own line"; fi
 fi
 
-# P9 no false claims when nothing was switched / when divergence is unknown
-if want P9a; then
-	handoffcfg probe-a alpha-1 xhigh
-	seed "$CANON_XHIGH"; seed_successor probe-a alpha-1 -     # route and fixed effort already live => no setter call
-	assert_agent_dir "$AGENT" "hold the settings lock"
-	rm -rf "$SETTINGS.lock"; node "$LAB/holdlock.mjs" "$SETTINGS" 40000 2>/dev/null & LP=$!
-	sleep 0.4; runadopt P9a --provider probe-a --model alpha-1 --thinking xhigh; kill $LP 2>/dev/null; wait $LP 2>/dev/null; rm -rf "$SETTINGS.lock"
-	# The no-op assertion targets the compatibility wrapper. The prompt sent by
-	# runadopt can independently fail on the dead provider and main recovery must
-	# remain free to report that real outcome.
-	if ! grep -q '"customType":"slate-state"' "$SUCCESSOR_FILE"; then fail P9a "successor has no adopted slate-state entry — no-op assertion would be vacuous"
-	elif said "$OUT/P9a.err" "$RX_STOOD_DOWN|$RX_TRIED_RESTORE|$RX_ONLY_CHECKED"; then fail P9a "the compatibility wrapper spoke even though no Pi setter ran: $(slate_lines "$OUT/P9a.err" | grep -E "$RX_STOOD_DOWN|$RX_TRIED_RESTORE|$RX_ONLY_CHECKED" | head -1)"
-	elif ! cmp -s "$OUT/P9a-before.json" "$OUT/P9a-after.json"; then fail P9a "settings changed"
-	else pass P9a "the successor saved adopted state; the exact route and fixed effort no-op called no setter, skipped compatibility post-reads under the held lock, and left settings untouched"; fi
-fi
+# P9b no false claim when divergence is unknown
 if want P9b; then
 	# Mutual exclusion of the two report verbs is the assertion; the surrounding
 	# prose is deliberately not matched.

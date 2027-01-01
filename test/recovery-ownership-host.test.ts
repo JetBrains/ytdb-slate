@@ -617,103 +617,6 @@ export default function (pi: ExtensionAPI) {
 	}
 });
 
-for (const kickoffCase of ["paused", "success", "reject"] as const) test(`real Pi replacement runs handoff setup before successor adoption: ${kickoffCase}`, { timeout: 12_000 }, async () => {
-	const root = mkdtempSync(join(tmpdir(), "slate-handoff-host-"));
-	const project = join(root, "project");
-	const agent = join(root, "agent");
-	mkdirSync(join(project, ".pi"), { recursive: true });
-	mkdirSync(agent, { recursive: true });
-	writeFileSync(join(agent, "settings.json"), "{}\n");
-	writeFileSync(join(project, ".pi", "settings.json"), "{}\n");
-	const key = `slate-handoff-host:${process.pid}:${Date.now()}`;
-	const evidence: { sawEntry: boolean; adoptedCost: number; successorId?: string; failure?: string; kickoffStarts: number } = { sawEntry: false, adoptedCost: 0, kickoffStarts: 0 };
-	(globalThis as Record<symbol, unknown>)[Symbol.for(key)] = evidence;
-	const fixture = join(root, "handoff-extension.ts");
-	writeFileSync(fixture, `
-import { SlateStore } from ${JSON.stringify(resolve("extension/state.ts"))};
-import { registerSlateHandoff } from ${JSON.stringify(resolve("extension/handoff.ts"))};
-import { createBaseModelTracker } from ${JSON.stringify(resolve("extension/base-model.ts"))};
-import { createLogicalRuntime } from ${JSON.stringify(resolve("extension/logical-model-runtime.ts"))};
-const evidence = (globalThis as any)[Symbol.for(${JSON.stringify(key)})];
-export default function(pi: any) {
-  const store = new SlateStore(pi);
-  const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "matrix-primary", providers: { "matrix-primary": "primary" } }] } } } });
-  const hooks = registerSlateHandoff(pi, store, () => ({ preserveGlobalModelDefault: false }), () => createBaseModelTracker({ warn() {} }), () => ${kickoffCase === "paused" ? "undefined" : "logical"});
-  pi.on("message_start", (event: any) => { if (event.message?.customType === "slate-kickoff") evidence.kickoffStarts++; });
-  pi.on("session_start", (event: any, ctx: any) => {
-    if (event.reason === "new") {
-      const entry = ctx.sessionManager.getBranch().find((item: any) => item.type === "custom" && item.customType === "slate-handoff");
-      evidence.sawEntry = entry?.data?.sessionId === ctx.sessionManager.getSessionId();
-      evidence.adoptedCost = store.workerCostUsd;
-      evidence.successorId = ctx.sessionManager.getSessionId();
-    } else {
-      store.orchestratorMode = true;
-      store.workerCostUsd = 17;
-      store.save();
-    }
-  });
-  pi.registerCommand("host-handoff", { description: "Exercise the real Pi handoff path", handler: async (_args: string, ctx: any) => {
-    await hooks.startHandoff({ ...ctx, newSession: (options: any) => ctx.newSession({ ...options, withSession: (fresh: any) => options.withSession({ ...fresh, hasUI: true, ui: { ...fresh.ui, notify: (text: string) => { evidence.failure = text; } }, sendMessage: (message: any, delivery: any) => { if (${JSON.stringify(kickoffCase)} === "reject" && message.customType === "slate-kickoff") return Promise.reject(new Error("fresh kickoff refused")); return fresh.sendMessage(message, delivery); } }) }) });
-  } });
-}
-`);
-	const previousAgent = process.env.PI_CODING_AGENT_DIR;
-	const previousOffline = process.env.PI_OFFLINE;
-	process.env.PI_CODING_AGENT_DIR = agent;
-	process.env.PI_OFFLINE = "1";
-	let runtime: Awaited<ReturnType<typeof createAgentSessionRuntime>> | undefined;
-	try {
-		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
-		const state = { scenario: "preflight-model" as const, primaryCalls: 0, fallbackCalls: 0, otherCalls: 0, compactionCalls: 0, compactionHistoryCalls: 0, compactionTurnPrefixCalls: 0, toolCalls: 0, modelSwitchSucceeded: false };
-		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-primary", "primary"));
-		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
-			const services = await createAgentSessionServices({
-				cwd, agentDir, modelRuntime,
-				settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }, { projectTrusted: true }),
-				resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [fixture] },
-			});
-			const model = modelRuntime.getModel("matrix-primary", "primary");
-			assert.ok(model);
-			const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model, thinkingLevel: "max", noTools: "all" });
-			return { ...created, services, diagnostics: services.diagnostics };
-		};
-		runtime = await createAgentSessionRuntime(createRuntime, { cwd: project, agentDir: agent, sessionManager: SessionManager.inMemory(project) });
-		const host = runtime;
-		const bind = async (session: typeof host.session) => {
-			const unexpected = async (): Promise<never> => { throw new Error("unexpected host session action"); };
-			await session.bindExtensions({ mode: "print", commandContextActions: {
-				waitForIdle: () => session.waitForIdle(),
-				newSession: (options) => host.newSession(options),
-				fork: unexpected, navigateTree: unexpected, switchSession: unexpected, reload: unexpected,
-			} });
-		};
-		host.setRebindSession(bind);
-		await bind(host.session);
-		assert.ok(runtime.session.extensionRunner.getCommand("host-handoff"), `host command failed to load: ${JSON.stringify(runtime.diagnostics)}`);
-		assert.equal((runtime.session.sessionManager.getBranch().find((item) => item.type === "custom" && item.customType === "slate-state") as any)?.data.workerCostUsd, 17, "parent state seeded");
-		const parentId = runtime.session.sessionManager.getSessionId();
-		await within(runtime.session.prompt("/host-handoff"), "the real handoff command and kickoff", 8_000);
-		const successor = runtime.session.sessionManager;
-		assert.notEqual(successor.getSessionId(), parentId);
-		assert.equal(evidence.successorId, successor.getSessionId(), "successor session_start fired");
-		assert.equal(evidence.sawEntry, true, "setup had bound the entry before successor session_start");
-		assert.equal(evidence.adoptedCost, 17, "the adoption handler restored the parent's nonempty state");
-		assert.equal((successor.getBranch().find((item) => item.type === "custom" && item.customType === "slate-state") as any)?.data.workerCostUsd, 17);
-		assert.equal(state.primaryCalls, kickoffCase === "success" ? 1 : 0, "only successful adopted kickoff reaches the provider");
-		assert.equal(evidence.kickoffStarts, kickoffCase === "success" ? 1 : 0);
-		assert.equal((successor.getBranch().filter((item) => item.type === "custom" && item.customType === "slate-state").at(-1) as any)?.data.paused, kickoffCase === "paused");
-		if (kickoffCase === "paused") assert.match(evidence.failure ?? "", /Choose a permitted model, then run \/slate resume/);
-		if (kickoffCase === "reject") assert.match(evidence.failure ?? "", /kickoff failed.*fresh kickoff refused/);
-		assert.ok((successor.getBranch().find((item) => item.type === "custom" && item.customType === "slate-handoff") as any)?.data.kickoff, "the pending kickoff survives failed adoption");
-	} finally {
-		if (runtime) await runtime.dispose();
-		if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
-		if (previousOffline === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = previousOffline;
-		delete (globalThis as Record<symbol, unknown>)[Symbol.for(key)];
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
 type MatrixScenario =
 	| "preflight-effort"
 	| "preflight-model"
@@ -3746,7 +3649,7 @@ finally:
 	}
 });
 
-for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "plain waiting", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "adoption pause", "commands released"] as const) {
+for (const scenario of ["user-request", "context-budget", "track-boundary", "post-check", "empty brief", "ordinary compaction", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message", "save error", "writes and run fail", "ordinary while reset waits for idle", "overflow while reset compacts", "threshold save fault before storage", "threshold save fault after storage", "threshold after verification", "own preparation fault", "tree moves before kickoff", "ordinary admitted before reset", "reminder", "recovery", "budget again", "tree return and fork", "commands released"] as const) {
 	test(`real Pi hard handoff: ${scenario}`, { timeout: 12_000 }, async t => {
 		const root = mkdtempSync(join(tmpdir(), "slate-hard-handoff-host-"));
 		const agentDir = join(root, "agent");
@@ -3758,7 +3661,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previous;
 		});
-		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "plain waiting" && scenario !== "threshold save fault before storage";
+		const usePause = scenario !== "user-request" && scenario !== "empty brief" && scenario !== "ordinary compaction" && scenario !== "threshold save fault before storage";
 		const retry = { enabled: scenario === "recovery", maxRetries: 0, baseDelayMs: 0 };
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry }));
 		writeFileSync(join(agentDir, "slate.json"), JSON.stringify({
@@ -3831,7 +3734,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				} else output.push({ type: "done", reason: "stop", message });
 				output.end();
 			};
-			if (armed && (scenario === "save error" || scenario === "plain waiting")) {
+			if (armed && (scenario === "save error")) {
 				providerEntered.resolve();
 				void reply.promise.then(complete);
 			} else queueMicrotask(complete);
@@ -3847,13 +3750,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		let armed = true;
 		let kickoffRequests = 0;
 		let admissionBeforeStorage: string | undefined;
-		const fixture = join(root, "slate.ts");
-		// Register a test command beside the production reset on the same handoff owner.
-		const index = readFileSync(resolve("extension/index.ts"), "utf8");
-		const seam = "const handoffTool = createHandoffTool";
-		assert.equal(index.split(seam).length, 2);
-		writeFileSync(fixture, index.replace(/from "(\.\/[^"]+)"/g, (_match, path: string) => `from ${JSON.stringify(resolve("extension", path))}`)
-			.replace(seam, `pi.registerCommand("fixture-replacement", { handler: async (_args, ctx) => handoff.startHandoff(ctx) });\n\t${seam}`));
+		const fixture = resolve("extension/index.ts");
 		const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const services = await createAgentSessionServices({
 				cwd, agentDir, modelRuntime,
@@ -3924,7 +3821,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 						plainIdleWait.resolve();
 						return waitingOverlap ? within(allow.promise, "release the hard handoff idle wait") : active.waitForIdle();
 					},
-					newSession: scenario === "plain waiting" || scenario === "commands released" ? options => host.newSession(options) : unsupported,
+					newSession: unsupported,
 					fork: unsupported, switchSession: unsupported, reload: unsupported, navigateTree: unsupported,
 				} });
 			};
@@ -3947,7 +3844,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 		const currentChange = `change-20261220T122632Z-${"0".repeat(32)}`;
 		if (scenario === "post-check") mkdirSync(join(root, "slate-changes", currentChange), { recursive: true });
 		if (usePause) seed();
-		if (usePause && scenario !== "adoption pause") {
+		if (usePause) {
 			sm.appendCustomEntry("slate-state", { format: "single-action-v1", orchestratorMode: true, paused: true,
 				pauseReason: "context-budget", threadSeq: 1, workerCostUsd: 22, carriedCostUsd: 11,
 				...(scenario === "post-check" ? { currentChange, changeOwnerSessionId: sessionId } : {}),
@@ -3956,11 +3853,6 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			const savedPurpose = scenario === "context-budget" ? scenario :
 				["track-boundary", "ordinary admitted before reset", "small", "cancel", "abort", "write error", "plain result", "other summary", "kept message"].includes(scenario) ? "track-boundary" : "post-check";
 			sm.appendCustomEntry("slate-handoff-purpose", { sessionId, purpose: savedPurpose });
-		}
-		if (scenario === "adoption pause") {
-			sm.appendCustomEntry("slate-handoff", {
-				sessionId, kickoff: "Pending start message", snapshot: { format: "single-action-v1", orchestratorMode: true },
-			});
 		}
 		const host = await open(sm);
 		const session = host.session;
@@ -4055,34 +3947,6 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			scenario === "context-budget" || scenario === "track-boundary" ? scenario : "post-check";
 		const focus = scenario === "track-boundary" || !usePause ? "" : " Inspect records";
 		try {
-			if (scenario === "adoption pause") {
-				assert.equal(detailedState()?.pauseReason, "adoption");
-				await session.prompt("/slate handoff --hard");
-				assert.match(notices.join("\n"), /adoption pause.*\/slate resume/);
-				assert.equal(readFileSync(file, "utf8"), before, "the adoption pause and pending start message stay intact");
-				assert.equal(detailedState()?.pauseReason, "adoption");
-				assert.equal(kickoffRequests, 0);
-				assert.equal(requests.length, 0);
-				return;
-			}
-			if (scenario === "plain waiting") {
-				const running = session.prompt("Hold this run", { streamingBehavior: "followUp" });
-				await within(providerEntered.promise, "provider holds the run");
-				const plain = session.prompt("/fixture-replacement");
-				await within(plainIdleWait.promise, "plain handoff waits for idle");
-				const hard = session.prompt("/slate handoff --hard");
-				try {
-					assert.equal(await Promise.race([hard.then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
-					assert.match(notices.join("\n"), /a handoff is in progress/);
-				} finally {
-					reply.resolve();
-					await within(Promise.all([running, plain, hard]), "waiting commands finish");
-				}
-				assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
-				assert.ok(host.session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "slate-handoff"));
-				assert.doesNotMatch(readFileSync(file, "utf8"), /"type":"compaction"/);
-				return;
-			}
 			if (admitted) {
 				const ordinary = session.compact("Already admitted");
 				await within(entered.promise, "Pi admits the ordinary compaction");
@@ -4312,8 +4176,6 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 					await session.prompt("/slate handoff --hard");
 					await session.waitForIdle();
 					assert.equal(kickoffRequests, 2);
-					await session.prompt("/fixture-replacement");
-					assert.notEqual(host.session.sessionManager.getSessionId(), sessionId);
 					assert.doesNotMatch(notices.join("\n"), /in progress/);
 					return;
 				}

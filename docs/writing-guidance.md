@@ -185,7 +185,7 @@ Inspect the session through Pi without relying on a stable file path.
 The guidance enters later model context.
 
 Delivery requires active orchestrator mode, permitted settings and no pause.
-It also requires a due cadence, a finding trigger or a forced handoff reminder.
+It also requires a due cadence or a finding trigger.
 Slate sends at most once per response round, which covers one assistant response and its tool-result continuations.
 Parallel results do not repeat the send.
 An abort after a tool turn does not reopen that round.
@@ -196,7 +196,6 @@ Slate claims before sending and resets the count even if sending throws.
 The finding trigger fires on the turn after a measured finding.
 With findings enabled, reminders retain the latest measured finding summary even when cadence fires.
 Turning findings off disables the trigger but keeps cadence.
-Only adoption of an older saved handoff sets `forceNext` to force the next eligible reminder.
 
 **Workers.**
 Writing needs a trusted project or authenticated home-only settings.

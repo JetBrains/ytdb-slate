@@ -365,7 +365,7 @@ test("a delivery-side failure cannot mutate measurement", () => {
   assert.deepEqual(counters, before);
 });
 
-for (const reason of ["context-budget", "adoption", undefined] as const) {
+for (const reason of ["context-budget", undefined] as const) {
   test(`paused input refusal preserves the ${reason ?? "unspecified"} cause`, { timeout: 5000 }, async (t) => {
     const handlers = new Map<string, (event: any, ctx: ExtensionContext) => unknown>();
     const notifications: unknown[] = [];
@@ -378,7 +378,7 @@ for (const reason of ["context-budget", "adoption", undefined] as const) {
       sendMessage(message: unknown) { sent.push(message); },
     } as unknown as ExtensionAPI;
     registerSlateMode(pi, store as any,
-      { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
+      { effectiveContextBudget: () => undefined },
       () => ({}), () => ({ units: [], paths: [], toolNames: [] }));
     const ctx = {
       hasUI: true,
@@ -386,9 +386,7 @@ for (const reason of ["context-budget", "adoption", undefined] as const) {
     } as unknown as ExtensionContext;
     const input = handlers.get("input");
     assert.ok(input);
-    const expected = reason === "adoption"
-      ? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
-      : "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
+    const expected = "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
     t.mock.method(console, "warn", (message: unknown) => reports.push(message));
     const prompt = { type: "input", text: "continue work", source: "interactive" };
     assert.deepEqual(await input(prompt, ctx), { action: "handled" });
@@ -416,7 +414,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
     threads: new Map(),
     workerCostUsd: 0,
     carriedCostUsd: 0,
-    writingReminder: { turnsSinceDelivery: 0, findingPending: false, sentThisRound: false, forceNext: false, deliverySequence: 0, adoptedThisSessionStart: false },
+    writingReminder: { turnsSinceDelivery: 0, findingPending: false, sentThisRound: false, deliverySequence: 0 },
     save() {},
     set onDidChange(_handler: () => void) {},
   };
@@ -432,7 +430,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
   registerSlateMode(
     pi,
     store as any,
-    { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
+    { effectiveContextBudget: () => undefined },
     () => ({ writing: writingConfig }),
     () => ({ units: [], paths: [], toolNames: [] }),
     undefined,
@@ -571,7 +569,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
   await complete("The retry succeeded.");
   assert.equal(store.writingReminder.turnsSinceDelivery, 1);
 
-  store.writingReminder.forceNext = true;
+  store.writingReminder.findingPending = true;
   await complete("Use the tool.", "stop", [{ role: "toolResult" }]);
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1]?.[1], { deliverAs: "steer" });

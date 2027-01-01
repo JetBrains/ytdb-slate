@@ -34,7 +34,6 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 	let isIdle = true;
 	const deferredMarkers: string[] = [];
 	const messages: { content: string; customType: string; display: boolean; triggerTurn?: boolean }[] = [];
-	let replace: (request: () => Promise<unknown>) => Promise<unknown> = async () => { throw new Error("test replacement boundary"); };
 	const pi = {
 		on(name: string, hook: (...args: any[]) => any) {
 			const list = handlers.get(name) ?? [];
@@ -76,8 +75,7 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 	store.pauseReason = "context-budget";
 	const config: { workflow?: { asyncThreadScheduling?: boolean } } = {};
 	let readConfig = () => config;
-	const handoff = registerSlateHandoff(pi, store, () => readConfig(), assert.fail, undefined, async (_ctx, request) => { operations.push("replace"); return await replace(request) as Awaited<ReturnType<typeof request>>; }, occupancy,
-	);
+	const handoff = registerSlateHandoff(pi, store, () => readConfig(), occupancy);
 	registerSlateMode(pi, store, handoff, () => readConfig(), assert.fail);
 	const ctx = {
 		cwd, hasUI: true,
@@ -91,8 +89,8 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 			if (broke.includes("session id")) throw new Error("stale context");
 			return sessionId;
 		}, getSessionFile: () => undefined },
-		newSession: async () => { operations.push("new session"); return { cancelled: broke.includes("cancel successor") }; },
 		ui: { notify: (message: string) => notices.push(message), setStatus() {} },
+		newSession: async () => { operations.push("replace"); assert.fail("a reset must stay in the same session"); },
 		waitForIdle: () => { operations.push("wait"); return idle(); },
 		compact: (options: typeof compaction) => {
 			operations.push("compact");
@@ -115,8 +113,8 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 		assert.ok(compaction);
 		return { options: compaction, done: () => pending };
 	}
-	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary) {
-		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id: "fresh", tokensBefore: 70 });
+	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary, id = "fresh") {
+		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id, tokensBefore: 70 });
 		await event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
 		compaction!.onComplete!({ summary, firstKeptEntryId: kept, tokensBefore: 70 });
 	}
@@ -130,7 +128,6 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 	};
 	return {
 		store, ctx, entries, notices, operations, event, compact, start, finish, accept, messages,
-		startReplacement: (focus?: string, purpose?: Parameters<typeof handoff.startHandoff>[3]) => handoff.startHandoff(ctx, focus, undefined, purpose),
 		deferredMarkers,
 		marker: (text = deferredMarkers.shift()) => {
 			return text && event("input", { text, source: "extension" });
@@ -143,7 +140,6 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 		command: (args: string) => command(args, ctx),
 		broken: (...names: string[]) => { broke = names; },
 		wait: (fn: typeof idle) => { idle = fn; },
-		replace: (fn: typeof replace) => { replace = fn; },
 		session: (id: string) => { sessionId = id; },
 		branch: (fn: typeof activeBranch) => { activeBranch = fn; },
 		purpose(purpose: string, consumed = false, id = "main") {
@@ -267,7 +263,9 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 		for (const command of ["handoff", "handoff --hard", "resume", "off"]) await f.command(command);
 		assert.ok(f.notices.slice(-4).every(message => /normal handoff reset is in progress/.test(message)));
 		if (scenario === "user") await f.event("message_start", { message: { role: "user" } });
-		await f.event("message_start", { message: { role: "custom" } });
+		for (const customType of ["slate-kickoff", "slate-kickoff-claimed"]) {
+			await f.event("message_start", { message: { role: "custom", customType, display: false } });
+		}
 		if (scenario === "defer failure") f.broken("defer");
 		await f.event("agent_settled", { aborted: scenario === "abort" });
 		if (scenario === "abort" || scenario === "user") {
@@ -442,23 +440,19 @@ for (const scenario of ["stopped", "unreadable", "no edit", "other target", "rep
 	});
 }
 
-for (const scenario of ["hard pending", "replacement pending", "adoption", "no call", "write denied", "blank", "oversize"] as const) {
+for (const scenario of ["hard pending", "no call", "write denied", "blank", "oversize"] as const) {
 	test(`normal handoff refuses ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);
 		let allow!: () => void;
 		let pending: Promise<void> | undefined;
-		if (scenario === "hard pending" || scenario === "replacement pending") {
+		if (scenario === "hard pending") {
 			const wait = new Promise<void>(resolve => { allow = resolve; });
 			f.wait(() => wait);
-			if (scenario === "replacement pending") {
-				f.replace(request => request());
-			}
-			pending = scenario === "hard pending" ? f.command("handoff --hard") : f.startReplacement();
+			pending = f.command("handoff --hard");
 		}
-		if (scenario === "adoption") f.store.pauseReason = "adoption";
 		if (scenario === "write denied") f.broken("slate-handoff-purpose");
 		try {
-			const expected = { "hard pending": /hard handoff reset/, "replacement pending": /replacement session/, adoption: /model adoption/, "no call": /could not find/, "write denied": /could not save/, blank: /nonblank/, oversize: /6001 Unicode code points/ };
+			const expected = { "hard pending": /hard handoff reset/, "no call": /could not find/, "write denied": /could not save/, blank: /nonblank/, oversize: /6001 Unicode code points/ };
 			const brief = scenario === "blank" ? " \n " : scenario === "oversize" ? "🪵".repeat(6001) : "brief";
 			assert.throws(() => f.accept(brief, "post-check", scenario === "no call" ? "not-stored" : undefined), expected[scenario]);
 			assert.equal(f.ownsNormalReset(), false);
@@ -472,18 +466,12 @@ for (const scenario of ["hard pending", "replacement pending", "adoption", "no c
 	});
 }
 
-test("handoff refuses outside orchestrator mode and during adoption without side effects", { timeout: 2000 }, async t => {
+test("handoff refuses outside orchestrator mode without side effects", { timeout: 2000 }, async t => {
 	const f = fixture(t);
 	f.store.orchestratorMode = false;
 	for (const command of ["handoff", "handoff --hard"]) await f.command(command);
 	assert.deepEqual(f.notices, Array(2).fill("slate: orchestrator mode is not active — nothing to hand off."));
 	assert.deepEqual(f.operations, []);
-	f.store.orchestratorMode = true;
-	f.store.pauseReason = "adoption";
-	await f.command("handoff --hard");
-	assert.deepEqual(f.operations, []);
-	assert.equal(f.store.pauseReason, "adoption");
-	assert.match(f.notices.at(-1)!, /adoption pause.*slate resume/);
 });
 
 for (const form of ["handoff", "handoff --hard"] as const) {
@@ -510,6 +498,18 @@ for (const form of ["handoff", "handoff --hard"] as const) {
 	}
 }
 
+test("a saved pause without a recognized reason permits a handoff request", { timeout: 2000 }, async t => {
+	const f = fixture(t);
+	const data = { ...f.store.snapshot(), pauseReason: "adoption" };
+	f.entries.push({ type: "custom", customType: "slate-state", data });
+	f.store.restore(f.ctx);
+	assert.equal(f.store.paused, true);
+	assert.equal(f.store.pauseReason, undefined);
+	await f.command("handoff");
+	assert.equal(f.messages.at(-1)?.customType, "slate-handoff-request");
+	assert.equal(f.messages.at(-1)?.triggerTurn, true);
+});
+
 test("the handoff tool defaults to the budget purpose without a user request", { timeout: 2000 }, t => {
 	const f = fixture(t);
 	f.accept("brief");
@@ -530,7 +530,7 @@ test("a request reports once without a terminal and keeps a later option-like fo
 	assert.match(f.messages[0]!.content, /Handoff focus: Inspect --post-check/);
 });
 
-test("a request is refused during either reset, replacement or adoption", { timeout: 2000 }, async t => {
+test("a request is refused during either reset", { timeout: 2000 }, async t => {
 	const f = fixture(t);
 	f.accept("brief");
 	await f.command("handoff");
@@ -541,19 +541,6 @@ test("a request is refused during either reset, replacement or adoption", { time
 	assert.match(f.notices.at(-1)!, /hard handoff reset is in progress/);
 	f.endReset();
 	await hard.done();
-	f.store.pauseReason = "adoption";
-	await f.command("handoff");
-	assert.equal(f.notices.at(-1), "slate: handoff is not available during a model adoption pause. Choose a permitted model, then run /slate resume.");
-	f.store.pauseReason = "context-budget";
-	let reject!: (error: Error) => void;
-	f.replace(() => new Promise((_resolve, fail) => { reject = fail; }));
-	const replacing = assert.rejects(f.startReplacement(), /stop replacement/);
-	try {
-		await f.command("handoff");
-		assert.match(f.notices.at(-1)!, /replacement session is in progress/);
-		assert.deepEqual(f.messages, []);
-	} finally { reject(new Error("stop replacement")); }
-	await replacing;
 });
 
 async function prepareRequestedReset(f: ReturnType<typeof fixture>, brief: string, purpose?: "post-check") {
@@ -860,14 +847,30 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 			f.store.save();
 			assert.deepEqual((f.entries.at(-1)?.data as SlateSnapshot).resetBoundaries, [["main", 0]]);
 		}
-		await assert.rejects(f.startReplacement(), /test replacement boundary/);
-		assert.equal(f.operations.at(-1), "replace");
 		await f.command("resume");
 		assert.equal(f.store.paused, false);
 		await f.command("off");
 		assert.equal(f.store.orchestratorMode, false);
 	});
 }
+
+test("a second reset starts after the first reset retires and keeps the brief in order", { timeout: 2000 }, async t => {
+  const f = fixture(t);
+  const stop = "Pause affected work. Inspect after stop confirmation. Log the result first.";
+  const brief = stop + "\n" + "Thread details. ".repeat(450) + "END OF BRIEF";
+  f.entries.push({ type: "message", id: "brief", message: { role: "assistant", content: [{ type: "text", text: brief }] } });
+  for (let i = 0; i < 2; i++) {
+    const reset = await f.start();
+    const result = await f.compact("manual", reset.options.customInstructions);
+    const summary: string = result.compaction.summary;
+    assert.ok(summary.includes("Handoff brief:\n" + stop), "the recovery stop must be first in the brief");
+    assert.match(summary, /\[\.\.\. brief truncated\]/);
+    assert.doesNotMatch(summary, /END OF BRIEF/);
+    await f.finish(result, `fresh-${i}`, summary, `fresh-${i}`);
+    await reset.done();
+    assert.equal(f.operations.filter(op => op === "send:slate-hard-handoff").length, i + 1);
+  }
+});
 
 test("hard handoff reports a status failure separately from the saved state", { timeout: 2000 }, async t => {
 	const f = fixture(t);
@@ -882,37 +885,6 @@ test("hard handoff reports a status failure separately from the saved state", { 
 	assert.ok(f.operations.includes("send:slate-hard-handoff"));
 });
 
-for (const exit of ["return", "cancel", "fail", "shutdown"] as const) {
-	test(`hard handoff refuses a waiting plain handoff and releases on ${exit}`, { timeout: 2000 }, async t => {
-		const f = fixture(t);
-		let release!: () => void;
-		let reject!: (error: Error) => void;
-		const idle = new Promise<void>((resolve, fail) => { release = resolve; reject = fail; });
-		f.wait(() => idle);
-		f.replace(request => request());
-		if (exit === "cancel") f.broken("cancel successor");
-		const plain = f.startReplacement().catch(error => error);
-		try {
-			assert.equal(await Promise.race([f.command("handoff --hard").then(() => "done"), new Promise(resolve => setImmediate(() => resolve("waiting")))]), "done");
-			assert.match(f.notices.join("\n"), /a handoff is in progress/);
-			assert.ok(!f.operations.includes("compact"));
-		} finally {
-			if (exit === "shutdown") f.endReset();
-			if (exit === "fail") reject(new Error("idle failed"));
-			else release();
-		}
-		const outcome = await plain;
-		if (exit === "fail") assert.match(String(outcome), /idle failed/);
-		else assert.equal(outcome, undefined);
-		assert.equal(f.operations.includes("new session"), exit === "return" || exit === "cancel");
-		if (exit === "cancel") assert.match(f.notices.join("\n"), /handoff cancelled/);
-		f.wait(() => Promise.resolve());
-		const reset = await f.start();
-		reset.options.onError!(new Error("end test"));
-		await reset.done();
-		assert.equal(f.operations.filter(op => op === "compact").length, 1);
-	});
-}
 
 test("hard handoff checks the new compaction when Pi reports an older entry", { timeout: 2000 }, async t => {
 	const f = fixture(t);
@@ -1078,8 +1050,9 @@ test("hard handoff reads the newest saved purpose and the latest nonempty brief"
 	const f = fixture(t);
 	f.purpose("context-budget");
 	f.purpose("post-check", false, "another");
-	const brief = "z".repeat(6000);
-	for (const text of ["older", brief + "too long", " "]) {
+	const stop = "Pause affected work. The write could not be verified. Inspect after stop confirmation. Log the result first.\n";
+	const brief = stop.padEnd(6000, "z");
+	for (const text of ["older", brief + "END OF BRIEF", " "]) {
 		f.entries.push({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } });
 	}
 	const first = await f.start("handoff --hard Inspect --post-check");
@@ -1088,6 +1061,7 @@ test("hard handoff reads the newest saved purpose and the latest nonempty brief"
 	assert.match(result.compaction.summary, /Focus: Inspect --post-check/);
 	assert.ok(!f.operations.includes("replace"));
 	assert.ok(result.compaction.summary.endsWith(brief + "\n[... brief truncated]"));
+	assert.ok(!result.compaction.summary.includes("END OF BRIEF"));
 	await f.finish(result);
 	await first.done();
 	const second = await f.start();

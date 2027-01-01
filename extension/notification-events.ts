@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { ContextEditEntry, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { notificationSettings, type NotificationSettings } from "./notification-config.ts";
 import { NotificationDispatcher, type NotificationChannel, type NotificationDispatcherOptions } from "./notification-dispatcher.ts";
@@ -63,8 +62,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	let suspendedConfig: object | undefined;
 	let observedRun = false;
 	let owner: ExtensionContext["sessionManager"] | undefined;
-	let pending = 0, unknownBoundary = false, promptBalance = 0;
-	let resumePrompt = false;
+	let pending = 0, unknownBoundary = false;
 	let run: RunEvidence | undefined;
 	const seen = new WeakSet<object>();
 	// A request can prepare before session startup installs notification policy.
@@ -88,12 +86,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		if (run && !from.includes(run.phase)) run = undefined;
 		if (run) run.phase = phase;
 	};
-	// Each Slate handoff claims one before-event. Inherited callbacks can start other requests.
-	const ownRequest = new AsyncLocalStorage<{ claimed: boolean }>();
-	let ownPending = 0, foreignPending = false, generation = 0;
-	const restore = (ctx: ExtensionContext) => {
-		if (suspendedConfig && ownPending === 0 && !foreignPending) start(suspendedConfig, ctx, observedRun);
-	};
+	let foreignPending = false;
 	const signals = new Set<AbortSignal>();
 	const activity = () => { dispatcher?.activity(); };
 	const observeSignal = (signal: AbortSignal | undefined) => {
@@ -114,19 +107,14 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		if (!preserveRun) { observedRun = false; signals.clear(); }
 	};
 	const retire = () => {
-		generation++;
-		ownPending = 0;
 		foreignPending = false;
 		owner = undefined;
 		pending = 0;
-		promptBalance = 0;
-		resumePrompt = false;
 		run = undefined;
 		reset();
 	};
 	const start = (config: object, ctx: ExtensionContext, preserveRun = false) => {
 		reset(preserveRun);
-		if (owner !== ctx.sessionManager) { promptBalance = 0; resumePrompt = false; }
 		if (ctx.mode !== "tui" || !options.currentLifecycle()) return;
 		const settings = notificationSettings(config);
 		const warn = (message: string) => { if (ctx.hasUI) ctx.ui.notify(message, "warning"); else console.warn(message); };
@@ -136,7 +124,6 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			current: () => dispatcher === owned && options.currentLifecycle(),
 			idle: () => ctx.isIdle(), queued: () => ctx.hasPendingMessages(), recovering: options.recovering,
 			now: options.now, schedule: options.schedule,
-			promptBalance,
 		});
 		if (!preserveRun && owner !== ctx.sessionManager) {
 			owner = ctx.sessionManager;
@@ -146,23 +133,13 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 			unknownBoundary = !quiet(ctx);
 		}
 		dispatcher = owned;
-		if (resumePrompt) {
-			try { owned.dialogMessage(latestCompletedMessage(ctx)); } catch { /* No saved message is needed for the wait. */ }
-			owned.resumeDialog();
-			resumePrompt = false;
-		}
 		liveConfig = config;
 		// resetExtensionUI clears subscriptions. Every session_start installs a fresh listener.
 		try { unsubscribe = ctx.ui.onTerminalInput(() => { try { owned.activity(); } catch { /* Input stays unchanged. */ } return undefined; }); }
 		catch { /* No usable terminal listener in this context. */ }
 	};
 	const suspend = () => {
-		const request = ownRequest.getStore();
-		if (!request || request.claimed) {
-			foreignPending = true;
-			promptBalance = 0;
-			resumePrompt = false;
-		} else request.claimed = true;
+		foreignPending = true;
 		suspendedConfig = liveConfig ?? suspendedConfig;
 		liveConfig = undefined;
 		run = undefined;
@@ -170,9 +147,8 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		retireDispatcher();
 	};
 	const submission = (_event: unknown, ctx: ExtensionContext) => {
-		// Pi gives no final result for replacements Slate did not start.
-		// Such a request can still await a later handler when idle input clears its flag.
-		if (suspendedConfig && ctx.isIdle()) { foreignPending = false; restore(ctx); }
+		// Pi gives no final result for a cancelled session switch or fork.
+		if (suspendedConfig && ctx.isIdle()) { foreignPending = false; start(suspendedConfig, ctx, observedRun); }
 		activity();
 	};
 	pi.on("input", (event, ctx) => { if (event.source === "interactive") submission(event, ctx); });
@@ -249,11 +225,7 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	});
 	pi.on("ui_prompt_start", (_event, ctx) => {
 		if (owner !== ctx.sessionManager || foreignPending) return;
-		promptBalance++;
-		if (!dispatcher) {
-			if (promptBalance === 1) resumePrompt = true;
-			return;
-		}
+		if (!dispatcher) return;
 		// Persistence follows all message_end replacements and precedes tool execution.
 		// During message_end itself, only the previous persisted response is available.
 		// The newest context edit wins, including content replacement and omission.
@@ -263,8 +235,6 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 	});
 	pi.on("ui_prompt_end", (_event, ctx) => {
 		if (owner !== ctx.sessionManager || foreignPending) return;
-		promptBalance--;
-		if (promptBalance <= 0) resumePrompt = false;
 		dispatcher?.dialog(false);
 	});
 	return {
@@ -272,18 +242,6 @@ export function registerNotificationEvents(pi: ExtensionAPI, options: {
 		cancelled: () => [...signals].some((signal) => signal.aborted),
 		recoveryFinished: () => { dispatcher?.recoveryFinished(); },
 		start,
-		/** Own the entire handoff, including its idle wait. Retirement invalidates late results. */
-		async ownReplacement<T>(ctx: ExtensionContext, request: () => Promise<T>): Promise<T> {
-			const lifecycle = generation;
-			ownPending++;
-			try { return await ownRequest.run({ claimed: false }, request); }
-			finally {
-				if (lifecycle === generation) {
-					ownPending--;
-					try { restore(ctx); } catch { /* A stale context cannot start fresh policy. */ }
-				}
-			}
-		},
 		/** Register after failover so recovery ownership is visible before settlement arms a wait. */
 		registerSettlement() {
 			pi.on("agent_settled", (event, ctx) => {

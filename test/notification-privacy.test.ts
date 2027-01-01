@@ -35,7 +35,7 @@ test("resolved notification credentials never enter config JSON, snapshots, epis
 		const episode = writeFailedEpisode({ ctx, episodeId: "t1.e1", threadId: "t1", threadName: "safe", task: "safe", diagnostics: "safe", workerCostUsd: 0 });
 		output.push(episode);
 		store.orchestratorMode = true;
-		registerSlateMode(api, store, { startHandoff: async () => {}, effectiveContextBudget: () => undefined } as any, () => config, () => EMPTY_WORKER_EXTENSION_SET);
+		registerSlateMode(api, store, { effectiveContextBudget: () => undefined } as any, () => config, () => EMPTY_WORKER_EXTENSION_SET);
 		output.push(await handlers.get("before_agent_start")!({ systemPrompt: "BASE" }, ctx));
 		for (const args of ["effective", "summary", "on", "resume", "off"]) await command(args, ctx);
 		output.push(readFileSync(episode.file, "utf8"));

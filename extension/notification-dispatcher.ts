@@ -25,7 +25,6 @@ export interface NotificationDispatcherOptions {
 	readonly now?: () => number;
 	readonly schedule?: (delay: number, callback: () => void) => () => void;
 	readonly warn?: (message: string) => void;
-	readonly promptBalance?: number;
 }
 interface Wait { readonly kind: "run" | "dialog"; readonly event: NotificationEvent; readonly since: number; cancel?: () => void; preparing?: boolean; deferred?: boolean; resume?: () => void }
 interface Attempt { readonly controller: AbortController; cancel: () => void; started: boolean; accepted?: boolean }
@@ -63,8 +62,7 @@ export class NotificationDispatcher {
 	#activity: number;
 	#run?: Wait;
 	#dialog?: Wait;
-	#promptBalance: number;
-	#inheritedPrompt: boolean;
+	#promptBalance = 0;
 	#observedRun = false;
 	#settled = false;
 	#onlyThreads = false;
@@ -79,8 +77,6 @@ export class NotificationDispatcher {
 		this.#now = options.now ?? (() => performance.now());
 		this.#schedule = options.schedule ?? schedule;
 		this.#activity = this.#now();
-		this.#promptBalance = options.promptBalance ?? 0;
-		this.#inheritedPrompt = this.#promptBalance > 0;
 	}
 	#current(): boolean {
 		try { return !this.#retired && this.#options.mode === "tui" && this.#options.current(); }
@@ -143,23 +139,14 @@ export class NotificationDispatcher {
 		if (outcome === "error") this.#arm("run", "error");
 		else if (outcome !== "cancelled" && !onlyThreads) this.#arm("run", "input-needed");
 	}
-	resumeDialog(): void {
-		if (this.#current() && this.#promptBalance > 0 && !this.#dialog) {
-			this.#inheritedPrompt = false;
-			this.#arm("dialog", "input-needed");
-		}
-	}
-
 	dialog(start: boolean): void {
 		if (!this.#current()) return;
 		const wasOpen = this.#promptBalance > 0;
 		this.#promptBalance += start ? 1 : -1;
 		const open = this.#promptBalance > 0;
 		if (!open) {
-			this.#inheritedPrompt = false;
 			this.#cancel("dialog");
-		} else if (start && (!wasOpen || this.#inheritedPrompt)) {
-			this.#inheritedPrompt = false;
+		} else if (start && !wasOpen) {
 			this.#arm("dialog", "input-needed");
 		}
 	}
