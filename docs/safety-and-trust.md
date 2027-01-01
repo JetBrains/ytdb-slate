@@ -15,6 +15,8 @@ Pi calls this operation compaction.
 Both commands need active orchestrator mode.
 Use `/slate handoff [focus]` to ask the orchestrator to write a brief and call the `handoff` tool.
 Focus is optional text that says what to address first.
+After the normal command, Slate keeps the pending focus in memory only.
+A restart drops the pending focus.
 Use `/slate handoff --hard [focus]` to reset without a new model reply.
 Slate uses the latest usable reply as the brief or says that no brief exists.
 
@@ -23,7 +25,7 @@ If the first focus word starts with `--`, Slate shows one usage notice and start
 Later words remain part of the focus text.
 
 A purpose names the reason for a handoff.
-The ordinary command requests `user-request`.
+The normal command requests `user-request`.
 The hard command reuses the saved purpose of an unfinished handoff or uses `user-request`.
 Without a user command, the orchestrator calls `handoff` at the model input limit with `context-budget`.
 It uses `track-boundary` at a planned work boundary and `post-check` after a check that requires another handoff.
@@ -34,20 +36,22 @@ See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for the 
 ### Read the result
 
 The reset keeps the session, model, thinking level, history, Slate records, change folder, running workers and displayed cost.
-The reset message explains how to find threads and episodes from before the reset.
+The first message after the reset, called the reset message, holds the brief.
+The reset message also explains how to find threads and episodes from before the reset.
 The `threads` tool lists threads since the latest reset by default.
 When [background workers](configuration.md#background-workers) are enabled, the reset message also reports how many threads were in progress.
 
 In the terminal, the completion notice and result warnings appear after Pi redraws the chat.
 Without a chat, Slate reports the result through the console.
 Slate does not save these notices in session history.
-A warning about a final step can appear while the reset is in effect.
+Slate can warn that a final step failed after a successful reset.
+This warning does not mean that the reset failed.
 
 | Outcome | What to do |
 | --- | --- |
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
-| Pi refuses because the history is too short to compact. | Work can proceed at a mandatory boundary. Both command forms can receive this refusal. |
+| Pi refuses because the history is too short to compact. | Continue in the same session. Both command forms can receive this refusal. At a mandatory boundary, work can proceed. |
 | Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |
 | A reset fails or is cancelled before completion. | Retry the handoff. Any existing pause stays in effect. |
 
@@ -74,8 +78,8 @@ The file can contain private session text.
 ### Print and JSON modes
 
 In print mode and JavaScript Object Notation (JSON) mode, Pi exits when its work ends.
-A normal handoff request cannot finish the reset there.
-The hard form can finish the reset before exit.
+The normal command cannot finish the reset there.
+The hard command can finish the reset before exit.
 Slate then requests another run but does not wait for a model reply.
 
 ### Open an older saved handoff
@@ -87,6 +91,8 @@ Slate requires a matching session identifier and a supported snapshot format.
 A saved `slate-state` entry takes precedence.
 An older entry can omit the purpose.
 The saved state uses `context-budget` or `adoption` as its pause reason when it has one.
+An older Slate version can drop scoped records from a saved state when it restores that state.
+The files remain on disk.
 
 Slate restores the saved thinking level when it restores the model.
 If the level is missing or invalid, Slate uses the fixed level from the model routing policy if available.
@@ -156,6 +162,6 @@ A worker extension can register the same provider id during construction. Its re
 
 Slate excludes untrusted project Slate configuration and content selected through that configuration. Home preferences remain active, including documents and host extensions selected by those preferences. A home document path can point into a working tree, so select those paths carefully.
 
-Home preferences do not change Pi's project-trust decision. Pi loads its own `AGENTS.md` context files. Worker Pi settings do not persist.
+Home preferences do not change Pi's project-trust decision. Slate does not change how Pi loads instructions. For example, Slate does not filter the `AGENTS.md` context files that Pi loads. Worker Pi settings do not persist.
 
 See [Open an older saved handoff](#open-an-older-saved-handoff) for the saved entry and its validation.

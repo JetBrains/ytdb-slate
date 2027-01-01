@@ -52,7 +52,7 @@ Start a new session to apply the setting.
 
 ## Startup workflow summary
 
-The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. The summary tells the orchestrator to call `handoff` when a handoff is due.
+The short workflow summary is off by default. Run `/slate summary on` to save an opt-in. This command does not show the panel immediately. Slate shows it at the next interactive terminal startup with orchestrator mode on, or when you next turn that mode on. A saved `startupSummary: false` choice stops both automatic displays. The summary explains the workflow steps. It disappears when you send your first prompt to the model. The summary says that the orchestrator calls `handoff` at required boundaries.
 
 `/slate off` and `/slate summary off` remove a visible summary. Toggling orchestrator mode off with `/slate` also removes it. Other slash commands leave it visible unless they reload or replace the session. `/reload`, `/new`, `/resume`, and `/fork` clear the panel when they reload or replace the session. Slate then shows it only when orchestrator mode is on and the saved choice allows automatic display. Run `/slate summary` to show it on demand in any mode, even when automatic display is off. Run `/slate summary off` to stop automatic display. Run `/slate summary on` to save automatic display for the next opportunity.
 
@@ -489,7 +489,7 @@ Outgoing-session notifications stop when Slate's handler observes the request.
 The built-in commands include `/new`, `/fork`, `/resume`, `/import` and `/clone`.
 Other extensions can also request replacement.
 An extension can delay or cancel a request.
-Pi supplies no final cancellation result for requests that Slate did not start.
+Pi supplies no final cancellation result for a request.
 
 Pi calls these handlers in extension order and waits for each to finish.
 An earlier handler can delay or cancel `/new` or a fork before Slate observes the request.
@@ -500,14 +500,14 @@ If the earlier handler cancels the request, Slate's handler does not run.
 Sending a request for a reset does not suppress outgoing notifications.
 
 The next interactive prompt submitted while the agent is idle clears Slate's pending replacement state.
-A `!` shell command alone does not restore them.
+Notifications then resume.
+A `!` shell command alone does not resume notifications.
 
 After Slate observes a request, one outgoing notification can still occur during a delayed replacement when all these conditions hold:
 
-1. Slate did not start the replacement request.
-2. Another extension delays it without a pi dialog.
-3. You submit a prompt while the agent is idle during that delay.
-4. The new run settles or a dialog opens before replacement finishes.
+1. Another extension delays the request without a pi dialog.
+2. You submit a prompt while the agent is idle during that delay.
+3. The new run settles or a dialog opens before replacement finishes.
 
 A replacement that proceeds aborts any run started during that delay.
 Running `/reload` during a pending replacement creates a Slate instance that does not know about that request.
