@@ -56,7 +56,7 @@ for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-pa
   }
   if (boundary === "pre-send-paused") {
     assert.equal(messages.length, 0);
-    assert.match(notices.join("\n"), /recovery stopped.*\/slate resume, then ask to continue/);
+    assert.deepEqual(notices, ["slate: recovery stopped because Slate is paused. Run /slate handoff to hand off, or run /slate resume and then ask to continue. An adoption pause requires a permitted model and /slate resume."]);
     assert.equal(recovery.recovering(), false);
     const lease = runtime.ownership.acquire("handoff", SAVED_DEFAULT_RESOURCE_KEY);
     assert.equal(lease.kind, "acquired", "recovery releases route ownership");

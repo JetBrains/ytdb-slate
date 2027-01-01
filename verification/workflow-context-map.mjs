@@ -50,16 +50,13 @@ export function sessionReads(entry, scenario, maximum = false, through = entry.p
   return [...accumulatedReads(through, scenario, maximum),
     ...(entry.phase === 1 && entry.id !== "research" && scenario.endsWith("nested") && maximum ? resumeReads : [])];
 }
-// Only replacement starts a Pi session. Both verified routes restart reads.
+// A verified reset restarts fixed reads in the same Pi session.
 // Single-track work has no mandatory boundary. Optional transfers remain possible.
-export function startsSession(outcome) {
-  return outcome === "replacement";
-}
 export function requiresBoundary(multiTrack) {
   return multiTrack;
 }
 export function transferReads(outcome, currentReads, entry, scenario, maximum = false) {
-  return startsSession(outcome) || outcome === "verified-reset"
+  return outcome === "verified-reset"
     ? sessionReads(entry, scenario, maximum) : currentReads;
 }
 export const referenceOnly = {
@@ -177,10 +174,10 @@ export const occurrences = [
   {"source":"track-workflow.md","target":"review-rules.md","context":"ef39d5c5b3007562bdceb5f37a082c44f2dbbf09822395284ce894ad817a70af","count":1,"recipient":"orchestrator","phase":5,"condition":"always"},
   {"source":"track-workflow.md","target":"blast-radius.md","context":"c19466ad85eda638b897812ae67d0ce71820bf34c30a7474b979897e378b9ad3","count":1,"recipient":"orchestrator","phase":2,"condition":"always"},
   {"source":"track-workflow.md","target":"change-records.md","context":"2b3fe3eebbdc6944ff39207ed9517bec26f82ac87950acf0744daa6085997596","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
-  {"source":"track-workflow.md","target":"record-write-recovery.md","context":"6d646760f759dae82b82db978f416dba6dd6dacf14fe0d6ac0ab8441d18689e9","count":1,"recipient":"orchestrator","phase":1,"condition":"record-write exception"},
+  {"source":"track-workflow.md","target":"record-write-recovery.md","context":"def40227be29a09b5b064a6f510f58d5385afa53bab6a9570f2a1bc366f5d626","count":1,"recipient":"orchestrator","phase":1,"condition":"record-write exception"},
   {"source":"change-records.md","target":"status.md","context":"dbd70bc218c5a2fbd83872d1b873775814c85314ae5225ace2396675a8cc5046","count":1,"reason":"Current change status file. Its variable text is outside fixed reads."},
   {"source":"track-workflow.md","target":"recursive-workflow.md","context":"317157a4f05117b3aca8fea20ba0995a73a94278b6edaf68a84a768c4bab55a8","count":1,"recipient":"orchestrator","phase":1,"condition":"nested"},
-  {"reason":"Reference pointer, no additional read duty.","source":"track-workflow.md","target":"safety-and-trust.md","context":"2d7445d9a2c4bf69c0947a9fdc72d304a50782c10a02a1030501fcf1f2213d52","count":1},
+  {"reason":"Reference pointer, no additional read duty.","source":"track-workflow.md","target":"safety-and-trust.md","context":"5a6679faabc400a5251d54ac54ec34036e127e2c47659674c590fbb4c373775c","count":1},
   {"source":"track-workflow.md","target":"blast-radius.md","context":"76b6f5dcf56dc7e6f8a2d77f17ff4bd29667f7a7d3ccc64dfd0045a7c9838cda","count":1,"recipient":"orchestrator","phase":2,"condition":"always"},
   {"source":"track-workflow.md","target":"review-rules.md","context":"56517f73e331ec991754545539ec8e7ad102f87ad4925ba6efa9c6920e18a82d","count":1,"recipient":"orchestrator","phase":5,"condition":"always"},
   {"reason":"Variable private record or evidence path, excluded from fixed shipped context.","source":"track-workflow.md","target":"variable:slate-changes/<change>/research-log.md","context":"c915c584785da2d4c61d8ddc216ed34dd3f46a38641ab9b45ea7d432a17364b5","count":1},
@@ -249,7 +246,7 @@ export const occurrences = [
   {"source":"recursive-workflow.md","target":"change-records.md","context":"f4e61654087c3dfba099ddce81176f54bc6fca769836aa0f7763a99e6ee7f6f0","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"recursive-workflow.md","target":"track-workflow.md","context":"bd47a83239c0c38fadea8b93d0305d5db6ec8d0f4736aedabdc7ba0f2b5ebbe3","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"recursive-workflow.md","target":"change-records.md","context":"97968cb3ac5d95d318752ee1e7e78ac930a16e8b61e5eb45b812c29cf170cd19","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
-  {"source":"recursive-workflow.md","target":"track-workflow.md","context":"ac7177f6446566dc845f247b9895bc36f9ca75c1e64b1266df8a1cd3b7cf01ba","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
+  {"source":"recursive-workflow.md","target":"track-workflow.md","context":"bba330055d93bee120d3550df3745f99f4753677e8ee105e8987f15bd784620f","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"recursive-workflow.md","target":"change-records.md","context":"2f65dfcc658a8e4e2136edf4074d1e551265d8df28ca5c910ab8b4a694221aa4","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},
   {"source":"recursive-workflow.md","target":"status.md","context":"231546ffb96493c23c99a3b94737c54716103cbd03af510b7a69b3e1602c2627","count":1,"reason":"Variable private record or evidence path, excluded from fixed shipped context."},
   {"source":"recursive-workflow.md","target":"track-workflow.md","context":"51316f3c42a06729427493258ad93450ad775e5faf84e19f9913ee3516c33c47","count":1,"recipient":"orchestrator","phase":1,"condition":"always"},

@@ -153,7 +153,7 @@ export function createHandoffTool(
 		])),
 	});
 	const owned = () => pi.getAllTools().find(tool => tool.name === HANDOFF_TOOL_NAME)?.parameters === parameters;
-	const off = "The Slate handoff tool requires orchestrator mode and workflow.inSessionHandoff.";
+	const off = "The Slate handoff tool requires orchestrator mode.";
 	const inactive = "The Slate handoff tool is not active.";
 	const definition: ToolDefinition<typeof parameters> = {
 		name: HANDOFF_TOOL_NAME,

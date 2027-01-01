@@ -365,7 +365,7 @@ test("a delivery-side failure cannot mutate measurement", () => {
 });
 
 for (const reason of ["context-budget", "adoption", undefined] as const) {
-  for (const inSessionHandoff of [false, true]) test(`paused input refusal preserves the ${reason ?? "legacy"} cause${inSessionHandoff ? " with in-session handoff" : ""}`, { timeout: 5000 }, async (t) => {
+  test(`paused input refusal preserves the ${reason ?? "unspecified"} cause`, { timeout: 5000 }, async (t) => {
     const handlers = new Map<string, (event: any, ctx: ExtensionContext) => unknown>();
     const notifications: unknown[] = [];
     const reports: unknown[] = [];
@@ -378,20 +378,16 @@ for (const reason of ["context-budget", "adoption", undefined] as const) {
     } as unknown as ExtensionAPI;
     registerSlateMode(pi, store as any,
       { startHandoff: async () => {}, effectiveContextBudget: () => undefined },
-      () => ({ workflow: { inSessionHandoff } }), () => ({ units: [], paths: [], toolNames: [] }));
+      () => ({}), () => ({ units: [], paths: [], toolNames: [] }));
     const ctx = {
       hasUI: true,
       ui: { notify: (message: string, level: string) => notifications.push([message, level]) },
     } as unknown as ExtensionContext;
     const input = handlers.get("input");
     assert.ok(input);
-    const expected = inSessionHandoff
-      ? reason === "adoption"
-        ? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
-        : "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus]."
-      : reason === "context-budget"
-        ? "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff --context-budget [focus]."
-        : "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff [focus].";
+    const expected = reason === "adoption"
+      ? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
+      : "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
     t.mock.method(console, "warn", (message: unknown) => reports.push(message));
     const prompt = { type: "input", text: "continue work", source: "interactive" };
     assert.deepEqual(await input(prompt, ctx), { action: "handled" });
@@ -412,7 +408,7 @@ test("mode measures at message end, retries loading, and advances turn cadence",
   const sent: Array<[unknown, unknown]> = [];
   const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => Promise<void> }>();
   const notifications: Array<[string, string | undefined]> = [];
-  const REFUSAL = "slate: paused for handoff — input rejected. Run /slate resume or /slate handoff [focus].";
+  const REFUSAL = "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
   const store = {
     orchestratorMode: true,
     paused: false,

@@ -138,12 +138,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 13473, lines: 79, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 13506, lines: 79, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 15013, lines: 92, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 15046, lines: 92, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 15441, lines: 95, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 15474, lines: 95, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 27664);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -221,7 +221,7 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 1397;
+  const fullPromptAllowance = 1430;
   const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
     return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -246,10 +246,7 @@ test("every declared doctrine composition fits the original production hook", { 
     for (const index of runtime === 3 ? [3, 4] : [runtime]) {
       const before = await renderDoctrine(oldRuntimes[index], config, trusted, paused, undefined, extensions, change, reference.register);
       const after = await renderDoctrine(newRuntimes[index], config, trusted, paused, undefined, extensions, change);
-      const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
-      const reset = await renderDoctrine(newRuntimes[index], resetConfig, trusted, paused, undefined, extensions, change);
       assert.deepEqual(comparison(before, after, trusted), [true, true, true, true], JSON.stringify({ options, trusted, runtime: index, change, paused, perspective, optional }));
-      assert.deepEqual(comparison(before, reset, trusted, 1430), [true, true, true, true], JSON.stringify({ inSessionHandoff: true, options, trusted, runtime: index, change, paused, perspective, optional }));
       if (index === 4) fixedCount++;
       else count++;
     }
@@ -699,14 +696,13 @@ test("rule 8 renders exact feature-off and enabled publishing tails", { timeout:
   assert.ok(combined.includes(`Follow ${PR_PUBLISHING_DOC}.`));
 });
 
-test("rule 8 adds only the trusted same-session handoff clause", { timeout: 5000 }, async () => {
-  const config = { workflow: { inSessionHandoff: true } };
-  const before = await renderDoctrine();
+test("rule 8 names the handoff tool only for trusted configuration", { timeout: 5000 }, async () => {
   const anchor = `Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.`;
-  assert.ok(before.includes(anchor));
-  assert.equal(await renderDoctrine(undefined, config), before.replace(anchor, anchor + " At due handoffs, call `handoff`."));
-  assert.equal(await renderDoctrine(undefined, { workflow: { inSessionHandoff: false } }), before);
-  assert.equal(await renderDoctrine(undefined, config, false), await renderDoctrine(undefined, {}, false));
+  const clause = " At due handoffs, call `handoff`.";
+  assert.ok((await renderDoctrine()).includes(anchor + clause));
+  const untrusted = await renderDoctrine(undefined, {}, false);
+  assert.ok(untrusted.includes(anchor));
+  assert.ok(!untrusted.includes(clause));
 });
 
 test("routing-recommendation doctrine is trusted, opt-in, and feature-off inert", { timeout: 5000 }, async () => {
@@ -982,56 +978,9 @@ test("mode uses the five-turn reminder fallback when writing config is absent", 
 // what a pause permits and requires. Reverting it to the pre-change claim that
 // dispatches are rejected left the whole suite green, so the text is pinned
 // here word for word, through the real registered before_agent_start handler.
-test("the paused doctrine states worker availability and the ordered log saves", { timeout: 5000 }, async () => {
-  const running = await renderDoctrine();
-  const paused = await renderDoctrine(undefined, {}, true, true);
-  assert.equal(running.includes("PAUSED"), false, "an unpaused session must carry no pause text");
-  assert.ok(paused.startsWith(running), "the addendum must be appended after the ordinary doctrine");
-
-  assert.doesNotMatch(paused.slice(running.length), /context budget exceeded|reached.*budget/);
-  const rawAddendum = paused.slice(running.length);
-  assert.deepEqual([rawAddendum.length, rawAddendum.split("\n").length], [574, 13]);
-  const addendum = rawAddendum.replace(/\s+/g, " ").trim();
-  assert.equal(
-    addendum,
-    "# PAUSED Worker dispatch and owner slate_log stay open. No other user work. Use Lifecycle's save rules. Verify typed saves: subtree if present, then root. Root names any required subtree entry. Brief after verified saves. If failed or unverified, stop saves and give a failure brief. Report failed or incomplete preparation. Say \"not written\" only for proved no-write. Unknown: report an unverified write. Start the brief with the recovery stop and pending repair steps. Give goal, thread states with episode ids and next actions. Request /slate handoff [optional focus].",
-  );
-  // Order is part of the contract: one writer, then the result check, then the
-  // brief. A reordered addendum would still contain every sentence.
-  const writer = addendum.indexOf("Verify typed saves: subtree if present, then root");
-  const verify = addendum.indexOf("Brief after verified saves");
-  const brief = addendum.indexOf("Give goal, thread states");
-  assert.ok(writer > 0 && writer < verify && verify < brief);
-});
-
-test("budget pause instructions name their purpose without growing the paused doctrine", { timeout: 5000 }, async () => {
-  const legacy = await renderDoctrine(undefined, {}, true, true);
-  const budget = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, "context-budget");
-  assert.match(budget, /\/slate handoff --context-budget \[optional\s+focus\]/);
-  assert.equal(budget.length - legacy.length, " --context-budget".length);
-  assert.doesNotMatch(legacy, /--context-budget|context budget exceeded/);
-  const running = await renderDoctrine();
-  const expected = `
-
-# PAUSED
-
-Worker dispatch and owner slate_log stay open.
-No other user work. Use Lifecycle's save rules.
-Verify typed saves: subtree if present, then root. Root names any required subtree entry.
-Brief after verified saves. If failed or unverified, stop saves and give a failure brief.
-Report failed or incomplete preparation. Say "not written" only for proved no-write.
-Unknown: report an unverified write.
-Start the brief with the recovery stop and pending repair steps.
-Give goal, thread states with episode ids and next actions.
-Request /slate handoff [optional focus].`;
-  assert.equal(legacy, running + expected);
-  assert.equal(budget, running + expected.replace("/slate handoff", "/slate handoff --context-budget"));
-});
-
 test("the in-session pause addendum names the tool and only the applicable purpose", { timeout: 5000 }, async () => {
-  const config = { workflow: { inSessionHandoff: true } };
-  const running = await renderDoctrine(undefined, config);
-  const legacyRunning = await renderDoctrine();
+  const running = await renderDoctrine();
+  assert.equal(running.includes("# PAUSED"), false);
   const expected = `
 
 # PAUSED
@@ -1044,15 +993,11 @@ Say "not written" only for proved no-write.
 Start the brief with the recovery stop and pending repair steps.
 Give goal, thread states with episode ids and next actions.`;
   for (const reason of [undefined, "context-budget", "adoption"] as const) {
-    const paused = await renderDoctrine(undefined, config, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
+    const paused = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
     assert.ok(paused.startsWith(running));
     const addendum = paused.slice(running.length);
     if (reason === "adoption") { assert.equal(addendum, ""); continue; }
-    const legacy = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
-    assert.ok(legacy.startsWith(legacyRunning));
-    const legacyAddendum = legacy.slice(legacyRunning.length);
-    assert.ok(addendum.length <= Math.min(legacyAddendum.length, reason === "context-budget" ? 591 : 574));
-    assert.ok(addendum.split("\n").length <= Math.min(legacyAddendum.split("\n").length, 13));
+    assert.deepEqual([addendum.length, addendum.split("\n").length], reason === "context-budget" ? [496, 12] : [485, 13]);
     assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
     assert.equal(addendum, expected + (reason === "context-budget"
       ? "\nCall handoff promptly with the brief and purpose context-budget."
@@ -1218,7 +1163,7 @@ test("record repair rules retain approval, isolation, recovery and handoff dutie
     ["data loss", /Changing without a copy needs user approval of loss\.\s+If state differs from approval, stop before any change and report\./],
     ["security", /User approval in conversation permits dispatch despite an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
     ["security", /Changed text is unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
-    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
+    ["non-local logic", /Do not hand off, switch sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
   ] as const) assert.match(repair, rule, risk);
 });
 
@@ -1438,7 +1383,7 @@ const policies: Record<string, Record<string, string>> = {
     workflowScope: "In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.",
     fullHash: "Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.",
     loggedEvidence: "Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.",
-    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry.",
+    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For allowed external sources, a record-only worker checks the reported hash. The orchestrator logs the check as an ordinary entry.",
     baselineIdentity: "Baseline entries also record path and source commit.",
     noApproval: "Storage identity grants no approval.",
     logDispatch: "The orchestrator writes logs only with `slate_log`.",
@@ -1455,7 +1400,7 @@ const policies: Record<string, Record<string, string>> = {
     successorSource: "Keep successor design/map/plan sources read-only. Name the direct source, its source chain and each owning log’s recorded read boundary.",
     successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity. The orchestrator logs it before dispatch.",
     successorBoundary: "Later entries supply no identity. A failed check gives no identity and pauses affected reliance.",
-    handoff: "A trusted handoff retaining the folder creates no fork.",
+    handoff: "A handoff reset keeps the folder and creates no fork.",
     retainedPrivacy: "Retained copies keep record privacy/reviewer-input restrictions.",
   },
   "safe-record-write": {
@@ -1536,7 +1481,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created."],
     ["change-records", "missing pre-edit log identity", "Match current bytes or pause."],
     ["change-records", "failed preservation log check", "check the retention entry for the separate command copy."],
-    ["change-records", "failed resulting log check", "For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry."],
+    ["change-records", "failed resulting log check", "For allowed external sources, a record-only worker checks the reported hash. The orchestrator logs the check as an ordinary entry."],
     ["change-records", "short hash", "Versions need all 64 hexadecimal characters"],
     ["safe-record-write", "sequence-only recovery", "Never guess."],
     ["safe-record-write", "unverified recovery", "intended eligible logged restore copy."],
