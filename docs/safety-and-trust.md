@@ -2,92 +2,115 @@
 
 The [How Slate works](../README.md#how-slate-works) section defines orchestrator mode, worker thread, and main session.
 
-## Fresh-session entry
+## Handoff
 
-A handoff lets the orchestrator continue work from a brief.
-The `workflow.inSessionHandoff` setting selects how the handoff works.
+A handoff lets the orchestrator continue work with a brief.
+A brief is a short account of what the orchestrator needs to continue.
+The handoff resets the conversation in the same session.
+The model input starts with the brief.
+Pi calls this operation compaction.
 
-### Reset in the same session
+### Start a handoff
 
-With the setting on, `/slate handoff [--user-request] [focus]` sends a request to the orchestrator.
-Slate asks Pi to start a run if the orchestrator is idle.
-For this ordinary command, only the first word after `handoff` can be a purpose option.
-Focus is text that says what to address first.
-Slate keeps the pending focus in memory only, so a restart drops it.
-The command refuses `--track-boundary`, `--post-check` and `--context-budget` with a notice and sends no request.
-The orchestrator supplies those purposes to the `handoff` tool.
+Both commands need active orchestrator mode.
+Use `/slate handoff [focus]` to ask the orchestrator to write a brief and call the `handoff` tool.
+Focus is optional text that says what to address first.
+Use `/slate handoff --hard [focus]` to reset without a new model reply.
+Slate uses the latest usable reply as the brief or says that no brief exists.
 
-The orchestrator finishes and checks any active record write before handing off.
-It saves the required handoff records and calls `handoff` with its brief.
-A sent request does not mean the tool accepted a brief.
-Tool acceptance does not verify a reset.
-Only a verified reset transfers the work.
-The brief starts the new conversation in model input.
-The same session keeps its model, history and Slate records.
-Background workers continue through the reset.
-The first message explains how to find threads and episodes from before the reset.
-By default, the `threads` tool lists threads in the current session since the latest reset.
-With `workflow.asyncThreadScheduling` set to `true`, the first message also states how many threads were in progress when Slate prepared the reset.
-See [Background workers](configuration.md#background-workers).
-An abort or new user input that reaches the accepting run after the tool call cancels the pending reset.
-If Pi refuses the reset because the history is short, Slate reports the refusal and starts no run.
-See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for proof and the short-history exception.
+Put `--hard` immediately after `handoff`.
+If the first focus word starts with `--`, Slate shows one usage notice and starts nothing.
+Later words remain part of the focus text.
 
-Use `/slate handoff --hard [purpose option] [focus]` to reset without a new model reply.
-Put `--hard` first after `handoff`.
-The hard command accepts the four purpose options listed below.
+A purpose names the reason for a handoff.
+The ordinary command requests `user-request`.
+The hard command reuses the saved purpose of an unfinished handoff or uses `user-request`.
+Without a user command, the orchestrator calls `handoff` at the model input limit with `context-budget`.
+It uses `track-boundary` at a planned work boundary and `post-check` after a check that requires another handoff.
+A purpose alone proves no transfer.
+The orchestrator finishes and checks active record writes before a handoff.
+See the [mandatory boundary rules](track-workflow.md#confirmation-gate) for the required records and proof.
+
+### Read the result
+
+The reset keeps the session, model, thinking level, history, Slate records, change folder, running workers and displayed cost.
+The reset message explains how to find threads and episodes from before the reset.
+The `threads` tool lists threads since the latest reset by default.
+When [background workers](configuration.md#background-workers) are enabled, the reset message also reports how many threads were in progress.
+
+In the terminal, the completion notice and result warnings appear after Pi redraws the chat.
+Without a chat, Slate reports the result through the console.
+Slate does not save these notices in session history.
+A warning about a final step can appear while the reset is in effect.
 
 | Outcome | What to do |
 | --- | --- |
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
-| Pi refuses because the history is too short to compact. | Work can proceed at a mandatory boundary. A hard handoff cannot reset the same short history. |
+| Pi refuses because the history is too short to compact. | Work can proceed at a mandatory boundary. Both command forms can receive this refusal. |
 | Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |
 | A reset fails or is cancelled before completion. | Retry the handoff. Any existing pause stays in effect. |
 
-`/slate resume` ends a pause without a transfer.
+### Continue from a pause
 
-### Replacement session
+A pause stops ordinary prompts.
+The status line shows `PAUSED — waiting for handoff`.
+Run `/slate handoff` to try again or `/slate resume` to continue without a transfer.
+If the model provider fails during a pause, the recovery notice names both commands.
+Without a pause, an abort or new input to the run that accepted the brief cancels a pending normal reset.
 
-With the setting off, a handoff replaces the main session and restores its threads and episodes.
-Slate restores the saved thinking level after it restores the model.
-If the saved level is missing or invalid, Slate uses the fixed thinking level that the model routing policy sets for that model.
-Slate warns if the saved level is invalid.
-Use `/slate handoff [--track-boundary|--post-check|--context-budget|--user-request] [focus]`.
-The leading option records the purpose separately from the focus and kickoff template.
-A bare new request means `user-request`.
-A retry without an option retains the pending purpose.
-Use `--user-request` to replace that purpose explicitly.
+### Read earlier messages
 
-The session-bound `slate-handoff-purpose` entry records one attempt.
-Cancellation, idle-wait failure, or replacement failure retains it for that attempt's retry.
-Successful transfer consumes it. The successor does not inherit it for another handoff.
-The successor-bound `slate-handoff` entry stores the purpose and pending kickoff.
-Older entries without a purpose remain readable without an invented cause.
-A boundary during a context-budget pause names both causes.
+Use `/tree` to list earlier messages.
+Change the tree filter if it hides entries you need.
+Selecting an earlier point moves the active branch.
+Selecting a user message puts its text in the editor.
+Choose **No summary** if Pi offers a summary and you only want to move to the selected point.
 
-The snapshot's `pauseReason` is `context-budget` or `adoption`.
-Failed adoption keeps the kickoff pending and starts no model turn.
-Choose a permitted model, then run `/slate resume`.
-For an adoption pause, resume checks the model and accepts any thinking level.
-The resume command then saves the unpaused state and delivers the kickoff.
-Budget pauses and legacy pauses can resume on any model.
-Failed unpause persistence keeps the pause.
-The hidden `slate-kickoff-claimed` message claims delivery before the hidden `slate-kickoff` starts a turn.
-Reload never replays a claimed kickoff.
-A rejected fresh-session send reports failure through the successor context.
-The resume command uses the ordinary extension send, which returns no delivery promise.
-Its status confirms only that the pause cleared, not that a kickoff turn started.
-The host reports late send failures, but RPC mode can suppress that error.
-After a claimed send fails, request continuation manually instead of replaying automatically.
-Project kickoff templates still require project trust.
+Use `/export [path]` to write a Hypertext Markup Language (HTML) file with all stored messages, including those from before the reset.
+The export does not move the active branch.
+The file can contain private session text.
+
+### Print and JSON modes
+
+In print mode and JavaScript Object Notation (JSON) mode, Pi exits when its work ends.
+A normal handoff request cannot finish the reset there.
+The hard form can finish the reset before exit.
+Slate then requests another run but does not wait for a model reply.
+
+### Open an older saved handoff
+
+Slate can open a session saved by a handoff to another session.
+Slate reads the `slate-handoff` entry from the active branch without using project trust.
+The entry holds `sessionId`, `snapshot` and optional `purpose`, `kickoff`, `model`, `thinkingLevel`, `logicalModel` and `summaryVisible`.
+Slate requires a matching session identifier and a supported snapshot format.
+A saved `slate-state` entry takes precedence.
+An older entry can omit the purpose.
+The saved state uses `context-budget` or `adoption` as its pause reason when it has one.
+
+Slate restores the saved thinking level when it restores the model.
+If the level is missing or invalid, Slate uses the fixed level from the model routing policy if available.
+Slate warns about an invalid level.
+If adoption pauses, neither handoff command can reset the session.
+Choose a permitted model and run `/slate resume`.
+Resume accepts any thinking level.
+It saves the unpaused state before sending the kickoff, which is the saved continuation message.
+A failed save keeps the pause.
+Budget pauses and older pauses without a reason can resume on any model.
+
+The hidden `slate-kickoff-claimed` entry records the delivery claim before Slate sends the hidden `slate-kickoff` message.
+Reload does not replay a claimed kickoff.
+The resume status confirms only that the pause cleared.
+The send returns no delivery promise, and remote procedure call (RPC) mode can suppress a late send error.
+After a claimed send fails, ask the model to continue.
+
+### Main recovery
 
 Main recovery sends hidden `slate-failover` instructions with a unique `details.attemptId`.
 Only the matching message start produces the continuation status, at most once.
 Aborted, cancelled, replaced, or paused attempts produce no such status.
 The acknowledgement does not itself prove recovery success or release recovery ownership.
-When an extension sends a message through the standard pi 1.10.0 interface,
-the call returns no promise that tracks delivery.
+The standard Pi extension interface returns no promise that tracks message delivery.
 A deferred preparation failure can escape extension observation.
 Remote procedure call (RPC) mode can suppress that late caller error.
 Slate does not claim all-mode detection of a continuation that never starts.
@@ -133,6 +156,6 @@ A worker extension can register the same provider id during construction. Its re
 
 Slate excludes untrusted project Slate configuration and content selected through that configuration. Home preferences remain active, including documents and host extensions selected by those preferences. A home document path can point into a working tree, so select those paths carefully.
 
-Home preferences do not change pi's project-trust decision. Pi's independent instruction loading stays unchanged. In particular, this feature does not filter pi's `AGENTS.md` context files. For a replacement handoff, Slate restores the handoff entry from the successor session using the same record validation as saved Slate state. The entry does not use project trust. Slate ignores old `.pi/slate/pending-handoff.json` files and leaves them untouched. Worker pi settings remain nonpersistent.
+Home preferences do not change Pi's project-trust decision. Pi loads its own `AGENTS.md` context files. Worker Pi settings do not persist.
 
-The stable `slate-handoff` custom session entry contains `sessionId`, `snapshot`, and optional `purpose`, `kickoff`, `model`, `thinkingLevel`, `logicalModel`, and `summaryVisible`. Only a session whose identifier equals `sessionId` can adopt it. A saved `slate-state` entry takes precedence. Older Slate versions do not understand `slate-handoff`. They cannot adopt a handoff that has no saved state. An older Slate version can drop scoped records from a saved state when it restores them. The files remain on disk.
+See [Open an older saved handoff](#open-an-older-saved-handoff) for the saved entry and its validation.

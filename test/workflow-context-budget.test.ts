@@ -15,7 +15,7 @@ import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import * as paths from "../extension/paths.ts";
 import { trackIdentifier } from "../extension/record-names.ts";
 // @ts-ignore Data-only JavaScript fixture.
-import { phases, lifecycle, scenarios, reads, referenceOnly, dependencies, conditionalSets, limits, occurrences, sessionEntries, resumeReads, accumulatedReads, sessionReads, startsSession, requiresBoundary, transferReads } from "../verification/workflow-context-map.mjs";
+import { phases, lifecycle, scenarios, reads, referenceOnly, dependencies, conditionalSets, limits, occurrences, sessionEntries, resumeReads, accumulatedReads, sessionReads, requiresBoundary, transferReads } from "../verification/workflow-context-map.mjs";
 
 
 // Literal child-start totals do not borrow the earlier placement saving.
@@ -221,8 +221,8 @@ test("preservation share controls every phase and session coordinate", async () 
   const ceilingKey = extra ? `${key} resume` : key;
   const ceilings = approvedGrowthCeilings[ceilingKey]!;
   assert.deepEqual(actual, [phaseTotals[key]![0], phaseTotals[key]![1]! + extra]);
-  assert.deepEqual(actual, ceilings, `exact approved growth ceiling ${key}`);
-  assert.deepEqual(beforeReviewDelta(key, actual), adjustedGrowthCeilings[ceilingKey], `exact adjusted growth ceiling ${key}`);
+  assert.deepEqual(atApproval(key, actual), ceilings, `exact approved growth ceiling ${key}`);
+  assert.deepEqual(beforeReviewDelta(key, atApproval(key, actual)), adjustedGrowthCeilings[ceilingKey], `exact adjusted growth ceiling ${key}`);
   actual.forEach((value, i) => {
    checkLimit(value, ceilings[i]!, key);
    checkLimit(ceilings[i]!, ceilings[i]!, key);
@@ -493,8 +493,17 @@ const separationRationaleGrowth = 1973;
 const explanationReadGrowth = [3386, 3484] as const;
 const requestReadGrowth = (key: string, side: number) => side === 1 ? 2424 : /^[7-9] /.test(key) ? 2383 : 1121;
 const handoffReadGrowth = [892, 847] as const;
-const phaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
+const approvedPhaseTotals = Object.fromEntries(Object.entries(earlierPhaseTotals)
   .map(([key, pair]) => [key, pair.map((value, side) => value + internalDesignDelta[key]![side]! + 5 + shippedGuidanceGrowth + lastingWriteReadGrowth + reflowDelta(key, side) - 12 + (side === 0 ? 1279 : 2871) + reviewPhaseDelta(key, side) + [458, 2540][side]! + reviewLayoutDelta(key, side) + (side === 1 ? designLayoutMaximumGrowth + workflowConsistencyRationaleDelta + concurrencyNoteRationaleDelta + separationRationaleGrowth : 0) + explanationReadGrowth[side]! + requestReadGrowth(key, side) + handoffReadGrowth[side]!)]));
+
+const fixedReadReduction = (key: string) => [
+  key.endsWith(" nested") ? 223 : 215,
+  key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
+];
+const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]!)]));
+const atApproval = (key: string, pair: readonly number[]) =>
+  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]!);
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -516,8 +525,8 @@ test("placement keeps exception membership, phase shares and literal worker ceil
     const key = `${phase} ${scenario}`, start = classificationStart[key]!;
     assert.deepEqual(start, placementTotals[key], `source-stage placement proof ${key}`);
     assert.deepEqual(pair, phaseTotals[key]);
-    assert.deepEqual(pair, approvedGrowthCeilings[key], `exact approved growth ceiling ${key}`);
-    assert.deepEqual(beforeReviewDelta(key, pair), adjustedGrowthCeilings[key], `exact adjusted growth ceiling ${key}`);
+    assert.deepEqual(atApproval(key, pair), approvedGrowthCeilings[key], `exact approved growth ceiling ${key}`);
+    assert.deepEqual(beforeReviewDelta(key, atApproval(key, pair)), adjustedGrowthCeilings[key], `exact adjusted growth ceiling ${key}`);
     pair.forEach((n, side) => checkLimit(n, approvedGrowthCeilings[key]![side]!, key));
     pair.forEach((n, side) => checkLimit(n, limits[key][side], key));
   }
@@ -532,9 +541,9 @@ test("placement keeps exception membership, phase shares and literal worker ceil
       const ceilingKey = resume ? `${key} resume` : key;
       const ceilings = approvedGrowthCeilings[ceilingKey];
       const measured = [size + total(required), size + total(maximum)];
-      assert.deepEqual(measured, ceilings,
+      assert.deepEqual(atApproval(key, measured), ceilings,
         `exact approved growth ceiling ${entry.id} ${key}`);
-      assert.deepEqual(beforeReviewDelta(key, measured), adjustedGrowthCeilings[ceilingKey],
+      assert.deepEqual(beforeReviewDelta(key, atApproval(key, measured)), adjustedGrowthCeilings[ceilingKey],
         `exact adjusted growth ceiling ${entry.id} ${key}`);
       measured.forEach((value, side) => checkLimit(value, ceilings![side]!, key));
     }
@@ -545,7 +554,7 @@ test("placement keeps exception membership, phase shares and literal worker ceil
   assert.equal(common, 14794);
   assert.equal(bytes(worker), 13990);
   assert.equal(narrow, 4800);
-  assert.equal(bytes(source("RECORD_WRITE_RECOVERY_DOC")), 7769);
+  assert.equal(bytes(source("RECORD_WRITE_RECOVERY_DOC")), 7777);
   const ceiling = (value: number, limit: number) => assert.ok(value <= limit);
   const shared = bytes(source("DIAGRAM_RULES_DOC"));
   const map = bytes(source("MAPS_DOC")) + shared, design = bytes(source("DESIGN_FORMAT_DOC")) + shared;
@@ -834,7 +843,7 @@ function table(rows: string[], costs: string[], entries: string[], measures: [nu
     "",
     "Each fixture uses trusted shipped policy, no worker extensions, and one open",
     "change with a 56-character name. It has no source change. Deferred issues and",
-    "routing recommendations are off. Same-session reset is on to measure the larger doctrine.",
+    "routing recommendations are off. The doctrine includes the handoff tool instruction.",
     "Ordinary plans have no nested trigger.",
     "Nested plans read the recursive workflow during research. Publishing adds",
     "the publishing document during research. These are allowed compositions,",
@@ -904,10 +913,9 @@ function table(rows: string[], costs: string[], entries: string[], measures: [nu
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ...rows,
     "",
-    "### Session starts",
+    "### Session reads",
     "",
-    "A replacement session and a verified reset each start a new set of fixed-document reads.",
-    "A verified reset keeps the same Pi session.",
+    "A verified reset restarts the fixed-document reads in the same Pi session.",
     "A refusal, failure, cancellation or resume without transfer keeps the current set.",
     "Single-track work has no mandatory handoff.",
     "",
@@ -1130,7 +1138,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93588, maximumBytes: 179237, withFivePercentReserve: [98268, 188199] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93373, maximumBytes: 178997, withFivePercentReserve: [98042, 187947] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1153,7 +1161,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkChildCeiling(93589, 179337), /child required reservation/);
   assert.throws(() => checkChildCeiling(93588, 179338), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
-  assert.equal(bytes(publication), 19210, "measured publication bytes");
+  assert.equal(bytes(publication), 19146, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);
@@ -1172,10 +1180,10 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   const safeWriteSection = sections(source("CHANGE_RECORDS_DOC"), ["Manual records and safe writes"]);
   assert.equal(bytes(source("CHANGE_RECORDS_DOC").slice(...safeWriteSection[0]!)), 14794);
   for (const [id, label, size] of [
-    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62461],
+    ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62246],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17371],
     ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 37409],
-    ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7769],
+    ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7777],
   ] as const) {
     assert.equal(bytes(source(id)), size, id);
     assert.ok(budget.includes(`${label} ${size.toLocaleString("en-US")} bytes.`), label);
@@ -1472,9 +1480,8 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
   const optional = (sessionEntries as Entry[]).find((e) => e.id === "optional-handoff" && e.phase === 1)!;
   const current = sessionReads(research, "off nested", true) as Read[];
   const successor = sessionReads(optional, "off nested", true) as Read[];
-  assert.notDeepEqual(readSet(current), readSet(successor), "resume definitions distinguish a fresh session");
+  assert.notDeepEqual(readSet(current), readSet(successor), "a reset can change the fixed read set");
   for (const outcome of ["refused", "failed", "cancelled", "resume"]) {
-    assert.equal(startsSession(outcome), false);
     const retained = transferReads(outcome, current, optional, "off nested", true) as Read[];
     assert.strictEqual(retained, current, `${outcome} retains the current session reads`);
     assert.deepEqual(readSet(retained), readSet(current));
@@ -1482,11 +1489,7 @@ test("session entry sets, continuation, and transfer controls", { timeout: 10000
   }
   for (const multiTrack of [false, true]) {
     assert.equal(requiresBoundary(multiTrack), multiTrack, "only multi-track work requires a boundary");
-    assert.equal(startsSession("replacement"), true);
-    assert.equal(startsSession("verified-reset"), false);
-    for (const outcome of ["replacement", "verified-reset"]) {
-      assert.deepEqual(readSet(transferReads(outcome, current, optional, "off nested", true)), readSet(successor));
-    }
+    assert.deepEqual(readSet(transferReads("verified-reset", current, optional, "off nested", true)), readSet(successor));
   }
   // Doctrine reuse exceptions apply only to text already in this session.
   for (const publishing of [false, true]) {

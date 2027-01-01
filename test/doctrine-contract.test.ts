@@ -1163,7 +1163,7 @@ test("record repair rules retain approval, isolation, recovery and handoff dutie
     ["data loss", /Changing without a copy needs user approval of loss\.\s+If state differs from approval, stop before any change and report\./],
     ["security", /User approval in conversation permits dispatch despite an unwritable log\.\s+On unknown, get stop evidence before inspection or repair\./],
     ["security", /Changed text is unproved recovery material\. A hash entry there gives no identity until a new hash call agrees\./],
-    ["non-local logic", /Do not transfer sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
+    ["non-local logic", /Do not hand off, switch sessions, close the change or fork while the task runs\.\s+Start the brief with the recovery stop and pending repair steps, even after a failed save\. Include any inspection and first log entry still due\./],
   ] as const) assert.match(repair, rule, risk);
 });
 
@@ -1383,7 +1383,7 @@ const policies: Record<string, Record<string, string>> = {
     workflowScope: "In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies whole design/map/plan bytes.",
     fullHash: "Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.",
     loggedEvidence: "Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.",
-    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry.",
+    afterWrite: "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder. For allowed external sources, a record-only worker checks the reported hash. The orchestrator logs the check as an ordinary entry.",
     baselineIdentity: "Baseline entries also record path and source commit.",
     noApproval: "Storage identity grants no approval.",
     logDispatch: "The orchestrator writes logs only with `slate_log`.",
@@ -1400,7 +1400,7 @@ const policies: Record<string, Record<string, string>> = {
     successorSource: "Keep successor design/map/plan sources read-only. Name the direct source, its source chain and each owning log’s recorded read boundary.",
     successorLog: "Before a successor folder’s first worker record write, a record-only worker checks the source against that identity. The orchestrator logs it before dispatch.",
     successorBoundary: "Later entries supply no identity. A failed check gives no identity and pauses affected reliance.",
-    handoff: "A trusted handoff retaining the folder creates no fork.",
+    handoff: "A handoff reset keeps the folder and creates no fork.",
     retainedPrivacy: "Retained copies keep record privacy/reviewer-input restrictions.",
   },
   "safe-record-write": {
@@ -1481,7 +1481,7 @@ test("record policy names copy, identity, adoption and migration duties", () => 
     ["safe-record-write", "equal copy with nonzero exit", "Occupied: exit 3, code occupied, stage compare, writeState not-created."],
     ["change-records", "missing pre-edit log identity", "Match current bytes or pause."],
     ["change-records", "failed preservation log check", "check the retention entry for the separate command copy."],
-    ["change-records", "failed resulting log check", "For permitted sources outside it, a record-only worker checks the reported hash. The orchestrator logs the checked outcome as an ordinary entry."],
+    ["change-records", "failed resulting log check", "For allowed external sources, a record-only worker checks the reported hash. The orchestrator logs the check as an ordinary entry."],
     ["change-records", "short hash", "Versions need all 64 hexadecimal characters"],
     ["safe-record-write", "sequence-only recovery", "Never guess."],
     ["safe-record-write", "unverified recovery", "intended eligible logged restore copy."],

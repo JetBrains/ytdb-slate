@@ -1082,7 +1082,7 @@ sets.
   to check the first line and the remaining body text.
 
 Under `npm test`, the native process of `verification/run-tests.sh` runs
-`test/doctrine-contract.test.ts`. It checks the current trusted handoff and
+`test/doctrine-contract.test.ts`. It checks the handoff reset and
 retained-record privacy clauses for presence, exact counts, accepted framing
 and placement in their owner. It checks the handoff exception for presence.
 Three fabricated phrase rows use three distinct texts. Three fabricated owner
@@ -1524,7 +1524,7 @@ Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 226,958 bytes in phases 2–4 and 279,005 in phases 5–6.
-Publishing-off ordinary research measures 93,588 required and 179,237 maximum bytes.
+Publishing-off ordinary research measures 93,373 required and 178,997 maximum bytes.
 The separate child research reservation limits are 93,588 required and 179,337 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -1556,7 +1556,7 @@ The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 29 worker task kinds through production rendering and read selection.
 The full phase fixtures render the doctrine with the handoff tool instruction.
-Replacement and verified reset both restart fixed-document reads. Only replacement starts a new Pi session.
+A verified reset restarts fixed-document reads in the same Pi session.
 A refusal, failure, cancellation or resume without transfer keeps the read set.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
@@ -1630,7 +1630,7 @@ sets. Continuation retains entry reads and accumulates later phases.
 Negative controls remove successor rereads and conditional reads, add an
 unsupported release, and reset a continuing session. Outcome-dependent transfer
 controls retain current reads after refusal, failure, cancellation, or resume without transfer.
-A completed transfer restarts fixed-document reads. Only a replacement starts a Pi session.
+A verified reset restarts fixed-document reads in the same Pi session.
 Single-track work has no mandatory boundary.
 The publication includes fresh rendered nested phase-1 resume totals.
 Handoff savings in variable conversation content remain outside this metric.
