@@ -569,9 +569,8 @@ Slate supplies doctrine each turn and rationale on demand:
   The rule is an instruction, not an enforced restriction on file reads.
 
 `worker.ts` supplies the worker preamble.
-With permitted configuration, researcher, implementer, general and untyped workers receive the ten shared writing requirements.
-Reviewer and adversarial workers receive short writing guidance and the evidence charter.
-Both writing forms include the shared scope exclusion and current-state rule.
+With permitted configuration, every worker receives the full writing guidance.
+Reviewer and adversarial workers also receive the evidence charter.
 
 The `prompt-docs.ts` loader reads optional role documents.
 Both document lists default to empty.

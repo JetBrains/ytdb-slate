@@ -133,7 +133,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 		ui.click(ui.cell(empty, "No running threads"));
 		assert.equal(empty[1]!.trim(), "");
 		ui.click({ x: 0, y: 1 });
-		const separator = ui.cell(empty, "─".repeat(width));
+		const separator = ui.cell(empty, "─".repeat(width < 67 ? width : width - 65));
 		ui.click(separator);
 		assert.equal(ui.drag(separator, 3), "────");
 		assert.deepEqual(hits, []);
@@ -143,7 +143,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 		assert.equal(active[1]!.trim(), "");
 		ui.click({ x: 0, y: 1 });
 		assert.deepEqual(hits, [], "padding with a running thread");
-		ui.click(ui.cell(active, "─".repeat(width)));
+		ui.click(ui.cell(active, "─".repeat(width < 67 ? width : width - 65)));
 		assert.deepEqual(hits, [], "separator with a running thread");
 		current = { running, waiting: 1 };
 		tick();
@@ -158,7 +158,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 	});
 }
 
-function rowFixture(t: TestContext, width: number, transcript?: ReturnType<typeof registerThreadTranscript>) {
+function rowFixture(t: TestContext, width: number, transcript?: ReturnType<typeof registerThreadTranscript>, longDescription?: string) {
 	initTheme("dark", false);
 	const ui = terminal(t, width);
 	const hits: string[] = [];
@@ -168,7 +168,7 @@ function rowFixture(t: TestContext, width: number, transcript?: ReturnType<typeo
 		return renderThreadResult(result, options, theme, context, transcript?.visible ?? (() => ui.screen.active),
 			transcript?.click ?? click, transcript?.paintedLine ?? (row => ui.screen.getScreenLines()[row]));
 	} } as unknown as ToolDefinition;
-	const tool = new ToolExecutionComponent("thread", "thread-call", { description: "a description that wraps at narrow widths" },
+	const tool = new ToolExecutionComponent("thread", "thread-call", { description: "a description that wraps at narrow widths", longDescription },
 		{ outputPad: 1 }, definition, ui.screen, process.cwd());
 	ui.screen.setLayoutRoot(tool);
 	const set = (details: object, partial = false) => tool.updateResult({ content: [], details, isError: false }, partial);
@@ -294,7 +294,10 @@ test("Slate entry point routes painted panel and tool row clicks to the thread c
 	notices.length = 0;
 	ui.click(ui.cell(frame, "t17 "));
 	assert.deepEqual(notices.splice(0), ["Unknown thread t17."]);
-	ui.click(ui.cell(ui.draw(), "[transcript]"));
+	const painted = ui.draw();
+	ui.click(ui.cell(painted, "Click a thread row outside [transcript]"));
+	assert.deepEqual(notices, []);
+	ui.click(ui.cell(painted.map(line => line.includes("Click a thread row") ? "" : line), "[transcript]"));
 	assert.deepEqual(notices, ["Unknown thread t18."]);
 });
 
@@ -431,3 +434,24 @@ test("restore reserves counters and canonical record IDs from abandoned and olde
 	restored.restore(ctx);
 	assert.throws(() => restored.claimNextThreadId(), /no unused thread IDs/);
 });
+
+for (const width of [14, 26, 80]) {
+	test(`expanded paragraphs keep the transcript link on its own clickable line at width ${width}`, t => {
+		const f = rowFixture(t, width, undefined, "Thread purpose\x1b[31m\n⚠ Warning text");
+		f.set({ threadId: "t17", displayStatus: "running", displayStep: "Read",
+			displayLongStep: "Step purpose\x1b[31m\nStep: not a divider" }, true);
+		const collapsed = f.draw();
+		assert.doesNotMatch(collapsed.join("\n"), /purpose|Warning text|not a divider/);
+		f.tool.setExpanded(true);
+		const lines = f.draw();
+		const link = f.cell(lines, "[transcript]");
+		assert.equal(lines[link.y]?.trim(), "[transcript]");
+		assert.ok(f.cell(lines, "Thread").y < f.cell(lines, "Step: Read").y);
+		const step = f.cell(lines, "Step: Read");
+		const paragraph = lines.slice(step.y + 1, link.y).map(line => line.trim()).join(" ");
+		assert.equal(paragraph, "Step purpose Step: not a divider");
+		assert.ok(lines.slice(step.y + 1, link.y).every(line => line.startsWith("   ")));
+		f.click(link);
+		assert.deepEqual(f.hits, ["t17"]);
+	});
+}

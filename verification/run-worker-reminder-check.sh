@@ -81,7 +81,7 @@ if [ "$PROFILE" != normal ] && [ "$PROFILE" != model ] && [ "$PROFILE" != defaul
 	STARTUP_ARGS=(-e "$STARTUP")
 	WORKER_EXTENSIONS='["reminder-startup-probe[.]mjs$"]'
 	ENABLED=true
-	RESERVE=996750
+	RESERVE=996174
 	KEEP_RECENT=240
 	case "$PROFILE" in
 		overflow-disabled) ENABLED=false ;;
@@ -122,8 +122,8 @@ export default function (pi) {
     Buffer.byteLength = (value, encoding) => {
       const bytes = byteLength(value, encoding);
       const header = "[slate] Reminder:\n\n";
-      if (typeof value === "string" && bytes === 1180 && value.startsWith(header) &&
-          createHash("sha256").update(value.slice(header.length)).digest("hex") === "843d2b18183011d985de68e1d38e8d5cea6be77530ecca33a976c101f629af2f") {
+      if (typeof value === "string" && bytes === 1659 && value.startsWith(header) &&
+          createHash("sha256").update(value.slice(header.length)).digest("hex") === "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b") {
         record({ phase: "rejected", bytes, measured: bytes + 1 });
         return bytes + 1;
       }
@@ -291,7 +291,7 @@ const lengthCadence = profile === "length-cadence";
 const overflowCase = ["overflow", "overflow-disabled", "length"].includes(profile) || lengthCadence;
 const queued = "CANARY_EARLIER_GUIDANCE_51c824";
 const handler = "CANARY_COMPACTION_FOLLOW_UP_51c824";
-const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3000 test tokens";
+const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3628 test tokens";
 const answerMarker = "WORKER_REMINDER_CONTINUATION_OK_51c824";
 const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
 const REMINDER_TYPE = "slate-worker-reminder";
@@ -386,7 +386,7 @@ const sameIdleStartup = startup?.phase === "startup" && startup.idle === true &&
 const addition = requestReminders[2]?.at(-1)?.content.slice(REMINDER_TEXT.length) ?? "";
 const additionBytes = Buffer.byteLength(JSON.stringify(addition)) - 2;
 const withoutAddition = usageMatches ? Math.ceil((serializedRequestBytes(workerCalls[2].context.messages) - additionBytes) / 4) + usage[2].output : null;
-const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 3250 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
+const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 3826 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
   withoutAddition <= threshold && (crossesThreshold ? usage[2].totalTokens > threshold : usage[2].totalTokens === withoutAddition);
 const phases = trace.values.map(e => e.phase).join(",");
 const compactedAfterAnswer = trace.bad.length === 0 && phases ===
@@ -399,8 +399,8 @@ const compactedAfterAnswer = trace.bad.length === 0 && phases ===
 const second=customEntries[1]?.content;
 const increment=typeof second==="string"?second.slice(REMINDER_TEXT.length):"";
 const exactCombined = (text) => typeof text === "string" && text.startsWith(REMINDER_TEXT + "\n\n") &&
-  bytes(text) === 1578 && createHash("sha256").update(text.slice(REMINDER_TEXT.length + 2)).digest("hex") ===
-    "843d2b18183011d985de68e1d38e8d5cea6be77530ecca33a976c101f629af2f";
+  bytes(text) === 2057 && createHash("sha256").update(text.slice(REMINDER_TEXT.length + 2)).digest("hex") ===
+    "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b";
 const combinedText = combined ? second : lengthCadence || defaultCadence ? customEntries.at(-1)?.content : undefined;
 const containsReminder=(value)=>value.includes(REMINDER_PREFIX)||/slate-(?:worker|writing)-reminder(?![-A-Za-z0-9_])/.test(value)||
   (exactCombined(combinedText) && value.includes(combinedText.slice(REMINDER_TEXT.length + 2)));
@@ -434,7 +434,7 @@ if (defaultCadence) expectedReminders.push(
   Array(3).fill(REMINDER_TEXT), Array(4).fill(REMINDER_TEXT), Array(5).fill(REMINDER_TEXT), [...Array(5).fill(REMINDER_TEXT), combinedText]);
 const serialized = workerCalls.map(call => serializedRequestBytes(call.context.messages));
 const inputTokens = serialized.map(n => Math.ceil(n / 4));
-const cutoff = 3000;
+const cutoff = 3628;
 const badTurn = assistantEntries[2]?.message;
 const lengthAttempt = badTurn?.stopReason === "length" && badTurn.usage.input === inputTokens[2] &&
   badTurn.usage.output === 3 && textOf(badTurn.content) === "CANARY_TRUNCATED_51c824";
@@ -465,7 +465,7 @@ const extraChecks = unsuccessfulCompaction ?
   (profile === "compact-cancel" ? failedCompaction.aborted === true && failedCompaction.error === undefined :
     failedCompaction.aborted === false && failedCompaction.error === "Auto-compaction failed: Summarization failed: Canary summary refused.") :
   profile === "rejected" ?
-  phases === "rejected,shutdown" && trace.values[0]?.bytes === 1180 && trace.values[0]?.measured === 1181 :
+  phases === "rejected,shutdown" && trace.values[0]?.bytes === 1659 && trace.values[0]?.measured === 1660 :
   profile.startsWith("steer-") ?
     (profile === "steer-all" ? settings?.steeringMode === "all" : !Object.hasOwn(settings ?? {}, "steeringMode")) &&
     [[], [], [queued], ...(oneExtra ? [[queued]] : [])].every((expected, i) => JSON.stringify(expected) ===
@@ -506,15 +506,17 @@ const result={
   providerRoute:evidence?.registrations?.host===1&&evidence?.registrations?.runtime>=1&&calls.every(call =>
     call.kind !== "unknown" && call.provider === "slate-worker-reminder-fake" && call.model === "worker-reminder-model") &&
     workerCalls.every(call => !call.context.messages.some(m => m.content.startsWith("The previous attempt was interrupted by a model API failure."))),
-  oneDispatch:hostToolResults.length===1&&threadResult?.details?.status===expectedStatus&&textOf(threadResult?.content).includes("STATUS: " + expectedStatus.toUpperCase()),
+  oneDispatch:hostToolResults.length===1&&threadResult?.details?.status===expectedStatus&&textOf(threadResult?.content).includes("STATUS: " + expectedStatus.toUpperCase())&&
+    !/LONG_(THREAD|STEP)_CANARY/.test(JSON.stringify(threadResult)),
   workerRequests:workerCalls.length===expectedStops.length&&assistantEntries.length===expectedStops.length&&firstToolCalls.length===(normalStep ? 3 : 2)&&
-    workerCalls.every(call => call.context.tools.includes("slate_step"))&&
+    workerCalls.every(call => call.context.tools.includes("slate_step") &&
+      call.context.messages.every(message => !message.content.includes("LONG_THREAD_CANARY")))&&
     [firstToolCalls, assistantEntries[1]?.message?.content?.filter(part => part.type === "toolCall")].every((batch, i) =>
       JSON.stringify(batch?.map(call => [call.name, call.id, call.arguments])) === JSON.stringify(i === 0 ? [
-        ...(normalStep ? [["slate_step", "worker-step-first", {label: "STEP_CANARY_first"}]] : []),
+        ...(normalStep ? [["slate_step", "worker-step-first", {label: "STEP_CANARY_first", longDescription: "LONG_STEP_CANARY_first"}]] : []),
         ["read", "worker-read-alpha", {path: "alpha.txt"}], ["read", "worker-read-beta", {path: "beta.txt"}],
       ] : [["read", "worker-read-again", {path: "alpha.txt"}],
-        ...(normalStep ? [["slate_step", "worker-step-second", {label: "STEP_CANARY_second"}]] : [])])) &&
+        ...(normalStep ? [["slate_step", "worker-step-second", {label: "STEP_CANARY_second", longDescription: "LONG_STEP_CANARY_second"}]] : [])])) &&
     extraReadRounds.every(round => {
       const content = assistantEntries[round - 1]?.message?.content;
       return content?.length === 1 && JSON.stringify(content.map(p => [p.type, p.name, p.id, p.arguments])) ===
@@ -533,9 +535,9 @@ const result={
       toolIndexes[3 + i] < customIndexes[2 + i] && customIndexes[2 + i] < assistantIndexes[round]),
   continuationReminder:JSON.stringify(requestReminders.map((round)=>round.map((message)=>message.content)))===
     JSON.stringify(expectedReminders) && (profile !== "normal" ||
-      (savedLines.map(line => bytes(line) + 1).join(",") === (combined ? "584,1764" : "584,584") &&
+      (savedLines.map(line => bytes(line) + 1).join(",") === (combined ? "584,2245" : "584,584") &&
         requestReminders.map(round => round.map(message => message.bytes).join(":")).join(",") ===
-          (combined ? ",494,494:1674" : ",494,494:494"))),
+          (combined ? ",494,494:2155" : ",494,494:494"))),
   byteCosts:{
     content:customEntries.map((entry)=>bytes(entry.content)),
     savedJsonl:savedLines.map((line)=>bytes(line)+1),
@@ -549,10 +551,10 @@ const result={
     !textOf(threadResult?.content).includes(MISS_WARNING),
   compressorClean:compressorCalls.length===1&&
     !compressorCalls[0].context.messages.some(message => containsReminder(message.content) || containsReminder(message.customType??"") ||
-      message.content.includes("WORKER_HISTORY_SUMMARY_51c824") || /STEP_CANARY_|Step received\.|slate_step/.test(message.content)) &&
+      message.content.includes("WORKER_HISTORY_SUMMARY_51c824") || /LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(message.content)) &&
     ordinaryMarkers.every(marker => compressorCalls[0].context.messages.some(message => message.content.includes(marker))),
   episodeClean:typeof episodeFile==="string"&&/^runtime-\d{8}T\d{6}Z-[0-9a-f]{32}\/episodes\/t\d+\.e1\.md$/.test(episodeFile.slice((project+"/.pi/slate/").length))&&episodeFile.startsWith(project+"/.pi/slate/")&&episodeText.length>0&&
-    !containsReminder(episodeText) && !/STEP_CANARY_|Step received\.|slate_step/.test(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
+    !containsReminder(episodeText) && !/LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
   configBoundary:JSON.stringify(config.workerExtensions)===(profile === "normal" || profile === "model" || defaultCadence ? '[]' : '["reminder-startup-probe[.]mjs$"]')&&config.cacheKeyEnabled===false&&
     config.router?.models?.add?.[0]?.model==="worker-reminder-canary"&&config.router?.compressor?.models?.[0]?.model==="claude-sonnet-5.5"&&
     !Object.hasOwn(config,"episodeModel")&&!Object.hasOwn(config,"modelFailover"),
