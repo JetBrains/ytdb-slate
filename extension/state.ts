@@ -1197,7 +1197,7 @@ export class SlateStore {
  * summed over ALL entries including abandoned branches (forked/cloned sessions
  * thus inherit parent-file spend as their own). EXCLUDES pi-internal LLM calls
  * stored as non-message entries (compaction, branch summarization).
- * Shared by the status line (mode.ts) and handoff carry (handoff.ts).
+ * The status line in mode.ts displays this spend.
  */
 export function orchestratorCostUsd(ctx: ExtensionContext): number {
 	let cost = 0;

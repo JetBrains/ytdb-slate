@@ -71,7 +71,7 @@ export class RecordAdmission {
 	private epoch = 0;
 
 	assertIdle(): void {
-		if (this.active) throw new Error("Slate cannot change ownership while a record operation or transfer is active.");
+		if (this.active) throw new Error("Slate cannot change ownership while a record operation is active.");
 	}
 
 	invalidate(): void {

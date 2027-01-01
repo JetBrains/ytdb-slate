@@ -345,8 +345,7 @@ export function registerSlateHandoff(
 		);
 	};
 
-	const selectedPurpose = (ctx: ExtensionCommandContext, sessionId: string, explicit?: HandoffPurpose): HandoffPurpose => {
-		if (explicit) return explicit;
+	const selectedPurpose = (ctx: ExtensionCommandContext, sessionId: string): HandoffPurpose => {
 		const intent = ctx.sessionManager.getBranch().findLast((entry) => entry.type === "custom" && entry.customType === "slate-handoff-purpose" && (entry.data as { sessionId?: unknown })?.sessionId === sessionId);
 		const saved = intent?.type === "custom" ? (intent.data as { purpose?: unknown; consumed?: boolean }) : undefined;
 		const value = saved?.consumed ? undefined : saved?.purpose;

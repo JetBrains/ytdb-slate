@@ -370,6 +370,11 @@ test("a real Pi append failure after model assignment warns and seeds the live s
 	assert.deepEqual(f.errors, []);
 });
 
+function assertRecordIds(actual: Pick<SlateSnapshot, "threads" | "episodes">, expected: Pick<SlateSnapshot, "threads" | "episodes">) {
+	assert.deepEqual(actual.threads.map(record => record.id), expected.threads.map(record => record.id), "thread IDs");
+	assert.deepEqual(actual.episodes.map(record => record.id), expected.episodes.map(record => record.id), "episode IDs");
+}
+
 test("completed session keeps its records, cost and Pi model across open, reload and copies", timeout, async (t) => {
 	const folder = `change-20261008T000000Z-${"1".repeat(32)}`;
 	const source = `change-20261008T000000Z-${"2".repeat(32)}`;
@@ -427,7 +432,9 @@ test("completed session keeps its records, cost and Pi model across open, reload
 		assert.deepEqual(f.errors, []);
 	};
 	const records = () => {
-		assert.partialDeepStrictEqual(store.snapshot(), { threads: expected.threads, episodes: expected.episodes, paused: false });
+		const snapshot = store.snapshot();
+		assertRecordIds(snapshot, expected);
+		assert.partialDeepStrictEqual(snapshot, { threads: expected.threads, episodes: expected.episodes, paused: false });
 		assert.match(f.statuses.at(-1) ?? "", /total \$6\.5000/);
 		check();
 	};
@@ -463,7 +470,9 @@ test("completed session keeps its records, cost and Pi model across open, reload
 	assert.equal(workerAtRestore, 2, "ordinary restore must keep the worker cost before the first saved state");
 	assert.equal(carriedAtRestore, 4, "ordinary restore must keep the carried cost before the first saved state");
 	assert.equal(store.carriedCostUsd, 4);
-	assert.partialDeepStrictEqual(store.snapshot(), { threads: [], episodes: [], paused: false });
+	const earlySnapshot = store.snapshot();
+	assertRecordIds(earlySnapshot, { threads: [], episodes: [] });
+	assert.equal(earlySnapshot.paused, false);
 	assert.equal(store.currentChange, undefined);
 	assert.equal(store.sourceChange, undefined);
 	assert.equal(store.changeOwnerSessionId, undefined);
@@ -509,18 +518,24 @@ for (const paused of [true, false]) {
 			assert.deepEqual(f.errors, []);
 		};
 		assert.deepEqual(tracked(), [initial, "low", undefined]);
-		assert.partialDeepStrictEqual(store.snapshot(), saved);
+		const opened = store.snapshot();
+		assertRecordIds(opened, saved);
+		assert.partialDeepStrictEqual(opened, saved);
 		assert.equal(store.pauseReason, undefined);
 		noMessage();
 		await session.prompt("/slate resume");
 		await session.waitForIdle();
 		noMessage();
-		assert.partialDeepStrictEqual(store.snapshot(), { ...saved, paused: false });
+		const resumed = store.snapshot();
+		assertRecordIds(resumed, saved);
+		assert.partialDeepStrictEqual(resumed, { ...saved, paused: false });
 		assert.equal(store.pauseReason, undefined);
 		const snapshot = session.sessionManager.getBranch().findLast(entry => entry.type === "custom" && entry.customType === "slate-state");
 		assert.ok(snapshot?.type === "custom");
-		assert.partialDeepStrictEqual(JSON.parse(JSON.stringify(snapshot.data)), { ...saved, paused: false });
-		assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(snapshot.data)), "pauseReason"), false);
+		const persisted = JSON.parse(JSON.stringify(snapshot.data));
+		assertRecordIds(persisted, saved);
+		assert.partialDeepStrictEqual(persisted, { ...saved, paused: false });
+		assert.equal(Object.hasOwn(persisted, "pauseReason"), false);
 	});
 }
 

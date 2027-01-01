@@ -944,7 +944,7 @@ for (const event of ["session_start", "session_shutdown"]) {
 }
 
 
-test("startup preserves planted versions and temporary record bytes across resume, fork and handoff", { timeout: 1000 }, async (t) => {
+test("startup preserves planted versions and temporary record bytes across resume, fork and reload", { timeout: 1000 }, async (t) => {
   const f = harness(t), folder = createChangeFolder();
   createChangeDirectory(f.project, folder);
   const directory = join(f.project, "slate-changes", folder);
@@ -954,10 +954,10 @@ test("startup preserves planted versions and temporary record bytes across resum
   const bytes = files.map((name, index) => { const value = Buffer.from([0, index, 255, 10]); writeFileSync(join(directory, name), value); return value; });
   const state: SlateSnapshot = { format: "single-action-v1", threads: [], episodes: [], currentChange: folder,
     changeOwnerSessionId: "successor", orchestratorMode: true, paused: false, workerCostUsd: 0, carriedCostUsd: 0 };
-  for (const reason of ["startup", "resume", "fork", "handoff"]) {
+  for (const reason of ["startup", "resume", "fork", "reload"]) {
     f.branchTo(state);
     if (reason === "fork") f.session("fork-owner");
-    if (reason === "handoff") { f.session("successor"); f.handoff(state); }
+    if (reason === "reload") { f.session("successor"); f.handoff(state); }
     await f.start(reason);
     files.forEach((name, index) => assert.deepEqual(readFileSync(join(directory, name)), bytes[index], `${reason}: ${name}`));
   }
