@@ -69,10 +69,12 @@ The status line shows `PAUSED — waiting for handoff`.
 First, wait for the orchestrator to save its records and start the handoff without a command.
 If the orchestrator stops and no reset follows, run `/slate handoff`.
 If the normal command does not produce a reset, run `/slate handoff --hard`.
-`/slate resume` only ends a pause. The command opens no session.
+Use `/slate resume` to continue without a handoff.
+The command only ends the pause and opens no session.
 You do not need to change the model or thinking level.
 If Slate cannot save the end of the pause, the pause stays in effect.
 Run `/slate resume` again to end it.
+After the pause ends, send a message to continue.
 
 A saved pause stays in effect when you reopen the session.
 No handoff starts on its own.
@@ -98,8 +100,13 @@ Pi puts the message text in the editor only if the editor is empty.
 Choose **No summary** if Pi offers a summary and you only want to move to the selected point.
 
 Slate restores its records from the latest saved state on the active branch.
+The default tree view hides these saved states.
+Press `Ctrl+A` in the tree to show these entries.
+To return to the newest point of a branch, select the last entry of that branch.
+
 After you use `/tree` to select a point, run `/reload` before doing other work.
 Slate then loads the records for that point.
+A point before the first saved state has no Slate records.
 The displayed cost stays the same when the active branch moves.
 
 For a saved session, use `/export` or give `/export` a path ending in `.html`.

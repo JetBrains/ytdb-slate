@@ -424,9 +424,9 @@ earlier healthy compressor unused. The shipped one-entry default cannot reach it
 
 One recovery operation owns its execution session through validation, switching,
 restoration, continuation, and failure handling.
-Only one main recovery can use the saved-default guard at a time.
-The guard protects Pi's saved model and thinking level across session replacements.
-Slate immediately reports when another operation holds the guard.
+Only one main recovery can run at a time.
+This limit also applies when Pi replaces the session.
+If another recovery still runs, Slate reports it at once and starts no second model switch.
 Slate does not queue, replay, or retry the refused operation automatically.
 Slate checks the current state on a later request.
 

@@ -181,7 +181,7 @@ The following failures leave the exit code at 0. Their diagnostic channels diffe
 
   The typecheck is NOT one of these nets. It sees shapes, while each listed mechanism can fail with correct types. Run every net that covers a shared change. For example, `extension/writing-check.mjs` implicates its correctness suite, scaling gate and the resolver suite's `writing-*` families.
 
-  `failover.ts`, `episodes.ts`, `worker.ts` and the router use the model-spec helpers in `extension/state.ts`. `failover.ts` uses `extension/base-model.ts` and performs the main-session switch that the ladder checks. Run the resolver checks and the ladder after changes to this switch. `project-model-startup.ts` switches before the tracker seed and uses no global-settings guard.
+  `failover.ts`, `episodes.ts`, `worker.ts` and the router use the model-spec helpers in `extension/state.ts`. `failover.ts` performs the main-session switch that the ladder checks, through the shared switch wrapper in `extension/base-model.ts`. Run the resolver checks and the ladder after a change to either file. `project-model-startup.ts` switches before the tracker seed and uses no global-settings guard.
 
 ### Verification ladder (global model defaults across slate's model switches)
 
@@ -219,7 +219,7 @@ The harness takes `pi` from the search path. The search path can provide a diffe
 Record `pi --version` with the run. The ladder requires pi on `PATH` and has no version-drift guard (`verification/README.md` § Requirements and hard constraints). Compare that version with the exact `@earendil-works/pi-coding-agent` devDependency pin in `package.json`. If the isolated run fails, run the same ladder on branch `main` with the same isolated-home setup, command shape and pi version. Treat a failure as a current-branch regression only after that comparison. The final safety verdict is based on the before-and-after watched-file fingerprint (`verification/run-ladder.sh`, Guard 4 and its second half).
 
 - Run it with `bash verification/run-ladder.sh --repo .` (~3 min; `--only <ids>` for a subset). Not as root, and needs GNU coreutils. Exit 0 means nothing failed and the real settings file is unchanged — rungs can still report NOT RUN, so read the lines; automation should pass `--strict`, which makes any NOT RUN fatal.
-- **Re-run it after any change to `extension/model-default.ts` or to a main-session switch site** (failover or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
+- **Re-run it after any change to `extension/model-default.ts`, to the shared switch wrapper in `extension/base-model.ts` or to a main-session switch site** (failover or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
 
 ### Pure-resolver checks
 
@@ -457,7 +457,7 @@ worker-tool roster supplies the over-cap counterfactual.
 
 The suite loads the six active `logical-model-*` modules, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and
-reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder after changes to failover or private project model application, worker session opening or switching, or saved-default protection.
+reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder after changes to the shared switch wrapper in `extension/base-model.ts`, failover or private project model application, worker session opening or switching, or saved-default protection.
 
 ### Writing-reminder integration check
 

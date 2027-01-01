@@ -6,7 +6,7 @@ f1f879656cf527560adece52a9253dcb79ffd8afcedee15869c065d85812e933  .pi/review-per
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-1e040b1e9db59afa96d98e2f1c3bc58c70e8aeaddb714d71cf4fd1fcdf99aaf2  AGENTS.md
+6923af0a3167722dda36b23b80cc163913fc5e400bdb2b59a809a030e944802a  AGENTS.md
 
 b9ab9577e9a66cea9a4b6c25f85e2ca177d62fd3d0ec9527e567f65e7b5c2f82  CHANGELOG.md
 
@@ -34,7 +34,7 @@ dc31ecda7fdbfcf30700e6688cbf55b691100a0a62306a4ec73831514500c863  docs/design-fo
 
 6bd983c57774223aa56b05bddd6c8ad94812ed1f7dbe2c1bce53e9e3847082dd  docs/maps.md
 
-dbe8a8536cdd7f9bb0bbbfccd850708ebb29ac30649d3aade8e87867d059d894  docs/model-routing.md
+dc8104491621729cc1281285c9d73967c274dcaa0ebdad10f0a4c3dec4a8de7b  docs/model-routing.md
 
 11ff9d44e92ba12ea282794e31fc7665f061775dd5f839b0ec076431f0fd693f  docs/pr-publishing.md
 
@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-938c5f40017dbc9ed4f753851735ba875cb26f0cd8b73d8be42640affcd6a4e5  docs/safety-and-trust.md
+92d9f4b9c61a96c6550f6a1018637e19e0c5b2912f001dc7b4e3f2d738604474  docs/safety-and-trust.md
 
 dea2f42e0058e82db86a85090e87d71ca316d4bca823311da42ac7d7385f50b8  docs/track-workflow.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-6b9895e53470fc39304be42f5c9891bf52d35526bc94917a8eb2556ed338829f  verification/README.md
+8ea40861dec5b2344aac00e90f94eb9d22816d4fc8c5d39740be61b939a7cdbd  verification/README.md

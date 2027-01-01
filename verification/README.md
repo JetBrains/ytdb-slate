@@ -18,9 +18,10 @@ guard. Unit tests cover the plain setters and startup order. A recorded
 interactive run covers this switch and the global settings file. The ladder
 does not exercise this site.
 
-Re-run the ladder after changes to the guard or any main-session switch site:
-failover or private project model application. Also re-run
-the ladder after changes to worker session opening or switching. Repeat the
+Re-run the ladder after changes to the guard, the shared switch wrapper in
+`extension/base-model.ts`, or any main-session switch site: failover or private
+project model application. Also re-run the ladder after changes to worker
+session opening or switching. Repeat the
 interactive check below after changes to private project model application
 or its startup order.
 
@@ -1716,7 +1717,7 @@ tracking, episode headers, writing or reminder modules, worker prompt wiring, or
 any workflow contract read by the harness. Track-size or draft-publishing rule
 changes require the strict suite because it compares the bounded units with
 independent expectations.
-Re-run the ladder after changes to failover or private project model application, worker session opening or switching, or saved-default protection.
+Re-run the ladder after changes to the shared switch wrapper in `extension/base-model.ts`, failover or private project model application, worker session opening or switching, or saved-default protection.
 Run the package and writing checks separately.
 
 # Writing-reminder integration check — `run-writing-reminder-check.sh`

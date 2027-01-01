@@ -952,7 +952,7 @@ export class SlateStore {
 	 * compression spend too.
 	 */
 	workerCostUsd = 0;
-	/** Orchestrator spend inherited from ancestor sessions across handoffs. */
+	/** Saved orchestrator cost from earlier sessions. */
 	carriedCostUsd = 0;
 	/** Session-instance reminder state. It is never part of a snapshot. */
 	readonly writingReminder: WritingReminderRuntime = createWritingReminderRuntime();

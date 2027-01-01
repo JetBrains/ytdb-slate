@@ -483,7 +483,7 @@ export function registerSlateMode(
 			return;
 		}
 		// Orchestrator's own spend: summed over ALL entries (billed reality —
-		// abandoned branches still cost money), plus spend carried across handoffs.
+		// abandoned branches still cost money), plus the saved cost from earlier sessions.
 		const orchestratorCost = orchestratorCostUsd(uiCtx);
 		const total = orchestratorCost + store.workerCostUsd + store.carriedCostUsd;
 		const costLine = `total $${total.toFixed(4)}`;
