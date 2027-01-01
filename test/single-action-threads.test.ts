@@ -4382,7 +4382,7 @@ for (const stop of ["teardown", "caller"] as const) test(`a late script registry
   await teardown;
   assert.equal(scripts.failure(), "worker script result could not be recorded");
   assert.equal(result.display?.displayStatus, "cancelled");
-  assert.equal(result.thread.outcomeReason, stop === "teardown" ? "cancelled during session teardown" : "worker action was cancelled");
+  assert.equal(result.thread.outcomeReason, "worker action was cancelled");
   assert.doesNotMatch(result.episodeText, /worker script (?:is unsettled|result could not be recorded)/);
 });
 
@@ -5526,6 +5526,33 @@ test("a provider error at the final deadline remains visible before the timer ru
   assert.match(result.thread.outcomeReason ?? "", /time limit of 1 minute\. provider rejected the request/);
 });
 
+for (const includedFailure of [undefined, "included operation failed"] as const) {
+  test(`spare time recovery keeps only remaining causes: ${includedFailure ?? "no remaining error"}`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, "cross-logical", undefined, 1, undefined, clock);
+    f.opts.timeLimitMinutes = 1;
+    f.prompt.run = async () => {
+      clock.set(61_000);
+      if (f.entries() === 1) {
+        f.emit({ type: "agent_end", willRetry: true });
+        f.emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1, delayMs: 0, errorMessage: "503 overloaded" });
+        f.emit({ type: "agent_end", willRetry: false });
+        f.emit({ type: "auto_retry_end", success: false, attempt: 1 });
+        f.answer("", "503 overloaded");
+      } else {
+        f.answer("Report from the recovery route");
+        if (includedFailure) f.includedFailure(includedFailure);
+        f.timing().normalEnd();
+      }
+    };
+    const result = await f.start().terminal;
+    assert.equal(f.entries(), 2);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.display?.displayAnswer, "Report from the recovery route");
+    const limit = "The action reached its time limit of 1 minute.";
+    assert.equal(result.thread.outcomeReason, includedFailure ? `${limit} ${includedFailure}` : limit);
+  });
+}
+
 test("a thrown recovery prompt at the limit keeps its error and stops scripts", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, "cross-logical", undefined, 1, undefined, clock);
   const causes: string[] = [];
@@ -5596,6 +5623,18 @@ test("a caller stop during spare time suppresses later direct tool failures and 
   assert.equal(result.episode.toolCostUsd, 0.25);
   assert.match(result.warnings.join("\n"), /completed tool calls failed: before \(1\)\./);
   assert.doesNotMatch(result.episodeText, /runner did not return/);
+});
+
+test("a direct tool failure after caller stop below the limit keeps the display and warning", { timeout: 3000 }, async t => {
+  const f = startFixture(t), caller = new AbortController();
+  f.prompt.run = async () => {
+    f.answer("Completed work before the stop.");
+    caller.abort();
+    f.emit({ type: "tool_execution_end", toolName: "read", isError: true, result: { content: [] } });
+  };
+  const result = await f.start(caller.signal).terminal;
+  assert.match(result.display?.displayFailure ?? "", /Tool failed: read/);
+  assert.match(result.warnings.join("\n"), /completed tool calls failed: read \(1\)\./);
 });
 
 test("a caller stop at the limit does not warn about an outstanding runner", { timeout: 3000 }, async t => {
@@ -5706,6 +5745,41 @@ for (const ending of ["caller stop", "provider failure", "script action"] as con
       });
     }
   }
+}
+
+for (const stop of ["teardown", "owner", "clock fault", "prompt failure"] as const) {
+  test(`no recovery request after ${stop} below the limit`, { timeout: 3000 }, async t => {
+    const clock = actionClock();
+    let clockFailed = false;
+    const f = startFixture(t, true, true, 1, undefined, { ...clock, now: () => {
+      if (clockFailed) throw new Error("clock fault");
+      return clock.now();
+    } });
+    const prompt = f.gate();
+    f.prompt.run = async () => {
+      f.emit({ type: "agent_end", willRetry: true });
+      f.emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 1 });
+      f.emit({ type: "agent_end", willRetry: false });
+      f.emit({ type: "auto_retry_end", success: false, attempt: 1 });
+      f.answer("Partial response", "503 overloaded");
+      await prompt.hold();
+      if (stop === "prompt failure") throw new Error("prompt failed");
+    };
+    const action = stop === "owner" ? await f.independent() : f.start();
+    await prompt.entered;
+    const teardown = stop === "teardown" ? f.manager.disposeAll() : undefined;
+    if (stop === "owner") f.manager.stopAllIndependent();
+    if (stop === "clock fault") {
+      clockFailed = true;
+      clock.fire();
+    }
+    prompt.release();
+    const result = await action.terminal;
+    await teardown;
+    assert.equal(f.entries(), 1);
+    assert.equal(result.episode.status, "failed");
+    assert.notEqual(result.thread.actionLimitReached, true);
+  });
 }
 
 test("a teardown with retained evidence names the teardown", { timeout: 3000 }, async t => {

@@ -1243,10 +1243,17 @@ export class ThreadManager {
 		const selectFinalAnswer = (messages: unknown[]) => {
 			if (started === undefined) return { message: lastAssistantMessage(messages), heading: "Last worker text" as const };
 			if (reached() || sawScript || stopRecord?.kind !== "normal") {
-				const selected = latestCompleteReport ?? lastWorkerText;
 				const manager = (session ?? startupSession)?.sessionManager;
-				const message = selected && manager?.getBranch ? projectedActionAnswer(manager, startupLeaf ?? null, selected) : selected;
-				return { message, heading: latestCompleteReport ? "Worker report" as const : "Last worker text" as const };
+				const project = (text: WorkerAssistantMsg) => manager?.getBranch ? projectedActionAnswer(manager, startupLeaf ?? null, text) : text;
+				if (latestCompleteReport) return { message: project(latestCompleteReport), heading: "Worker report" as const };
+				for (let i = lastWorkerTexts.length - 1; i >= 0; i--) {
+					const text = lastWorkerTexts[i]!;
+					const message = project(text);
+					if (message || (text.stopReason !== "error" && text.stopReason !== "length")) {
+						return { message, heading: "Last worker text" as const };
+					}
+				}
+				return { message: undefined, heading: "Last worker text" as const };
 			}
 			const message = session && startupLeaf !== undefined
 				? projectedActionAnswer(session.sessionManager, startupLeaf) : lastAssistantMessage(messages);
@@ -1308,7 +1315,7 @@ export class ThreadManager {
 			reportedRefusal === undefined;
 		let completedWorkerText: string | undefined;
 		let latestAssistant: WorkerAssistantMsg | undefined;
-		let lastWorkerText: WorkerAssistantMsg | undefined;
+		const lastWorkerTexts: WorkerAssistantMsg[] = [];
 		const lateLimitMessages = new Set<WorkerAssistantMsg>();
 		let latestCompleteReport: WorkerAssistantMsg | undefined;
 		let sawScript = false;
@@ -1371,7 +1378,7 @@ export class ThreadManager {
 			if (stopRecord && (stopRecord.kind !== "normal" || kind === "normal")) return;
 			const elapsed = stopRecord ? stopRecord.used : sample === undefined ? used() : sample;
 			if (elapsed !== null && elapsed >= deadlineMs) markLimit();
-			const causes = reached() ? [...new Set([failure, promptFailure, ...priorFailures()].filter(Boolean))].join(". ") : failure;
+			const causes = reached() && kind !== "normal" ? [...new Set([failure, promptFailure, ...priorFailures()].filter(Boolean))].join(". ") : failure;
 			stopRecord = { kind, used: elapsed, failure: reached() ? [limitFailure, causes].filter(Boolean).join(" ") : causes };
 			if (kind !== "normal") pendingTiming = undefined;
 			if (kind === "limit" && limitClaim?.runnerPending()) {
@@ -1688,7 +1695,7 @@ export class ThreadManager {
 				if (!lateAtLimit) {
 					latestAssistant = msg;
 					if (content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) {
-						if (started !== undefined) lastWorkerText = msg;
+						if (started !== undefined) lastWorkerTexts.push(msg);
 					}
 				}
 				if (started !== undefined && !reportClosed && !signal?.aborted && ((session ?? startupSession)?.workerScripts?.canReport() ?? true) &&
@@ -1853,7 +1860,6 @@ export class ThreadManager {
 			// Startup assistant messages remain completed facts, but they cannot
 			// classify the ordinary task or a slash command that returns no response.
 			latestAssistant = undefined;
-			lastWorkerText = undefined;
 			latestCompleteReport = undefined;
 			executionReport = undefined;
 			terminalCandidates.length = 0;
@@ -1911,7 +1917,7 @@ export class ThreadManager {
 			// the current physical route are exhausted. The same worker session and its
 			// transcript are retained. Only the continuation nudge is added.
 			const recoverySession = session;
-			const isAborted = () => signal?.aborted === true || isTerminalEnd();
+			const isAborted = () => signal?.aborted === true || (reached() && isTerminalEnd());
 			const initialAttempt = refusedBeforeRecovery !== undefined
 				? { kind: "terminal-fault" as const, reason: refusedBeforeRecovery }
 				: thrown !== undefined && !isAborted()
@@ -2004,7 +2010,6 @@ export class ThreadManager {
 				diagnostics = initialAttempt.kind === "unknown"
 					? initialAttempt.reason
 					: initialAttempt.kind === "cancelled" ? "worker action was cancelled" : diagnostics;
-				if (initialAttempt.kind === "cancelled" && this.teardownStarted && !signal?.aborted) diagnostics = cancellationReason();
 			}
 			// The last read of the same owner. It records the refusal of an action whose
 			// work already stopped at the reader that observed it first. A refused action

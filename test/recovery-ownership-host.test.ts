@@ -1885,19 +1885,19 @@ test("worker observations use the settled action projection", { timeout: 30_000 
 	}
 });
 
-test("worker observations do not use a retained tool partial after final omission", { timeout: 30_000 }, async (t) => {
+test("worker observations skip an omitted length attempt but respect an omitted complete response", { timeout: 30_000 }, async (t) => {
 	const prefix = ["message_end:stop", "entry_appended:custom_message", "turn_end:stop", "message_end:toolUse", "turn_end:toolUse"];
 	const overflow = ["message_end:length", "turn_end:length", "entry_appended:context_edit", "compaction_end:overflow"];
 	for (const [scenario, tail, answer, cancelled] of [
 		["observation-partial-stop-omit", ["message_end:stop", "entry_appended:context_edit", "entry_appended:compaction", "turn_end:stop"], undefined, false],
-		["observation-partial-length-cancel", overflow, undefined, true],
+		["observation-partial-length-cancel", overflow, "earlier tool partial", true],
 		["observation-partial-length-recover", [...overflow, "message_end:stop", "turn_end:stop"], "distinct answer after length recovery", false],
 	] as const) {
 		await t.test(scenario, { timeout: 10_000 }, async () => {
 			const { result, state, observationFiles, observationBytes, projected, episodeBytes, restored } =
 				await runWorkerRequestMatrixScenario(scenario, false, undefined, 2, "reviewer");
 			assert.deepEqual(state.observationEvents, [...prefix, ...tail]);
-			assert.deepEqual([state.primaryCalls, state.fallbackCalls, state.otherCalls, state.toolCalls], [answer ? 4 : 3, 0, 0, 1]);
+			assert.deepEqual([state.primaryCalls, state.fallbackCalls, state.otherCalls, state.toolCalls], [scenario === "observation-partial-length-recover" ? 4 : 3, 0, 0, 1]);
 			assert.equal(result.episode.status, cancelled ? "failed" : "ok");
 			assert.equal(result.thread.status, cancelled ? "failed" : "successful");
 			if (cancelled) {

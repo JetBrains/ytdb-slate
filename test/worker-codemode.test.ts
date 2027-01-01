@@ -3434,7 +3434,7 @@ for (const kind of ["warning", "notice"] as const) {
   }
 }
 
-for (const point of ["waiting tool", "after normal end", "finish turn", "after delivery", "stream entry", "script submit", "script stop cause", "nested admission", "nested direct failure", "early nested direct failure", "late response", "caller stop keeps streamed partial text", "slash command", "warning after compaction", "notice after compaction"] as const) {
+for (const point of ["waiting tool", "teardown aborts a direct tool", "retry omits partial text", "after normal end", "finish turn", "after delivery", "stream entry", "script submit", "script stop cause", "nested admission", "nested direct failure", "early nested direct failure", "late response", "caller stop keeps streamed partial text", "slash command", "warning after compaction", "notice after compaction"] as const) {
   test(`real Pi action timing at ${point}`, { timeout: 10000 }, async () => {
     let now = 0, expire: (() => void) | undefined;
     const follow = point === "warning after compaction" || point === "notice after compaction";
@@ -3511,6 +3511,9 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
             requestContract: args.requestContract, onCreated: args.observeSession, recordScript: args.recordScript });
           internals.live.set(args.thread.id, session);
           control.sendSlashTask = async () => { await session.sendUserMessage("Slash task request"); };
+          if (point === "retry omits partial text") {
+            session.settingsManager.getRetrySettings = () => ({ enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10 });
+          }
           const scripts = session.workerScripts!;
           if (point === "finish turn") {
             const deliver = scripts.deliver;
@@ -3532,6 +3535,12 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
           session.subscribe(event => {
             if (point === "caller stop keeps streamed partial text" && event.type === "message_update" &&
                 event.assistantMessageEvent.type === "text_delta") partial.resolve();
+            if (point === "retry omits partial text") {
+              if (event.type === "tool_execution_end" && event.toolCallId === "tool") {
+                next([{ type: "text", text: "Now I" }], "error", "503 overloaded");
+              }
+              if (event.type === "auto_retry_start") next([], "error", "503 overloaded");
+            }
             if (point === "stream entry" && event.type === "turn_start") now = 361_000;
             if ((point === "after normal end" || follow) && compactions === 0 && event.type === "message_end" &&
               event.message.role === "assistant" && event.message.stopReason === "stop") {
@@ -3544,7 +3553,10 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
           });
           return { session };
         };
-        if (point === "waiting tool" || point === "after normal end" || follow) {
+        if (point === "teardown aborts a direct tool" || point === "retry omits partial text") {
+          next([{ type: "text", text: "root cause: X" }, { type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
+          if (point === "retry omits partial text") releaseTool.resolve();
+        } else if (point === "waiting tool" || point === "after normal end" || follow) {
           if (point !== "waiting tool") releaseTool.resolve();
           if (follow) nextAfterCompaction = () => next([{ type: "toolCall", id: "resumed-tool", name: "hold", arguments: {} }]);
           next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
@@ -3563,6 +3575,11 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
         const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
           task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, caller.signal);
         try {
+          if (point === "teardown aborts a direct tool") {
+            await within(toolEntered.promise, "direct tool starts");
+            now = 30_000;
+            void manager.disposeAll();
+          }
           if (point === "waiting tool" || point === "script stop cause" || point === "nested admission" || point === "nested direct failure") {
             await within(toolEntered.promise, "first tool starts");
             now = 60_000;
@@ -3585,6 +3602,22 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
             releaseTool.resolve();
           }
           const result = await within(run, "timed dispatch settles");
+          if (point === "teardown aborts a direct tool") {
+            assert.equal((globals[key] as { directAbort?: boolean }).directAbort, true);
+            assert.equal(requests.length, 1);
+            assert.equal(result.thread.outcomeReason, "worker action was cancelled");
+            return;
+          }
+          if (point === "retry omits partial text") {
+            assert.equal(requests.length, 3);
+            assert.doesNotMatch(JSON.stringify(requests[2]), /Now I/);
+            assert.equal(result.display?.displayAnswer, "root cause: X");
+            assert.match(result.episodeText, /^## Last worker text\n\nroot cause: X$/m);
+            const observation = result.episode.observations;
+            assert.ok(observation?.stored);
+            assert.equal(readFileSync(join(ctx.cwd, observation.path), "utf8"), "root cause: X");
+            return;
+          }
           if (point === "caller stop keeps streamed partial text") {
             assert.equal(requests.length, 1);
             assert.equal(result.display?.displayAnswer, "unfinished reply retained");
