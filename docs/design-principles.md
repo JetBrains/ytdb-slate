@@ -304,7 +304,7 @@ Slate instructions are all rule text that Slate gives to the orchestrator or a w
 They exclude task text that the orchestrator writes, documents that a project configures and the data lists that `design-principles.md::dp-separation-scope` names.
 
 ::dp-line-need Keep a line only if both are true:
-- Without it, a strong engineer who joined the project today would probably do something wrong.
+- Without it, a strong engineer who joined the project today would probably do something wrong, or a model does.
 - This engineer cannot easily find it in the code, the documents or a failing check.
 
 ::dp-line-content Such a line states a decision or a right of the user, a project fact, a hard limit, a required result and how to recognize it, or an observed model failure.
