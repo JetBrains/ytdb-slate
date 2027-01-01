@@ -134,6 +134,10 @@ test("Pi reports a configured Faux provider without an application programming i
   const registry = new ModelRegistry(modelRuntime);
   const model = registry.find("faux", "faux-1");
   assert.ok(model);
+  const deadline = performance.now() + 1000;
+  while (!registry.hasConfiguredAuth(model) && performance.now() < deadline) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
   assert.equal(registry.hasConfiguredAuth(model), true);
   const auth = await registry.getApiKeyAndHeaders(model);
   assert.equal(auth.ok, true);
