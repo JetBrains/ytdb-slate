@@ -3442,7 +3442,11 @@ for (const scenario of ["limit", "terminal save error", "caller stop", "below li
 test("the long work result line stays out of the compressor and the next worker prompt", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   const lookup = lookupDispatch(f);
-  const notice = "If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.";
+  const sentences = [
+    "If no work is left, check the result and do not repeat the work.",
+    "If work is left, check the rule for long work before a worker continues it.",
+  ];
+  const notice = sentences.join(" ");
   f.opts.timeLimitMinutes = 1;
   f.hooks.compress = true;
   const compressionInputs: unknown[] = [];
@@ -3460,7 +3464,7 @@ test("the long work result line stays out of the compressor and the next worker 
   const first = await lookup.dispatch();
   assert.ok(first.content[0]!.text.split("\n").includes(notice));
   assert.equal(compressionInputs.length, 1);
-  assert.doesNotMatch(JSON.stringify(compressionInputs[0]), /If no work is left, check the result/);
+  for (const sentence of sentences) assert.equal(JSON.stringify(compressionInputs[0]).includes(sentence), false, sentence);
   let laterPrompt: string | undefined;
   const prompt = f.session.prompt;
   Object.assign(f.session, { async prompt(text: string) {
@@ -3472,7 +3476,7 @@ test("the long work result line stays out of the compressor and the next worker 
   Object.assign(f.opts, { contextEpisodeIds: ["t1.e1"], context: ["t1.e1"] });
   await lookup.dispatch();
   assert.ok(laterPrompt?.includes("Compressed worker report."));
-  assert.doesNotMatch(laterPrompt!, /If no work is left, check the result/);
+  for (const sentence of sentences) assert.equal(laterPrompt!.includes(sentence), false, sentence);
 });
 
 for (const [label, total] of [["absent", undefined], ["invalid", "1"], ["zero", 0], ["positive", 0.125]] as const) {
@@ -5973,7 +5977,7 @@ for (const elapsed of [59_999, 60_000, 60_001]) {
 for (const scenario of ["operation", "script", "refusal", "two causes", "same cause", "no cause",
   "caller stop", "spare time ends", "below the limit", "result readers", "all causes",
   "late error at the limit", "late aborted at the limit", "late error below the limit", "late aborted below the limit",
-  "response read at settlement"] as const) {
+  "response read at settlement", "caller stop during settlement"] as const) {
   test(`settlement at the time limit: ${scenario}`, { timeout: 3000 }, async t => {
     const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
     const caller = new AbortController();
@@ -5983,7 +5987,8 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
     const response = "worker response failed in settlement";
     const responseStop = scenario.includes("aborted") ? "aborted" : "error";
     const transcriptOnly = scenario === "response read at settlement";
-    const lateResponse = scenario.startsWith("late ") || scenario === "all causes" || transcriptOnly;
+    const stopDuringSettlement = scenario === "caller stop during settlement";
+    const lateResponse = scenario.startsWith("late ") || scenario === "all causes" || transcriptOnly || stopDuringSettlement;
     const belowLimit = scenario.endsWith("below the limit");
     let scriptFailure: string | undefined;
     let refusal: string | undefined;
@@ -6006,12 +6011,13 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
         f.includedFailure(operation);
       }
       if (scenario === "all causes") f.includedFailure(operation);
+      if (stopDuringSettlement) caller.abort();
       if (lateResponse) {
         const message = { role: "assistant", stopReason: responseStop, errorMessage: response, content: [] };
         f.session.messages.push(message);
         if (!transcriptOnly) f.emit({ type: "message_end", message });
       }
-      if (scenario === "script" || scenario === "two causes" || scenario === "all causes") scriptFailure = script;
+      if (scenario === "script" || scenario === "two causes" || scenario === "all causes" || stopDuringSettlement) scriptFailure = script;
       if (scenario === "same cause") scriptFailure = operation;
       if (scenario === "refusal" || scenario === "all causes") {
         assert.throws(f.refuse, error => {
@@ -6027,7 +6033,7 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
       : scenario === "refusal" ? `${limit} ${refusal}`
       : scenario === "two causes" ? `${limit} ${operation} ${script}`
       : scenario === "caller stop" ? `${limit} cancelled by the caller`
-      : scenario === "spare time ends" || scenario === "no cause" ? limit
+      : scenario === "spare time ends" || scenario === "no cause" || stopDuringSettlement ? limit
       : scenario === "all causes" ? `${limit} ${refusal} ${operation} ${response} ${script}`
       : lateResponse ? belowLimit ? response : `${limit} ${response}`
       : belowLimit ? operation

@@ -222,7 +222,7 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 2390;
+  const fullPromptAllowance = 2389;
   const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
     return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,

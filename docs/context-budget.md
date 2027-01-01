@@ -250,7 +250,7 @@ Render the doctrine again when that file, `.pi/issue-workflow.md` or `.pi/review
 
 The four routing-enabled rows from 28,480 through 28,620 are
 boundary-composition controls. The 28,497 and 28,571 rows keep the
-routing-recommendation feature off as compatibility controls. The largest boundary composition is three characters below the limit.
+routing-recommendation feature off as compatibility controls. The largest boundary composition is four characters below the limit.
 Each row combines a valid logical section padded to exactly 19,400 characters with supported doctrine tails. The rows do not define reserve-bearing
 baselines. Every row remains below the 28,624 portable-character ceiling.
 The equality fixture shortens one tool description by 33 characters.

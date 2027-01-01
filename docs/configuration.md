@@ -327,9 +327,7 @@ Slate instructs the model. It does not check totals or refuse work under this ru
 Slate validates `workerAskIntervalMinutes` after it merges home and permitted project settings.
 Changes take effect at the next session start.
 
-When Slate records that an action reached its limit, it adds this line to the `thread` result and the complete `thread_result`, including error results that carry the fact:
-
-> If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.
+When Slate records that an action reached its limit, it adds a reminder to the `thread` result and the complete `thread_result`, including error results that record the limit was reached. The reminder tells the main session to check finished work instead of repeating it and to follow the long work rule before a worker continues.
 
 The result and episode show used time and the limit. Slate uses the last complete report if scripts ran, the action reached its limit or the action did not end normally. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 
