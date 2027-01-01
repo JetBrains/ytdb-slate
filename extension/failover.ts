@@ -100,7 +100,7 @@ export function registerOrchestratorFailover(
 		for (;;) {
 			const candidate = current.runtime.selectCategory(ctx, current.category, current.excluded);
 			if (!candidate) {
-				stop(current, ctx, `slate: no usable variant remains in category ${current.category}. Failed after retries: ${current.failed.join(", ")}. Skipped by Slate: ${current.skipped.join(", ") || "none"}. Choose a model to continue.`);
+				stop(current, ctx, `slate: main recovery stopped. No usable variant of category ${current.category} remains at another provider for this recovery. Failed after retries: ${current.failed.join(", ")}. Skipped by Slate: ${current.skipped.join(", ") || "none"}. Run /model to choose a model, then ask to continue.`);
 				return;
 			}
 			current.excluded.add(candidate.provider);

@@ -12,7 +12,7 @@ import {
 import { CATEGORY_CHOICES_TYPE, registerCategoryChoices } from "../extension/category-choices.ts";
 import { sanitizeEpisodeRecord, sanitizeThreadRecord } from "../extension/state.ts";
 import { executeWithRecoveryOwnership } from "../extension/logical-model-adapters.ts";
-import { RecoveryOwnership } from "../extension/logical-model-recovery.ts";
+import { RecoveryOwnership, RecoveryPreferences } from "../extension/logical-model-recovery.ts";
 
 function policyWithSharedRoute() {
 	return {
@@ -132,6 +132,27 @@ test("route validation uses exact policy permission, Pi registry, credentials, a
 	assert.equal(forbidden.ok ? undefined : forbidden.kind, "unavailable");
 });
 
+test("variant validation rejects an exact registered route outside the definition", async () => {
+	const runtime = createLogicalRuntime({ trusted: true });
+	const ctxFor = (provider: string, id: string) => ({ modelRegistry: Object.assign(registry(fakeModel({ provider, id })), { hasConfiguredAuth: () => true }) });
+	assert.deepEqual(await runtime.validateVariant(ctxFor("openai", "gpt-6-luna"), route()), { ok: true });
+	for (const [provider, model] of [["other", "gpt-6-luna"], ["openai", "other-id"]] as const) {
+		assert.deepEqual(await runtime.validateVariant(ctxFor(provider, model), { ...route(), provider, model }), {
+			ok: false, kind: "unavailable", reason: "The variant is no longer usable in Pi.",
+		});
+	}
+});
+
+test("category publication refuses a mismatched category without writing", (t) => {
+	const publish = t.mock.method(RecoveryPreferences.prototype, "publishVariant");
+	const runtime = createLogicalRuntime({ trusted: true });
+	const admission = runtime.admit()!;
+	assert.equal(runtime.publishCategory(admission, "critical", route()), false);
+	assert.equal(publish.mock.callCount(), 0);
+	assert.equal(runtime.publishCategory(admission, "auxiliary", route()), true);
+	assert.equal(publish.mock.callCount(), 1);
+});
+
 test("replacement runtimes share active saved-default ownership but reset preferences independently", { timeout: 2_000 }, async () => {
 	const scope = `runtime-test-settings:${Date.now()}:${Math.random()}`;
 	const first = createLogicalRuntime({ trusted: true, ownership: new RecoveryOwnership(scope) });
@@ -209,32 +230,53 @@ test("history adopts only known categories and leaves older records absent", () 
 	}
 });
 
-test("category choices tolerate a lost or failed write and warn once per session", { timeout: 2_000 }, async () => {
+test("category choices contain rendering errors and warn once per session", (t) => {
 	const runtime = createLogicalRuntime({ trusted: true });
 	const notices: string[] = [];
+	const logs = t.mock.method(console, "warn", () => {});
 	const handlers = new Map<string, (event: any, ctx: ExtensionContext) => any>();
 	const ctx = {
 		hasUI: true, ui: { notify: (message: string) => notices.push(message) },
 		modelRegistry: { find: () => undefined },
-		sessionManager: { getLeafId: () => "user", getLeafEntry: () => ({ id: "reply", parentId: "user" }), getEntry: () => ({ id: "user" }) },
 	} as unknown as ExtensionContext;
+	let active = true;
 	let fail = false;
-	const pi = {
-		on: (name: string, fn: (event: any, ctx: ExtensionContext) => any) => handlers.set(name, fn),
-		sendMessage: () => { if (fail) throw new Error("fixture write failure"); },
-	} as unknown as ExtensionAPI;
-	registerCategoryChoices(pi, () => runtime, () => true);
+	const pi = { on: (name: string, fn: (event: any, ctx: ExtensionContext) => any) => handlers.set(name, fn) } as unknown as ExtensionAPI;
+	const getRuntime = () => fail ? { ...runtime, selectCategory() { throw new Error("fixture render failure"); } } : runtime;
+	registerCategoryChoices(pi, getRuntime, () => active);
+	const context = handlers.get("context")!;
+	const turnEnd = handlers.get("turn_end")!;
+	const reset = () => handlers.get("session_start")!({}, ctx);
 	const event = { messages: [] };
-	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
+	const message = context(event, ctx)?.messages[0];
+	assert.equal(message?.customType, CATEGORY_CHOICES_TYPE);
 	assert.deepEqual(notices, []);
-	handlers.get("agent_settled")!({}, ctx);
-	assert.match(notices[0] ?? "", /could not deliver or store/);
+	assert.equal(context({ messages: [message] }, ctx), undefined);
+	const toolTurn = { outcome: "completed", toolResults: [{}], context: { contextMessages: [] } };
+	assert.deepEqual(turnEnd(toolTurn, ctx), { entries: [{ type: "custom_message", customType: CATEGORY_CHOICES_TYPE, content: message.content, display: false }] });
+	assert.equal(turnEnd({ ...toolTurn, context: { contextMessages: [message] } }, ctx), undefined);
+	for (const outcome of ["error", "aborted"]) assert.equal(turnEnd({ ...toolTurn, outcome }, ctx), undefined);
+	assert.equal(turnEnd({ ...toolTurn, toolResults: [] }, ctx), undefined);
+	active = false;
+	assert.equal(context(event, ctx), undefined);
+	assert.equal(turnEnd(toolTurn, ctx), undefined);
+	assert.deepEqual(context({ messages: [{ role: "user", content: "Keep this" }, message] }, ctx)?.messages, [{ role: "user", content: "Keep this" }]);
+	active = true;
 	fail = true;
-	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
-	assert.equal(notices.length, 1);
-	handlers.get("session_start")!({}, ctx);
-	assert.equal(handlers.get("context")!(event, ctx)?.messages[0]?.customType, CATEGORY_CHOICES_TYPE);
-	assert.equal(notices.length, 2);
+	assert.equal(context(event, ctx), undefined);
+	assert.equal(turnEnd(toolTurn, ctx), undefined);
+	const notice = "slate: could not show the current model choices to the orchestrator. Work can continue.";
+	assert.deepEqual(notices, [notice]);
+	reset();
+	assert.equal(turnEnd(toolTurn, ctx), undefined);
+	assert.deepEqual(notices, [notice, notice]);
+	reset();
+	const brokenUi = { ...ctx, ui: { notify() { throw new Error("fixture notice failure"); } } } as unknown as ExtensionContext;
+	assert.equal(context(event, brokenUi), undefined);
+	assert.equal(logs.mock.calls[0]?.arguments[0], notice);
+	reset();
+	logs.mock.mockImplementation(() => { throw new Error("fixture console failure"); });
+	assert.equal(turnEnd(toolTurn, { ...ctx, hasUI: false } as ExtensionContext), undefined);
 });
 
 test("session mechanics preserve opening baseline on both axes", () => {

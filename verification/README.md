@@ -573,7 +573,7 @@ Three drive modes, chosen per rung:
 | `R8` | the retry budget is bounded: it abandons and reports instead of hanging |
 | `G1` | the **macrotask** yield survives a deep write queue — *with teeth*, see below |
 | `G2` | a transient write failure retries and writes back the ORIGINAL pre-switch reference, never a value re-read after the failed attempt |
-| `G4a` | a production switch to another provider writes zero bytes. A separate persisted model-only switch on the same provider restores |
+| `G4a` | The production switch changes providers and leaves the saved provider, model, and thinking level unchanged. A separate test saves a model change at the same provider and verifies that the guard restores the original bytes. |
 | `G4b` | Main recovery changes model and thinking level without changing the settings bytes or adding an absent thinking level. The explicit persistent switch adds the key with the guard off. The guard restores the original bytes and absence when enabled. |
 | `P5a` | a third party changing **one half** of the provider/model pair ⇒ the whole pair is left alone (no mixed pair pi could never produce) |
 | `P5b` | the same with the pre-switch pair absent — no `defaultModel` left with no `defaultProvider` |
@@ -1296,7 +1296,8 @@ The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 ch
 The historical comparison matches model names and permitted provider routes.
 The full doctrine allows up to 2,389 extra portable characters.
 The reduced doctrine allows no growth.
-Separate controls reject excess text in the category rule or only when paused.
+One control rejects a category rule that makes the prompt exceed its growth limit.
+A separate control rejects excess growth that appears only in the paused prompt.
 
 ## Workflow rule reader
 
@@ -2841,14 +2842,11 @@ site:
   `NOT_CHECKED` lines contain only checker-owned literals, closed rule data,
   fixed reasons, and computed numbers. No other source text reaches the report.
 
-The category sanitizer follows `mode.ts`'s `cell()` rule: strip `Cc`, `Cf`, `Zl`,
-`Zp` and `Cs`, which covers ESC/BEL/BS, bidi overrides, Unicode separators and
-lone surrogates. It is repeated locally rather than imported because this file
-must stay a plain-Node command with zero dependencies; importing `mode.ts` would
-pull TypeScript and the pi SDK into it. `cell()` also strips `|` for its table
-grammar. A writing report has no pipe grammar, so that one grammar-specific
-character is not part of this sanitizer; the Unicode safety categories are the
-same in intent.
+The report sanitizer removes Unicode control and format characters, line and
+paragraph separators, and lone surrogates. The command uses a local filter so
+it needs only Node. In contrast, `sanitizeForDoctrine` in `mode.ts` replaces a
+fixed set of control and Markdown characters, including `|`, with spaces.
+It then collapses whitespace and caps the length.
 
 Each excerpt is at most **2000 characters, including its two framing
 characters**. Longer excerpts keep equal-sized head and tail sections with a

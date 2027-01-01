@@ -3138,6 +3138,18 @@ test("split dispatch reports start only after validation and holds its slot thro
   assert.deepEqual(releaseOwners, ["first", "waiter"]);
 });
 
+test("failure before any completed output keeps the category in the saved episode", { timeout: 2_000 }, async (t) => {
+  const history = SessionManager.inMemory();
+  const f = startFixture(t, true, undefined, 1, (kind, data) => { history.appendCustomEntry(kind, data); });
+  f.prompt.run = async () => f.answer("", "Worker refused before giving a report.");
+  const result = await f.start().terminal;
+  assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.category, "auxiliary");
+  assert.match(result.episodeText, /Worker refused before giving a report/);
+  const restored = inspectRestoredSession(f, history);
+  assert.equal(restored.store.episodes.get(result.episode.id)?.category, "auxiliary");
+});
+
 test("split dispatch reports start even when the first prompt throws synchronously", { timeout: 2_000 }, async (t) => {
   const f = startFixture(t);
   const reports = f.countStartPublications();

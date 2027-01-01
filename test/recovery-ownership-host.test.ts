@@ -38,6 +38,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { TUI } from "@earendil-works/pi-tui";
 import { TranscriptRows } from "../extension/transcript-rows.ts";
 import { CATEGORY_CHOICES_TYPE, registerCategoryChoices } from "../extension/category-choices.ts";
+import { registerSlateMode } from "../extension/mode.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
@@ -430,109 +431,171 @@ export default (pi: any) => {
 	}
 });
 
-test("real Pi delivers, stores, and refreshes current category choices", { timeout: 12_000 }, async (t) => {
-	const root = mkdtempSync(join(tmpdir(), "slate-context-storage-"));
-	t.after(() => rmSync(root, { recursive: true, force: true }));
-	const model: Model<string> = {
-		provider: "context-fixture", id: "fixture", name: "fixture", api: "slate-context-fixture", baseUrl: "http://127.0.0.1:9",
-		reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
-	};
-	const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json") });
-	const type = CATEGORY_CHOICES_TYPE;
-	const policy = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: ["first", "second"].map((name) => ({
-		model: name, capabilityRating: 35, costRating: 2, effort: "off", preferredProvider: model.provider, providers: { [model.provider]: model.id }, cautions: [],
-	})) } } } });
-	let active = false;
-	let phase: "idle" | "retry" | "compact" = "idle";
-	let failNext = true;
-	let compactions = 0;
-	let toolCalls = 0;
-	const copiesAtRequest: string[][] = [];
-	const storedAtRequest: number[] = [];
-	const manager = SessionManager.inMemory(root);
-	const stored = () => manager.getBranch().filter((entry) => entry.type === "custom_message" && entry.customType === type);
-	const stream: ProviderStreams["stream"] = (selected, context) => {
-		copiesAtRequest.push(context.messages.flatMap((message) => message.role !== "user" ? [] : typeof message.content === "string" ? [message.content] : message.content.flatMap((part) => part.type === "text" ? [part.text] : [])).filter((text) => text.startsWith("Current models for Slate categories:")));
-		storedAtRequest.push(stored().length);
-		const fail = phase === "retry" && failNext;
-		if (fail) failNext = false;
-		const call = phase === "compact" && toolCalls === 0;
-		const message: AssistantMessage = {
-			role: "assistant", provider: selected.provider, model: selected.id, api: selected.api, timestamp: Date.now(),
-			content: fail ? [] : call ? [{ type: "toolCall", id: "cut", name: "cut_context", arguments: {} }] : [{ type: "text", text: "done" }],
-			stopReason: fail ? "error" : call ? "toolUse" : "stop",
-			...(fail ? { errorMessage: "Connection error." } : {}),
-			usage: { input: call ? 99_000 : 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: call ? 99_001 : 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "aborted", "final", "tool turns", "request change", "Pi write failure", "compaction", "mode off", "blocked", "untrusted"] as const) {
+	test(`real Pi category choices: ${scenario}`, { timeout: 12_000 }, async (t) => {
+		const root = mkdtempSync(join(tmpdir(), "slate-context-storage-"));
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const model: Model<string> = {
+			provider: "context-fixture", id: "fixture", name: "fixture", api: "slate-context-fixture", baseUrl: "http://127.0.0.1:9",
+			reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
 		};
-		const events = createAssistantMessageEventStream();
-		queueMicrotask(() => {
-			if (fail) events.push({ type: "error", reason: "error", error: message });
-			else events.push({ type: "done", reason: call ? "toolUse" : "stop", message });
-			events.end();
+		const second = { ...model, id: "next" };
+		const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json") });
+		const trusted = scenario !== "untrusted";
+		const type = CATEGORY_CHOICES_TYPE;
+		const definition = (name: string, id: string) => ({
+			model: name, capabilityRating: 35, costRating: 2, effort: "off", preferredProvider: model.provider, providers: { [model.provider]: id }, cautions: [],
 		});
-		return events;
-	};
-	runtime.registerNativeProvider(createProvider({ id: model.provider, models: [model], api: { stream, streamSimple: stream }, auth: { apiKey: {
-		name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
-		async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
-	} } }));
-	const services = await createAgentSessionServices({ cwd: root, agentDir: root, modelRuntime: runtime,
-		settingsManager: SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 2_000, keepRecentTokens: 1 }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }, { projectTrusted: true }),
-		resourceLoaderOptions: { noExtensions: true, extensionFactories: [{ name: "context-storage-fixture", factory: (pi) => {
-			registerCategoryChoices(pi, () => policy, () => active);
-			pi.registerTool({ name: "cut_context", label: "Cut context", description: "Return a result before compaction.", parameters: Type.Object({}), async execute() {
-				toolCalls++;
-				return { content: [{ type: "text", text: "tool result" }], details: undefined };
-			} });
-			pi.on("session_before_compact", (event) => {
-				if (event.reason === "threshold") compactions++;
-				const keep = manager.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "toolUse");
-				assert.ok(keep);
-				return { compaction: { summary: "Fixture compaction", firstKeptEntryId: keep.id, tokensBefore: event.preparation.tokensBefore } };
+		const makePolicy = (id: string) => createLogicalRuntime({ trusted, projectConfig: { router: { models: { include: [], add: [
+			definition("local", id), ...(scenario === "request change" ? [definition("remembered", id)] : []),
+		] } } } });
+		let policy = scenario === "blocked" ? createLogicalRuntime({ trusted, projectConfig: { router: { compressor: { models: [] } } } }) : makePolicy(model.id);
+		let store: SlateStore | undefined;
+		let queueFollowUp: (() => void) | undefined;
+		let toolsLeft = scenario === "tool turns" ? 3 : ["request change", "Pi write failure", "compaction"].includes(scenario) ? 1 : 0;
+		let compactions = 0;
+		let toolCalls = 0;
+		let published = false;
+		let observedTrust: boolean | undefined;
+		const requests: { choices: string[]; text: string[]; saved: number }[] = [];
+		const projected: number[] = [];
+		const manager = SessionManager.inMemory(root);
+		const stored = () => manager.getBranch().filter((entry) => entry.type === "custom_message" && entry.customType === type);
+		const stream: ProviderStreams["stream"] = (selected, context) => {
+			const firstRequest = requests.length === 0;
+			const text = context.messages.flatMap((message) => message.role !== "user" ? [] : typeof message.content === "string" ? [message.content] : message.content.flatMap((part) => part.type === "text" ? [part.text] : []));
+			requests.push({ choices: text.filter((part) => part.startsWith("Current models for Slate categories:")), text, saved: stored().length });
+			const fail = firstRequest && (scenario === "retry" || scenario === "error" || scenario === "failed follow-up");
+			const abort = firstRequest && scenario === "aborted";
+			const call = toolsLeft > 0;
+			if (call) toolsLeft--;
+			const input = scenario === "compaction" && call ? 99_000 : 1;
+			const message: AssistantMessage = {
+				role: "assistant", provider: selected.provider, model: selected.id, api: selected.api, timestamp: Date.now(),
+				content: fail || abort ? [] : call ? [{ type: "toolCall", id: String(requests.length), name: "cut_context", arguments: {} }] : [{ type: "text", text: "done" }],
+				stopReason: abort ? "aborted" : fail ? "error" : call ? "toolUse" : "stop",
+				...(fail ? { errorMessage: scenario === "retry" ? "Connection error." : "Payment required." } : {}),
+				usage: { input, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: input + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			};
+			const events = createAssistantMessageEventStream();
+			queueMicrotask(() => {
+				if (firstRequest && (scenario === "follow-up" || scenario === "failed follow-up")) queueFollowUp!();
+				if (fail && scenario === "retry") policy = makePolicy(second.id);
+				if (fail || abort) events.push({ type: "error", reason: abort ? "aborted" : "error", error: message });
+				else events.push({ type: "done", reason: call ? "toolUse" : "stop", message });
+				events.end();
 			});
-		} }] },
+			return events;
+		};
+		runtime.registerNativeProvider(createProvider({ id: model.provider, models: [model, second], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+		} } }));
+		const services = await createAgentSessionServices({ cwd: root, agentDir: root, modelRuntime: runtime,
+			settingsManager: SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 2_000, keepRecentTokens: 1 }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }, { projectTrusted: trusted }),
+			resourceLoaderOptions: { noExtensions: true, extensionFactories: [{ name: "context-storage-fixture", factory: (pi) => {
+				store = new SlateStore(pi);
+				pi.on("context", (event, ctx) => {
+					projected.push(event.messages.filter(message => message.role === "custom" && message.customType === type).length);
+					observedTrust = ctx.isProjectTrusted();
+				});
+				if (scenario === "mode off" || scenario === "blocked" || scenario === "untrusted") {
+					registerSlateMode(pi, store, { effectiveContextBudget: () => undefined }, () => ({}), () => ({ units: [], paths: [], toolNames: [] }), () => policy);
+				} else registerCategoryChoices(pi, () => policy, () => true);
+				queueFollowUp = () => pi.sendUserMessage("Queued user follow-up.", { deliverAs: "followUp" });
+				pi.registerTool({ name: "cut_context", label: "Cut context", description: "Return a result before the next request.", parameters: Type.Object({}), async execute() {
+					if (++toolCalls === 3) policy = makePolicy(second.id);
+					return { content: [{ type: "text", text: "tool result" }], details: undefined };
+				} });
+				pi.on("session_before_compact", (event) => {
+					if (event.reason === "threshold") compactions++;
+					const keep = manager.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "toolUse");
+					assert.ok(keep);
+					return { compaction: { summary: "Fixture compaction", firstKeptEntryId: keep.id, tokensBefore: event.preparation.tokensBefore } };
+				});
+			} }] },
+		});
+		const first = choiceText(`local at off via context-fixture/${model.id}`);
+		const changed = choiceText("local at off via context-fixture/next");
+		if (scenario === "mode off" || scenario === "blocked" || scenario === "compaction") manager.appendCustomMessageEntry(type, first, false);
+		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: manager });
+		const notices: string[] = [];
+		if (scenario === "Pi write failure") {
+			t.mock.method(manager, "appendCustomMessageEntry", () => { throw new Error("fixture Pi write denied"); });
+			t.mock.method(console, "warn", (message: string) => { notices.push(message); });
+		}
+		const unsubscribe = session.subscribe((event) => {
+			if (scenario === "request change" && event.type === "entry_appended" && event.entry.type === "custom_message" && event.entry.customType === type) {
+				published = policy.publishCategory(policy.admit()!, "auxiliary", { kind: "ordinary", logicalModel: "remembered", provider: model.provider, model: model.id, effort: "off" });
+			}
+		});
+		try {
+			await session.bindExtensions({ mode: "print" });
+			assert.ok(store);
+			store.orchestratorMode = scenario !== "mode off";
+			session.setActiveToolsByName(["cut_context"]);
+			await waitUntil(() => runtime.hasConfiguredAuth(model.provider), "registered category choices credentials");
+			await within(session.prompt("Request current choices."), "the prompt and its next requests");
+			await within(session.waitForIdle(), "the category choices run to settle");
+			const choices = requests.map(({ choices }) => choices);
+			if (scenario === "mode off" || scenario === "blocked") {
+				assert.deepEqual(choices, [[]]);
+				assert.equal(stored().length, 1, "filter the request, not history");
+			} else if (scenario === "untrusted") {
+				assert.equal(observedTrust, false);
+				assert.deepEqual(choices, [[choiceText()]]);
+				assert.equal(stored().length, 0);
+			} else if (scenario === "retry") {
+				assert.deepEqual(choices, [[first], [changed]], "retry carries only the current choice");
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 0], "a failed turn stores nothing");
+				assert.equal(stored().length, 0);
+			} else if (scenario === "follow-up" || scenario === "failed follow-up") {
+				assert.deepEqual(requests.map(({ text }) => text.includes("Queued user follow-up.")), [false, true], "no extra request before the follow-up");
+				assert.deepEqual(choices, [[first], [first]]);
+				assert.equal(stored().length, 0);
+			} else if (scenario === "tool turns") {
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 1, 1, 2], "only a changed choice after a completed tool turn is stored");
+				assert.deepEqual(choices, [[first], [first], [first], [first, changed]], "the next request uses the stored message without a duplicate");
+				assert.equal(toolCalls, 3);
+				assert.deepEqual(stored().flatMap((entry) => entry.type === "custom_message" ? [[entry.content, entry.display]] : []), [[first, false], [changed, false]]);
+			} else if (scenario === "request change") {
+				assert.equal(published, true);
+				assert.deepEqual(choices, [[first], [first, choiceText("remembered at off via context-fixture/fixture")]]);
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 1]);
+				assert.equal(stored().length, 1, "a change at request time reaches Pi without another saved message");
+			} else if (scenario === "Pi write failure") {
+				assert.deepEqual(choices, [[first]]);
+				assert.equal(toolCalls, 1);
+				assert.equal(stored().length, 0);
+				const last = session.agent.state.messages.at(-1);
+				assert.equal(last?.role === "assistant" ? last.stopReason : undefined, "error");
+				assert.match(last?.role === "assistant" ? last.errorMessage ?? "" : "", /fixture Pi write denied/);
+				assert.deepEqual(notices, [], "Slate does not claim to know whether Pi saved the entry");
+			} else if (scenario === "compaction") {
+				assert.equal(compactions, 1);
+				assert.deepEqual(projected, [1, 0]);
+				assert.equal(toolCalls, 1);
+				assert.deepEqual(choices, [[first], [first]], "compaction removes the stored choice from context and the request gets one fresh copy");
+				assert.equal(stored().length, 1, "the request does not store another copy after compaction");
+			} else {
+				assert.equal(stored().length, 0, "an error, abort or final answer stores nothing");
+				assert.deepEqual(choices, [[first]]);
+				assert.deepEqual(manager.getEntries().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant" ? [entry.message.stopReason] : []), [scenario === "final" ? "stop" : scenario]);
+			}
+		} finally { unsubscribe(); await session.dispose(); }
 	});
-	const { session } = await createAgentSessionFromServices({ services, model, sessionManager: manager });
-	try {
-		await session.bindExtensions({ mode: "print" });
-		session.setActiveToolsByName(["cut_context"]);
-		await within(session.prompt("Mode off."), "a request with mode off");
-		assert.deepEqual(copiesAtRequest, [[]]);
-		assert.equal(stored().length, 0);
-		active = true;
-		phase = "retry";
-		await within(session.prompt("Trigger one error and one retry."), "the prompt and its retry");
-		assert.deepEqual(copiesAtRequest.map((copies) => copies.length), [0, 1, 1]);
-		assert.deepEqual(storedAtRequest, [0, 0, 1], "the request copy is not stored, but the error turn stores the queued message");
-		const first = copiesAtRequest[1]![0]!;
-		assert.match(first, /auxiliary: first at off via context-fixture/);
-		assert.match(first, /routine: no usable variant/);
-		assert.deepEqual(copiesAtRequest[2], [first]);
-		assert.equal(stored().find((entry) => entry.type === "custom_message")?.display, false);
-		phase = "idle";
-		await within(session.prompt("Keep the same choices."), "the next prompt");
-		assert.deepEqual(copiesAtRequest[3], [first]);
-		assert.equal(stored().length, 1);
-		assert.equal(policy.publishCategory(policy.admit()!, "auxiliary", { kind: "ordinary", logicalModel: "second", provider: model.provider, model: model.id, effort: "off" }), true);
-		await within(session.prompt("Use the new choice."), "delivery of the changed choices");
-		phase = "compact";
-		await within(session.prompt("Run the tool, compact, then reply."), "a tool turn with threshold compaction");
-		assert.equal(compactions, 1);
-		assert.equal(toolCalls, 1);
-		assert.equal(copiesAtRequest.length, 7, "nothing starts a request outside the script");
-		const changed = copiesAtRequest[4]?.at(-1);
-		assert.match(changed ?? "", /auxiliary: second at off via context-fixture/);
-		assert.deepEqual(copiesAtRequest[4], [first, changed]);
-		assert.deepEqual(copiesAtRequest[5], [first, changed]);
-		assert.deepEqual(copiesAtRequest[6], [changed], "compaction removes the old choices and triggers one new copy");
-		assert.equal(stored().length, 3);
-		active = false;
-		phase = "idle";
-		await within(session.prompt("Do not send stored choices with mode off."), "a request after mode turns off");
-		assert.deepEqual(copiesAtRequest.slice(7), [[]]);
-		assert.equal(stored().length, 3, "mode off changes the request, not history");
-	} finally { await session.dispose(); }
-});
+}
+
+function choiceText(auxiliary = "no usable variant"): string {
+	return [
+		"Current models for Slate categories:",
+		`auxiliary: ${auxiliary}`,
+		"routine: no usable variant",
+		"demanding: no usable variant",
+		"critical: no usable variant",
+		"This message replaces earlier choices. A choice can change before an action starts. The thread result names the variant that started.",
+	].join("\n");
+}
 
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-ownership-host-"));
@@ -687,6 +750,7 @@ export default function (pi: ExtensionAPI) {
 			sessionManager: SessionManager.inMemory(project),
 		});
 
+		await waitUntil(() => ["ownership-primary", "ownership-fallback"].every(provider => modelRuntime.hasConfiguredAuth(provider)), "registered recovery credentials");
 		const oldPrompt = runtime.session.prompt("start old recovery");
 		await within(authEntered.promise, "the old factory to enter fallback credential resolution");
 		assert.equal(state.fallbackAuthEntries, 1);
@@ -712,7 +776,7 @@ export default function (pi: ExtensionAPI) {
 		assert.equal(state.primaryStreams, 6);
 		assert.equal(state.fallbackStreams, 1);
 		assert.deepEqual(state.choiceCounts, [1, 1, 1, 1, 1, 1, 1]);
-		assert.ok(warnings.every((message) => !message.includes("could not deliver or store")), warnings.join("\n"));
+		assert.ok(warnings.every((message) => !message.includes("could not show the current model choices")), warnings.join("\n"));
 		assert.equal(successor.model?.provider, "ownership-fallback");
 		assert.equal(state.continuationIds.length, 1, "one correlated recovery continuation started");
 		assert.match(state.continuationIds[0]!, /^[0-9a-f-]{36}$/);

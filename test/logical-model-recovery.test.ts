@@ -463,9 +463,10 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 		trusted: true,
 		projectConfig: { router: { models: {
 			replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "start", p2: "duplicate" } , effort: "max", capabilityRating: 73 }],
-			add: [{ model: "duplicate-alias", capabilityRating: 73, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p2: "duplicate", p3: "final", p4: "missing" }, guidelines: [], cautions: [] }],
+			add: [{ model: "duplicate-alias", capabilityRating: 73, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p1: "start", p2: "duplicate", p3: "final", p4: "missing" }, guidelines: [], cautions: [] }],
 		} } },
 	});
+	assert.equal(runtime.recoveryCategory({ provider: "p1", model: "start" }, "max").kind, "unmatched");
 	const base = createBaseModelTracker({ warn() {} }); base.seed(models[0], "max"); base.adoptLogicalIdentity("luna-6");
 	registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime, () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }));
 	const turn = handlers.get("turn_end")!;
@@ -478,7 +479,7 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 	await turn({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
 	await settle({}, ctx);
 	assert.deepEqual(switched, ["p2/duplicate", "p3/final"]);
-	assert.deepEqual(notices, ["slate: no usable variant remains in category routine. Failed after retries: p1/start at thinking level max, luna-6 | p2 | duplicate | max, duplicate-alias | p3 | final | max. Skipped by Slate: duplicate-alias | p4 | missing | max. Choose a model to continue."]);
+	assert.deepEqual(notices, ["slate: main recovery stopped. No usable variant of category routine remains at another provider for this recovery. Failed after retries: p1/start at thinking level max, luna-6 | p2 | duplicate | max, duplicate-alias | p3 | final | max. Skipped by Slate: duplicate-alias | p4 | missing | max. Run /model to choose a model, then ask to continue."]);
 });
 
 test("registered main hooks stop on unmapped and ambiguous physical identity", { timeout: 2_000 }, async () => {
@@ -559,8 +560,8 @@ test("registered main recovery reports each refusal and terminal operation outco
 	};
 	for (const [mode, expected] of [
 		["blocked", /blocked by the logical model policy/], ["critical", /blocked by the logical model policy/],
-		["unsupported", /fixed effort unavailable/], ["unavailable", /no usable variant remains in category routine/], ["missing-after-validation", /no usable variant remains in category routine/],
-		["empty-plan", /no usable variant remains in category routine/], ["setter-false", /no usable variant remains in category routine/], ["clamp", /clamped effort/],
+		["unsupported", /fixed effort unavailable/], ["unavailable", /No usable variant of category routine remains at another provider for this recovery/], ["missing-after-validation", /No usable variant of category routine remains at another provider for this recovery/],
+		["empty-plan", /No usable variant of category routine remains at another provider for this recovery/], ["setter-false", /No usable variant of category routine remains at another provider for this recovery/], ["clamp", /clamped effort/],
 		["send-throw", /could not continue/], ["validation-throw", /main recovery failed/], ["cancelled", /main recovery stopped.*cancelled/s],
 		["terminal", /main recovery stopped.*not an eligible transient provider fault/s], ["unknown", /main recovery stopped.*complete final assistant response/s], ["stale", /session was replaced/],
 	] as const) assert.match(await run(mode), expected, mode);

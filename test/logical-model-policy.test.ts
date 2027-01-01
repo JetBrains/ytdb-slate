@@ -70,14 +70,12 @@ test("the category policy accepts a fractional price range and selection uses it
 });
 
 test("the category policy checks minimum order only after validating the supplied values", () => {
-	for (const resolveRouter of [resolveRated]) {
-		const invalid = resolveRouter({ minimumRatings: { auxiliary: 60, routine: "70", demanding: 80, critical: 90 } });
-		assert.equal(invalid.policy, undefined);
-		assert.deepEqual(invalid.errors, ["router.minimumRatings.routine must be an integer from 1 through 100."]);
-		const wrongOrder = resolveRouter({ minimumRatings: { auxiliary: 60, routine: 59, demanding: 80, critical: 90 } });
-		assert.equal(wrongOrder.policy, undefined);
-		assert.deepEqual(wrongOrder.errors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical. The effective values are auxiliary 60, routine 59, demanding 80, critical 90. Missing values come from the defaults."]);
-	}
+	const invalid = resolveRated({ minimumRatings: { auxiliary: 60, routine: "70", demanding: 80, critical: 90 } });
+	assert.equal(invalid.policy, undefined);
+	assert.deepEqual(invalid.errors, ["router.minimumRatings.routine must be an integer from 1 through 100."]);
+	const wrongOrder = resolveRated({ minimumRatings: { auxiliary: 60, routine: 59, demanding: 80, critical: 90 } });
+	assert.equal(wrongOrder.policy, undefined);
+	assert.deepEqual(wrongOrder.errors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical. The effective values are auxiliary 60, routine 59, demanding 80, critical 90. Missing values come from the defaults."]);
 });
 
 const poolWarningSuffix = "for this configuration. Use router.models.include to list all models you want to enable.";
@@ -271,7 +269,13 @@ test("documented configurations still resolve model names and compressor order",
 	const legacy = { trusted: true, projectConfig: { modelFailover: {}, episodeModel: "old", router: { models: [], showWarnings: true, allowUnmeasuredEffort: true } } };
 	const warnings = resolveCategoryModelPolicy(legacy).warnings;
 	assert.equal(warnings.length, 5);
-	assert.deepEqual(warnings, resolveCategoryModelPolicy(legacy).warnings);
+	assert.deepEqual(warnings, [
+		"Legacy key modelFailover is ignored. Use router.models or router.compressor.models. No automatic migration is performed.",
+		"Legacy key episodeModel is ignored. Use router.models or router.compressor.models. No automatic migration is performed.",
+		"Legacy key router.allowUnmeasuredEffort is ignored. No automatic migration is performed.",
+		"Legacy key router.showWarnings is ignored. No automatic migration is performed.",
+		"Legacy key router.models is ignored because its array form is not migrated. Use the router.models object grammar.",
+	]);
 });
 
 test("category policy ignores untrusted configuration and freezes every published collection", () => {
@@ -320,6 +324,72 @@ test("configured project prompt documents exist and contain text", () => {
   for (const path of [config.doctrineExtraPath, ...config.workerPromptDocs]) {
     assert.ok(readFileSync(join(root, path), "utf8").trim(), `${path} is blank`);
   }
+});
+
+test("every shipped model has the exact approved cautions", () => {
+  const definitions = resolve({}).policy!.definitions;
+  assert.deepEqual(Object.fromEntries(Object.entries(definitions).map(([model, definition]) => [model, definition.cautions])), {
+    "luna-6": [
+      "May treat supplied repair context as permission to implement despite explicit task limits. Restrict write access for record-only work and verify the changed files.",
+      "Do not use Luna to handle complex texts.",
+      "May shorten long file paths in tool calls. Assign one full path to a shell variable in every shell call, derive every other path from it, and forbid typing a path again. Require a read-back of edited lines.",
+      "May report state outside the task scope incorrectly, and may alter or shorten command output in its final report. Verify such a claim, and take exact values from the raw output.",
+      "May change or omit characters, words or identifiers when it stages supplied text. Its own comparison cannot detect this. Require a quoted heredoc or the file-writing tool. State that equality with the task text decides. Search the staged file for each identifier, the last words of each entry and any null byte. State no count you did not measure.",
+      "In a check command, may redirect output to the record. Give each check as one exact command with a temporary target and the output that passes."
+    ],
+    "claude-sonnet-5.5": [
+      "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+    ],
+    "sol-6.1": [
+      "When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.",
+      "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.",
+      "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.",
+      "When shortening text to fit a size budget, may drop or weaken duties. Require a duty-by-duty comparison of the text before and after the cut.",
+      "As reviewer or fix gate, may judge runtime behavior from source reading alone. When a run is available, name it in the task and require a reproduced run for each blocker or major runtime claim.",
+      "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit."
+    ],
+    "gemini-3.8-flash": [
+      "Do not use as a reviewer. It relies too much on passing tests and exact-size assertions. Verify source citations and distinguish proposed behavior from existing behavior."
+    ],
+    "claude-opus-5.5": [
+      "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+    ],
+    "gpt-6-astra": [],
+    "fable-5-2": [],
+    "sol-6.2": [
+      "When blocked, may substitute unapproved resources or perform destructive cleanup. Require permission before either action. Do not run a dependency install that the project rules forbid. Ask first.",
+      "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands.",
+      "For cross-runtime process and networking fixes, verify exit, slot ownership and silent output on every supported runtime before closing the repair.",
+      "When it shortens or rewords text, or repairs a test, may drop or weaken a duty, a condition or an existing assertion. Quote what must stay, and compare before and after the edit. Under a size limit, give the exact final sentences.",
+      "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+      "For verify-then-edit work, may edit first or accept a related passing check as proof. Require the measured evidence for each claim before the edit. For a fix, require the reproducing test to fail on the unfixed code. Forbid a pipe when exit status is proof.",
+      "As fixer, may close the reported example and leave the class of cases open. Name the class, state one rule for it in the words of the approved requirement, and require a list of all sites before and after the edit.",
+      "Obeys a stop condition or an order rule literally, and halts on a conflict inside the task text. State a stop condition only for a fact that the task depends on. Name the few cases that need a halt, accepted tool versions and expected non-pass verdicts. State no count you did not measure. In a record task, list every step and check, and forbid others.",
+      "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task."
+    ],
+    "astra-6.2": [
+      "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+      "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.",
+      "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
+    ],
+    "astra-6.3": [
+      "As reviewer or fix gate, may judge runtime behavior from source alone or bar runs or clones. Name the run. The reviewer creates its own disposable Git clone. No task permits edits to the reviewed checkout. Require a reproduced run for each blocker or major runtime claim.",
+      "May edit the reviewed checkout by mistake. Name the clone in every writing command, and require a final git status of that checkout.",
+      "As reviewer or fix gate, may rate as major a defect that the base branch already has, that a decided limit covers, or that no actual caller reaches. Name every decided limit in the task, and require a comparison with the base branch.",
+      "On storage recovery, race or stress topics, a provider content flag can stop the action without a final text. Use plain engineering words and a short fixed answer form. After a stop, repeat with the same model and a narrower task.",
+      "Broad searches can return text from excluded private paths. State path limits in the task and use path-limited commands."
+    ],
+    "opus-5-6": [
+      "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+    ],
+    "sonnet-5-6": [
+      "May exceed explicit scope or infer permission from earlier requests. Check changes against stated exclusions and approval requirements."
+    ],
+    "gemini-4-neon": [],
+    "gemini-helium": []
+  });
 });
 
 test("the published Sol and Astra clone cautions match the routed text", () => {
@@ -429,12 +499,27 @@ test("unknown fields at every router level independently block", () => {
     ["complete add", { router: { models: { add: [{ ...validCustom, unexpected: true }] } } }, "router.models.add[0] has unknown field \"unexpected\"."],
     ["partial replace", { router: { models: { replace: [{ model: "sol-6.1", unexpected: true }] } } }, "router.models.replace[0] has unknown field \"unexpected\"."],
     ["models section", { router: { models: { unexpected: true } } }, "router.models has unknown field \"unexpected\"."],
+    ["compressor section", { router: { compressor: { unexpected: true } } }, 'router.compressor has unknown field "unexpected".'],
     ["compressor entry", { router: { compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium", unexpected: true }] } } }, "router.compressor.models[0] has unknown field \"unexpected\"."],
   ] as const;
   for (const [label, config, expected] of cases) {
     const result = resolve(config);
     assert.equal(result.policy, undefined, label);
     assert.deepEqual(result.errors, [expected], label);
+  }
+});
+
+test("invalid provider maps and unreadable fields independently block", () => {
+  const add = (providers: object) => ({ router: { models: { add: [{ ...validCustom, providers }] } } });
+  const cases = [
+    [add({ ...validCustom.providers, "bad provider": "some-model" }), ['router.models.add[0].providers has invalid provider "bad provider".']],
+    [add({}), ["router.models.add[0].providers must permit at least one exact provider route.", "router.models.add[0].preferredProvider must be present in router.models.add[0].providers."]],
+    [{ get router() { throw new Error("fixture read error"); } }, ["slate.router could not be read."]],
+  ] as const;
+  for (const [config, errors] of cases) {
+    const result = resolve(config);
+    assert.equal(result.policy, undefined);
+    assert.deepEqual(result.errors, errors);
   }
 });
 

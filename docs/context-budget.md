@@ -258,7 +258,8 @@ The all-tail limit is 24,600 characters. The whole-doctrine ceiling is 28,624 ch
 The historical comparison matches model names and permitted provider routes.
 The full doctrine allows up to 2,389 extra portable characters.
 The reduced doctrine allows no growth.
-Separate controls reject excess text in the category rule or only when paused.
+One control rejects a category rule that makes the prompt exceed its growth limit.
+A separate control rejects excess growth that appears only in the paused prompt.
 
 The review-rules cap is 24,403 UTF-8 bytes, enforced by the resolver checks.
 A separate checked ceiling limits the delivered review rules to 24,203 bytes.

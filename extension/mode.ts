@@ -250,8 +250,8 @@ function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n:
  * from project config, project files, the model registry or any extension reaches
  * this text. The rule therefore needs no sanitizer of its own. The moment a value
  * from outside this module is interpolated here, this becomes an injection surface
- * and needs the treatment rule 11 gives its fields (see sanitizeForDoctrine) or
- * the routing rule gives its cells (see `cell()`).
+ * and needs the same treatment as the routing rule fields. See
+ * `sanitizeForDoctrine`.
  *
  * The doc citation is an ABSOLUTE path resolved inside the installed package
  * (paths.ts), like rules 8-10 and the routing rule. It is therefore paid for at
@@ -487,7 +487,7 @@ export function registerSlateMode(
 	pi.on("model_select", (event, ctx) => checkContextWindows(ctx, event.model, false));
 
 	const permitsOrchestratorContext = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
-	registerCategoryChoices(pi, getRuntime, permitsOrchestratorContext);
+	registerCategoryChoices(pi, getRuntime, () => store.orchestratorMode);
 	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && permitsOrchestratorContext(ctx) && getConfig().writing?.showStatus === true;
 
 	const updateStatus = () => {
