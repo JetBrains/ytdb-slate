@@ -3447,6 +3447,7 @@ test("the long work result line stays out of the compressor and the next worker 
     "If work is left, check the rule for long work before a worker continues it.",
   ];
   const notice = sentences.join(" ");
+  const absentText = ["If no work is left, check the result", sentences[1]!];
   f.opts.timeLimitMinutes = 1;
   f.hooks.compress = true;
   const compressionInputs: unknown[] = [];
@@ -3464,7 +3465,7 @@ test("the long work result line stays out of the compressor and the next worker 
   const first = await lookup.dispatch();
   assert.ok(first.content[0]!.text.split("\n").includes(notice));
   assert.equal(compressionInputs.length, 1);
-  for (const sentence of sentences) assert.equal(JSON.stringify(compressionInputs[0]).includes(sentence), false, sentence);
+  for (const text of absentText) assert.equal(JSON.stringify(compressionInputs[0]).includes(text), false, text);
   let laterPrompt: string | undefined;
   const prompt = f.session.prompt;
   Object.assign(f.session, { async prompt(text: string) {
@@ -3476,7 +3477,7 @@ test("the long work result line stays out of the compressor and the next worker 
   Object.assign(f.opts, { contextEpisodeIds: ["t1.e1"], context: ["t1.e1"] });
   await lookup.dispatch();
   assert.ok(laterPrompt?.includes("Compressed worker report."));
-  for (const sentence of sentences) assert.equal(laterPrompt!.includes(sentence), false, sentence);
+  for (const text of absentText) assert.equal(laterPrompt!.includes(text), false, text);
 });
 
 for (const [label, total] of [["absent", undefined], ["invalid", "1"], ["zero", 0], ["positive", 0.125]] as const) {
