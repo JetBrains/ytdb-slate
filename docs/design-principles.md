@@ -295,6 +295,30 @@ Keep common cases in the main document.
 ::dp-separation-safeguards Preserve every action, decision and safeguard when you move text.
 A move gives no reader new access to private evidence, which only authorized readers may see.
 
+#### P20 — Keep only needed lines
+
+::dp-need-scope Apply P20 to each line that is new or changes its meaning, in Slate workflow documents and Slate instructions.
+A line is a sentence or a list item.
+Slate instructions are all rule text that Slate gives to the orchestrator or a worker in a system prompt, a message or a tool description.
+They exclude task text that the orchestrator writes, documents that a project configures and the data lists that `design-principles.md::dp-separation-scope` names.
+
+::dp-line-need Keep a line only if both are true:
+- Without it, a strong engineer who joined the project today would probably do something wrong.
+- This engineer cannot easily find it in the code, the documents or a failing check.
+
+::dp-line-content Such a line states a decision or a right of the user, a project fact, a hard limit, a required result and how to recognize it, or an observed model failure.
+
+::dp-line-once Say each thing once.
+Leave out reasons, evidence, examples and history, unless the line is unclear without them.
+Keep failure notes, definitions that the writing requirements demand and copies that a check requires.
+
+::dp-rule-steps A rule prescribes steps only if their order matters or if the user needs them.
+
+For example, design approval comes before code.
+
+::dp-failure-note For an observed model failure, name the model and what it did wrong in a short note beside the rule and outside its binding text.
+In source code, use a comment.
+
 ### Built-in focus-area authoring
 
 - **P13 — Research and define built-in focus areas by risk.**
@@ -359,6 +383,7 @@ A move gives no reader new access to private evidence, which only authorized rea
 | P17 workflow structure | The [structuring principle](#p17--structure-workflow-text) governs authors. |
 | P18 workflow tests | The [test principle](#p18--keep-exact-match-workflow-tests) governs test authors. |
 | P19 text separation | The [separation principle](#p19--separate-worker-instructions-and-rare-procedures) governs authors of workflow text and orchestrator instructions. |
+| P20 needed lines | The [need principle](#p20--keep-only-needed-lines) governs workflow text and Slate instructions. |
 | P14 mechanical workflow steps | `action-temporary.ts` manages temporary folders. Other existing rules remain future work for a tracked issue. |
 
 Repo-local note (not from the report): `maxConcurrent` defaults to 8.

@@ -1521,16 +1521,24 @@ The child research maximum limit is 179,337 bytes.
 The separation principle approval raises 38 maximum growth ceilings by 1,973 bytes each.
 The separation principle approval permits no other increase.
 
+On 2027-01-01 the user approved these maximum limits for the need principle.
+For ordinary work in phase 1, the maximum limits are 180,827 bytes with publishing off and 192,339 bytes with publishing on.
+In phases 2 to 4, the maximum limits are 216,936 bytes with publishing off and 228,448 bytes with publishing on.
+In phases 5 and 6, the maximum limits are 268,983 bytes with publishing off and 280,495 bytes with publishing on.
+The child research maximum limit is 180,827 bytes.
+The need principle approval raises 38 maximum growth ceilings by 1,590 bytes each.
+The need principle approval permits no other increase.
+
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
-Ordinary research maximum limits are 179,337 bytes with publishing off and 190,849 with publishing on.
-Publishing-off ordinary maximum limits are 215,446 bytes in phases 2–4 and 267,493 in phases 5–6.
-The nested research resume maxima are 224,398 bytes with publishing off and 235,910 with publishing on.
+Ordinary research maximum limits are 180,827 bytes with publishing off and 192,339 with publishing on.
+Publishing-off ordinary maximum limits are 216,936 bytes in phases 2–4 and 268,983 in phases 5–6.
+The nested research resume maxima are 225,988 bytes with publishing off and 237,500 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
-The publishing-on ordinary maximum limits are 226,958 bytes in phases 2–4 and 279,005 in phases 5–6.
-Publishing-off ordinary research measures 93,588 required and 179,237 maximum bytes.
-The separate child research reservation limits are 93,588 required and 179,337 maximum bytes.
+The publishing-on ordinary maximum limits are 228,448 bytes in phases 2–4 and 280,495 in phases 5–6.
+Publishing-off ordinary research measures 93,588 required and 180,827 maximum bytes.
+The separate child research reservation limits are 93,588 required and 180,827 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
 No growth ceiling adds reserve or transfers savings between rows.
