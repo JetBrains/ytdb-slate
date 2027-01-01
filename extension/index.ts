@@ -37,8 +37,8 @@ import { join } from "node:path";
 import { createChangeFolder } from "./artifact-names.ts";
 import { createChangeDirectory } from "./slate-files.ts";
 import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadConfig, permitsSlateConfig } from "./config.ts";
-import { commitCodemodeLimit, sanitizeMaxConcurrent } from "./concurrency.ts";
+import { loadConfig, sanitizeWorkerAskInterval, permitsSlateConfig } from "./config.ts";
+import { commitCodemodeLimit, sanitizeMaxConcurrent, WORKER_SCRIPT_SLOTS } from "./concurrency.ts";
 import { createNativeNotificationChannel, stopNativeNotificationHelpers } from "./notification-native.ts";
 import type { CompressorRetryPolicy } from "./logical-model-adapters.ts";
 import { RecoveryOwnership } from "./logical-model-recovery.ts";
@@ -162,6 +162,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		// Context budget and worker extensions are validated eagerly.
 		config.maxConcurrent = sanitizeMaxConcurrent(config.maxConcurrent, warn);
+		config.workerAskIntervalMinutes = sanitizeWorkerAskInterval(config.workerAskIntervalMinutes, warn);
 		config.contextBudget = sanitizeContextBudget(config.contextBudget, warn);
 		config.workerExtensions = sanitizeWorkerExtensions(config.workerExtensions, warn);
 		config.cacheKeyEnabled = sanitizeCacheKeyEnabled(config.cacheKeyEnabled, warn);
@@ -224,7 +225,7 @@ export default function (pi: ExtensionAPI) {
 			promptCacheKey: createSessionPromptCacheKey(),
 		};
 		const nextManager = new ThreadManager(store, config, resolveWorkerExtensionSet, logicalRuntime, compressorRetryPolicy, sessionScope);
-		commitCodemodeLimit(config.maxConcurrent);
+		commitCodemodeLimit(BigInt(config.maxConcurrent) * BigInt(WORKER_SCRIPT_SLOTS));
 		manager = nextManager;
 		panel = createThreadPanelSession(() => nextManager.occupancy(), transcript.click);
 		store.restore(ctx);

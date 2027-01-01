@@ -25,6 +25,7 @@ const { ThreadManager } = await import("../extension/threads.ts");
 const { loadConfig } = await import("../extension/config.ts");
 const {
   REVIEWER_CHARTER,
+  openWorkerSession,
   workerPreamble,
   changeGuidance,
   WORKER_PREAMBLE,
@@ -61,10 +62,10 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 } as const satisfies Record<ThreadType, boolean>;
 
 const PREAMBLE_HASHES = [
-  "88207299b39a6fae68e9dab951d0e533de8db4eaa65e2fb952570c9b5bb703e5",
-  "97d8d2a48991b75deb4a3dd5e088f36296e1b01f4beb01d6c2378958805966e3",
-  "531d7ffb9245e6302d9a28e56fdd3ca22d0470598cf193e896f19e1cce8331e9",
-  "784a419168daf2722b798ba18542f0479da08b1f637969d0dfb385ed1a57c41c",
+  "31e9e195ce5f276a858deedb2ad97a4086d97624d41f17b2bb6663a50ecf0cfe",
+  "2235f0d3d3b1c5541cffd836a0d4681dd8ed3bc1bac108c0321c0e586d4cfbd9",
+  "307e50c09d24f5fc53bbab9628186bf13d998c8720aca9cef3ee333e103a90ec",
+  "c5d88efe5fff04e3b914518bd1ce1cc30592ed7e10bb3cea660e362a997c56f5",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -92,7 +93,7 @@ test("workerPreamble includes the reviewer charter whether settings allow writin
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1317, 2958, 3472, 5113],
+    [1942, 3583, 4097, 5738],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
   assert.equal(digest(WORKER_WRITING_GUIDANCE), "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b");
@@ -114,11 +115,18 @@ test("real worker assembly delivers the charter only to review thread types", { 
     model: undefined,
     thinkingLevel: "medium",
     modelRuntime: { getRegisteredProviderIds: () => [] },
-    async bindExtensions() {},
-    extensionRunner: { async emit() {} },
-    subscribe() { return () => {}; },
+    async bindExtensions() {}, async abort() {}, async waitForIdle() {},
+    extensionRunner: { async emit() {}, createToolContext() {} },
     dispose() {},
-    agent: { state: { tools: [] } },
+    subscribe() { return () => {}; },
+    _findLastAssistantMessage() { return undefined; },
+    _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
+    _executeNestedToolCall() {},
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
+    agent: { state: { tools: [] }, hasQueuedMessages: () => false, finishTurn() {}, steer() {}, followUp() {}, async processEvents() {} },
   } as unknown as WorkerSession;
   codingAgentStub.createAgentSession = async (options) => {
     opened.push(options);
@@ -142,6 +150,14 @@ test("real worker assembly delivers the charter only to review thread types", { 
   ];
 
   try {
+    const privateMembers = fakeSession as unknown as Record<string, unknown>;
+    for (const member of ["_applyToolLoadout", "_hiddenDeclarations"]) {
+      const value = privateMembers[member];
+      delete privateMembers[member];
+      try { await assert.rejects(openWorkerSession({ ctx }), /Pi worker tool loadout is missing/); }
+      finally { privateMembers[member] = value; }
+    }
+    opened.length = 0;
     assert.ok(
       cases.some(([type, hasCharter]) => type === undefined && hasCharter === false),
       "cases include the untyped legacy thread",
@@ -220,12 +236,15 @@ test("public dispatch delivers selected guidance to the worker loader and leaves
           agent: { state: { tools: [] }, streamFunction: async () => ({}) },
           subscribe: () => () => {}, async abort() {}, async waitForIdle() {},
           async bindExtensions() {}, extensionRunner: { async emit() {} }, dispose() {},
+          _hiddenDeclarations: new Set<string>(),
+          _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
         } as unknown as WorkerSession };
       };
       const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
       const manager = new ThreadManager(store, {}, undefined, admittedRuntime, undefined, {},
         selected === undefined ? () => { throw new Error("manual review read an automatic policy file"); } : undefined);
       await assert.rejects(manager.dispatch({
+        timeLimitMinutes: 30,
         task: "review this range", type: "reviewer", model: "fixture", reason: "review",
         ...(selected === undefined ? {} : { reviewPerspectives: [...selected] }),
       }, ctx, abort.signal), /cancelled by the caller/);

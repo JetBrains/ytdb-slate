@@ -22,7 +22,7 @@ export default function (pi: ExtensionAPI) {
       const message: AssistantMessage = {
         role: "assistant", api: model.api, provider: model.provider, model: model.id,
         content: done ? [{ type: "text", text: "done" }] : [
-          { type: "toolCall", id: "identity-call", name: "codemode", arguments: { code: 'text("identity-ok")' } }],
+          { type: "toolCall", id: "identity-call", name: "codemode", arguments: { heartbeatMinutes: 5, code: 'text("identity-ok")' } }],
         stopReason: done ? "stop" : "toolUse", timestamp: 1,
         usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },

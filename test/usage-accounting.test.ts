@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -8,13 +8,15 @@ import { register } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
+import { skippedNestedReply } from "../extension/worker-scripts.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
+import { WRITING_REQUIREMENTS, WRITING_STYLE_RULES } from "../extension/writing-reminder.ts";
 
 register("../verification/test-resolve-hooks.mjs", import.meta.url);
 
 const load = <T>(specifier: string): Promise<T> => import(specifier) as Promise<T>;
 const { ThreadManager, messagesForCompression } = await load<typeof import("../extension/threads.ts")>("../extension/threads.ts");
-const { compressEpisode, createCompletedFactRecorder, writeFailedEpisode } = await load<typeof import("../extension/episodes.ts")>("../extension/episodes.ts");
+const { buildCompressionRequest, compressEpisode, createCompletedFactRecorder, writeFailedEpisode } = await load<typeof import("../extension/episodes.ts")>("../extension/episodes.ts");
 const { SlateStore, sanitizeEpisodeRecord } = await load<typeof import("../extension/state.ts")>("../extension/state.ts");
 const { registerSlateTools } = await load<typeof import("../extension/tools.ts")>("../extension/tools.ts");
 const { NO_SESSION_BASELINE } = await load<typeof import("../extension/logical-model-runtime.ts")>("../extension/logical-model-runtime.ts");
@@ -238,10 +240,11 @@ function promptTextOf(request: unknown): string {
 
 /** The transcript region of one compression prompt, without the fixed instructions. */
 function transcriptOf(prompt: string): string {
-  const marker = "Transcript:\n";
+  const marker = "\n\n<transcript>\n";
+  const end = "\n</transcript>\n\nWrite the episode now.";
   const start = prompt.indexOf(marker);
-  assert.ok(start >= 0, "the compression prompt carries one transcript section");
-  return prompt.slice(start + marker.length);
+  assert.ok(start >= 0 && prompt.endsWith(end), "the compression prompt carries one transcript section");
+  return prompt.slice(start + marker.length, -end.length);
 }
 
 interface DurableExpectation {
@@ -460,7 +463,7 @@ for (const scenario of [
     assert.doesNotMatch(input, /nested tool:|RAW-NESTED-/);
     assert.ok(saved.endsWith("## Intent\ncompressed\n"));
     assert.ok(scenario.expected.every(line => line.length <= 600));
-    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 4 : 3));
+    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 5 : 4));
     const store = (manager as unknown as { store: InstanceType<typeof SlateStore> }).store;
     await assertDurableConsumers({ cwd, result,
       snapshot: (store as unknown as { snapshot(): unknown }).snapshot(),
@@ -682,6 +685,9 @@ test("failed actions without a worker response write one fixed episode without c
   const episode = internalStore.episodes.get("t1.e1");
   assert.equal(compressionCalls, 0);
   assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(result.episode.compressorCostUsd, 0);
+  assert.deepEqual(result.episode.compressorUsage, noModelTokens);
   assert.equal(result.episodeText, readFileSync(result.episode.file, "utf8"));
   assert.equal(episode?.status, "failed");
   assert.equal(episode?.reason, TEST_ROUTE.reason);
@@ -763,6 +769,7 @@ test("partial streaming text does not become a completed fact after history rewr
     };
     current.messages.push(message);
     current.emit({ type: "message_update", message, assistantMessageEvent: { type: "text_delta", delta: "partial" } });
+    current.emit({ type: "tool_execution_start", toolCallId: "unfinished", toolName: "read", args: { path: "unfinished.txt" } });
     current.messages.length = 0;
     throw new Error("host rewrote the transcript");
   }, ran);
@@ -826,32 +833,29 @@ async function assertPartialStreamCompression(t: TestContext, compressorStop: "s
   assert.equal(result.episode.compactionCostUsd, 0.4);
   assert.deepEqual(result.episode.compactionUsage, { input: 7, output: 3 });
   assert.doesNotMatch(result.episodeText, /failed before the worker produced a response/);
-  // The unfinished delta is no completed fact, so the compression input carries
-  // only the terminal diagnostics.
-  assert.equal(
-    transcriptOf(compressorPrompt),
-    "\n\n[dispatch diagnostics: The worker prompt threw without cancellation evidence.]",
-    "a partial stream contributes no completed fact to the compression input",
-  );
-  assert.ok(compressorPrompt.includes("The action's task was:\nbill without a completed fact\n\nTranscript:"));
+  // The unfinished delta is no completed fact. The status carries the failure.
+  assert.equal(transcriptOf(compressorPrompt), "", "a partial stream contributes no completed fact to the compression input");
+  assert.ok(compressorPrompt.startsWith("<action_assignment>\nbill without a completed fact\n</action_assignment>"));
+  assert.match(compressorPrompt, /<action_status>\nfailed\nThe worker prompt threw without cancellation evidence\.\n<\/action_status>/);
   assert.doesNotMatch(compressorPrompt, /UNFINISHED BILLED DELTA|SUMMARY-EMPTY|WRITING-EMPTY/);
   if (compressorStop === "aborted") {
     const durable = readFileSync(result.episode.file, "utf8");
     assert.equal(durable, result.episodeText);
-    const bodyStart = durable.indexOf("## Intent\n");
+    const bodyStart = durable.indexOf("## Open Issues\n");
     assert.ok(bodyStart >= 0);
     assert.match(durable.slice(0, bodyStart), /^> date: [^|\n]+ \| compressor: \(uncompressed fallback\)$/m);
     assert.equal(durable.slice(bodyStart), [
+      "## Open Issues", "The worker prompt threw without cancellation evidence.", "",
       "## Intent", "bill without a completed fact", "", "## Key Findings",
       "(Compression was cancelled. The bounded completed result was retained. Raw final worker output follows.)",
-      "", "", "", "## Open Issues", "The worker prompt threw without cancellation evidence.", "",
+      "", "", "",
     ].join("\n"));
   } else {
     assert.match(result.episodeText, /## Intent\ncompressed/);
   }
   assert.doesNotMatch(result.episodeText, /UNFINISHED BILLED DELTA|SUMMARY-EMPTY|WRITING-EMPTY/);
   assert.doesNotMatch(result.episodeText, /\[final assistant text/);
-  assert.doesNotMatch(result.episodeText, /\[completed tool result/);
+  assert.doesNotMatch(result.episodeText, /\[completed tool call/);
   await assertDurableConsumers({
     snapshot: snapshots.at(-1),
     cwd,
@@ -905,9 +909,10 @@ test("finalized response evidence survives a rewritten worker message list", { t
   );
   assert.equal(compressionCalls, 1);
   assert.equal(result.episode.status, "failed");
-  assert.ok(request.includes("The action's task was:\npreserve finalized rewritten response\n\nTranscript:"));
-  const facts = "[completed tool result: read]\nFINAL TOOL quotes SHARED PROSE\n\n[final assistant text, stop reason=error]\nFINALIZED WORK BEFORE REWRITE quotes SHARED PROSE";
-  assert.equal(transcriptOf(request), facts + "\n\n[dispatch diagnostics: The worker prompt threw without cancellation evidence.]");
+  assert.ok(request.startsWith("<action_assignment>\npreserve finalized rewritten response\n</action_assignment>"));
+  const facts = "[completed tool call: read]\nrequested input: [input unknown]\nresult:\nFINAL TOOL quotes SHARED PROSE\n\n[final assistant text, stop reason=error]\nFINALIZED WORK BEFORE REWRITE quotes SHARED PROSE";
+  assert.equal(transcriptOf(request), facts);
+  assert.match(request, /<action_status>\nfailed\nThe worker prompt threw without cancellation evidence\.\n<\/action_status>/);
   assert.doesNotMatch(request, /SUMMARY-NONEMPTY|WRITING-NONEMPTY/);
   assert.ok(result.episodeText.includes("compressor: (uncompressed fallback)"));
   assert.ok(result.episodeText.includes(facts));
@@ -935,6 +940,242 @@ test("finalized length text remains a completed fact without changing successful
   assert.equal(result.thread.status, "successful");
   assert.match(result.episodeText, /stop reason=length/);
   assert.match(result.episodeText, /FINAL LENGTH-LIMITED TEXT/);
+});
+
+test("top-level starts bind requested input to their own completed results", { timeout: 1000 }, async (t) => {
+  const ran = model("test", "worker");
+  const compressor = model("test", "compressor");
+  const resultText = "z".repeat(8_100) + "-SECOND-END";
+  const answer = "first line\n" + "a".repeat(65_525);
+  const session = fakeSession(current => {
+    const start = (id: string, args: unknown) =>
+      current.emit({ type: "tool_execution_start", toolCallId: id, toolName: "read", args });
+    const end = (id: string, result: string, isError = false) =>
+      current.emit({ type: "tool_execution_end", toolCallId: id, toolName: "read", result, isError });
+    const first = { path: "first.txt" };
+    start("first", first);
+    start("second", { path: "second.txt" });
+    first.path = "changed.txt";
+    start("unfinished", { path: "unfinished.txt" });
+    end("second", resultText, true);
+    end("first", "FIRST RESULT");
+    current.emit({ type: "turn_end", message: { role: "assistant", stopReason: "toolUse" } });
+    // A missing start must not recover arguments from the preceding turn.
+    end("first", "UNKNOWN RESULT");
+    start("first", { path: "reused.txt" });
+    end("first", "REUSED RESULT");
+    const final = assistant({}, answer);
+    current.messages.push(final);
+    current.emit({ type: "message_end", message: final });
+  }, ran);
+  let request: unknown;
+  compressorStub.complete = async (...args: unknown[]) => {
+    request = args[1];
+    return completeResponse({}, "error");
+  };
+  const cwd = temporaryProject(t);
+  const store = capturingStore([]);
+  for (const threadId of ["t8", "t9"]) {
+    const id = `${threadId}.e1`;
+    const task = `prior task ${id}`;
+    const { file } = writeFailedEpisode({ ctx: { cwd }, episodeId: id, threadId, threadName: threadId,
+      task, diagnostics: "prior failure", workerCostUsd: 0, runtimeFolder: store.runtimeFolder });
+    store.episodes.set(id, { id, threadId, task, status: "failed", file, createdAt: 1 });
+  }
+  const result = await managerWithSessions([session], {}, fixtureRuntime(), store).dispatch(
+    { ...TEST_ROUTE, task: "read in parallel", type: "general", contextEpisodeIds: ["t8.e1", "t9.e1"] },
+    context(cwd, [ran, compressor]), undefined,
+  );
+  const evidence = promptTextOf(request);
+  const toolRoom = 8_000 - "[completed tool result: read (error)]\n".length;
+  const expected = [
+    "[older completed facts omitted or truncated, or completed fact content omitted]",
+    '[completed tool call: read (error)]\nrequested input: {"path":"second.txt"}\nresult:\n' + resultText.slice(-toolRoom),
+    '[completed tool call: read]\nrequested input: {"path":"first.txt"}\nresult:\nFIRST RESULT',
+    "[completed tool call: read]\nrequested input: [input unknown]\nresult:\nUNKNOWN RESULT",
+    '[completed tool call: read]\nrequested input: {"path":"reused.txt"}\nresult:\nREUSED RESULT',
+    "[final assistant text, stop reason=stop]\n" + answer,
+  ].join("\n\n");
+  assert.equal(transcriptOf(evidence), expected);
+  assert.ok(result.episodeText.endsWith(expected + "\n"));
+  const observation = result.episode.observations;
+  assert.ok(observation?.stored);
+  assert.equal(observation.truncated, false);
+  assert.match(evidence, /<prior_episodes>\nt8\.e1\nt9\.e1\n<\/prior_episodes>/);
+  assert.doesNotMatch(evidence, /prior task|prior failure/);
+  assert.ok(evidence.includes(`<stored_final_answer>\n${observation.path}\ncomplete\n</stored_final_answer>`));
+  const contextSent = request as { systemPrompt: string; messages: Array<{ role: string; content: unknown[] }> };
+  assert.deepEqual(contextSent.messages.map(({ role, content }) => [role, content.length]), [["user", 1]]);
+  const sharedWriting = [
+    WRITING_STYLE_RULES.map(({ text }) => text).join(" "),
+    ...WRITING_REQUIREMENTS.map(({ text }) => `- ${text}`),
+  ].join("\n");
+  assert.ok(contextSent.systemPrompt.includes(sharedWriting));
+  assert.doesNotMatch(evidence, /## Writing|Use short, active language/);
+  assert.doesNotMatch(contextSent.systemPrompt, /FIRST RESULT|read in parallel/);
+});
+
+test("the argument allowance adds to the result allowance and counts toward the record limit", () => {
+  const recorder = createCompletedFactRecorder();
+  const long = { command: "A".repeat(4_100) };
+  const unreadable: { self?: unknown } = {};
+  unreadable.self = unreadable;
+  recorder.startTool("orphan", { command: "not completed" });
+  for (let i = 0; i < 29; i++) {
+    recorder.startTool("bulk", long);
+    recorder.addTool("bash", `REMOVE-${i}-${"x".repeat(7_900)}-END-${i}`, false, "bulk");
+  }
+  recorder.startTool("cycle", unreadable);
+  recorder.addTool("bash", "cycle result", true, "cycle");
+  recorder.startTool("bigint", { n: 1n });
+  recorder.addTool("bash", "bigint result", true, "bigint");
+  const record = recorder.freeze();
+  assert.ok(record.text.length <= 300_000);
+  assert.ok(record.text.startsWith("[older completed facts omitted or truncated, or completed fact content omitted]"));
+  assert.equal(record.text.match(/older completed facts omitted or truncated/g)?.length, 1);
+  assert.doesNotMatch(record.text, /not completed|REMOVE-0-/);
+  assert.match(record.text, /REMOVE-28-/);
+  assert.ok(record.text.includes(`requested input: ${JSON.stringify(long).slice(0, 4_000)} [input shortened]\nresult:\n`));
+  for (const result of ["cycle result", "bigint result"]) {
+    assert.ok(record.text.includes(`[completed tool call: bash (error)]\nrequested input: [input could not be read]\nresult:\n${result}`));
+  }
+  const orphan = createCompletedFactRecorder();
+  orphan.startTool("orphan", {});
+  assert.deepEqual(orphan.freeze(), { facts: [], text: "", hasFacts: false, omitted: false });
+});
+
+test("overlapping starts mark both inputs unknown and permit later reuse", () => {
+  const recorder = createCompletedFactRecorder();
+  recorder.startTool("reused", { code: "old" });
+  recorder.startTool("reused", { code: "new" });
+  recorder.addTool("read", "first result", false, "reused");
+  recorder.addTool("read", "second result", false, "reused");
+  recorder.startTool("reused", { code: "later" });
+  recorder.addTool("read", "later result", false, "reused");
+  assert.deepEqual(recorder.freeze().facts.map(fact => fact.text), [
+    '[completed tool call: read]\nrequested input: [input unknown]\nresult:\nfirst result',
+    '[completed tool call: read]\nrequested input: [input unknown]\nresult:\nsecond result',
+    '[completed tool call: read]\nrequested input: {"code":"later"}\nresult:\nlater result',
+  ]);
+});
+
+test("script results keep their original result allowance beside their own input", () => {
+  const recorder = createCompletedFactRecorder();
+  const long = { code: "A".repeat(4_100) };
+  const result = "start:" + "b".repeat(8_500) + ":end";
+  recorder.addScript(1, "success", result, long);
+  recorder.addScript(2, "failure", "no start", undefined);
+  recorder.addScript(3, "failure", "bad input", { code: 1n });
+  const { facts, omitted } = recorder.freeze();
+  const label = "[codemode script 1: success]\n";
+  assert.equal(omitted, true);
+  assert.deepEqual(facts.map(fact => fact.kind), ["tool", "tool", "tool"]);
+  assert.deepEqual(facts.map(fact => fact.text), [
+    label + "requested input: " + JSON.stringify(long).slice(0, 4_000) + " [input shortened]\nresult:\n" + result.slice(-(8_000 - label.length)),
+    "[codemode script 2: failure]\nrequested input: [input unknown]\nresult:\nno start",
+    "[codemode script 3: failure]\nrequested input: [input could not be read]\nresult:\nbad input",
+  ]);
+});
+
+test("record overflow removes older tool facts before a worker message", () => {
+  const recorder = createCompletedFactRecorder();
+  recorder.addAssistant("KEEP EARLY ANSWER", "stop");
+  for (let i = 0; i < 30; i++) {
+    recorder.startTool(String(i), { command: "a".repeat(3_950) });
+    recorder.addTool("bash", `TOOL-${i}:${"x".repeat(7_900)}`, false, String(i));
+  }
+  const { text } = recorder.freeze();
+  assert.ok(text.includes("KEEP EARLY ANSWER"), "record overflow must retain the worker message");
+  assert.doesNotMatch(text, /TOOL-0:/);
+  assert.match(text, /TOOL-29:/);
+  assert.equal(text.match(/older completed facts omitted or truncated/g)?.length, 1);
+});
+
+test("space for the omission marker removes a tool fact before a worker message", () => {
+  const record = (fill: number) => {
+    const recorder = createCompletedFactRecorder();
+    recorder.addAssistant("KEEP MARKER ANSWER", "stop");
+    recorder.addNestedTool(`oldest-nested-${"n".repeat(100)}`, false);
+    for (let i = 0; i < 30; i++) {
+      recorder.addTool("read", `${"x".repeat(8_000)}-LAST-${i}`, false);
+    }
+    recorder.addAssistant(`FILL:${"y".repeat(fill)}`, "stop");
+    return recorder.freeze();
+  };
+  const reference = record(0);
+  const unmarkedLength = reference.facts.map(fact => fact.text).join("\n\n").length;
+  assert.equal(reference.facts.length, 33);
+  assert.equal(reference.omitted, true, "the tool results already require the marker");
+  const full = record(300_000 - unmarkedLength);
+  assert.ok(full.text.includes("KEEP MARKER ANSWER"), "the marker must not displace the worker message");
+  assert.doesNotMatch(full.text, /oldest-nested/);
+  assert.match(full.text, /-LAST-29/);
+  assert.equal(full.facts.length, 32);
+  assert.equal(full.text.match(/older completed facts omitted or truncated/g)?.length, 1);
+  assert.ok(full.text.length <= 300_000);
+});
+
+test("record overflow without tools removes the oldest worker message", () => {
+  const recorder = createCompletedFactRecorder();
+  for (let i = 0; i < 5; i++) {
+    recorder.addAssistant(`WORKER-${i}: ${"x".repeat(65_500)}`, "stop");
+  }
+  const { facts, text, omitted } = recorder.freeze();
+  assert.equal(omitted, true);
+  assert.equal(facts.length, 4);
+  assert.deepEqual(text.match(/WORKER-\d:/g), ["WORKER-1:", "WORKER-2:", "WORKER-3:", "WORKER-4:"]);
+});
+
+function compressorInstructions() {
+  return buildCompressionRequest({
+    task: "check results", status: "ok",
+    observations: { stored: false, reason: "no-final-message", grammar: "absent" },
+  }, "evidence").systemPrompt;
+}
+
+test("compressor instructions retain failures even after a successful retry", () => {
+  const prompt = compressorInstructions();
+  const rule = prompt.split("\n").find(line => line.startsWith("2. "));
+  assert.ok(rule && rule.includes("Keep a failed attempt even when the same command later succeeds."),
+    "rule 2 must retain failed attempts after a successful retry");
+  assert.doesNotMatch(rule, /Leave out a failed attempt/);
+});
+
+test("compressor instructions report missing content without a false reference", () => {
+  const rule = compressorInstructions().split("\n").find(line => line.startsWith("5. "));
+  assert.ok(rule && rule.includes("It says `none` when no file exists."), "rule 5 must explain the absent file");
+  assert.ok(rule.includes("give no reference"), "rule 5 must forbid a reference for missing content");
+});
+
+test("compressor instructions specify the nine episode headings in order", () => {
+  const headings = [...compressorInstructions().matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  assert.deepEqual(headings.slice(headings.indexOf("Output") + 1, headings.indexOf("Length")), [
+    "Outcome", "Objective", "Key Findings", "Steps", "Artifacts", "Decisions",
+    "Failed Attempts", "Open Issues", "Continuation",
+  ]);
+});
+
+test("request text reports failure and stored answer status without changing the evidence", () => {
+  const task = "save results";
+  const absent = { stored: false, reason: "no-final-message", grammar: "absent" } as const;
+  const unknown = buildCompressionRequest({ task, status: "failed", observations: absent }, "evidence");
+  assert.equal(unknown.evidence, [
+    "<action_assignment>\nsave results\n</action_assignment>",
+    "<action_status>\nfailed\nThe failure reason is unknown.\n</action_status>",
+    "<prior_episodes>\nnone\n</prior_episodes>",
+    "<stored_final_answer>\nnone\n</stored_final_answer>",
+    "<transcript>\nevidence\n</transcript>",
+    "Write the episode now.",
+  ].join("\n\n"));
+  const shortened = buildCompressionRequest({
+    task, status: "ok",
+    observations: { stored: true, path: "answer.md", bytes: 1, truncated: true, grammar: "absent" },
+  }, "evidence");
+  assert.match(shortened.evidence, /<action_status>\nok\n<\/action_status>/);
+  assert.match(shortened.evidence, /<stored_final_answer>\nanswer\.md\nshortened\n<\/stored_final_answer>/);
+  assert.equal(transcriptOf(shortened.evidence), "evidence");
+  assert.match(shortened.systemPrompt, /Never present a shortened file as complete\./);
+  assert.match(shortened.systemPrompt, /Its first line gives the failure reason or says that the reason is unknown\./);
 });
 
 test("completed fact recording keeps a bounded newest suffix and one omission marker", () => {
@@ -993,13 +1234,15 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
     assert.doesNotThrow(() => tool.addTool("bulk", { content: blocks }, false));
     const toolFacts = tool.freeze();
     assert.equal(toolFacts.facts.length, 1);
-    assert.ok(toolFacts.facts[0]!.text.length <= 8_000);
+    const toolFact = toolFacts.facts[0]!;
+    const result = toolFact.text.split("\nresult:\n")[1]!;
+    assert.equal(result.length, 8_000 - "[completed tool result: bulk]\n".length);
     assert.match(toolFacts.text, /NEWEST-MULTI-BLOCK/);
     assert.doesNotMatch(toolFacts.text, /^x{100000}/);
 
     const assistantFacts = createCompletedFactRecorder();
     assert.doesNotThrow(() => assistantFacts.addAssistant(blocks, "stop"));
-    assert.ok(assistantFacts.freeze().facts[0]!.text.length <= 8_000);
+    assert.equal(assistantFacts.freeze().facts[0]!.text.length, 65_536 + "[final assistant text, stop reason=stop]\n".length);
     assert.match(assistantFacts.freeze().text, /NEWEST-MULTI-BLOCK/);
   } finally {
     Object.defineProperty(Array.prototype, "join", {
@@ -1016,7 +1259,7 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
     const frozen = zeroRoom.freeze();
     assert.equal(frozen.facts.length, 1);
     assert.ok(frozen.facts[0]!.label.length <= 7_997);
-    assert.ok(frozen.facts[0]!.text.length <= 8_000);
+    assert.equal(frozen.facts[0]!.text, `[${frozen.facts[0]!.label}]\nrequested input: [input unknown]\nresult:\n`);
     assert.doesNotMatch(frozen.facts[0]!.text, /RAW-BODY-MUST-NOT-ESCAPE/);
     assert.equal(frozen.omitted, true);
   }
@@ -1027,9 +1270,9 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
   kinds.addTool("mixed", { content: [{ type: "image", data: "SECRET", mimeType: "image/png" }, { type: "text", text: "VISIBLE" }] }, false);
   const frozenKinds = kinds.freeze();
   assert.equal(frozenKinds.facts.length, 3, "empty and non-text results each record completion");
-  assert.match(frozenKinds.text, /completed tool result: empty/);
-  assert.match(frozenKinds.text, /completed tool result: image/);
-  assert.match(frozenKinds.text, /completed tool result: mixed/);
+  assert.match(frozenKinds.text, /completed tool call: empty/);
+  assert.match(frozenKinds.text, /completed tool call: image/);
+  assert.match(frozenKinds.text, /completed tool call: mixed/);
   assert.match(frozenKinds.text, /VISIBLE/);
   assert.doesNotMatch(frozenKinds.text, /AA==|SECRET/);
   assert.equal(frozenKinds.omitted, true);
@@ -1091,7 +1334,7 @@ test("ThreadManager bounds multi-block assistant event and observation capture b
     const result = await pending;
 
     const factPrefix = "[final assistant text, stop reason=stop]\n";
-    const expectedFact = `${factPrefix}${newest.slice(-(8_000 - factPrefix.length))}`;
+    const expectedFact = `${factPrefix}${newest.slice(-65_536)}`;
     assert.equal(attemptedOversizedJoin, false, "neither production assistant entry path joins the full block array");
     assert.equal(result.episode.status, "ok");
     assert.ok(result.episodeText.includes(expectedFact), "event capture persists the exact bounded newest suffix");
@@ -1168,7 +1411,7 @@ test("empty and image-only completed tools remain durable after caller cancellat
     );
     assert.equal(result.episode.status, "failed");
     assert.equal(result.thread.status, "failed");
-    assert.match(result.episodeText, new RegExp(`completed tool result: ${scenario}`));
+    assert.match(result.episodeText, new RegExp(`completed tool call: ${scenario}`));
     assert.match(result.episodeText, /worker action was cancelled/);
     if (scenario === "empty") {
       assert.doesNotMatch(result.episodeText, /completed fact content omitted/);
@@ -1191,7 +1434,7 @@ test("empty and image-only completed tools remain durable after caller cancellat
         outcomeReason: /worker action was cancelled/,
       },
       laterTask: `later ${scenario} consumer`,
-      laterContains: [new RegExp(`completed tool result: ${scenario}`), /worker action was cancelled/],
+      laterContains: [new RegExp(`completed tool call: ${scenario}`), /worker action was cancelled/],
     });
   });
 });
@@ -1229,9 +1472,11 @@ test("an omitted bounded fallback persists exact bytes and reaches every durable
   const frozen = expected.freeze();
   assert.equal(frozen.omitted, true, "the fixture must exceed the bounded record");
   const diagnostics = "The worker prompt threw without cancellation evidence.";
-  const expectedTail = `${["", frozen.text, "", "## Open Issues", diagnostics].join("\n")}\n`;
+  const expectedTail = `\n${frozen.text}\n`;
   const persisted = readFileSync(result.episode.file, "utf8");
   assert.equal(persisted, result.episodeText, "D1 exact episode bytes");
+  assert.ok(persisted.includes(`\n\n## Open Issues\n${diagnostics}\n\n## Intent\n`));
+  assert.equal(persisted.match(/^## Open Issues$/gm)?.length, 1);
   assert.equal(
     persisted.slice(persisted.length - expectedTail.length),
     expectedTail,
@@ -1908,6 +2153,99 @@ test("fixed failure reports a thread-record save failure", { timeout: 1000 }, as
   assert.match(readFileSync(join(cwd, ".pi", "slate", internalStore.runtimeFolder, "episodes", "t1.e1.md"), "utf8"), /STATUS: FAILED/, "episode bytes may remain after state-save failure");
 });
 
+for (const ending of ["failure", "cancel", "valid-cost-only cancellation", "storage"] as const) {
+  test(`tool-only cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store();
+    const stop = new AbortController();
+    const cost = (total: number) => ({ input: 999, cost: { total } });
+    const session = fakeSession(current => {
+      current.emit({ type: "tool_execution_update", partialResult: { usage: cost(32) } });
+      current.emit({ type: "message_end", message: { role: "toolResult", usage: cost(32) } });
+      if (ending === "valid-cost-only cancellation") {
+        current.emit({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop" } });
+      }
+    });
+    let settled = false;
+    Object.assign(session, {
+      settleManagedOperations: async () => {
+        if (settled) return;
+        settled = true;
+        assert.equal(session.listenerCount(), 1);
+        const totals = ending === "valid-cost-only cancellation" ? [0.125, 0.25] : [0.125, 0.25, NaN, -1, Infinity];
+        for (const total of totals) {
+          session.emit({ type: "tool_execution_end", toolCallId: "reused", toolName: "leaf", isError: true,
+            parentToolCallId: "root", result: skippedNestedReply({ content: [], details: undefined,
+              usage: { ...cost(total), output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 999,
+                cost: { ...cost(total).cost, input: total, output: 0, cacheRead: 0, cacheWrite: 0 } } }) });
+        }
+        if (ending === "cancel" || ending === "valid-cost-only cancellation") stop.abort();
+      },
+    });
+    if (ending === "storage") mkdirSync(join(cwd, ".pi", "slate", source.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const run = manager.dispatch({ ...TEST_ROUTE, task: "bill tool ends", type: "general" }, context(cwd), stop.signal);
+    if (ending === "storage") {
+      await assert.rejects(run, /could not store episode/i);
+      assert.equal(source.episodes.size, 0);
+    } else {
+      const result = await run;
+      assert.equal(result.episode.status, "failed");
+      assert.equal(result.episode.toolCostUsd, 0.375);
+      assert.equal(result.episode.input, undefined);
+      assert.equal(result.usage.input, 0);
+      assert.doesNotMatch(result.episodeText, /nested tool: leaf|The action failed before the worker produced a response/);
+      assert.equal(result.display?.displayTotalCost, "$0.3750");
+      const invalid = /ignored invalid worker tool cost from leaf/;
+      if (ending === "valid-cost-only cancellation") {
+        assert.equal(result.display?.displayStatus, "cancelled");
+        assert.match(result.thread.outcomeReason ?? "", /cancelled by the caller/);
+        assert.equal(source.episodes.get(result.episode.id)?.toolCostUsd, 0.375);
+        assert.ok(result.warnings.every(warning => !invalid.test(warning)));
+        assert.doesNotMatch(result.episodeText, invalid);
+        assert.doesNotMatch(result.display?.displayWarningSummary ?? "", invalid);
+      } else {
+        assert.equal(result.warnings.filter(warning => invalid.test(warning)).length, 1);
+        assert.match(result.episodeText, invalid);
+        assert.match(result.display?.displayWarningSummary ?? "", invalid);
+      }
+      const { finalCostUsd: _cost, finalTimeMs: _time, finalContextTokens: _tokens, ...thread } = result.thread;
+      assert.equal(manager.inspectionValues(thread).costUsd, 0.375);
+    }
+    assert.equal(session.listenerCount(), 0);
+    assert.equal(source.workerCostUsd, 0.375);
+    assert.equal(manager.inspectionValues(source.threads.get("t1")!).costUsd, 0.375);
+  });
+}
+
+for (const ending of ["throw", "abort"] as const) {
+  test(`startup-only tool cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store(), stop = new AbortController();
+    const session = fakeSession(() => assert.fail("worker must not receive its task"));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const internal = manager as unknown as {
+      openWorkerFor(args: { observeSession(session: FakeSession): void }): Promise<{ session: FakeSession }>;
+    };
+    const open = internal.openWorkerFor.bind(internal);
+    internal.openWorkerFor = async args => {
+      args.observeSession(session);
+      session.emit({ type: "tool_execution_end", toolName: "leaf", parentToolCallId: "root",
+        result: skippedNestedReply({ content: [], details: undefined, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+          totalTokens: 0, cost: { input: 0.5, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 } } }) });
+      if (ending === "throw") throw new Error("startup failed");
+      const opened = await open(args);
+      stop.abort();
+      return opened;
+    };
+    const result = await manager.dispatch({ ...TEST_ROUTE, task: "retain billed startup", type: "general" },
+      context(cwd), stop.signal);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.episode.toolCostUsd, 0.5);
+    assert.equal(result.display?.displayTotalCost, "$0.5000");
+    assert.equal(source.workerCostUsd, 0.5);
+    assert.match(result.episodeText, ending === "throw" ? /startup failed/ : /startup was cancelled/);
+  });
+}
+
 test("worker episode usage preserves all quantities and accumulates several turns", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const session = fakeSession(successfulPrompt([
@@ -1954,7 +2292,28 @@ test("worker episode cost stays absent when no message reports dollars", { timeo
 
   assert.equal(Object.hasOwn(result.episode, "workerCostUsd"), false);
   assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), false);
 });
+
+for (const total of [undefined, 0, "1"] as const) {
+  test(`worker tool cost report: ${String(total)} (${typeof total})`, { timeout: 1000 }, async t => {
+    const session = fakeSession((current, text) => {
+      current.emit({ type: "tool_execution_end", toolName: "leaf\nname", isError: false,
+        result: { content: [], usage: total === undefined ? {} : { cost: { total } } } });
+      return successfulPrompt([{ input: 1, output: 1, cost: { total: 0 } }])(current, text);
+    });
+    const result = await managerWithSessions([session]).dispatch({ ...TEST_ROUTE, task: "check tool cost", type: "general" },
+      context(temporaryProject(t)), undefined);
+    assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), total === 0);
+    assert.equal(result.episode.toolCostUsd, total === 0 ? 0 : undefined);
+    const warnings = result.warnings.filter(warning => warning.includes("invalid worker tool cost"));
+    assert.equal(warnings.length, typeof total === "string" ? 1 : 0);
+    if (typeof total === "string") {
+      assert.match(warnings[0]!, /leaf.*name/);
+      assert.doesNotMatch(warnings[0]!, /\n/);
+    }
+  });
+}
 
 test("compressor usage persists all quantities across a Pi-owned same-route retry", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
@@ -2026,6 +2385,120 @@ test("compressor cost stays absent when the call reports usage without dollars",
   assert.equal(result.episode.compressorCostUsd, undefined);
 });
 
+async function runThreadTool(cwd: string, sharedStore: InstanceType<typeof SlateStore>, manager: InstanceType<typeof ThreadManager>, ctx = context(cwd, [model("test", "compressor")])) {
+  let threadTool: import("@earendil-works/pi-coding-agent").ToolDefinition | undefined;
+  registerSlateTools(
+    { registerTool(tool: import("@earendil-works/pi-coding-agent").ToolDefinition) { if (tool.name === "thread") threadTool = tool; } } as ExtensionAPI,
+    sharedStore,
+    () => manager,
+  );
+  assert.ok(threadTool);
+  return await threadTool.execute("call", { ...TEST_ROUTE, task: "usage report", description: "Read usage", longDescription: "Check the recorded usage for this action.", type: "general" }, undefined, undefined, ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+}
+
+const fullWorkerUsage = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: { total: 0.125 } };
+const fullCompressorUsage = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.25 } };
+
+test("dispatch reports complete model usage when history does not compact", { timeout: 1000 }, async (t) => {
+  const cwd = temporaryProject(t);
+  const sharedStore = store();
+  const manager = managerWithSessions([fakeSession(successfulPrompt([fullWorkerUsage]))], {}, fixtureRuntime(), sharedStore);
+  t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+  const output = await runThreadTool(cwd, sharedStore, manager);
+  assert.ok(output.content[0]?.type === "text");
+  assert.equal(output.content[0].text.split("\n")[1],
+    "Cost: $0.3750 across all calls and models | tokens: input 11, output 22, cache read 33, cache write 44 | ended test/worker @off | warm", output.content[0].text);
+});
+
+for (const [label, event, expectedCost, expectedUsage] of [
+  ["reported compaction", { type: "compaction_end", result: { usage: fullCompressorUsage } }, 0.25, { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
+  ["compaction without usage", { type: "compaction_end", result: { summary: "reduced" } }, undefined, undefined],
+  ["failed compaction", { type: "compaction_end", errorMessage: "failed" }, undefined, undefined],
+  ["aborted compaction", { type: "compaction_end", aborted: true }, undefined, undefined],
+  ["compaction without an end event", { type: "compaction_start" }, undefined, undefined],
+] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(current => {
+      current.emit(event);
+      successfulPrompt([fullWorkerUsage])(current, "");
+    });
+    t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager);
+    const episode = sharedStore.episodes.get("t1.e1");
+    assert.ok(episode);
+    assert.equal(episode.compactionCostUsd, expectedCost);
+    assert.deepEqual(episode.compactionUsage, expectedUsage);
+    assert.ok(result.content[0]?.type === "text");
+    assert.equal(result.content[0].text.split("\n")[1], expectedCost === undefined
+      ? "Cost: ≥$0.3750 across reported calls and models. Some cost was not reported | tokens: input ≥11, output ≥22, cache read ≥33, cache write ≥44 | ended test/worker @off | warm"
+      : "Cost: $0.6250 across all calls and models | tokens: input 12, output 24, cache read 36, cache write 48 | ended test/worker @off | warm");
+  });
+}
+
+for (const label of ["no compressor candidate", "compression request without usage", "worker response without cost"] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const { cost: _cost, ...workerTokens } = fullWorkerUsage;
+    const workerUsage = label === "worker response without cost" ? workerTokens : fullWorkerUsage;
+    const complete = t.mock.method(compressorStub, "complete", async () =>
+      label === "compression request without usage"
+        ? { stopReason: "stop", content: [{ type: "text", text: "compressed" }] }
+        : completeResponse(fullCompressorUsage));
+    const noCandidate = label === "no compressor candidate";
+    const manager = managerWithSessions([fakeSession(successfulPrompt([workerUsage]))], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager, noCandidate ? context(cwd) : undefined);
+    assert.equal(complete.mock.callCount(), noCandidate ? 0 : 1);
+    assert.ok(result.content[0]?.type === "text");
+    const candidateLine = label === "compression request without usage"
+      ? "Cost: ≥$0.1250 across reported calls and models. Some cost was not reported | tokens: input ≥10, output ≥20, cache read ≥30, cache write ≥40"
+      : "Cost: ≥$0.2500 across reported calls and models. Some cost was not reported | tokens: input 11, output 22, cache read 33, cache write 44";
+    assert.equal(result.content[0].text.split("\n")[1],
+      (noCandidate ? "Cost: $0.1250 across all calls and models | tokens: input 10, output 20, cache read 30, cache write 40" : candidateLine) +
+      " | ended test/worker @off | warm");
+  });
+}
+
+const noModelTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+for (const ending of ["failure", "cancel"] as const) {
+  test(`startup accounting: ${ending}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(() => assert.fail("worker must not receive a task"));
+    const config = { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } };
+    const manager = managerWithSessions([session], config, fixtureRuntime(), sharedStore);
+    const internals = manager as unknown as { openWorkerFor(args: unknown): Promise<unknown> };
+    const open = internals.openWorkerFor.bind(internals);
+    internals.openWorkerFor = async args => {
+      if (ending === "failure") throw new Error("startup failed");
+      const opened = await open(args);
+      manager.stopIndependent("t1");
+      return opened;
+    };
+    const complete = t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "stop at startup", type: "general" },
+      context(cwd, [model("test", "compressor")]));
+    const run = action.terminal;
+    if (ending === "cancel") {
+      await assert.rejects(run, /cancelled.*No episode was recorded/i);
+      assert.equal(sharedStore.episodes.size, 0);
+    } else {
+      const { episode, episodeText } = await run;
+      assert.equal(episode.status, "failed");
+      assert.match(episodeText, /failed before the worker produced a response/);
+      assert.deepEqual({ input: episode.input, output: episode.output, cacheRead: episode.cacheRead, cacheWrite: episode.cacheWrite }, noModelTokens);
+      assert.deepEqual(episode.compactionUsage, noModelTokens);
+      assert.deepEqual(episode.compressorUsage, noModelTokens);
+      assert.equal(episode.workerCostUsd, 0);
+      assert.equal(episode.compactionCostUsd, 0);
+      assert.equal(episode.compressorCostUsd, 0);
+    }
+    assert.equal(complete.mock.callCount(), 0);
+    assert.equal(sharedStore.workerCostUsd, 0);
+  });
+}
+
 test("compaction usage counts one event once and does not contaminate the next dispatch", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const compactionEvent = {
@@ -2045,9 +2518,8 @@ test("compaction usage counts one event once and does not contaminate the next d
 
   assert.deepEqual(firstResult.episode.compactionUsage, { input: 2, output: 3, cacheRead: 5, cacheWrite: 7 });
   assert.equal(firstResult.episode.compactionCostUsd, 0.25);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionUsage"), false);
-  assert.equal(secondResult.episode.compactionUsage, undefined);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionCostUsd"), false);
+  assert.deepEqual(secondResult.episode.compactionUsage, noModelTokens);
+  assert.equal(secondResult.episode.compactionCostUsd, 0);
 });
 
 test("dispatch subscriptions are removed after normal completion and error", { timeout: 1000 }, async (t) => {
@@ -2432,7 +2904,8 @@ test("startup failure and cancellation order keeps the observed primary cause", 
 test("caller abort and manager disposal record cancellation without an episode", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const controller = new AbortController();
-  const aborted = fakeSession(async () => {
+  const aborted = fakeSession(async (current) => {
+    current.emit({ type: "tool_execution_start", toolCallId: "unfinished", toolName: "read", args: { path: "unfinished.txt" } });
     controller.abort();
     throw new Error("prompt stopped after abort");
   });
@@ -2560,7 +3033,7 @@ test("worker failover preserves requested metadata when the fallback succeeds or
     const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "primary", anthropic: "claude-sonnet-5-5" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "test", providers: { test: "compressor" } }] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } } } });
     const manager = managerWithSessions([session], {}, runtime);
     const result = await manager.dispatch(
-      { model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
+      { timeLimitMinutes: 30, model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
       context(cwd, [primary, fallback, compressor]),
       undefined,
     );
@@ -2611,16 +3084,16 @@ test("request metadata stays out of first, reused-context, and compressor prompt
   const manager = managerWithSessions(sessions, {}, runtime);
   const ctx = context(cwd, [requested, actual, compressor]);
   const first = await manager.dispatch(
-    { model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
+    { timeLimitMinutes: 30, model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
     ctx,
     undefined,
   );
   await manager.dispatch(
-    { model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
+    { timeLimitMinutes: 30, model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
     ctx,
     undefined,
   );
-  assert.equal(workerPrompts[0], "first safe task");
+  assert.equal(workerPrompts[0], "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\nfirst safe task");
   assert.match(workerPrompts[2] ?? "", /Context from prior episodes/);
   for (const prompt of [...workerPrompts, ...compressorPrompts]) {
     assert.doesNotMatch(prompt, /FIRST-REASON-CANARY|SECOND-REASON-CANARY|request-canary\/secret-model/);
@@ -2683,6 +3156,7 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
       status: "ok",
       file: "/tmp/costs.md",
       workerCostUsd: 0.0163,
+      toolCostUsd: 0.25,
       compressorCostUsd: 0,
       compactionCostUsd: 1.25,
       createdAt: 4,
@@ -2696,13 +3170,25 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
 
   assert.ok(restored);
   assert.equal(restored.workerCostUsd, 0.0163);
+  assert.equal(restored.toolCostUsd, 0.25);
   assert.equal(restored.compressorCostUsd, 0);
   assert.equal(restored.compactionCostUsd, 1.25);
   assert.ok(absent);
   assert.equal(Object.hasOwn(absent, "workerCostUsd"), false);
+  assert.equal(Object.hasOwn(absent, "toolCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compressorCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compactionCostUsd"), false);
   assert.deepEqual(repairs, []);
+});
+
+for (const cost of [-1, NaN, Infinity, "1"]) test(`snapshot rejects invalid tool cost ${cost}`, () => {
+  const repairs: string[] = [];
+  const restored = sanitizeEpisodeRecord({
+    id: "t5.e1", threadId: "t5", task: "invalid cost", status: "ok", file: "/tmp/cost.md", createdAt: 5, toolCostUsd: cost,
+  }, repairs);
+  assert.ok(restored);
+  assert.equal(Object.hasOwn(restored, "toolCostUsd"), false);
+  assert.ok(repairs.some(note => note.includes("toolCostUsd")));
 });
 
 test("logical compressor uses production retries, moves forward, attributes usage, and remembers success", { timeout: 2_000 }, async (t) => {
@@ -2875,13 +3361,10 @@ test("logical compressor retains bounded completed output for disabled, cancelle
     logicalRuntime: runtime, admission: stableAdmission, retryPolicy: { enabled: true, maxRetries: 0, baseDelayMs: 0 },
   });
   assert.equal(retainedValueReads, 1, "freeze and compression never reconvert retained raw values");
-  // The compression input equals the frozen bounded record plus the action's own
-  // diagnostics, compared by equality and not by pattern.
-  assert.equal(
-    transcriptOf(exactCompressorInput),
-    `${stableFrozen.text}\n\n[dispatch diagnostics: cancelled]`,
-    "the compressor receives exactly the frozen bounded record",
-  );
+  assert.equal(transcriptOf(exactCompressorInput), stableFrozen.text, "the compressor receives exactly the frozen bounded record");
+  assert.equal(stable.text.slice(stable.text.indexOf(stableFrozen.text)), `${stableFrozen.text}\n`);
+  assert.match(stable.text, /\n\n## Open Issues\ncancelled\n\n## Intent\n/);
+  assert.equal(stable.text.match(/^## Open Issues$/gm)?.length, 1);
   assert.match(exactCompressorInput, /STABLE TOOL FACT/);
   assert.match(exactCompressorInput, /-BULK-49/);
   assert.doesNotMatch(exactCompressorInput, /-BULK-0/);
@@ -2908,12 +3391,9 @@ test("logical compressor retains bounded completed output for disabled, cancelle
   assert.equal(prepFailure.costUsd, undefined, "a failed input preparation reports no compression spend");
   assert.match(prepFailure.text, /STATUS: FAILED/);
   assert.match(prepFailure.text, /> failure: worker failed/);
-  assert.match(prepFailure.text, /## Open Issues\nworker failed/);
-  assert.equal(
-    prepFailure.text.slice(prepFailure.text.length - "\n## Open Issues\nworker failed\n".length),
-    "\n## Open Issues\nworker failed\n",
-    "the bounded fallback keeps the original worker cause as its last section",
-  );
+  assert.match(prepFailure.text, /\n\n## Open Issues\nworker failed\n\n## Intent\n/,
+    "the bounded fallback keeps the original worker cause as its first section");
+  assert.equal(prepFailure.text.match(/^## Open Issues$/gm)?.length, 1);
 });
 
 test("snapshot sanitizer repairs malformed usage without destroying valid record data", () => {
@@ -3094,6 +3574,8 @@ for (const boundary of ["primary credentials", "same-route retry"] as const) {
     const result = await action.terminal;
     assert.equal(stopped, true);
     assert.equal(calls, boundary === "primary credentials" ? 0 : 1);
+    assert.equal(result.episode.compressorCostUsd, boundary === "primary credentials" ? 0 : undefined);
+    assert.deepEqual(result.episode.compressorUsage, boundary === "primary credentials" ? noModelTokens : { input: 1 });
     assert.equal(result.thread.status, "successful");
     assert.match(result.episodeText, /Compression was cancelled/);
     assert.match(result.episodeText, /turn 1/);

@@ -241,7 +241,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "d496b493fdc1c1f78e2eb74b78d4259433fc2730ad0bdcd5fbf90e65d4cad149";
+	const digest = "30e57476821fb98807d423dba63eeb40e751ea5e4d7dfad63edcfbecb88cf78e";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -1018,7 +1018,7 @@ export default function (pi: ExtensionAPI) {
 			runtime,
 			{ enabled: true, maxRetries: 0, baseDelayMs: 0 },
 		);
-		const dispatch = manager.dispatch({ model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
+		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
 		const dispatchOutcome = dispatch.then(
 			() => undefined,
 			(error: unknown) => error,
@@ -1497,6 +1497,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		const dispatch = manager.dispatch(
 			{
+				timeLimitMinutes: 30,
 				model: "matrix",
 				reason: `real Pi ${scenario}`,
 				type: role,
@@ -1787,19 +1788,19 @@ test("worker observations use the settled action projection", { timeout: 30_000 
 	}
 });
 
-test("worker observations do not use a retained tool partial after final omission", { timeout: 30_000 }, async (t) => {
+test("worker observations skip an omitted length attempt but respect an omitted complete response", { timeout: 30_000 }, async (t) => {
 	const prefix = ["message_end:stop", "entry_appended:custom_message", "turn_end:stop", "message_end:toolUse", "turn_end:toolUse"];
 	const overflow = ["message_end:length", "turn_end:length", "entry_appended:context_edit", "compaction_end:overflow"];
 	for (const [scenario, tail, answer, cancelled] of [
 		["observation-partial-stop-omit", ["message_end:stop", "entry_appended:context_edit", "entry_appended:compaction", "turn_end:stop"], undefined, false],
-		["observation-partial-length-cancel", overflow, undefined, true],
+		["observation-partial-length-cancel", overflow, "earlier tool partial", true],
 		["observation-partial-length-recover", [...overflow, "message_end:stop", "turn_end:stop"], "distinct answer after length recovery", false],
 	] as const) {
 		await t.test(scenario, { timeout: 10_000 }, async () => {
 			const { result, state, observationFiles, observationBytes, projected, episodeBytes, restored } =
 				await runWorkerRequestMatrixScenario(scenario, false, undefined, 2, "reviewer");
 			assert.deepEqual(state.observationEvents, [...prefix, ...tail]);
-			assert.deepEqual([state.primaryCalls, state.fallbackCalls, state.otherCalls, state.toolCalls], [answer ? 4 : 3, 0, 0, 1]);
+			assert.deepEqual([state.primaryCalls, state.fallbackCalls, state.otherCalls, state.toolCalls], [scenario === "observation-partial-length-recover" ? 4 : 3, 0, 0, 1]);
 			assert.equal(result.episode.status, cancelled ? "failed" : "ok");
 			assert.equal(result.thread.status, cancelled ? "failed" : "successful");
 			if (cancelled) {
@@ -1875,7 +1876,9 @@ test("worker observations retain a completed review after cancellation of an inc
 			} else {
 				assert.equal(result.thread.outcomeReason, "worker action was cancelled");
 				assert.ok(header.includes("> failure: worker action was cancelled"));
-				assert.match(episodeBytes, /\[final assistant text, stop reason=stop\]\nNo findings\.\n\n## Open Issues\nworker action was cancelled\n$/);
+				assert.match(episodeBytes, /\n\n## Open Issues\nworker action was cancelled\n\n## Intent\n/);
+				assert.match(episodeBytes, /\[final assistant text, stop reason=stop\]\nNo findings\.\n\n## Worker report\n\nNo findings\.\n$/);
+				assert.equal(episodeBytes.match(/^## Open Issues$/gm)?.length, 1);
 				assert.doesNotMatch(episodeBytes, /Connection error\.|summarize the completed review/);
 				assert.deepEqual(observationBytes, Buffer.from("No findings."));
 				assert.equal(hasZeroFindings(observationBytes.toString("utf8")), true);
@@ -2065,6 +2068,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		let tool!: ToolDefinition;
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
 		const args = {
+			timeLimitMinutes: 30,
 			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", reason: "fixture",
 		};
 		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
@@ -2076,7 +2080,9 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		const output = await within(result, "cancelled tool result");
 		assert.equal(requests, phase === "retry wait" ? 1 : 0);
 		assert.equal(output.isError, true);
-		assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled by the caller. No episode was recorded." }]);
+		assert.equal(output.content.length, 1);
+		assert.match(output.content[0]?.type === "text" ? output.content[0].text : "",
+			/^Thread t1 was cancelled by the caller\. No episode was recorded\. Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u);
 		assert.equal(store.threads.get("t1")?.status, "cancelled");
 		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
 		for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
@@ -2205,14 +2211,14 @@ export default pi => {
 				}
 			} });
 		};
-		const result = manager.dispatch({ task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
+		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
 		if (scenario === "caller stop" || scenario === "session end") {
 			await within(entered.promise, "prompt preparation");
 			const teardown = scenario === "session end" ? manager.disposeAll() : undefined;
 			if (scenario === "caller stop") stop.abort();
 			release.resolve();
 			const reason = scenario === "caller stop" ? "cancelled by the caller" : "cancelled during session teardown";
-			await assert.rejects(within(result, reason), { message: `Thread t1 was ${reason}. No episode was recorded.` });
+			await assert.rejects(within(result, reason), { message: new RegExp(`^Thread t1 was ${reason}\\. No episode was recorded\\. Used time: \\d+ minutes? \\d+ seconds?\\. Time limit: 30 minutes\\.$`, "u") });
 			await teardown;
 			assert.equal(store.threads.get("t1")?.status, "cancelled");
 			assert.equal(store.threads.get("t1")?.outcomeReason, reason);
@@ -2316,7 +2322,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		if (needsRead) output.content = [{ type: "toolCall", id: "reopen-read-" + (++readId), name: "read", arguments: { path: join(project, "alpha.txt") } }];
 		if (needsRead && task.endsWith("ownership read")) output.content.push(
 			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report", longDescription: "Report the fixture result." } },
-			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { code: "text('recorded script value');" } },
+			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { heartbeatMinutes: 5, code: "text('recorded script value');" } },
 			{ type: "toolCall", id: "source-foreign", name: "powershell", arguments: { command: "foreign fixture input" } },
 		);
 		received.push(context.messages.slice(start + 1).map(m => extractContextText({ messages: [m] })));
@@ -2494,7 +2500,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T12: the retained tool fact and the accepted pair reach the durable bytes,
 		// the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained tool fact once",
 		);
@@ -2578,7 +2584,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// The pre-rewrite tool fact survives in the stable record, and the terminal
 		// cause is the cancellation.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the pre-rewrite fact is retained once after the history rewrite",
 		);
@@ -2838,7 +2844,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T12: the retained tool fact and the accepted recovery pair reach the durable
 		// bytes, the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained tool fact once",
 		);
@@ -2892,7 +2898,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(restoredEpisode?.effort, "max");
 		assert.match(restored.threads.get(result.thread.id)?.outcomeReason ?? "", /cancelled during session teardown/);
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);
@@ -2922,7 +2928,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T10: the completed startup fact, the refusal and the accepted pair reach the
 		// durable bytes, the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);
@@ -2966,7 +2972,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T11: both independent causes and the accepted pair reach the durable bytes,
 		// the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);
@@ -3093,7 +3099,7 @@ export default (pi: any) => {
         } else if (activeQuit) {
           output.stopReason = "toolUse";
           output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
-            arguments: { task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", reason: "Check quit", type: "general" } }];
+            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", reason: "Check quit", type: "general" } }];
           events.push({ type: "done", reason: "toolUse", message: output });
           events.end();
         } else {
@@ -3178,7 +3184,7 @@ export default (pi: any) => {
 };`);
         Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
       }
-      const opts = { task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
       if (scenario === "double persistence failure") {
         mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
@@ -4646,10 +4652,10 @@ export default (pi: any) => {
 			const { manager, ctx } = countedState;
 			assert.ok(manager && ctx);
 			for (let index = 0; index < (executing ? 1 : 2); index++) {
-				workerResults.push(await manager.dispatchIndependent({ task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
+				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
 				await within(workerEntered[index]!.promise, "independent worker starts");
 			}
-			const waiter = await manager.dispatchIndependent({ task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
+			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
 			assert.equal(manager.occupancy().waiting, 1);
 			if (executing) {
 				stoppedWaiter = waiter;

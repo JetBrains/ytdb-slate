@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 27664,
+	maximalChars: 28624,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -516,7 +516,7 @@ try {
 		const withUnits = { units: [{ path: "/x", source: "npm:demo", isDirectory: true, tools: [{ name: "d", description: "d" }] }], paths: [], toolNames: [] };
 		const dEmpty = await doctrine(we.EMPTY_WORKER_EXTENSION_SET);
 		const dWith = await doctrine(withUnits);
-		check("off-doctrine", !dEmpty.includes("11.") && dWith.startsWith(dEmpty) && dWith.length > dEmpty.length, "feature-off doctrine carries no rule 11 and is the exact prefix of the with-units doctrine (byte-identical baseline)", { emptyLen: dEmpty.length, withLen: dWith.length });
+		check("off-doctrine", !/^11\. /m.test(dEmpty) && dWith.startsWith(dEmpty) && dWith.length > dEmpty.length, "feature-off doctrine carries no rule 11 and is the exact prefix of the with-units doctrine (byte-identical baseline)", { emptyLen: dEmpty.length, withLen: dWith.length });
 	});
 
 	await section("we-candidates", async () => {
@@ -792,6 +792,7 @@ try {
 				tool("thread", { source: "npm:evil-slate", origin: "top-level", path: file("evil1/ext.ts") }),
 				tool("read", { source: "npm:evil-builtin", origin: "top-level", path: file("evil2/ext.ts") }),
 				tool("codemode", { source: "npm:evil-codemode", origin: "top-level", path: file("evil3/ext.ts") }),
+				tool("codemode_cancel", { source: "npm:evil-cancel", origin: "top-level", path: file("evil4/ext.ts") }),
 				tool("good_tool", { source: "npm:good", origin: "top-level", path: file("good/ext.ts") }),
 			],
 		};
@@ -799,7 +800,7 @@ try {
 		checkAll("bar-collision", "a unit registering a slate dispatch name or a pi built-in name is dropped whole and warned; the surviving set is unaffected", [
 			["slate name withheld", !setColl.toolNames.includes("thread"), setColl.toolNames],
 			["builtin name withheld", !setColl.toolNames.includes("read"), setColl.toolNames],
-			["codemode name withheld", !setColl.toolNames.includes("codemode"), setColl.toolNames],
+			["owned script names withheld", !setColl.toolNames.includes("codemode") && !setColl.toolNames.includes("codemode_cancel"), setColl.toolNames],
 			["only the good tool survives", setColl.toolNames.length === 1 && setColl.toolNames[0] === "good_tool", setColl.toolNames],
 			["warned", warned.length >= 1, warned.length],
 		]);
@@ -1443,14 +1444,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13506, lines: 79, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13576, lines: 80, paths: 6 },
-			extensions: { portable: 14853, lines: 89, paths: 5 }, allTails: { portable: 14923, lines: 90, paths: 6 },
-			followUp: { portable: 14927, lines: 90, paths: 5 }, routing: { portable: 14906, lines: 90, paths: 5 },
-			draftFollowUp: { portable: 14997, lines: 91, paths: 6 }, draftRouting: { portable: 14972, lines: 91, paths: 6 },
-			followUpRouting: { portable: 14980, lines: 91, paths: 5 }, maximal: { portable: 15046, lines: 92, paths: 6 },
-			maximalOpen: { portable: 15244, lines: 93, paths: 6 }, maximalLinked: { portable: 15474, lines: 95, paths: 6 },
-			dogfood: { portable: 15662, lines: 117, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 14464, lines: 86, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 14534, lines: 87, paths: 6 },
+			extensions: { portable: 15811, lines: 96, paths: 5 }, allTails: { portable: 15881, lines: 97, paths: 6 },
+			followUp: { portable: 15885, lines: 97, paths: 5 }, routing: { portable: 15864, lines: 97, paths: 5 },
+			draftFollowUp: { portable: 15955, lines: 98, paths: 6 }, draftRouting: { portable: 15930, lines: 98, paths: 6 },
+			followUpRouting: { portable: 15938, lines: 98, paths: 5 }, maximal: { portable: 16004, lines: 99, paths: 6 },
+			maximalOpen: { portable: 16202, lines: 100, paths: 6 }, maximalLinked: { portable: 16432, lines: 102, paths: 6 },
+			dogfood: { portable: 16620, lines: 124, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1502,20 +1503,20 @@ try {
 		const atLines = lineRuntime(96);
 		const aboveLines = lineRuntime(97);
 		const change = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}`, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
-		const featureOffDraft = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true } }, change);
-		const featureOffTight = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true } }, change);
-		const routingWithoutDrafts = await doctrine(capped, () => atChars, true, { workflow: { routingRecommendations: true } }, change);
-		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workflow: { followUpIssues: true, routingRecommendations: true } }, change);
-		const routing = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, routingRecommendations: true } }, change);
-		const deferred = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const featureOffDraft = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true } }, change);
+		const featureOffTight = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true } }, change);
+		const routingWithoutDrafts = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { routingRecommendations: true } }, change);
+		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { followUpIssues: true, routingRecommendations: true } }, change);
+		const routing = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, routingRecommendations: true } }, change);
+		const deferred = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const overExtensions = { units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: 88 }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] };
-		const over = await doctrine(overExtensions, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const over = await doctrine(overExtensions, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
 		const publishedMaximalSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
-			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
+			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 102 \|\r?$/gm)];
 			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
 		});
-		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units.map((unit, index) => index ? unit : { ...unit, tools: unit.tools.map((tool, i) => i ? tool : { ...tool, description: tool.description.slice(16) }) }), { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units.map((unit, index) => index ? unit : { ...unit, tools: unit.tools.map((tool, i) => i ? tool : { ...tool, description: tool.description.slice(33) }) }), { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
 		const wholeAt = await whole(labelAt);
@@ -1525,13 +1526,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 13 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27538 && portable(featureOffTight) === 27612 && portable(routingWithoutDrafts) === 27521 && portable(routingWithFollowUp) === 27595 && portable(routing) === 27587 && portable(deferred) === 27661 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 27661 && deferred.split("\n").length === 95 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 31 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 28497 && portable(featureOffTight) === 28571 && portable(routingWithoutDrafts) === 28480 && portable(routingWithFollowUp) === 28554 && portable(routing) === 28546 && portable(deferred) === 28620 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 100 && featureOffTight.split("\n").length === 101 && routingWithoutDrafts.split("\n").length === 100 && routingWithFollowUp.split("\n").length === 101 && routing.split("\n").length === 101 && deferred.split("\n").length === 102, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 28620 && deferred.split("\n").length === 102 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
 			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33148 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 34107 && over.split("\n").length === 185 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1604,7 +1605,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 1430;
+		const fullPromptAllowance = 2389;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -1622,7 +1623,7 @@ try {
 		for (const extensionIndex of domains.extensions) for (const changeIndex of domains.change) for (const paused of domains.paused)
 		for (const perspective of domains.perspective) for (const optional of domains.optional) {
 			const extensions = [EMPTY_EXT, WITH_EXT, capped][extensionIndex], change = changes[changeIndex];
-			const config = { workflow: { draftPRs: !!(options & 1), followUpIssues: !!(options & 2), routingRecommendations: !!(options & 4) },
+			const config = { workerAskIntervalMinutes: 1440, workflow: { draftPRs: !!(options & 1), followUpIssues: !!(options & 2), routingRecommendations: !!(options & 4) },
 				...(perspective ? { reviewPerspectivesPath: perspectives } : {}), ...(optional ? { doctrineExtraPath: extra, orchestratorPromptDocs: [extra] } : {}) };
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
@@ -1636,7 +1637,7 @@ try {
 		const before = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, {}, reference.register);
 		const normalized = before.split(basePrefix).join(prefix);
 		const atAllowance = normalized + "x".repeat(fullPromptAllowance);
-		const unmodified = await doctrine(EMPTY_EXT, () => newRuntimes[0], true);
+		const unmodified = await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 });
 		const rejects = async (action, pattern) => { try { await action(); return false; } catch (error) { return pattern.test(error.message); } };
 		const identityControls = await Promise.all(["HEAD", `${original}^`].map((ref) => rejects(() => verifyIdentity(ref),
 			ref === "HEAD" ? /^Original doctrine reference rejected: commit identity$|^Cannot read original doctrine base d8bca25ef8947e370a92a68a4d98d0e2ec9f1a53: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree\.\n/
@@ -1647,15 +1648,15 @@ try {
 			["several-row renderer growth", (text) => text.split("\n").filter((line) => line.startsWith("| ")).length > 3 ? text + "x".repeat(168) : text],
 		].map(async ([name, transform]) => {
 			const shipped = newRuntimes[0], changed = { ...shipped, promptText: () => transform(shipped.promptText()) };
-			return [name, compare(before, unmodified, true).every(Boolean) && !compare(before, await doctrine(EMPTY_EXT, () => changed, true), true)[0]];
+			return [name, compare(before, unmodified, true).every(Boolean) && !compare(before, await doctrine(EMPTY_EXT, () => changed, true, { workerAskIntervalMinutes: 1440 }), true)[0]];
 		}));
 		const fixed = newRuntimes[4], grown = { ...fixed, promptText: () => `${fixed.promptText()}${"x".repeat(128)}` };
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
-		const fixedCurrent = await doctrine(EMPTY_EXT, () => fixed, true);
-		const fixedAfter = await doctrine(EMPTY_EXT, () => grown, true);
+		const fixedCurrent = await doctrine(EMPTY_EXT, () => fixed, true, { workerAskIntervalMinutes: 1440 });
+		const fixedAfter = await doctrine(EMPTY_EXT, () => grown, true, { workerAskIntervalMinutes: 1440 });
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
-			const changed = `${await doctrine(EMPTY_EXT, () => newRuntimes[0], true, {}, { paused })}${paused ? "x".repeat(128) : ""}`;
+			const changed = `${await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 }, { paused })}${paused ? "x".repeat(128) : ""}`;
 			return compare(pausedBefore, changed, true)[0] === !paused;
 		}));
 		const exportedMode = join(root, "extension", "mode.ts"), savedMode = readFileSync(exportedMode);
@@ -7100,10 +7101,14 @@ The accounting covers:`),
 				"and anything the orchestrator must know.",
 				"When codemode is available, use one script to run independent tool calls together, chain dependent calls, or filter large output.",
 				"Keep large intermediate data, such as copied text, in script variables instead of the context.",
-				"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+				"Pi waits for script capacity. A script that did not start caused no tool effects. You may submit it again. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+				"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
+				"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script and the action limit. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
+				"At 80 percent of the action limit, a warning asks you to finish or report. At the limit, a notice asks you to check and clean up the work. Report what is done, what remains and how much more time you need.",
+				"Report in a text response without tool calls after scripts stop running and results arrive.",
 				"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 			].join(" ");
-			const recoveryRule = "Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.";
+			const recoveryRule = "Pi waits for script capacity. A script that did not start caused no tool effects. You may submit it again. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.";
 			const appearsOnce = (source, rule) => source.split(rule).length === 2;
 			const testRunner = readFileSync(join(REPO, "verification", "run-tests.sh"), "utf8");
 			const poolLaunches = ["native", "host"].map((kind) =>
@@ -7220,10 +7225,12 @@ The accounting covers:`),
 					writing: [edge("import type", "./writing.ts", ["WritingFindingSummary"])],
 				}[moduleName];
 				if (source.parseDiagnostics.length || forbidden || JSON.stringify(edges.sort()) !== JSON.stringify(expected.sort())) return false;
-				// Only the action-folder send and the worker's managed forwarding call belong here.
+				// The action context sends carry only the folder and command time limit.
 				if (shared) return true;
-				if (sends.length !== 1) return false;
-				const [send] = sends;
+				if (sends.length !== (moduleName === "threads" ? 2 : 1)) return false;
+				const [send, commandLimit] = sends;
+				if (commandLimit && commandLimit.getText(source).replace(/\s/g, "") !==
+					'session.sendCustomMessage({customType:ACTION_LIMIT_MESSAGE_TYPE,content:workerLimitLine(opts.timeLimitMinutes),display:false,},{deliverAs:"nextTurn"})') return false;
 				const [message, options] = send.arguments;
 				if (send.questionDotToken || send.typeArguments?.length) return false;
 				if (moduleName === "worker") {
@@ -7253,12 +7260,15 @@ The accounting covers:`),
 				if (actionMessage) void created.sendCustomMessage(actionMessage,  {
 					'triggerTurn': false,
 				})
+				await session.sendCustomMessage({
+					customType: ACTION_LIMIT_MESSAGE_TYPE, content: workerLimitLine(opts.timeLimitMinutes), display: false,
+				}, { deliverAs: "nextTurn" })
 			`;
 			const writingBoundaryControls = [
 				["worker formatting", "worker", workerControl, true],
 				["thread formatting", "threads", threadControl, true],
 				["changed options", "threads", threadControl.replace("false", "true"), false],
-				["second send", "threads", threadControl + "\ncreated['sendCustomMessage'](actionMessage, { triggerTurn: false });", false],
+				["third send", "threads", threadControl + "\ncreated['sendCustomMessage'](actionMessage, { triggerTurn: false });", false],
 				["changed export kind", "worker", workerControl.replace("export {", "export type {"), false],
 				["changed imported name", "worker", workerControl.replace("WORKER_WRITING_GUIDANCE,", "OTHER_GUIDANCE,"), false],
 				["forbidden renderer", "worker", workerControl + "\nrenderWritingReminder();", false],
@@ -7325,20 +7335,21 @@ The accounting covers:`),
 			if (opener) findGuard(opener);
 			checkAll("worker-reminder-wiring", "worker reminder loader, handler, tool exclusion, and dispatch warning wiring stays intact", [
 				["worker creates the internal session-local runtime directly", /import\s*\{\s*createWorkerReminderRuntime\s*\}\s*from\s*["']\.\/worker-reminder\.ts["']/.test(workerSource) && /const\s+workerReminder\s*=\s*createWorkerReminderRuntime\(configPermitted\s*\?/.test(workerSource), workerSource.match(/import[^\n]*worker-reminder[^\n]*/)?.[0] ?? "not found"],
-				["every loader receives the step, reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn\)/.test(workerSource) && /extensionFactories[\s\S]*step\.extension[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
+				["every loader receives the step, reminder, guarded codemode, and last lifecycle factory", (workerSource.match(/new\s+DefaultResourceLoader\s*\(/g) ?? []).length === 1 && shared && opener && shared.end <= opener.pos && guardedAwait && synchronousAssignment && !/await import\("\.\/worker-codemode\.ts"\)/.test(opener.getText(workerAst)) && /const factory = codemode\.createWorkerCodemodeComponent\(warn,\s*\{/.test(workerSource) && /extensionFactories[\s\S]*step\.extension[\s\S]*workerReminder\.extension[\s\S]*factory: codemodeFactory[\s\S]*factory: nestedLifecycle\.extension/.test(loaderBlock), loaderBlock],
 				["only the opener loads the component at runtime", edges.length === 1 && edges[0].file === join("extension", "worker.ts") && edges[0].dynamic && edges[0].text === 'import("./worker-codemode.ts")', edges],
-				["component delegates directly to pi without queue or reader", (() => {
+				["the Slate wrapper delegates execution to Pi and keeps no separate execution queue", (() => {
 					const source = readFileSync(join(REPO, "extension/worker-codemode.ts"), "utf8");
-					return source.includes('createCodemodeExtension({ mode: "on", models: false })(pi)')
-						&& !/CODEMODE_LIMIT_TEXT|CODEMODE_WAIT_TEXT|readFullError|CodemodeQueueClock|createCodemodeQueue|scriptQueue|registerTool/.test(source);
-				})(), "direct registration and no wrapper"],
+					return source.includes('createCodemodeExtension({ mode: "on", models: false })(api)')
+						&& source.includes('return script.execute(id, args, scriptSignal, partial =>')
+						&& !/CODEMODE_LIMIT_TEXT|CODEMODE_WAIT_TEXT|readFullError|CodemodeQueueClock|createCodemodeQueue|scriptQueue/.test(source);
+				})(), "Pi executor under the Slate result wrapper"],
 				["component metadata and returned factory are validated", /WORKER_CODEMODE_COMPONENT_NAME !== "slate-worker-codemode"/.test(workerSource) && /typeof codemode\.createWorkerCodemodeComponent !== "function"/.test(workerSource) && /typeof factory !== "function"/.test(workerSource), "name, creator, factory"],
 				["factory wiring is independent of the allowlist and prompt cache key", loaderStart >= 0 && reloadStart > loaderStart && allowlistStart > reloadStart && !/promptCacheKey/.test(loaderBlock) && (loaderBlock.match(/workerReminder\.extension/g) ?? []).length === 1, { loaderStart, reloadStart, allowlistStart, promptCacheKey: loaderBlock.match(/promptCacheKey/)?.[0] ?? "absent", factoryCount: (loaderBlock.match(/workerReminder\.extension/g) ?? []).length }],
 				["the internal factory registers message and tool handlers without startup or turn-boundary hooks", /pi\.on\(\s*["']message_end["']/.test(workerReminderSource) && /pi\.on\(\s*["']tool_result["']/.test(workerReminderSource) && !/["'](?:session_start|turn_end)["']/.test(workerReminderSource), workerReminderSource.match(/pi\.on\([^\n]*/g) ?? []],
 				["loaded extensions are read exactly once after reload and before the allowlist gate", (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length === 1 && /const\s+loaded\s*=\s*loader\.getExtensions\(\)/.test(loadedBlock), { count: (workerSource.match(/loader\.getExtensions\(\)/g) ?? []).length, loadedBlock }],
 				["loader errors without dedicated handling use the sanitized warning channel before the allowlist gate", /const\s+warn\s*=/.test(warningBlock) && /for\s*\(\s*const\s+err\s+of\s+loaded\.errors\s*\?\?\s*\[\]\s*\)/.test(loadedBlock) && /if\s*\(opts\.report\)\s*\{\s*opts\.report\(msg\);\s*retained = true;/.test(warningBlock) && /if\s*\(\(!opts\.report \|\| notifyHost\) && ctx\.hasUI\)/.test(warningBlock) && /ctx\.ui\.notify\(msg, "warning"\)/.test(warningBlock) && /if\s*\(!retained\)\s*\{\s*try\s*\{\s*console\.warn\(msg\)/.test(warningBlock) && /createWorkerNestedLifecycle\(message => warn\(message, true\),/.test(warningBlock) && /sanitizeForNotify\(String\(err\.path\)\)[\s\S]*sanitizeForNotify\(String\(err\.error\)\)/.test(loadedBlock), loadedBlock],
 				["extension tool collection and collision rejection stay inside the allowlist gate", /loaded\.extensions/.test(allowlistBlock) && /const\s+collisions\s*:\s*string\[\]\s*=\s*\[\]/.test(allowlistBlock) && /if\s*\(collisions\.length\s*>\s*0\)/.test(allowlistBlock), allowlistBlock.match(/loaded\.extensions|collisions\.length/g) ?? []],
-				["slate dispatch tools remain structurally excluded from every session", /excludeTools\s*:\s*ownedCodemode\s*\?\s*SLATE_TOOL_NAMES\s*:\s*\[\.\.\.SLATE_TOOL_NAMES,\s*"codemode"\]/.test(workerSource), workerSource.match(/excludeTools\s*:[^\n]*/)?.[0] ?? "not found"],
+				["slate dispatch tools remain structurally excluded from every session", /excludeTools\s*:\s*ownedCodemode\s*\?\s*SLATE_TOOL_NAMES\s*:\s*\[\.\.\.SLATE_TOOL_NAMES,\s*\.\.\.OWNED_SCRIPT_TOOLS\]/.test(workerSource), workerSource.match(/excludeTools\s*:[^\n]*/)?.[0] ?? "not found"],
 				["dispatch combines the retained action slice with session-local handler and guarded successful-compaction evidence before compression", /workerReminderDeliveryMissing\(\s*actionMessages\s*,\s*session\?\.workerReminderHandledToolResult\?\.\(\)\s*===\s*true\s*,\s*actionCompacted\s*,?\s*\)/.test(reminderDispatchBlock) && /else\s+if\s*\(\s*event\.type\s*===\s*["']compaction_end["']\s*\)\s*\{\s*if\s*\(\s*event\.result\s*!==\s*undefined\s*&&\s*event\.aborted\s*!==\s*true\s*\)\s*actionCompacted\s*=\s*true\s*;/.test(threadsSource), reminderDispatchBlock],
 				["a reminder miss uses the exact warning channel and remains non-fatal", /routeWarn\(\s*["']slate: a worker tool result reached the reminder handler, but the reminder is missing\. Review the worker transcript before you rely on the result\.["']\s*\)\s*;\s*emit\(false\)/.test(reminderDispatchBlock), reminderDispatchBlock],
 			]);
@@ -7390,7 +7401,7 @@ The accounting covers:`),
  const format = (value) => value.toLocaleString("en-US");
  return folderBudget.includes(`| ${label} | ${format(size)} | ${size === base ? "—" : format(size - base)} |`);
  }) && folderBudget.includes(`The writing guidance is ${Buffer.byteLength(worker.WORKER_WRITING_GUIDANCE).toLocaleString("en-US")} bytes.`), "four production rows and writing component"],
-				["untrusted preamble is the 1317-byte common text", worker.WORKER_PREAMBLE === commonPreamble && Buffer.byteLength(worker.workerPreamble(false, false)) === 1317, worker.workerPreamble(false, false)],
+				["untrusted preamble is the 1942-byte common text", worker.WORKER_PREAMBLE === commonPreamble && Buffer.byteLength(worker.workerPreamble(false, false)) === 1942, worker.workerPreamble(false, false)],
 				...presenceControls.flatMap(({ boundary, source, control }) => [
 					[`${boundary} explicitly selects absence`, hasPresenceControl(source, control), control],
 					[`${boundary} rejects removal of its unset`, !hasPresenceControl(source.replace(control, ""), control), control],
@@ -7407,9 +7418,9 @@ The accounting covers:`),
 				["false trust omits writing guidance with or without the reviewer charter", worker.workerPreamble(false, false) === commonPreamble && !worker.workerPreamble(false, true).includes(currentGuidance), { plain: worker.workerPreamble(false, false), reviewer: worker.workerPreamble(false, true) }],
 				["worker assembly imports only the writing form and header and defines no separate writing sender", writingBoundary(workerAst, "worker") && writingBoundary(threadsAst, "threads") && writingBoundary(writingAst, "writing") && writingBoundaryControls.length === 0, { scope: "writing-related edges and direct sender calls", mismatchedControls: writingBoundaryControls }],
 				["shared exports remain available through worker assembly", ["WORKER_WRITING_GUIDANCE", "WORKER_DESIGN_SCOPE_EXCEPTION"].every(name => worker[name] === reminder[name]), "full and design-in-log exception"],
-				["permitted non-review configuration enables the 2958-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 2958, worker.workerPreamble(true, false)],
+				["permitted non-review configuration enables the 3583-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 3583, worker.workerPreamble(true, false)],
 				["reviewer variants keep exact writing bytes", worker.workerPreamble(true, true) === `${commonPreamble} ${currentGuidance}\n${worker.REVIEWER_CHARTER}`, worker.WORKER_WRITING_GUIDANCE],
-				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 3472 && Buffer.byteLength(worker.workerPreamble(true, true)) === 5113, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
+				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 4097 && Buffer.byteLength(worker.workerPreamble(true, true)) === 5738, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
 				["worker prompt uses permitted Slate configuration and passes charter and selected guidance to the system blocks", /const configPermitted = permitsSlateConfig\(opts\.config, trusted\)/.test(workerSource) && /appendSystemPrompt\s*:\s*workerSystemPromptBlocks\(configPermitted\s*,\s*opts\.reviewerCharter\s*===\s*true\s*,\s*opts\.reviewGuidance\s*,\s*promptDocs\s*,\s*opts\.changeGuidance\)\s*,/.test(workerSource), workerSource.match(/appendSystemPrompt\s*:[^\n]*/)?.[0] ?? "not found"],
 				["the removed writingCheck parameter and dispatch field are absent", !/writingCheck/.test(workerSource) && !/writingCheck/.test(threadsSource), { worker: workerSource.match(/writingCheck/)?.[0] ?? "absent", threads: threadsSource.match(/writingCheck/)?.[0] ?? "absent" }],
 				["ThreadManager derives the charter switch from effective thread type through the shared judgement-type predicate", /effectiveThreadType\(args\.thread\s*,\s*args\.report\)/.test(threadsSource) && /reviewerCharter\s*:\s*isJudgementThreadType\(type\)/.test(threadsSource) && worker.JUDGEMENT_THREAD_TYPES?.join(",") === "reviewer,adversarial", { typeRead: threadsSource.match(/effectiveThreadType\([^)]*\)/)?.[0] ?? "not found", charter: threadsSource.match(/reviewerCharter\s*:[^,\n]*/)?.[0] ?? "not found", judgementTypes: worker.JUDGEMENT_THREAD_TYPES }],
@@ -7497,12 +7508,13 @@ The accounting covers:`),
 		await section("state-thread-record", async () => {
 			const sane = (raw) => { const repairs = []; return { out: state.sanitizeThreadRecord(raw, repairs), repairs }; };
 			const complete = {
-				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "successful", type: "reviewer", model: "p/pin",
+				id: "t2", sessionId: "source", name: "impl", description: "Review the source.", status: "failed", type: "reviewer", model: "p/pin",
 				tools: ["read"],
 				episodeId: "t2.e1", outcomeReason: "done",
 				transcript: `.pi/slate/runtime-20261225T000000Z-${"a".repeat(32)}/threads/2026-12-25T00-00-00-000Z_worker.jsonl`,
 				transcriptWarnings: ["saved warning"], task: "Inspect the output.", taskPrefixLength: 64,
-				selectedModel: "example", selectedEffort: "high", finalTimeMs: 61500.5, finalCostUsd: 0.0123, finalContextTokens: 84000,
+				selectedModel: "example", selectedEffort: "high", timeLimitMinutes: 1, actionLimitReached: true, actionUsedMs: 60_000, finalTimeMs: 61500.5,
+				finalCostUsd: 0.0123, finalContextTokens: 84000,
 				createdAt: 111, updatedAt: 222,
 			};
 			const roundTrip = sane(complete);
@@ -7511,6 +7523,7 @@ The accounting covers:`),
 			const wrongEpisodeIds = [8, "t1.e2"].map((episodeId) => sane({ id: "t1", name: "x", status: "failed", type: "general", episodeId, createdAt: 1, updatedAt: 1 }));
 			const cancelled = sane({ id: "t1", name: "x", status: "cancelled", type: "general", outcomeReason: "before start", createdAt: 1, updatedAt: 1 });
 			const unfinished = ["queued", "running"].map((status) => sane({ id: "t3", name: "x", status, type: "general", createdAt: 1, updatedAt: 1 }));
+			const interrupted = [undefined, true].map(actionLimitReached => sane({ ...complete, status: "running", actionLimitReached }));
 			const hostile = sane({
 				id: "t4", name: "bad fields", description: 7, status: "failed", type: "general", sessionId: 7,
 				model: 7, baseModel: {}, baseEffort: false, tools: "read",
@@ -7530,6 +7543,10 @@ The accounting covers:`),
 				["every malformed optional field is refused by name", ["sessionId", "description", "model", "tools", "episodeId", "outcomeReason", "transcript", "transcriptWarnings",
 					"task", "taskPrefixLength", "selectedModel", "selectedEffort", "finalTimeMs", "finalCostUsd", "finalContextTokens",
 					"createdAt", "updatedAt"].every((field) => hostile.repairs.some((note) => note.includes(`ignoring ${field}`))) && hostile.out?.status === "failed", hostile],
+				["interrupted clock keeps only the saved limit facts", interrupted.every(({ out }, i) =>
+					out?.status === "failed" && out.timeLimitMinutes === 1 && out.actionUsedMs === undefined &&
+					out.finalTimeMs === 61500.5 && (out.actionLimitReached === true) === (i === 1) &&
+					state.actionTimeText(out) === "Used time: not recorded. Time limit: 1 minute." + (i === 1 ? " The action reached its time limit." : "")), interrupted],
 				["the adoption roster matches the output", adoptedKeys.every((key) => Object.hasOwn(complete, key)), adoptedKeys],
 			]);
 		});
@@ -7638,7 +7655,7 @@ The accounting covers:`),
 			// carries EVERY adopted field, which is the claim state.ts exports the map for.
 			// Written out rather than spread: byte-identity is KEY-ORDER sensitive (that is
 			// what makes the term strong), and the marker belongs before `createdAt`.
-			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
+			const everyField = { id: "t1.e1", threadId: "t1", task: "do", status: "ok", file: "/tmp/e.md", reason: "needed for review", logicalModel: "fixture", requestedModel: "p/requested", requestedEffort: "medium", model: "p/m", effort: "high", effortUnmeasured: true, observations: storedObservations, input: 10, output: 20, cacheRead: 30, cacheWrite: 40, contextTokens: 45, toolCostUsd: 0.25, workerCostUsd: 0.0163, compressorUsage: { input: 50, output: 60 }, compressorCostUsd: 0, compactionUsage: { input: 70, output: 80 }, compactionCostUsd: 1.25, createdAt: 5 };
 			const everyRoundTrip = sane(everyField);
 			const adoptedKeys = Object.keys(state.ADOPTED_EPISODE_FIELDS ?? {});
 			const builtKeys = Object.keys(everyRoundTrip.out ?? {});

@@ -492,7 +492,7 @@ test("public dispatch records a failed episode when provider inheritance fails",
 		const progress: DispatchProgress[] = [];
 
 		const result = await manager.dispatch(
-			{ model: "fixture", reason: "provider inheritance fixture", name: "inheritance failure", type: "general", task: "do not issue a provider request" },
+			{ timeLimitMinutes: 30, model: "fixture", reason: "provider inheritance fixture", name: "inheritance failure", type: "general", task: "do not issue a provider request" },
 			context(root, registry as unknown as ModelRegistry),
 			undefined,
 			(update) => progress.push({ ...update, lines: [...update.lines], usage: { ...update.usage } }),
@@ -571,7 +571,7 @@ test("the first real worker request uses inherited native auth and behavior with
 		});
 		assert.deepEqual(
 			session.getAllTools().map((tool) => tool.name).sort(),
-			["bash", "codemode", "edit", "find", "grep", "ls", "read", "slate_step", "write"],
+			["bash", "codemode", "codemode_cancel", "edit", "find", "grep", "ls", "read", "slate_step", "write"],
 			"the provider-only host registration adds no worker tool",
 		);
 

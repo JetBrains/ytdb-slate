@@ -151,7 +151,23 @@ Slate does not claim all-mode detection of a continuation that never starts.
 
 ## Worker extensions (`workerExtensions`)
 
-By default worker threads load no project or discovered extensions. Slate supplies three internal worker components: reminder, nested-call lifecycle, and codemode. The lifecycle component joins admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. If codemode cannot load, the worker runs without it and reports a warning. A worker extension can deactivate codemode without a warning. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
+By default worker threads load no project or discovered extensions. Slate supplies four internal worker components: step tool, reminder, nested-call lifecycle, and codemode. The lifecycle and codemode components join admitted nested tool calls before action settlement completes. Codemode is a pi tool that runs JavaScript that calls other tools. An action fails before its task unless both Slate script tools are active. If a worker extension later turns `codemode` off, Slate warns in the action result. After top-level tool results reach the reminder handler, the component tells the worker to issue independent tool calls in one turn. It sends the reminder once for each such turn. The reminder persists in the worker transcript and stays hidden from the user in the normal terminal interface. These components do not depend on project trust.
+
+Slate sends background script results as hidden messages. Slate marks script text as data and separates it from instructions.
+While a script runs, Slate can also send the worker a hidden progress message, called a heartbeat.
+A heartbeat shows the names, short arguments and recent output lines of the script's running tool calls.
+The script might have removed that text from its result.
+Slate does not remove credentials or other private text from a heartbeat.
+Slate marks the text as data and limits each heartbeat to 4,096 bytes.
+The worker transcript keeps heartbeats. Slate leaves heartbeat messages out of the text that it summarizes into an episode.
+When Pi compacts the worker history, its summary can still repeat their content.
+Workers can call `bash` only from an owned script and only while `bash` is active.
+On Linux and macOS, Slate attempts to stop processes that still descend from a cancelled shell.
+Slate warns if it cannot complete the process tree search.
+This stop does not confine commands or guarantee that all processes end.
+On Windows, a cancelled Git Bash command can survive without a warning.
+See [Action concurrency and script workers](configuration.md#action-concurrency-and-script-workers) for the concurrency limits.
+The [action time limit](configuration.md#action-time-limit) cancels running scripts that have no earlier cancellation claim. Direct tools continue at the limit. Slate stops managed work at the end of five fixed minutes of spare time. Slate cannot interrupt code that blocks the Pi process until that code yields.
 
 A script run by Slate's `codemode` tool can itself call only active tools. Another tool it calls, such as a Model Context Protocol (MCP) gateway, may forward to a deferred tool.
 
@@ -165,7 +181,7 @@ This key is a list of regex patterns that select extensions the **host session h
 
 Every worker then gets the fetch and web-search tools **on top of** `workerTools` (and on top of the per-dispatch `tools` argument of the `thread` tool — those two govern the built-in tools only). The orchestrator itself does **not** gain these tools — orchestrator mode keeps its restricted set — but its doctrine gains a rule naming each whitelisted extension and its tools, so it knows what it can delegate.
 
-For project and discovered extensions, pi's discovery, project-trust gating, and dedup remain the only ingress. A worker cannot load a whitelisted extension that the host is not running. An extension that registers no tools cannot be whitelisted. A host started with extensions disabled offers nothing to whitelist. Slate loads its three internal components separately. Slate withholds any host extension unit that registers `codemode`. The `workerTools` and dispatch `tools` lists select built-in tools only. Neither list limits the owned codemode tool.
+For project and discovered extensions, pi's discovery, project-trust gating, and dedup remain the only ingress. A worker cannot load a whitelisted extension that the host is not running. An extension that registers no tools cannot be whitelisted. A host started with extensions disabled offers nothing to whitelist. Slate loads its four internal components separately. Slate withholds any host extension unit that registers `codemode` or `codemode_cancel`. The `workerTools` and dispatch `tools` lists select built-in tools only. Neither list limits the two owned script tools.
 
 **What to know before whitelisting** — it reaches past Slate's isolation, so it is an operator decision:
 

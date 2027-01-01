@@ -20,11 +20,11 @@ const PROFILE = process.env.SLATE_WORKER_REMINDER_PROFILE ?? "normal";
 const THRESHOLD = PROFILE === "threshold" || PROFILE === "handler" || PROFILE.startsWith("compact-");
 const LENGTH_CADENCE = PROFILE === "length-cadence";
 const OVERFLOW = PROFILE === "overflow" || PROFILE === "overflow-disabled" || PROFILE === "length" || LENGTH_CADENCE;
-const INPUT_BUDGET = 3628;
-const OVERFLOW_ERROR = "context_length_exceeded: canary request exceeds 3628 test tokens";
+const INPUT_BUDGET = 3885;
+const OVERFLOW_ERROR = `context_length_exceeded: canary request exceeds ${INPUT_BUDGET} test tokens`;
 const QUEUED_GUIDANCE = "CANARY_EARLIER_GUIDANCE_51c824";
 const HANDLER_GUIDANCE = "CANARY_COMPACTION_FOLLOW_UP_51c824";
-const WORKER_SUCCESS = "WORKER_REMINDER_CONTINUATION_OK_51c824" + (THRESHOLD ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
+const WORKER_SUCCESS = "WORKER_REMINDER_CONTINUATION_OK_51c824" + (THRESHOLD ? "\n" + "Saved final answer. ".repeat(30).trimEnd() : "");
 const HANDLER_SUCCESS = WORKER_SUCCESS + "\nExact handler follow-up answer.";
 const HOST_SUCCESS = "WORKER_REMINDER_DISPATCH_OK_51c824";
 const REMINDER_TYPE = "slate-worker-reminder";
@@ -39,20 +39,14 @@ function compressedEpisode(texts: string[]) {
 		const position = input.indexOf(marker);
 		return ["- " + input.slice(position, position + marker.length)];
 	}).join("\n");
-	return `## Intent
-Complete the deterministic worker reminder canary action.
-
-## Actions Taken
-- Read both independent canary fixtures in one tool-bearing turn.
+	return `## Outcome
+The worker read both independent canary fixtures.
 
 ## Key Findings
 ${findings}
 
-## Artifacts Changed
-None.
-
-## Open Issues
-None.`;
+## Steps
+- Read both independent canary fixtures in one tool-bearing turn.`;
 }
 
 const evidence: { calls: Array<{ kind: string; ordinal: number; provider: string; model: string; context: ReturnType<typeof snapshot> }>; registrations: { host: number; runtime: number }; expected: Record<string, string> } = { calls: [], registrations: { host: 0, runtime: 0 }, expected: { API, PROVIDER, MODEL, WORKER_TASK, WORKER_SUCCESS, HOST_SUCCESS, REMINDER_TYPE, REMINDER_TEXT } };
@@ -110,6 +104,7 @@ function countedBytes(value: unknown) {
 
 function snapshot(context: TranscriptContext) {
 	return {
+		systemPrompt: getCurrentSystemPrompt(context.messages),
 		tools: getCurrentTools(context.messages).map((tool) => tool.name),
 		messages: context.messages.map((item) => {
 			const value = item as unknown as Record<string, unknown>;
@@ -127,10 +122,11 @@ function snapshot(context: TranscriptContext) {
 }
 
 function classify(context: TranscriptContext) {
-	if (getCurrentSystemPrompt(context.messages)?.startsWith("You are a context summarization assistant.")) return "summary";
+	const systemPrompt = getCurrentSystemPrompt(context.messages);
+	if (systemPrompt?.startsWith("You are a context summarization assistant.")) return "summary";
+	if (systemPrompt?.startsWith("You are the **Episode Compressor**")) return "compressor";
 	const texts = context.messages.map((item) => textOf(item?.content));
 	const tools = getCurrentTools(context.messages).map((tool) => tool.name);
-	if (texts.some((text) => text.includes("You are compressing one completed action of a worker thread"))) return "compressor";
 	if (tools.includes("thread")) return "orchestrator";
 	if (texts.some((text) => text.includes(WORKER_TASK) || text === HANDLER_GUIDANCE || text.startsWith("Reminder: ALL INDEPENDENT TOOL CALLS") ||
 		(OVERFLOW && text.startsWith("The conversation history before this point was compacted") && text.includes("WORKER_HISTORY_SUMMARY_51c824")))) return "worker";
@@ -146,15 +142,27 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	const kind = classify(context);
 	const prior = evidence.calls.filter((call) => call.kind === kind).length;
 	const texts = context.messages.map(item => textOf(item.content));
+	const system = getCurrentSystemPrompt(context.messages) ?? "";
+	if ((kind === "worker" || kind === "compressor") &&
+		[system, ...texts].some(text => text.includes("Ask before long work:"))) {
+		throw new Error("The main session rule entered a worker or compressor request.");
+	}
 	evidence.calls.push({ kind, ordinal: prior + 1, provider: model.provider, model: model.id, context: snapshot(context) });
 	persist();
 
 	if (kind === "orchestrator" && prior === 0) {
+		if (!system.includes("Ask before long work:") || !system.includes("the total exceeds 75 minutes") ||
+			!system.includes("If an ended worker\x27s used time is not recorded, use its full limit. If its clock did not start, use zero.") ||
+			!system.includes("Start only workers that the user permits.") ||
+			!system.includes("give the user a notice and do not wait. Ask instead if a question is due.")) {
+			throw new Error("The dispatch request is missing the configured long work rule.");
+		}
 		return completedStream(message(model, [{
 			type: "toolCall",
 			id: "worker-reminder-thread-call",
 			name: "thread",
 			arguments: {
+				timeLimitMinutes: 30,
 				name: "worker-reminder-canary",
 				type: "general",
 				task: WORKER_TASK,

@@ -13,6 +13,7 @@ import { SHIPPED_LOGICAL_MODELS } from "../extension/logical-model-definitions.t
 import { registerSlateMode } from "../extension/mode.ts";
 import { BLAST_RADIUS_DOC, CHANGE_RECORDS_DOC, DESIGN_PRINCIPLES_DOC, PR_PUBLISHING_DOC, RECURSIVE_WORKFLOW_DOC, REVIEW_RULES_DOC, TRACK_WORKFLOW_DOC, WRITING_GUIDANCE_DOC } from "../extension/paths.ts";
 import { SlateStore, type SlateConfig } from "../extension/state.ts";
+import { createHandoffTool } from "../extension/tools.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 import { DESIGN_REQUIREMENTS, renderWritingReminder, WRITING_REQUIREMENTS } from "../extension/writing-reminder.ts";
 
@@ -138,13 +139,13 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 13506, lines: 79, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 14464, lines: 86, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 15046, lines: 92, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 16004, lines: 99, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 15474, lines: 95, paths: 6 });
-  assert.ok(metric(linked).portable * 1.05 < 27664);
+  assert.deepEqual(metric(linked), { portable: 16432, lines: 102, paths: 6 });
+  assert.ok(metric(linked).portable * 1.05 < 28624);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
 });
@@ -221,7 +222,7 @@ test("every declared doctrine composition fits the original production hook", { 
   const perspectives = join(scratch, "comparison-perspectives.md"), extra = join(scratch, "comparison-extra.md");
   writeFileSync(perspectives, "Project perspective.");
   writeFileSync(extra, "Optional doctrine content.");
-  const fullPromptAllowance = 1430;
+  const fullPromptAllowance = 2389;
   const comparison = (before: string, after: string, fullPrompt: boolean, allowance = fullPromptAllowance): boolean[] => {
     const reduction = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
     return [reduction >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -734,6 +735,37 @@ test("untrusted follow-up issue configuration leaves doctrine byte-identical", {
   assert.doesNotMatch(enabled, /After review, ask the user which review suggestions become tracker issues\./);
 });
 
+test("an accepted handoff response carries no long work rule", async () => {
+  const tools: Parameters<ExtensionAPI["registerTool"]>[0][] = [];
+  const api = { getAllTools: () => tools, getActiveTools: () => ["handoff"], registerTool: (definition: typeof tools[number]) => tools.push(definition) };
+  let accepted = false;
+  createHandoffTool(api as unknown as ExtensionAPI, () => { accepted = true; }).setEnabled(true);
+  assert.equal(tools.length, 1);
+  const result = await tools[0]!.execute("call", { brief: "Keep the plan." }, undefined, undefined,
+    {} as Parameters<typeof tools[number]["execute"]>[4]);
+  assert.equal(accepted, true);
+  assert.equal(result.terminate, true);
+  assert.doesNotMatch(JSON.stringify(tools), /Ask before long work:|At a handoff, state the total/);
+  assert.doesNotMatch(JSON.stringify(result.content), /Ask before long work:|At a handoff, state the total/);
+});
+
+test("the long work rule is exact and last in permitted doctrine", async () => {
+  const expected = (minutes: number) => `Ask before long work:
+   - A piece of work is one task and all its workers. A review, a repair after a review and a new task are separate pieces.
+   - Before you start workers, add the used time of ended workers and the full limits of all others, including new ones. If an ended worker's used time is not recorded, use its full limit. If its clock did not start, use zero.
+   - Ask the user first if the total exceeds ${minutes} minutes, if you asked before about this work, or if you do not know a limit or whether you asked. Start only workers that the user permits.
+   - Before a worker continues work that reached its limit, give the user a notice and do not wait. Ask instead if a question is due.
+   - Each question or notice names the task, the used time, a reached limit, each new worker with its limit, the work done, the work left and the reason.
+   - At a handoff, state the total for each unfinished piece of work, whether you asked and the answer.`;
+  for (const minutes of [120, 1440]) {
+    const actual = await renderDoctrine(undefined, { workerAskIntervalMinutes: minutes });
+    const rules = actual.trimEnd().split(/\n\d+\. /);
+    assert.equal(rules.at(-1), expected(minutes));
+    assert.equal(actual.split("Ask before long work:").length, 2);
+  }
+  assert.doesNotMatch(await renderDoctrine(undefined, { workerAskIntervalMinutes: 1440 }, false), /Ask before long work:/);
+});
+
 test("writing doctrine is active for trusted projects regardless of ignored writing keys", { timeout: 5000 }, async () => {
   const doctrine = await renderDoctrine(undefined, { writing: { check: false, remind: false } });
   const absent = await renderDoctrine(undefined);
@@ -792,7 +824,7 @@ test("writing doctrine is active for trusted projects regardless of ignored writ
   const interaction = (source: string, heading: string, indent: string) => {
     const sections = source.split(heading + "\n");
     assert.equal(sections.length, 2);
-    return sections[1]!.split("\n\n")[0]!.split("\n").map((line) => {
+    return sections[1]!.split(/\n\n|\n\d+\. /)[0]!.split("\n").map((line) => {
       assert.ok(line.startsWith(indent + "- "));
       return line.slice(indent.length);
     });
@@ -996,6 +1028,7 @@ Give goal, thread states with episode ids and next actions.`;
     const paused = await renderDoctrine(undefined, {}, true, true, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, registerSlateMode, reason);
     assert.ok(paused.startsWith(running));
     const addendum = paused.slice(running.length);
+    assert.doesNotMatch(addendum, /Ask before long work:|At a handoff, state the total/);
     assert.deepEqual([addendum.length, addendum.split("\n").length], reason === "context-budget" ? [496, 12] : [485, 13]);
     assert.doesNotMatch(addendum, /\/slate handoff|new session|fresh session/);
     assert.equal(addendum, expected + (reason === "context-budget"

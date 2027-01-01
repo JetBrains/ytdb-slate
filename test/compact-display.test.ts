@@ -3,11 +3,13 @@ import test from "node:test";
 import ts from "typescript";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
+import { compressEpisode, createCompletedFactRecorder } from "../extension/episodes.ts";
+import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { slateLogRequest } from "../extension/slate-log.ts";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initTheme, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { initTheme, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, Text, TuiMainScreen, visibleWidth, type Terminal } from "@earendil-works/pi-tui";
 import slateExtension from "../extension/index.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "../extension/tools.ts";
@@ -1083,6 +1085,45 @@ test("failure reasons prefer diagnostics then tool failure then meaningful episo
   assert.equal(state.failureReason, "Provider unavailable");
 });
 
+test("a failed row shows the first issue from a new-format episode", () => {
+  const state = new ActionDisplayProgress();
+  state.failed(undefined, [
+    "## Outcome", "The assigned task failed.", "", "## Objective", "Check the build.",
+    "", "## Failed Attempts", "npm test returned exit 1.", "", "## Open Issues",
+    "The check could not start.", "A second issue.", "", "## Continuation", "Start the service.",
+  ].join("\n"));
+  assert.equal(output(renderCompactResult("thread", { details: { ...state.details(), status: "failed" } }, { expanded: false }, theme)),
+    "✗ failed\n  The check could not start.");
+});
+
+test("a failed fallback row shows the unknown reason before task and worker issues", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "slate-fallback-row-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const runtime = createLogicalRuntime({ trusted: true });
+  const admission = runtime.admit();
+  assert.ok(admission);
+  const recorder = createCompletedFactRecorder();
+  recorder.addAssistant("## Open Issues\nWORKER ISSUE", "stop");
+  const frozen = recorder.freeze();
+  const result = await compressEpisode({
+    ctx: { cwd, modelRegistry: { getAvailable: () => [] } } as unknown as ExtensionContext, episodeId: "t7.e1", threadId: "t7", threadName: "fallback",
+    task: "Check the build.\n\n## Open Issues\nTASK ISSUE", status: "failed",
+    messages: [], completedFacts: frozen,
+    observations: { stored: false, reason: "no-final-message", grammar: "absent" },
+    logicalRuntime: runtime, admission, retryPolicy: { enabled: true, maxRetries: 0, baseDelayMs: 0 },
+  });
+  assert.equal(result.compressor, "(uncompressed fallback)");
+  assert.match(result.text, /The bounded completed result was retained\./);
+  const state = new ActionDisplayProgress();
+  state.failed(undefined, result.text);
+  const row = renderCompactResult("thread", { details: { ...state.details(), status: "failed" } }, { expanded: false }, theme);
+  assert.equal(output(row), "✗ failed\n  The failure reason is unknown.");
+  assert.match(result.text, /\n\n## Open Issues\nThe failure reason is unknown\.\n\n## Intent\n/);
+  assert.equal(result.text.match(/^## Open Issues$/gm)?.length, 3);
+  assert.match(result.text, /## Open Issues\nTASK ISSUE/);
+  assert.ok(result.text.endsWith(`${frozen.text}\n`));
+});
+
 test("expanded rows do not read undisplayed progress lines", () => {
   for (const bad of [42, null, {}, undefined]) {
     const lines = [...Array<string>(100).fill("progress"), bad];
@@ -1122,7 +1163,7 @@ test("registered thread forwards failed terminal progress and final display meta
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
-  const result = await tool.execute("call", { type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", reason: "test" }, undefined, (update) => {
+  const result = await tool.execute("call", { timeLimitMinutes: 30, type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", reason: "test" }, undefined, (update) => {
     updates++;
     assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));

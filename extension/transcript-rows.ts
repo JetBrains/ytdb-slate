@@ -507,10 +507,11 @@ export class TranscriptRows {
 			const raw = typeof msg.content === "string" ? msg.content :
 				messageBlocks(msg.content).map(block => string(block.text)).join("\n");
 			const prefix = this.taskPrefixLength;
-			const hasPrefix = !this.taskRow && wrapped && prefix && prefix < raw.length &&
-				raw.slice(prefix - heading.length, prefix) === heading;
+			const hasPrefix = !this.taskRow && prefix && prefix < raw.length &&
+				(task === undefined || transcriptText(raw.slice(prefix)) === task);
 			if (hasPrefix) {
-				this.plain(transcriptText(raw.slice(0, prefix - heading.length)).trimEnd());
+				const end = raw.slice(0, prefix).endsWith(heading) ? prefix - heading.length : prefix;
+				this.plain(transcriptText(raw.slice(0, end)).trimEnd());
 				taskText = transcriptText(raw.slice(prefix));
 			} else if (!this.taskRow && task !== undefined && wrapped && text.endsWith(heading + task)) {
 				this.plain(text.slice(0, -heading.length - task.length).trimEnd());

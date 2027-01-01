@@ -287,16 +287,21 @@ test("real SDK summary generation crosses the worker request contract once", { t
 
 test("the request owner records an attempted refused request and keeps caller cancellation separate", { timeout: 5000 }, () => {
   const missing = createWorkerRequestContract();
+  assert.equal(missing.requestStarted(), false);
   assert.throws(
     () => missing.accept(model(), undefined, undefined, () => "no expectation exists"),
     (error: Error) => error.message === WORKER_REQUEST_CONTRACT_ERROR,
   );
   assert.equal(missing.refusal(), WORKER_REQUEST_CONTRACT_ERROR, "a request without a current expectation is a refusal");
 
+  assert.equal(missing.requestStarted(), false);
+
   const drifted = createWorkerRequestContract();
   drifted.expect({ provider: "openai", model: "test-model", effort: "off" });
   assert.equal(drifted.refusal(), undefined);
+  assert.equal(drifted.requestStarted(), false);
   drifted.accept(model(), undefined, undefined, () => "accepted before the refusal");
+  assert.equal(drifted.requestStarted(), true);
   assert.throws(() => drifted.accept({ ...model(), id: "drift" }, undefined, undefined, () => "must not run"));
   assert.equal(drifted.refusal(), WORKER_REQUEST_CONTRACT_ERROR, "a drifted request is a refusal");
   // The corrected route is the exact pair the owner now expects. The first
