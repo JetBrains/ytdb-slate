@@ -49,8 +49,9 @@ Without a chat, Slate reports the result through the console.
 Slate does not save the terminal notices in session history.
 For a normal reset, Slate also saves a hidden report of each reset warning or failure for the model to read.
 An export can contain a hidden report.
-A final step can fail after either command has reset the conversation.
-Use the reset message to check whether the reset took effect.
+Slate can warn that a final step failed after a successful reset.
+This warning does not mean that the reset failed.
+The reset stays in effect.
 
 | Outcome | What to do |
 | --- | --- |
