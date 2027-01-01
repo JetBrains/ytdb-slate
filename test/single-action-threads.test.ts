@@ -5847,6 +5847,34 @@ test("a prompt rejection checks the deadline before it classifies recovery", { t
   assert.equal(result.thread.actionUsedMs, 361_000);
 });
 
+for (const elapsed of [59_999, 60_000, 60_001]) {
+  test(`a terminal prompt failure at ${elapsed} keeps the stop cause`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+    const causes: string[] = [];
+    let claims = 0;
+    f.opts.timeLimitMinutes = 1;
+    Object.assign(f.session, {
+      closeManagedOperations(cause: string) { causes.push(cause); },
+      workerScripts: {
+        claimAtLimit: () => { claims++; },
+        failure: () => undefined, recordedFailure: () => undefined,
+      },
+    });
+    f.prompt.run = async () => {
+      clock.set(elapsed);
+      throw new Error("terminal prompt failure");
+    };
+    const result = await f.start().terminal;
+    assert.equal(result.thread.actionUsedMs, elapsed);
+    assert.equal(Boolean(result.thread.actionLimitReached), elapsed >= 60_000);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(claims, 0);
+    assert.equal(causes[0], "stop");
+    assert.ok(!causes.includes("limit"));
+    assert.match(result.thread.outcomeReason ?? "", elapsed < 60_000 ? /The worker prompt threw without cancellation evidence/ : /terminal prompt failure/);
+  });
+}
+
 test("a new turn checks the deadline after withdrawing a standing normal end", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;

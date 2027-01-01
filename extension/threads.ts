@@ -1412,11 +1412,16 @@ export class ThreadManager {
 			if (!attemptsEnded) decide("stop", reason, sample);
 			if (!workerSettled && stopRecord?.kind !== "limit") abortWork("stop");
 		};
-		const checkDeadline = (elapsed = stopRecord || attemptsEnded ? null : used()) => {
+		const checkDeadline = (elapsed = stopRecord || attemptsEnded ? null : used(), terminalFailure?: string) => {
 			if (stopRecord || attemptsEnded || started === undefined) return;
 			if (signal?.aborted || this.teardownStarted) { stopAction(cancellationReason(), elapsed); return; }
 			if (elapsed === null) {
 				decide("failure", "Slate could not check the worker time limit.", null);
+				abortWork("stop");
+				return;
+			}
+			if (terminalFailure !== undefined && elapsed >= deadlineMs) {
+				decide("failure", terminalFailure, elapsed);
 				abortWork("stop");
 				return;
 			}
@@ -1905,7 +1910,7 @@ export class ThreadManager {
 			// transcript are retained. Only the continuation nudge is added.
 			const recoverySession = session;
 			const isAborted = () => {
-				checkDeadline();
+				checkDeadline(undefined, thrown && (outcome.diagnostics ?? "The worker prompt failed."));
 				return signal?.aborted === true || isTerminalEnd();
 			};
 			const initialAttempt = refusedBeforeRecovery !== undefined
