@@ -150,9 +150,12 @@ test("mode refresh keeps pause on the status line and does not add a widget in R
   store.save();
   const base = `${plain} ⋅ writing 0 fail, 0 style / 10 turns`;
   assert.deepEqual(statuses.at(-1), { key: "slate", text: base });
-  store.paused = true;
-  store.save();
-  assert.deepEqual(statuses.at(-1), { key: "slate", text: base.replace("slate: orchestrator", "slate: orchestrator ⋅ ⛔ PAUSED — run /slate handoff") });
+  for (const reason of ["context-budget", "adoption"] as const) {
+    store.pauseReason = reason;
+    store.paused = true;
+    store.save();
+    assert.deepEqual(statuses.at(-1), { key: "slate", text: base.replace("slate: orchestrator", "slate: orchestrator ⋅ ⛔ PAUSED — waiting for handoff") });
+  }
   store.paused = false;
   store.save();
   assert.deepEqual(statuses.at(-1), { key: "slate", text: base });
@@ -199,12 +202,15 @@ test("TUI status themes each segment and hides writing without showStatus", asyn
   store.save();
   const withWriting = `${base} ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>`;
   assert.deepEqual(statuses.at(-1), { key: "slate", text: withWriting });
-  store.paused = true;
-  store.save();
-  assert.deepEqual(statuses.at(-1), {
-    key: "slate",
-    text: `${label} ⋅ <bold><error>⛔ PAUSED</error></bold> — <warning>run /slate handoff</warning> ⋅ ${cost} ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>`,
-  });
+  for (const reason of ["context-budget", "adoption"] as const) {
+    store.pauseReason = reason;
+    store.paused = true;
+    store.save();
+    assert.deepEqual(statuses.at(-1), {
+      key: "slate",
+      text: `${label} ⋅ <bold><error>⛔ PAUSED</error></bold> — <warning>waiting for handoff</warning> ⋅ ${cost} ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>`,
+    });
+  }
 });
 
 function statusThemeFixture(initialTheme: "missing" | "null" | "getter" | "fg" | "styled", cwd: string | null = process.cwd()) {
@@ -360,7 +366,7 @@ hyperlinkStatusTest("TUI status links only the themed label", true, async () => 
   assert.equal(f.statuses.at(-1), linkedLabel(changeUrl) + COST);
   f.store.paused = f.writing.showStatus = true;
   f.store.save();
-  const pause = " ⋅ <bold><error>⛔ PAUSED</error></bold> — <warning>run /slate handoff</warning>";
+  const pause = " ⋅ <bold><error>⛔ PAUSED</error></bold> — <warning>waiting for handoff</warning>";
   assert.equal(f.statuses.at(-1), linkedLabel(changeUrl) + pause + COST + " ⋅ <dim>writing 0 fail, 0 style / 10 turns</dim>");
 });
 

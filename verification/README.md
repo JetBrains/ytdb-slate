@@ -1082,7 +1082,7 @@ sets.
   to check the first line and the remaining body text.
 
 Under `npm test`, the native process of `verification/run-tests.sh` runs
-`test/doctrine-contract.test.ts`. It checks the current trusted handoff and
+`test/doctrine-contract.test.ts`. It checks the handoff reset and
 retained-record privacy clauses for presence, exact counts, accepted framing
 and placement in their owner. It checks the handoff exception for presence.
 Three fabricated phrase rows use three distinct texts. Three fabricated owner
@@ -1250,31 +1250,27 @@ exact current production renders are:
 | fixture | paths | portable characters | lines |
 | --- | ---: | ---: | ---: |
 | shipped logical section | 0 | 7213 | 9 |
-| trusted shipped-default doctrine | 5 | 13473 | 79 |
+| trusted shipped-default doctrine | 5 | 13506 | 79 |
 | untrusted doctrine | 4 | 2707 | 33 |
-| draft pull requests, shipped policy | 6 | 13543 | 80 |
-| capped workers, shipped policy | 5 | 14820 | 89 |
-| draft plus capped workers | 6 | 14890 | 90 |
-| deferred issues plus capped workers | 5 | 14894 | 90 |
-| routing recommendations plus capped workers | 5 | 14873 | 90 |
-| draft plus deferred issues and capped workers | 6 | 14964 | 91 |
-| draft plus routing recommendations and capped workers | 6 | 14939 | 91 |
-| deferred issues plus routing recommendations and capped workers | 5 | 14947 | 91 |
-| canonical maximal baseline with all workflow options | 6 | 15013 | 92 |
-| maximal baseline with an open change | 6 | 15211 | 93 |
-| maximal baseline with source and legacy root log | 6 | 15441 | 95 |
-| dogfood config, extension roster, issue rule and project review | 6 | 15629 | 117 |
-| 19,400-character policy plus draft, source and legacy log | 6 | 27505 | 93 |
-| same policy plus draft and deferred issues, source and legacy log | 6 | 27579 | 94 |
-| same policy plus routing recommendations, source and legacy log | 5 | 27488 | 93 |
-| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27562 | 94 |
-| same policy plus draft and routing recommendations, source and legacy log | 6 | 27554 | 94 |
-| same boundary composition plus deferred issues | 6 | 27628 | 95 |
-| same boundary composition with same-session reset | 6 | 27661 | 95 |
-| trusted shipped-default doctrine with same-session reset | 5 | 13506 | 79 |
-| canonical maximal baseline with same-session reset | 6 | 15046 | 92 |
-| maximal baseline with source, legacy root log and same-session reset | 6 | 15474 | 95 |
-| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33115 | 178 |
+| draft pull requests, shipped policy | 6 | 13576 | 80 |
+| capped workers, shipped policy | 5 | 14853 | 89 |
+| draft plus capped workers | 6 | 14923 | 90 |
+| deferred issues plus capped workers | 5 | 14927 | 90 |
+| routing recommendations plus capped workers | 5 | 14906 | 90 |
+| draft plus deferred issues and capped workers | 6 | 14997 | 91 |
+| draft plus routing recommendations and capped workers | 6 | 14972 | 91 |
+| deferred issues plus routing recommendations and capped workers | 5 | 14980 | 91 |
+| canonical maximal baseline with all workflow options | 6 | 15046 | 92 |
+| maximal baseline with an open change | 6 | 15244 | 93 |
+| maximal baseline with source and legacy root log | 6 | 15474 | 95 |
+| dogfood config, extension roster, issue rule and project review | 6 | 15662 | 117 |
+| 19,400-character policy plus draft, source and legacy log | 6 | 27538 | 93 |
+| same policy plus draft and deferred issues, source and legacy log | 6 | 27612 | 94 |
+| same policy plus routing recommendations, source and legacy log | 5 | 27521 | 93 |
+| same policy plus deferred issues and routing recommendations, source and legacy log | 5 | 27595 | 94 |
+| same policy plus draft and routing recommendations, source and legacy log | 6 | 27587 | 94 |
+| same boundary composition plus deferred issues | 6 | 27661 | 95 |
+| valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33148 | 178 |
 
 Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
 The permitted non-review preamble measures 3104 bytes.
@@ -1291,31 +1287,31 @@ The fixture uses relative paths for both labels and checks that the doctrine cit
 The charter body is a separate 3,174-byte project read.
 The measurement does not bound tools from personal server settings.
 
-The canonical 15,013-character baseline uses all four default logical models,
+The canonical 15,046-character baseline uses all four default logical models,
 all three workflow options, and the capped worker roster. With an open change,
-a direct source folder, and a legacy root log, it measures 15,441 characters.
-Its required five-percent value is 16,214. The 27,664 whole-doctrine ceiling
+a direct source folder, and a legacy root log, it measures 15,474 characters.
+Its required five-percent value is 16,248. The 27,664 whole-doctrine ceiling
 keeps that reserve. The exact fixtures cover all eight workflow-option
 combinations.
 
-The cause-neutral paused addendum measures 574 portable characters and 13 lines.
-A context-budget pause adds the `--context-budget` option and measures 591
-characters and 13 lines. An adoption pause adds neither version.
+The cause-neutral paused addendum measures 485 portable characters and 13 lines.
+A context-budget pause names its purpose and measures 496 characters and 12 lines.
+An adoption pause adds no pause text.
 
 Runtime rejection controls are separate. A logical section at exactly 19,400
 portable characters or 105 lines is valid. A section at 19,401 characters or
 106 lines is rejected before work. The four routing-enabled boundary
-compositions and the 27,505-character and 27,579-character feature-off
+compositions and the 27,538-character and 27,612-character feature-off
 compatibility controls include the current change, direct source, and legacy
 root log. They prove that an exact-boundary policy fits the 27,664-character
-whole-doctrine ceiling. The 27,661-character control enables same-session reset and has three characters of headroom.
-A valid third worker unit with a 30-character label and all three workflow
-options measures 27,664. A 31-character label measures 27,665 and fails. These controls are
+whole-doctrine ceiling. The largest boundary composition measures 27,661 characters.
+The equality fixture shortens one tool description by 16 characters and adds a third worker unit.
+A 13-character label on that unit reaches 27,664. A 14-character label reaches 27,665 and fails. These controls are
 not reserve-bearing canonical baselines.
 
 The over-cap counterfactual keeps the shipped logical policy valid and adds 88
 supported capped worker tools. With an open change, source, and legacy log, its
-33,115 portable characters exceed the ceiling by 5,451 characters.
+33,148 portable characters exceed the ceiling by 5,484 characters.
 This transformed fixture replaces the retired six-copy physical model-row shape.
 It does not assume an old per-row or per-tool increment. Removing the whole-
 doctrine comparison makes the counterfactual pass and therefore breaks the
@@ -1339,7 +1335,7 @@ that it does not define. Trusted project configuration supplies these rows. A ch
 The check compares model names, both ratings, effort, preferred providers,
 permitted provider routes, guidelines and cautions. It excludes source metadata.
 This comparison does not measure growth of the shipped policy text.
-The comparison allows up to 1,430 added portable characters in the full doctrine with `workflow.inSessionHandoff` on and up to 1,397 with it off.
+The comparison allows up to 1,430 added portable characters in the full doctrine.
 The reduced doctrine allows no growth. Separate controls reject excess text
 added per caution row or only when several rows appear.
 
@@ -1508,8 +1504,7 @@ Session reads use the corresponding phase limits.
 The maximum approved limits for the child research reservation are 93,596 required and 177,417 maximum bytes.
 Active limits use the measured sizes where they increase. Nested limits stay fixed.
 The handoff rule approval sets all 38 growth ceiling pairs to measured sizes.
-The full doctrine may add 1,430 portable characters with same-session reset enabled.
-With same-session reset disabled, the allowance stays 1,397 portable characters.
+The full doctrine may add 1,430 portable characters.
 The reduced doctrine allows no growth.
 The handoff rule approval permits no other increase.
 
@@ -1538,12 +1533,12 @@ The need principle approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 180,837 bytes with publishing off and 192,349 with publishing on.
 Publishing-off ordinary maximum limits are 216,946 bytes in phases 2–4 and 268,993 in phases 5–6.
-The nested research resume maxima are 225,998 bytes with publishing off and 237,510 with publishing on.
+The nested research resume maxima are 225,808 bytes with publishing off and 237,320 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 228,458 bytes in phases 2–4 and 280,505 in phases 5–6.
-Publishing-off ordinary research measures 93,588 required and 180,837 maximum bytes.
+Publishing-off ordinary research measures 93,431 required and 180,655 maximum bytes.
 The separate child research reservation limits are 93,588 required and 180,837 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -1574,8 +1569,8 @@ Design authors count 4,422 bytes with the shared rules.
 The report and map limits apply to implementer and fixer tasks.
 The required and maximum phase measurements are at or below their limits.
 Tests measure all 36 phase rows, 82 session-entry pairs, 402 session continuation pairs and 29 worker task kinds through production rendering and read selection.
-The full phase fixtures enable same-session reset to measure the larger doctrine.
-Replacement and verified reset both restart fixed-document reads. Only replacement starts a new Pi session.
+The full phase fixtures render the doctrine with the handoff tool instruction.
+A verified reset restarts fixed-document reads in the same Pi session.
 A refusal, failure, cancellation or resume without transfer keeps the read set.
 Each literal limit has independent equality and one-byte-overflow controls.
 The user must approve higher limits.
@@ -1649,7 +1644,7 @@ sets. Continuation retains entry reads and accumulates later phases.
 Negative controls remove successor rereads and conditional reads, add an
 unsupported release, and reset a continuing session. Outcome-dependent transfer
 controls retain current reads after refusal, failure, cancellation, or resume without transfer.
-A completed transfer restarts fixed-document reads. Only a replacement starts a Pi session.
+A verified reset restarts fixed-document reads in the same Pi session.
 Single-track work has no mandatory boundary.
 The publication includes fresh rendered nested phase-1 resume totals.
 Handoff savings in variable conversation content remain outside this metric.

@@ -498,9 +498,8 @@ Finishing a required gate, confirming an answer, or rewording unchanged meaning 
 Further substantive changes follow the same rule.
 
 ::tw-boundary-route At a mandatory boundary, the handoff purpose is `track-boundary`, or `post-check` after a post-check change.
-With `workflow.inSessionHandoff` on, the orchestrator calls `handoff` with that purpose.
-With the setting off, the orchestrator requests `/slate handoff` with the matching purpose option from the user.
-See [Fresh-session entry](safety-and-trust.md#fresh-session-entry).
+The orchestrator calls `handoff` with that purpose.
+See [Handoff](safety-and-trust.md#handoff).
 
 ::tw-boundary-gate At a mandatory boundary, the orchestrator pauses dispatch until transfer.
 Cancellation, failure, and `/slate resume` do not satisfy the boundary.
@@ -509,11 +508,10 @@ If pi refuses the reset because the history is short, the orchestrator proceeds.
 ::tw-boundary-record The orchestrator records each purpose and outcome separately, including failure, cancellation and short-history refusal.
 On resume, it reuses recorded transfers and refusals.
 
-::tw-boundary-proof With `workflow.inSessionHandoff` on, a verified reset in the same session completes the transfer, including a hard handoff.
+::tw-boundary-proof A verified reset completes the transfer, including a hard handoff.
 The orchestrator reads the reset message and its `handoff` entry saved before the reset.
 It records the transfer for the boundary that this entry names.
 A purpose label, a saved entry or a tool acceptance alone proves no transfer.
-With the setting off, only a replacement session completes the transfer.
 
 A handoff grants no acceptance.
 Same-track fix rounds and review-fix children add no boundary or acceptance.
@@ -686,7 +684,8 @@ Follow those links to read the full history.
 The source remains in place without copying.
 A resume or reload with the same identifier continues the current folder.
 A /tree move to parent history with a different owner creates a new folder on reload.
-Only a replacement handoff transfers folder ownership.
+A handoff reset keeps the session and the folder owner.
+Only adoption of an older saved replacement handoff transfers folder ownership.
 If folder allocation fails, Slate saves no open change and reports the failure.
 If that save fails, Slate reports it too.
 A legacy root `research-log.md` remains read-only.
@@ -697,7 +696,7 @@ Only the user deletes a delivered or abandoned change folder.
 Use the § Confirmation gate paths. Report failed or incomplete preparation.
 Say "not written" only for proved no-write. If unknown, say the write could not be verified.
 Put the recovery stop and pending repair steps first in the brief.
-Successor: follow [record-write-recovery.md](record-write-recovery.md).
+If the brief names a recovery stop or pending repair steps, follow [record-write-recovery.md](record-write-recovery.md) after the handoff.
 The root state summary names the proved focus areas and risk-record location, current track, current implementer report location, last boundary marker, live registers, open findings, checks run, next action, and the last shown or fallback approved comparison versions.
 A context-budget handoff, user-requested handoff, or session end with unfinished work triggers this summary.
 

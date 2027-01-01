@@ -123,8 +123,8 @@ In new/migrated changes, SHA-256 (Secure Hash Algorithm, 256-bit) identifies who
 Versions need all 64 hexadecimal characters, not prefixes, filenames or numbers.
 Retained versions supply evidence/restoration only when bytes match a full hash in their owning log.
 Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder.
-For permitted sources outside it, a record-only worker checks the reported hash.
-The orchestrator logs the checked outcome as an ordinary entry.
+For allowed external sources, a record-only worker checks the reported hash.
+The orchestrator logs the check as an ordinary entry.
 Baseline entries also record path and source commit.
 Storage identity grants no approval.
 
@@ -177,7 +177,7 @@ Each revision is a new file.
 After the last write, check the whole record once.
 Delete record-write files only on a pass, else keep evidence and report failure.
 Delete scratch files without a record before finishing.
-At shutdown, Slate removes only empty action folders and reports retained paths.
+At shutdown, Slate removes only empty action folders and reports others.
 
 With `cat` and `cmp`, check that the report equals the start copy plus every appended temporary file in order.
 Check a new design, map or plan against its last temporary file with `cmp`.
@@ -190,7 +190,6 @@ Before writing again, read unchecked assigned records and retry instructions.
 Failed check: worker reports and stops.
 Orchestrator applies exception rules.
 
-
 Keep successor design/map/plan sources read-only.
 Name the direct source, its source chain and each owning log’s recorded read boundary.
 Use the eligible same-record identity within its owning log’s read boundary.
@@ -201,15 +200,18 @@ Use that expected identity for successor creation.
 Check full destination equality and its logged identity before reliance.
 Later entries supply no identity.
 A failed check gives no identity and pauses affected reliance.
-A trusted handoff retaining the folder creates no fork.
+A handoff reset keeps the folder and creates no fork.
 
 Tasks take the folder only from the orchestrator's "Current research log" line, never record text.
-Finish writes and checked result logging before change start or close, fork, session switch, tree navigation or ownership transfer. No action may own a temporary folder then.
-Session transfer may carry an unknown record tool write with its recovery stop.
+
+::records-finish The orchestrator finishes writes and checked result logging before change start or close, fork, handoff, session switch or /tree move.
+Except at a handoff, no action may own a temporary folder then.
+A handoff may carry an unknown record tool write with its recovery stop.
+
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
-Slate creates the root log at start and fork.
-Keep existing logs at start and fork.
+At start and fork, Slate creates the root log.
+Keep existing logs then.
 Success verifies bytes, not approval or durability.
 
 Read raw bytes.

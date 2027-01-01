@@ -435,7 +435,7 @@ sets.
   to check the first line and the remaining body text.
 
 Under `npm test`, the native process of `verification/run-tests.sh` runs
-`test/doctrine-contract.test.ts`. It checks the current trusted handoff and
+`test/doctrine-contract.test.ts`. It checks the handoff reset and
 retained-record privacy clauses for presence, exact counts, accepted framing
 and placement in their owner. It checks the handoff exception for presence.
 Three fabricated phrase rows use three distinct texts. Three fabricated owner

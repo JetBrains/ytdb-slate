@@ -11,8 +11,8 @@
  *     interactive sessions are seeded with the mode ON (unsaved until the
  *     first real state mutation).
  *
- * With workflow.inSessionHandoff on, `/slate handoff [focus]` requests a reset
- * in the current session. With it off, the command opens a replacement session.
+ * `/slate handoff [focus]` requests a reset in the current session.
+ * `/slate handoff --hard [focus]` requests a reset without a new model reply.
  * `/slate resume` can clear a pause without a handoff.
  */
 
@@ -337,7 +337,7 @@ Plan. Workers execute.
    even documentation-only. Implementer gives approximate size in response and report. Above 100 adds Reviewer I except documentation-only.
    Size adds no specialist, design adversary or track acceptance. If size crosses 100 late, add Reviewer I except for docs only. No late design. Use larger size later.
    Late areas add only specialists if Reviewer I ran. Definitions: ${BLAST_RADIUS_DOC}.
-   Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.${trusted && config.workflow?.inSessionHandoff === true ? " At due handoffs, call `handoff`." : ""}
+   Lifecycle: ${TRACK_WORKFLOW_DOC}. User judges the solution.${trusted ? " At due handoffs, call `handoff`." : ""}
    Read change-records.md for every change. At planning/resume, load recursive-workflow.md for any planned design or review-fix track, and before proposing a review-fix split. Read applicable sections before use.
    Apply evidence and prior answers first.
    Evidence cannot authorize. Reuse approvals only for covered decisions with current prerequisites met when answered. Ask unresolved parts. Explain changes. Preserve gates and reviews. Each proved DESIGN-TRIGGERING area needs design, user
@@ -388,20 +388,6 @@ const PAUSED_ADDENDUM = `
 Worker dispatch and owner slate_log stay open.
 No other user work. Use Lifecycle's save rules.
 Verify typed saves: subtree if present, then root. Root names any required subtree entry.
-Brief after verified saves. If failed or unverified, stop saves and give a failure brief.
-Report failed or incomplete preparation. Say "not written" only for proved no-write.
-Unknown: report an unverified write.
-Start the brief with the recovery stop and pending repair steps.
-Give goal, thread states with episode ids and next actions.
-Request /slate handoff [optional focus].`;
-
-const IN_SESSION_PAUSED_ADDENDUM = `
-
-# PAUSED
-
-Worker dispatch and owner slate_log stay open.
-No other user work. Use Lifecycle's save rules.
-Verify typed saves: subtree if present, then root. Root names any required subtree entry.
 Stop saves on failure or unknown result. Explain it in the brief.
 Say "not written" only for proved no-write.
 Start the brief with the recovery stop and pending repair steps.
@@ -423,13 +409,10 @@ Give goal, thread states with episode ids and next actions.`;
  *
  * It sends no message and starts no turn.
  */
-function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReason"], inSession: boolean): void {
-	const flag = reason === "context-budget" ? " --context-budget" : "";
-	const message = !inSession
-		? `slate: paused for handoff — input rejected. Run /slate resume or /slate handoff${flag} [focus].`
-		: reason === "adoption"
-			? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
-			: "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
+function reportPausedInput(ctx: ExtensionContext, reason: SlateStore["pauseReason"]): void {
+	const message = reason === "adoption"
+		? "slate: input rejected during model adoption. Choose a permitted model, then run /slate resume."
+		: "slate: paused for handoff. Input rejected. Run /slate resume, /slate handoff [focus] or /slate handoff --hard [focus].";
 	try {
 		if (ctx.hasUI) {
 			ctx.ui.notify(message, "warning");
@@ -516,7 +499,7 @@ export function registerSlateMode(
 						? "writing unavailable"
 						: `writing 0 fail, 0 style / ${statusWindowTurns} turns`
 			: "";
-		let statusLine = `slate: orchestrator${store.paused ? " ⋅ ⛔ PAUSED — run /slate handoff" : ""} ⋅ ${costLine}${writingLine ? ` ⋅ ${writingLine}` : ""}`;
+		let statusLine = `slate: orchestrator${store.paused ? " ⋅ ⛔ PAUSED — waiting for handoff" : ""} ⋅ ${costLine}${writingLine ? ` ⋅ ${writingLine}` : ""}`;
 		if (uiCtx.mode === "tui") {
 			try {
 				const theme = uiCtx.ui.theme;
@@ -525,7 +508,7 @@ export function registerSlateMode(
 					const segments = [store.currentChange && getCapabilities().hyperlinks
 						? hyperlink(label, pathToFileURL(resolve(uiCtx.cwd, "slate-changes", store.currentChange)).href)
 						: label];
-					if (store.paused) segments.push(`${theme.bold(theme.fg("error", "⛔ PAUSED"))} — ${theme.fg("warning", "run /slate handoff")}`);
+					if (store.paused) segments.push(`${theme.bold(theme.fg("error", "⛔ PAUSED"))} — ${theme.fg("warning", "waiting for handoff")}`);
 					segments.push(theme.fg("muted", costLine));
 					if (writingLine) segments.push(theme.fg("dim", writingLine));
 					statusLine = segments.join(" ⋅ ");
@@ -636,7 +619,7 @@ export function registerSlateMode(
 	};
 
 	const setMode = (on: boolean, persist: boolean) => {
-		handoffTool?.setEnabled(on && getConfig().workflow?.inSessionHandoff === true);
+		handoffTool?.setEnabled(on);
 		if (on && !store.orchestratorMode) {
 			savedTools = outsideTools(pi.getActiveTools());
 			enforceToolLimit(getOrchestratorTools());
@@ -662,18 +645,17 @@ export function registerSlateMode(
 	store.onDidChange = updateStatus;
 
 	const showSummary = (ctx: ExtensionContext) => {
-		const inSessionHandoff = getConfig().workflow?.inSessionHandoff === true;
 		if (ctx.mode === "tui") {
 			const theme = ctx.ui.theme;
-			const lines = theme ? renderStartupSummary(inSessionHandoff, (kind, text) => {
+			const lines = theme ? renderStartupSummary((kind, text) => {
 				if (kind === "heading") return theme.bold(theme.fg("accent", text));
 				if (kind === "action") return theme.bold(theme.fg("warning", text));
 				return theme.fg(kind === "command" ? "mdCode" : "dim", text);
-			}) : renderStartupSummary(inSessionHandoff);
+			}) : renderStartupSummary();
 			ctx.ui.setWidget(SUMMARY_WIDGET_KEY, lines);
 			summaryVisible = true;
 		} else {
-			const lines = renderStartupSummary(inSessionHandoff);
+			const lines = renderStartupSummary();
 			if (ctx.hasUI) ctx.ui.notify(lines.join("\n"), "info");
 			else console.log(lines.join("\n"));
 		}
@@ -703,7 +685,7 @@ export function registerSlateMode(
 	// ordinary user input and receives the same pause rule.
 	pi.on("input", async (event, ctx) => {
 		if (store.orchestratorMode && store.paused) {
-			reportPausedInput(ctx, store.pauseReason, getConfig().workflow?.inSessionHandoff === true);
+			reportPausedInput(ctx, store.pauseReason);
 			return { action: "handled" };
 		}
 		// Registered slash commands return before pi emits input. Extension and
@@ -727,8 +709,9 @@ export function registerSlateMode(
 			const [verb, ...rest] = trimmed.split(/\s+/);
 			const arg = verb?.toLowerCase();
 			const hard = arg === "handoff" && rest[0] === "--hard";
-			if (hard && getConfig().workflow?.inSessionHandoff !== true) {
-				warnSummary(ctx, "slate: hard handoff is off. Set workflow.inSessionHandoff to true to enable it.");
+			const focusWords = hard ? rest.slice(1) : rest;
+			if (arg === "handoff" && focusWords[0]?.startsWith("--")) {
+				warnSummary(ctx, "Usage: /slate handoff [focus] or /slate handoff --hard [focus].");
 				return;
 			}
 			uiCtx = ctx;
@@ -805,12 +788,9 @@ export function registerSlateMode(
 					if (ctx.hasUI) ctx.ui.notify("slate: orchestrator mode is not active — nothing to hand off.", "warning");
 					return;
 				}
-				const options = hard ? rest.slice(1) : rest;
-				const purpose = options[0] === "--track-boundary" ? "track-boundary" : options[0] === "--post-check" ? "post-check" : options[0] === "--context-budget" ? "context-budget" : options[0] === "--user-request" ? "user-request" : undefined;
-				const focus = (purpose === undefined ? options : options.slice(1)).join(" ") || undefined;
-				if (hard) await hooks.startHardHandoff?.(ctx, focus, purpose);
-				else if (getConfig().workflow?.inSessionHandoff === true) hooks.requestHandoff?.(ctx, focus, purpose);
-				else await hooks.startHandoff(ctx, focus, summaryVisible, purpose);
+				const focus = focusWords.join(" ") || undefined;
+				if (hard) await hooks.startHardHandoff?.(ctx, focus);
+				else hooks.requestHandoff?.(ctx, focus);
 				return;
 			}
 			if (arg === "effective") {
@@ -872,13 +852,9 @@ export function registerSlateMode(
 		];
 		if (store.paused && store.pauseReason !== "adoption") {
 			const budget = store.pauseReason === "context-budget";
-			if (config.workflow?.inSessionHandoff === true) {
-				parts.push(IN_SESSION_PAUSED_ADDENDUM + (budget
-					? "\nCall handoff promptly with the brief and purpose context-budget."
-					: "\nDo not wait for workers.\nCall handoff with the brief."));
-			} else {
-				parts.push(budget ? PAUSED_ADDENDUM.replace("/slate handoff", "/slate handoff --context-budget") : PAUSED_ADDENDUM);
-			}
+			parts.push(PAUSED_ADDENDUM + (budget
+				? "\nCall handoff promptly with the brief and purpose context-budget."
+				: "\nDo not wait for workers.\nCall handoff with the brief."));
 		}
 		return { systemPrompt: event.systemPrompt + parts.join("") };
 	});
@@ -1068,7 +1044,7 @@ export function registerSlateMode(
 				seededMode = true;
 			}
 		}
-		handoffTool?.setEnabled(store.orchestratorMode && getConfig().workflow?.inSessionHandoff === true);
+		handoffTool?.setEnabled(store.orchestratorMode);
 		if (!store.orchestratorMode) {
 			const active = pi.getActiveTools();
 			const next = outsideTools(active);

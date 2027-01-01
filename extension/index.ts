@@ -18,7 +18,7 @@
  *   threads.ts  — ThreadManager: queueing, dispatch lifecycle
  *   tools.ts    — thread / threads / episode tools
  *   handoff.ts  — absolute-token context-budget auto-pause (with threshold-
- *                 compaction intercept) + fresh-session handoff
+ *                 compaction intercept) + same-session handoff reset and adoption of saved successor sessions
  *   base-model.ts — the orchestrator's base model/effort, excluding slate's own
  *                 failover fallbacks (what a new worker thread defaults to)
  *   logical-model-runtime.ts — frozen parent-session policy and recovery state
@@ -61,6 +61,7 @@ import {
 	SlateStore,
 	warnRemovedCacheKeyShards,
 	warnRemovedRequestThrottle,
+	warnRemovedInSessionHandoff,
 } from "./state.ts";
 import { createSessionPromptCacheKey, ThreadManager, type ThreadSessionScope } from "./threads.ts";
 import { createHandoffTool, createThreadLookupTools, registerSlateTools } from "./tools.ts";
@@ -169,6 +170,7 @@ export default function (pi: ExtensionAPI) {
 		warnRemovedCacheKeyShards(config.cacheKeyShards, warn);
 		warnRemovedRequestThrottle(config.requestThrottle, warn);
 		config.writing = sanitizeWritingConfig(config.writing, warn);
+		warnRemovedInSessionHandoff(config.workflow, warn);
 		config.workflow = sanitizeWorkflowConfig(config.workflow, warn);
 		if (config.contextBudget !== undefined && config.pauseThresholdPercent !== undefined) {
 			warn("slate: contextBudget is set — the deprecated pauseThresholdPercent is ignored");

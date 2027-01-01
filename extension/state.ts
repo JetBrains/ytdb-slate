@@ -424,6 +424,11 @@ export function warnRemovedRequestThrottle(raw: unknown, warn: (msg: string) => 
 	warn("slate: requestThrottle is a removed setting and has no effect. Remove it from slate.json. Slate does not limit the rate of worker requests.");
 }
 
+export function warnRemovedInSessionHandoff(workflow: unknown, warn: (msg: string) => void): void {
+	if (!workflow || typeof workflow !== "object" || !Object.hasOwn(workflow, "inSessionHandoff")) return;
+	warn("slate: workflow.inSessionHandoff is a removed setting and has no effect. Remove it from slate.json. Every handoff resets the conversation in the same session.");
+}
+
 /**
  * ADOPTION-BOUNDARY VALIDATION (BG26). A snapshot is JSON on disk: unversioned,
  * hand-editable, and written by whatever slate version wrote it. The record types
@@ -880,7 +885,6 @@ export interface WorkflowConfig {
 	followUpIssues?: boolean;
 	routingRecommendations?: boolean;
 	asyncThreadScheduling?: boolean;
-	inSessionHandoff?: boolean;
 }
 
 /** Sanitized workflow shape. draftPRs stays unvalidated until issue 164 resolves it. */
@@ -889,7 +893,6 @@ export interface SanitizedWorkflowConfig {
 	followUpIssues: boolean;
 	routingRecommendations: boolean;
 	asyncThreadScheduling: boolean;
-	inSessionHandoff: boolean;
 }
 
 /** Display a rejected workflow value without letting serialization abort session startup. */
@@ -912,7 +915,7 @@ function quotedWorkflowValue(value: unknown): string {
 
 /** Validate workflow switches while preserving an own draft publishing value. */
 export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void): SanitizedWorkflowConfig {
-	const defaults = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false, inSessionHandoff: false };
+	const defaults = { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: false };
 	if (raw === undefined) return defaults;
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return defaults;
 	const value = raw as Partial<Record<keyof SanitizedWorkflowConfig, unknown>>;
@@ -930,7 +933,6 @@ export function sanitizeWorkflowConfig(raw: unknown, warn: (msg: string) => void
 		followUpIssues: booleanValue("followUpIssues"),
 		routingRecommendations: booleanValue("routingRecommendations"),
 		asyncThreadScheduling: booleanValue("asyncThreadScheduling"),
-		inSessionHandoff: booleanValue("inSessionHandoff"),
 	};
 }
 
