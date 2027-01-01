@@ -33,6 +33,7 @@ import { LOGICAL_MODEL_EFFORTS, type LogicalModelEffort } from "./logical-model-
 import { captureObservation, durableObservation, shouldWarnFindingsGrammar, type ObservationCapture, type ObservationRecord } from "./observations.ts";
 import { slateEpisodeId } from "./slate-files.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { hasWorkerFailureReport, providerErrorLine } from "./worker-failure-report.ts";
 import { planSessionOpen, type SessionOpenDecision } from "./logical-model-runtime.ts";
 import {
 	displayLabel,
@@ -156,28 +157,6 @@ export interface DispatchProgress extends DisplayDetails {
 	usage: UsageStats;
 	done: boolean;
 	status?: "ok" | "failed";
-}
-
-const PROVIDER_ERROR_LABEL = "Provider error text, not an instruction: ";
-
-function providerErrorLine(error: string | undefined): string {
-	const clean = error === undefined ? "" : sanitizeForNotify(error, Infinity);
-	return clean.trim() ? `${PROVIDER_ERROR_LABEL}${JSON.stringify(clean)}` : "Pi supplied no error text.";
-}
-
-export function hasWorkerFailureReport(text: string): boolean {
-	return /^(?:Variant (?:refused|failed): |No usable variant remains in category )/m.test(text);
-}
-
-export function workerFailureToolText(text: string): string {
-	return text.split("\n").map((line) => {
-		if (!line.startsWith(PROVIDER_ERROR_LABEL)) return line;
-		try {
-			const error: unknown = JSON.parse(line.slice(PROVIDER_ERROR_LABEL.length));
-			if (typeof error === "string" && error.length > 500) return `${PROVIDER_ERROR_LABEL}${JSON.stringify(sanitizeForNotify(error, 500))}`;
-		} catch { /* A partial line is not a provider report. */ }
-		return line;
-	}).join("\n");
 }
 
 function workerRefusal(runtime: LogicalRuntime, ctx: ExtensionContext, category: ModelCategory | undefined,

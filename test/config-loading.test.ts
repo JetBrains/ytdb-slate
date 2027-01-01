@@ -566,8 +566,8 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   ctx.isProjectTrusted = () => true;
   await api.emit("session_start", {}, ctx);
   const prepare = workerTools.get("thread")!.prepareArguments!;
-  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "luna-6", effort: null }), /Supply a rated effort for luna-6:/);
-  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.1", effort: null }), /Choose a model in the active pool: luna-6./);
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.1", effort: null }), { message: "Choose a model in the active pool: luna-6." });
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "luna-6", effort: null }), { message: "Supply a rated effort for luna-6: off, low, medium, high, xhigh, max." });
   const projectDoctrine = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
   assert.match(projectDoctrine, /PROJECT ROLE CONTENT/);
   assert.match(projectDoctrine, /Every `thread` call supplies either `category`/);

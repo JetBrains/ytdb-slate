@@ -4450,7 +4450,7 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
       assert.partialDeepStrictEqual(saved.details, { displayStatus: expected });
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.equal(view[1]!.trim(), `✗ ${expected}`);
-      assert.equal(view[2]!.trim(), reason);
+      assert.equal(view[2]!.trim(), scenario === "final error" && !expanded ? "terminal fixture error" : reason);
       if (scenario === "settled included operation" && expanded) assert.equal(view[3]!.trim(), "cancelled by the caller");
     }
   });
@@ -4621,7 +4621,7 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
         assert.deepEqual(view.slice(2).map(line => line.trim()).filter(Boolean), [reason]);
       } else if (ending === "storage" && !expanded) {
         assert.deepEqual(view.slice(2, 4).map(line => line.trim()), ["Tool failed: read", reason]);
-      } else assert.equal(view[2]!.trim(), reason);
+      } else assert.equal(view[2]!.trim(), !expanded && (ending === "separate failure" || ending === "worker error") ? "Operation aborted" : reason);
       if (ending === "separate failure" && expanded) {
         const fullReason = output.content[0]?.type === "text" ? output.content[0].text : "";
         assert.ok(fullReason.endsWith(zeroTime));
@@ -5764,6 +5764,24 @@ test("an unrecoverable provider response at the limit stops scripts without a li
   assert.equal(result.thread.outcomeReason, `The action reached its time limit of 1 minute.\n${fixtureProviderRefusal("400 invalid request")}`);
   assert.equal(result.routingFailure, result.thread.outcomeReason);
   assert.ok(result.episodeText.includes(result.thread.outcomeReason));
+});
+
+test("the collapsed row shows the time limit and the provider refusal", { timeout: 3000 }, async t => {
+  const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+  const provider = "402 Your credit balance is too low.";
+  const limit = "The action reached its time limit of 1 minute.";
+  f.opts.timeLimitMinutes = 1;
+  f.prompt.run = async () => {
+    clock.set(60_000);
+    f.answer("", provider);
+  };
+  const result = await f.start().terminal;
+  const report = `${limit}\n${fixtureProviderRefusal(provider)}`;
+  const view = (expanded: boolean) => renderCompactResult("thread", { details: result.display }, { expanded },
+    { fg: (_, text) => text, bold: text => text }).render(160).map(line => line.trim()).join(" ");
+  assert.equal(result.thread.outcomeReason, report);
+  assert.ok(view(false).endsWith(`✗ failed ${limit} ${provider}`), view(false));
+  assert.ok(view(true).includes(report.replaceAll("\n", " ")), view(true));
 });
 
 test("a caller stop during spare time suppresses later direct tool failures and runner warnings", { timeout: 3000 }, async t => {

@@ -37,6 +37,7 @@ import type { LogicalRuntime } from "./logical-model-runtime.ts";
 import type { RecoveryAdmission, RecoveryCandidate } from "./logical-model-recovery.ts";
 import type { LogicalModelEffort as ThinkingLevel } from "./logical-model-definitions.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { workerFailureToolText } from "./worker-failure-report.ts";
 import type { ObservationRecord } from "./observations.ts";
 // SE2: the episode file carries the SAME unsafe write pattern the observation
 // capture was found with — a predictable filename under the same tree, written
@@ -719,6 +720,28 @@ export interface FailedEpisodeOptions {
 	runtimeFolder?: string;
 }
 
+const FIXED_FAILURE_INTRO = "## Failure\nThe action failed before the worker produced a response.\n";
+const UNCOMPRESSED_FALLBACK = "(uncompressed fallback)";
+
+/** Return the episode with its generated report bounded, or undefined if absent. */
+export function episodeFailureToolText(text: string, report: string | undefined): string | undefined {
+	if (!report) return undefined;
+	const bounded = workerFailureToolText(report);
+	const headerEnd = text.indexOf("\n\n", text.indexOf("\n\n") + 2);
+	if (headerEnd < 0) return undefined;
+	const body = headerEnd + 2;
+	const reportStart = text.length - report.length - 1;
+	if (text.startsWith(FIXED_FAILURE_INTRO, body) && reportStart >= body + FIXED_FAILURE_INTRO.length && text.endsWith(report + "\n")) {
+		return text.slice(0, reportStart) + bounded + "\n";
+	}
+	const issues = "## Open Issues\n";
+	if (text.slice(0, headerEnd).includes(` | compressor: ${UNCOMPRESSED_FALLBACK}\n`) &&
+		text.startsWith(issues + report + "\n\n## Intent\n", body)) {
+		return text.slice(0, body + issues.length) + bounded + text.slice(body + issues.length + report.length);
+	}
+	return undefined;
+}
+
 /** Write the fixed episode for a failed action that produced no worker response. */
 export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisode {
 	const episodeId = headerField(opts.episodeId, 80) ?? "(unknown)";
@@ -743,8 +766,7 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 		`> model: ${model}`,
 		`> cost: USD ${cost}`,
 		"",
-		"## Failure",
-		"The action failed before the worker produced a response.",
+		FIXED_FAILURE_INTRO.trimEnd(),
 		...(opts.failureReport ? ["", opts.diagnostics] : []),
 		"",
 	].join("\n");
@@ -760,7 +782,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 	const { ctx } = opts;
 
 	let body: string | undefined;
-	let compressor = "(uncompressed fallback)";
+	let compressor = UNCOMPRESSED_FALLBACK;
 	let costUsd: number | undefined;
 	let requestStarted = false;
 	const compressorUsage: EpisodeUsage = {};

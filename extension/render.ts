@@ -3,6 +3,7 @@
 import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
 import { displayLabel, isThreadType, MAX_LONG_DESCRIPTION_CHARACTERS, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
+import { workerFailureRowReason } from "./worker-failure-report.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
 type ThemeLike = {
@@ -467,7 +468,9 @@ export function renderCompactResult(
 		const status = cancelled ? "cancelled" : failed ? "failed" : tool !== "thread" ? (partial ? "running" : "done") :
 			details.displayStatus === "waiting" ? "waiting" : details.displayStatus === "running" || (partial && details.done === false) ? "running" :
 				details.displayStatus === "successful" || (details.done === true && details.status === "ok") ? "successful" : "";
-		const reason = cancelled ? CANCELLED_REASON : short(details.displayStatusReason) || short(details.displayFailureReason);
+		const providerReason = tool === "thread" && failed && !expanded && !cancelled
+			? workerFailureRowReason(details.displayStatusReason ?? details.displayReason ?? details.displayFailureReason) : undefined;
+		const reason = cancelled ? CANCELLED_REASON : short(providerReason) || short(details.displayStatusReason) || short(details.displayFailureReason);
 		const errorReason = tool === "thread" && details.displayStatus === undefined
 			? errorText?.split("\n\nReceived arguments:\n", 1)[0] : undefined;
 		const indicator = failed ? "✗" : partial || status === "waiting" || status === "running" ? "⏳" : "✓";

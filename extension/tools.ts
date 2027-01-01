@@ -27,7 +27,9 @@ import {
 	type ThreadRecord,
 } from "./state.ts";
 import { checkWorkerChoice } from "./logical-model-runtime.ts";
-import { hasWorkerFailureReport, workerFailureToolText, MAX_CONTEXT_EPISODES, type DispatchProgress, type ThreadManager } from "./threads.ts";
+import { MAX_CONTEXT_EPISODES, type DispatchProgress, type ThreadManager } from "./threads.ts";
+import { episodeFailureToolText } from "./episodes.ts";
+import { hasWorkerFailureReport, workerFailureToolText } from "./worker-failure-report.ts";
 import { threadModeWarning } from "./thread-progress.ts";
 import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
 import { REVIEW_PERSPECTIVES } from "./review-perspectives.ts";
@@ -136,7 +138,7 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 						}
 						if (episodeId) facts.push(`Episode ${episodeId}: ${episodeText === undefined ? "unavailable" : "see the next text block"}.`);
 						return {
-							content: [{ type: "text", text: facts.join("\n") }, ...(episodeText === undefined ? [] : [{ type: "text" as const, text: hasReport ? workerFailureToolText(episodeText) : episodeText }])],
+							content: [{ type: "text", text: facts.join("\n") }, ...(episodeText === undefined ? [] : [{ type: "text" as const, text: episodeFailureToolText(episodeText, thread.outcomeReason) ?? episodeText }])],
 							details: { id, status: thread.status, complete, episodeId, outcomeReason },
 						};
 					},
@@ -472,17 +474,18 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		catch (error) {
 			const cause = error instanceof Error ? error.message : String(error);
 			const minutes = args[1]?.timeLimitMinutes;
-			const text = workerFailureToolText(validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
+			const bounded = workerFailureToolText(cause);
+			const text = validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
 				? hasWorkerFailureReport(cause)
-					? `${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}\n${cause}`
-					: `${cause} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}`
-				: cause);
+					? `${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}\n${bounded}`
+					: `${bounded} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}`
+				: bounded;
 			const name = args[1]?.name;
 			return { content: [{ type: "text", text: limitReached ? `${text}\n${LONG_WORK_NOTICE}` : text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
 				displayAnswer: "",
 				...errorDisplay,
-				displayFailureReason: workerFailureToolText(errorDisplay.displayFailureReason ?? cause),
+				displayFailureReason: errorDisplay.displayFailureReason ?? cause,
 				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
 			} satisfies DisplayDetails };
 		}
@@ -626,12 +629,13 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Routing notices reach the orchestrator in the tool result.
 			const notices = result.warnings.length > 0 ? `${result.warnings.map((w) => `⚠ ${w}`).join("\n")}\n\n` : "";
 			const selection = result.workerSelection ? `${result.workerSelection}\n` : "";
-			const routingFailure = result.routingFailure && !result.episodeText.includes(result.routingFailure)
+			const episodeWithBoundedReport = episodeFailureToolText(result.episodeText, result.routingFailure);
+			const routingFailure = result.routingFailure && episodeWithBoundedReport === undefined
 				? `${workerFailureToolText(result.routingFailure)}\n` : "";
 			const cost = dispatchCost(result.episode);
 			const notice = result.thread.actionLimitReached === true ? `${LONG_WORK_NOTICE}\n` : "";
 			return {
-				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n${selection}${routingFailure}\n${notice}${notices}${result.routingFailure ? workerFailureToolText(result.episodeText) : result.episodeText}` }],
+				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n${selection}${routingFailure}\n${notice}${notices}${episodeWithBoundedReport ?? result.episodeText}` }],
 				details: {
 					threadId: result.thread.id,
 					threadName: result.thread.name,

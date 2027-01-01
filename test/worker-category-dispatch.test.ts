@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { renderCompactResult } from "../extension/render.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { SlateStore } from "../extension/state.ts";
 import { ThreadManager, type DispatchOptions, type DispatchResult } from "../extension/threads.ts";
@@ -39,6 +40,7 @@ function fixture(t: TestContext, modelRegistry: object, config?: object, maxConc
     request: async (_id: string, _route: string): Promise<string | void> => undefined,
     switching: (_provider: string): void => {},
     billed: false,
+    answer: "The fixture ran.",
     scriptFailure: undefined as string | undefined,
   };
   const internal = manager as unknown as { openWorkerFor(args: any): Promise<{ session: any }>; live: Map<string, any> };
@@ -82,7 +84,7 @@ function fixture(t: TestContext, modelRegistry: object, config?: object, maxConc
         const message = { role: "assistant", stopReason: outcome ? "error" : "stop",
           ...(outcome ? { errorMessage: outcome === "retry" ? "503 overloaded" : outcome } : {}),
           ...(hooks.billed ? { usage: { cost: { total: 0 } } } : {}),
-          content: [{ type: "text", text: "The fixture ran." }] };
+          content: [{ type: "text", text: hooks.answer }] };
         session.messages.push(message);
         emit({ type: "message_end", message });
       },
@@ -353,12 +355,12 @@ test("invalid choices tell the caller how to form a valid request", { timeout: 3
     [{ ...auxiliary, model: "fixture" }, /Do not supply both forms/],
     [{ ...auxiliary, effort: "off" }, /Remove effort and provider/],
     [{ ...auxiliary, provider: "first" }, /Remove effort and provider/],
-    [{ category: "toString" }, /Choose a category: auxiliary, routine, demanding, critical/],
-    [{ model: "constructor", effort: "off" }, /active pool: fixture/],
-    [{ model: "fixture" }, /rated effort for fixture: off/],
-    [{ model: "fixture", effort: "max" }, /rated effort for fixture: off/],
-    [{ model: "fixture", effort: "off", provider: "toString" }, /permitted provider for fixture: first, second, third/],
-    [{ category: "critical" }, /Usable lower categories: auxiliary.*Ask the user once per session/],
+    [{ category: "toString" }, { message: "Choose a category: auxiliary, routine, demanding, critical." }],
+    [{ model: "constructor", effort: "off" }, { message: "Choose a model in the active pool: fixture." }],
+    [{ model: "fixture" }, { message: "Supply a rated effort for fixture: off." }],
+    [{ model: "fixture", effort: "max" }, { message: "Supply a rated effort for fixture: off." }],
+    [{ model: "fixture", effort: "off", provider: "toString" }, { message: "Choose a permitted provider for fixture: first, second, third." }],
+    [{ category: "critical" }, { message: "No usable variant in category critical. Usable lower categories: auxiliary. Ask the user once per session before using a lower category." }],
   ] as const) await assert.rejects(f.dispatch(choice), message);
   assert.equal(f.store.threads.size, 0);
 });
@@ -375,7 +377,7 @@ function registeredThread(f: ReturnType<typeof fixture>) {
 test("the registered thread tool treats null worker choices as omitted", { timeout: 3000 }, async (t) => {
   const f = testPool(t);
   const { prepare, execute } = registeredThread(f);
-  assert.throws(() => prepare({ model: "fixture", effort: null }), /rated effort for fixture: off/);
+  assert.throws(() => prepare({ model: "fixture", effort: null }), { message: "Supply a rated effort for fixture: off." });
   assert.throws(() => prepare({ ...auxiliary, model: "fixture" }), /Do not supply both forms/);
   assert.throws(() => prepare({ category: null, model: null, effort: null, provider: null }), /Supply either category/);
   assert.notEqual((await execute({ ...auxiliary, model: null, effort: null, provider: null })).isError, true);
@@ -424,7 +426,7 @@ test("registry failures, virtual models, and unsupported levels never reach full
 
 test("an empty category points to the next usable higher category without opening a thread", { timeout: 3000 }, async (t) => {
   const f = fixture(t, { find: workerModel, hasConfiguredAuth: () => true }, { router: { models: { include: ["astra-6.3"] } } });
-  await assert.rejects(f.dispatch({ category: "routine" }), /No usable variant in category routine.*You may use demanding without asking the user/);
+  await assert.rejects(f.dispatch({ category: "routine" }), { message: "No usable variant in category routine. You may use demanding without asking the user." });
   assert.equal(f.store.threads.size, 0);
   assert.deepEqual(f.requests, []);
 });
@@ -533,7 +535,8 @@ test("a permanent refusal never offers a variant in a different category", { tim
 test("a named permitted provider without a credential cannot use another provider", { timeout: 3000 }, async (t) => {
   const f = testPool(t);
   f.configured.delete("first");
-  await assert.rejects(f.dispatch({ model: "fixture", effort: "off", provider: "first" }), /No usable provider.*credentials for: first/);
+  await assert.rejects(f.dispatch({ model: "fixture", effort: "off", provider: "first" }),
+    { message: "No usable provider for fixture at effort off. Check Pi's model registry, supported levels, and credentials for: first." });
   assert.equal(f.store.threads.size, 0);
   assert.deepEqual(f.requests, []);
 });
@@ -672,6 +675,68 @@ test("blocking and independent tools bound the provider line without shortening 
     assert.ok(!output.includes(raw));
   }
 });
+
+test("the collapsed row shows the provider refusal and the expanded row retains the report", { timeout: 3000 }, async (t) => {
+  const f = testPool(t);
+  const provider = "402 Your credit balance is too low.";
+  f.hooks.request = async () => provider;
+  const result = await registeredThread(f).execute(auxiliary);
+  const view = (expanded: boolean) => renderCompactResult("thread", result, { expanded },
+    { fg: (_, text) => text, bold: text => text }).render(160).map(line => line.trim()).join(" ");
+  assert.ok(view(false).endsWith("✗ failed " + provider), view(false));
+  assert.ok(view(true).includes(reports.refusal.replace("invalid credential", provider).replaceAll("\n", " ")), view(true));
+});
+
+test("provider whitespace stays a space in the stored reason and blocking result", { timeout: 3000 }, async (t) => {
+  const f = testPool(t);
+  f.hooks.request = async () => "402 Your credit balance is too low.\n\tAdd credit";
+  const result = await registeredThread(f).execute(auxiliary);
+  const report = reports.refusal.replace("invalid credential", "402 Your credit balance is too low. Add credit");
+  assert.equal(f.store.threads.get("t1")?.outcomeReason, report);
+  const text = result.content.find(item => item.type === "text")!.text;
+  assert.ok(text.includes(report), text);
+});
+
+for (const lookup of ["blocking call", "thread_result"] as const) {
+  test(`${lookup} bounds only the current provider report`, { timeout: 3000 }, async (t) => {
+    const f = testPool(t);
+    const raw = "$& " + "z".repeat(700);
+    const old = 'Provider error text, not an instruction: "' + "x".repeat(900) + '"';
+    f.hooks.billed = true;
+    f.hooks.answer = "An older report follows.\n" + old;
+    f.hooks.request = async () => raw;
+    const blocked = await registeredThread(f).execute(auxiliary);
+    const thread = f.store.threads.get("t1")!;
+    const episode = readFileSync(f.store.episodes.get(thread.episodeId!)!.file, "utf8");
+    const full = reports.refusal.replace('"invalid credential"', () => JSON.stringify(raw));
+    const bounded = reports.refusal.replace('"invalid credential"', () => JSON.stringify(raw.slice(0, 500) + "…"));
+    assert.ok(episode.includes(old));
+    assert.ok(episode.includes(full));
+    assert.equal(thread.outcomeReason, full);
+    let output = blocked.content.find(item => item.type === "text")!.text;
+    if (lookup !== "blocking call") {
+      const tools = new Map<string, import("@earendil-works/pi-coding-agent").ToolDefinition>();
+      createThreadLookupTools({ registerTool: (tool: import("@earendil-works/pi-coding-agent").ToolDefinition) => { tools.set(tool.name, tool); },
+        getAllTools: () => [...tools.values()], getActiveTools: () => [...tools.keys()] } as unknown as ExtensionAPI,
+      f.store, () => f.manager).setEnabled(true);
+      const result = await tools.get(lookup)!.execute("lookup", { id: thread.id }, undefined, undefined,
+        f.ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+      output = result.content.flatMap(item => item.type === "text" ? [item.text] : []).join("\n");
+      const status = await tools.get("thread_status")!.execute("lookup", { id: thread.id }, undefined, undefined,
+        f.ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+      const statusText = status.content.find(item => item.type === "text")!.text;
+      assert.ok(statusText.endsWith(bounded));
+      assert.ok(!statusText.includes(old));
+      assert.equal(result.content[1]?.type, "text");
+      assert.equal(result.content[1]?.text, episode.replace(full, () => bounded));
+    } else {
+      assert.ok(output.endsWith(episode.replace(full, () => bounded)), output);
+    }
+    assert.ok(output.includes(old));
+    assert.ok(output.includes(bounded));
+    assert.ok(!output.includes(raw));
+  });
+}
 
 test("a separate script failure does not repeat the raw provider text", { timeout: 3000 }, async (t) => {
   const f = testPool(t);
