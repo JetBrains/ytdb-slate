@@ -7,13 +7,221 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { DEFAULT_LOGICAL_MODEL_NAMES, SHIPPED_COMPRESSOR_MODELS, SHIPPED_LOGICAL_MODELS, type LogicalModelDefinition } from "../extension/logical-model-definitions.ts";
-import { resolveLogicalModelPolicy, type LogicalModelPolicy } from "../extension/logical-model-resolver.ts";
+import { resolveCategoryModelPolicy, resolveLogicalModelPolicy, type LogicalModelPolicy } from "../extension/logical-model-resolver.ts";
+import { selectCategoryVariant, type CategoryModelPolicy } from "../extension/logical-model-categories.ts";
+import type { RatedModel } from "../extension/logical-model-definitions.ts";
 import { renderEffectiveLogicalModelPolicy, renderLogicalModelPrompt } from "../extension/logical-model-render.ts";
 import { REVIEWED_LOGICAL_MODEL_EDGES, REVIEWED_NON_LITERAL_MODULE_SITES, analyzeLogicalModelSources, scanLogicalModelImports } from "../verification/logical-model-import-check.ts";
 
 const REPOSITORY_ROOT = process.cwd();
 const resolve = (projectConfig?: unknown, trusted = true) => resolveLogicalModelPolicy({ trusted, projectConfig });
 const validCustom = { model: "custom-model", capabilityRating: 52, effort: "high", costRating: 25, preferredProvider: "custom", providers: { custom: "vendor/model-v1" }, guidelines: ["bounded custom work"], cautions: [] };
+test("valid category settings leave the live routing result unchanged", () => {
+  for (const router of [{}, {
+    models: {
+      include: ["sol-6.2", "fable-5-2"],
+      add: [validCustom],
+      replace: [{ model: "sol-6.2", effort: "max", capabilityRating: 73, costRating: 9, providers: { gateway: "openai/gpt-6.2-sol" }, preferredProvider: "gateway" }],
+      exclude: ["fable-5-2"],
+    },
+    compressor: { models: [{ model: "custom-model", effort: "medium" }] },
+    showWarnings: true,
+  }]) {
+    const current = resolve({ router });
+    assert.ok(current.policy);
+    assert.deepEqual(resolve({ router: { ...router, minimumRatings: { auxiliary: 8, routine: 45 }, priceRange: 0 } }), current);
+  }
+});
+
+const resolveRated = (router?: unknown) => resolveCategoryModelPolicy({ trusted: true, projectConfig: { router } });
+function ratedPolicy(router?: unknown) {
+	const result = resolveRated(router);
+	assert.deepEqual(result.errors, []);
+	assert.ok(result.policy);
+	return result.policy;
+}
+const names = (value: CategoryModelPolicy) => value.ordinary.map(({ model }) => model);
+const formerPool = ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"];
+const fullPool = [...formerPool, "sonnet-5-6", "gemini-4-neon", "gemini-helium"];
+const legacyModel = { model: "custom", effort: "medium", capabilityRating: 73, costRating: 9, providers: { custom: "example/model" }, preferredProvider: "custom", cautions: [] };
+function ratedRows(value: RatedModel) {
+	return [value.model, value.preferredProvider, Object.entries(value.providers), value.ratings.map(({ effort, capability, costCents }) => [effort, capability, costCents])];
+}
+
+test("settings reject invalid values in both policies", () => {
+	const cases: readonly (readonly [unknown, RegExp])[] = [
+		[{ minimumRatings: null }, /router.minimumRatings must be an object/],
+		[{ minimumRatings: [] }, /router.minimumRatings must be an object/],
+		[{ minimumRatings: 1 }, /router.minimumRatings must be an object/],
+		[{ minimumRatings: { unsupported: 20 } }, /router.minimumRatings has unknown category "unsupported"/],
+		[{ minimumRatings: { auxiliary: 0 } }, /router.minimumRatings.auxiliary must be an integer from 1 through 100/],
+		[{ minimumRatings: { routine: 53.5 } }, /router.minimumRatings.routine must be an integer/],
+		[{ minimumRatings: { demanding: "60" } }, /router.minimumRatings.demanding must be an integer/],
+		[{ minimumRatings: { demanding: null } }, /router.minimumRatings.demanding must be an integer/],
+		[{ minimumRatings: { critical: 101 } }, /router.minimumRatings.critical must be an integer/],
+		[{ minimumRatings: { auxiliary: 52 } }, /router.minimumRatings values must rise strictly/],
+		[{ minimumRatings: { routine: 60 } }, /router.minimumRatings values must rise strictly/],
+		[{ minimumRatings: { critical: 58 } }, /router.minimumRatings values must rise strictly/],
+		...[null, -0.01, Infinity, -Infinity, NaN, "0.30", [], {}].map((priceRange) => [{ priceRange }, /router.priceRange must be a finite number in US dollars, zero or more/] as const),
+	];
+	for (const [router, message] of cases) {
+		const rated = resolveRated(router);
+		const live = resolveLogicalModelPolicy({ trusted: true, projectConfig: { router } });
+		assert.equal(rated.policy, undefined);
+		assert.equal(live.policy, undefined);
+		assert.deepEqual(live.errors, rated.errors);
+		assert.match(rated.errors.join("\n"), message);
+	}
+	assert.equal(ratedPolicy({ priceRange: 0 }).priceRange, 0);
+	assert.equal(ratedPolicy({ priceRange: Number.MAX_VALUE }).priceRange, Number.MAX_VALUE);
+	assert.deepEqual(ratedPolicy({ minimumRatings: {} }).minimumRatings, { auxiliary: 1, routine: 52, demanding: 58, critical: 64 });
+	assert.deepEqual(ratedPolicy({ minimumRatings: { auxiliary: 97, routine: 98, demanding: 99, critical: 100 } }).minimumRatings, { auxiliary: 97, routine: 98, demanding: 99, critical: 100 });
+});
+
+test("without include, only the three conditions together retain the former pool", () => {
+	const add = [{ ...legacyModel, guidelines: [] }];
+	const replace = [{ model: "sol-6.2", providers: { openai: "gateway/sol" } }];
+	const exclude = ["luna-6"];
+	const omit = 'The default pool omits sonnet-5-6, gemini-4-neon, gemini-helium for this configuration. Use router.models.include to list all models you want to enable.';
+	for (const [models, expected] of [
+		[{ exclude }, ["sol-6.2", "astra-6.3", "opus-5-6"]],
+		[{ add }, [...formerPool, "custom"]],
+		[{ replace }, formerPool],
+		[{ exclude, add, replace }, ["sol-6.2", "astra-6.3", "opus-5-6", "custom"]],
+	] as const) {
+		const actual = resolveRated({ models });
+		assert.ok(actual.policy);
+		assert.deepEqual(names(actual.policy), expected);
+		assert.equal(actual.warnings.filter((message) => message === omit).length, 1);
+	}
+	for (const models of [{}, { exclude: [], add: [], replace: [] }, { replace: [{ model: "sol-6.2", cautions: [] }] }]) {
+		const actual = resolveRated({ models });
+		assert.ok(actual.policy);
+		assert.deepEqual(names(actual.policy), fullPool);
+		assert.deepEqual(actual.warnings, []);
+	}
+	for (const [router, expected] of [
+		[{ models: { include: [], exclude, add, replace } }, ["custom"]],
+		[{ models: { include: ["custom", "sonnet-5-6", "luna-6"], add, exclude: ["sonnet-5-6"] } }, ["custom", "luna-6"]],
+		[{ models: { include: ["luna-6"], add: [...add, { ...legacyModel, model: "second" }] } }, ["luna-6", "custom", "second"]],
+		[{ models: { exclude: ["sonnet-5-6"] } }, [...formerPool, "gemini-4-neon", "gemini-helium"]],
+		[{ models: { exclude, replace: [{ model: "gemini-4-neon", cautions: [] }] } }, ["sol-6.2", "astra-6.3", "opus-5-6", "sonnet-5-6", "gemini-4-neon", "gemini-helium"]],
+		[{ models: { replace: [{ model: "gemini-helium", preferredProvider: "openai", providers: { openai: "test/helium" } }] } }, fullPool],
+		[{ models: { add }, compressor: { models: [{ model: "gemini-helium", effort: "off" }] } }, [...fullPool, "custom"]],
+	] as const) {
+		const actual = resolveRated(router);
+		assert.ok(actual.policy);
+		assert.deepEqual(names(actual.policy), expected);
+		assert.ok(!actual.warnings.includes(omit));
+	}
+});
+
+test("earlier custom names can override new shipped models without enabling other new models", () => {
+	for (const model of ["sonnet-5-6", "gemini-4-neon", "gemini-helium"]) {
+		const add = [{ ...legacyModel, model }];
+		const compressor = { models: [{ model, effort: "high" }] };
+		const custom = ratedPolicy({ models: { add }, compressor });
+		assert.deepEqual(names(custom), [...formerPool, model]);
+		assert.deepEqual(custom.compressor, [{ model, effort: "high" }]);
+		assert.deepEqual(ratedRows(custom.definitions[model]!), [model, "custom", [["custom", "example/model"]], [["medium", 56, 105]]]);
+		assert.deepEqual(names(ratedPolicy({ models: { add, exclude: [model] }, compressor })), formerPool);
+		assert.match(resolveRated({ models: { add, replace: [{ model }] } }).errors.join("\n"), /cannot appear in both add and replace/);
+	}
+	assert.match(resolveRated({ models: { add: [{ ...legacyModel, model: "opus-5-6" }] } }).errors.join("\n"), /add cannot replace existing model "opus-5-6"/);
+});
+
+test("replace applies metadata at every level and inherits only matching ratings", () => {
+	const meta = ratedPolicy({ models: { replace: [{ model: "sol-6.2", providers: { proxy: "exact-sol" }, preferredProvider: "proxy", cautions: ["precise scope"] }] } });
+	assert.deepEqual(ratedRows(meta.definitions["sol-6.2"]!), ["sol-6.2", "proxy", [["proxy", "exact-sol"]], [["low", 40, 36], ["medium", 52, 76], ["high", 56, 105], ["xhigh", 56, 123], ["max", 58, 169]]]);
+	assert.deepEqual(meta.definitions["sol-6.2"]?.cautions, ["precise scope"]);
+	assert.equal(selectCategoryVariant(meta, "routine", (provider, modelId, level) => provider === "proxy" && modelId === "exact-sol" && level === "medium")?.effort, "medium");
+	const replacements = [
+		["sol-6.2", { effort: "medium" }, "medium", 52, 76],
+		["sol-6.2", { capabilityRating: 84 }, "high", 64, 105],
+		["sonnet-5-6", { effort: "xhigh", capabilityRating: 73 }, "xhigh", 56, 277],
+		["gemini-helium", { effort: "low", costRating: 16 }, "low", 28, 377],
+		["gemini-4-neon", { effort: "off", costRating: 2, capabilityRating: 35 }, "off", 32, 22],
+		["claude-opus-5.5", { costRating: 9 }, "high", 56, 105],
+	] as const;
+	for (const [model, patch, effort, capability, costCents] of replacements) {
+		assert.deepEqual(ratedPolicy({ models: { replace: [{ model, ...patch }] } }).definitions[model]?.ratings, [{ effort, capability, costCents }]);
+	}
+	for (const [model, patch, message] of [
+		["sonnet-5-6", { capabilityRating: 84 }, /must supply effort/],
+		["sonnet-5-6", { effort: "off", capabilityRating: 1 }, /costRating is required/],
+		["astra-6.2", { effort: "medium", costRating: 25 }, /capabilityRating is required/],
+		["sol-6.2", { effort: "huge" }, /effort must be one of/],
+		["sol-6.2", { effort: undefined }, /effort must be one of/],
+		["sol-6.2", { capabilityRating: 101, costRating: null }, /capabilityRating must be an integer.*costRating must be an integer/s],
+		["sol-6.2", { providers: { extra: "model" } }, /preferredProvider must be present/],
+		["sol-6.2", { providers: null }, /providers must be an object/],
+		["sol-6.2", { preferredProvider: "Wrong" }, /preferredProvider must be one exact provider/],
+		["sol-6.2", { guidelines: null, cautions: [""] }, /cautions\[0\] must be a non-empty string.*guidelines must be an array/s],
+	] as const) {
+		const actual = resolveRated({ models: { replace: [{ model, ...patch }] } });
+		assert.equal(actual.policy, undefined);
+		assert.match(actual.errors.join("\n"), message);
+	}
+	assert.deepEqual(resolveRated({ models: { replace: [{ model: "sol-6.2", effort: "off" }] } }).errors, [
+		"router.models.replace[0].capabilityRating is required because sol-6.2 has no rating at effort off.",
+		"router.models.replace[0].costRating is required because sol-6.2 has no rating at effort off.",
+	]);
+});
+
+test("legacy conversion uses exact anchors, interpolation, extrapolation and midpoint rounding", () => {
+	for (const [capabilityRating, costRating, capability, costCents] of [
+		[35, 2, 32, 22], [73, 9, 56, 105], [84, 15, 64, 293], [84, 17, 64, 460],
+		[54, 12, 44, 199], [79, 16, 60, 377], [1, 1, 11, 10], [100, 28, 76, 1379], [100, 100, 76, 7391],
+	] as const) {
+		const actual = ratedPolicy({ models: { add: [{ ...legacyModel, capabilityRating, costRating }] } });
+		assert.deepEqual(actual.definitions.custom?.ratings, [{ effort: "medium", capability, costCents }]);
+	}
+	const result = resolveRated({ models: {
+		include: [],
+		add: [{ ...legacyModel, guidelines: ["old guidance"] }, { ...legacyModel, model: "silent-guidelines", guidelines: [] }],
+		replace: [{ model: "sol-6.2", costRating: 16, guidelines: ["old guidance"] }, { model: "luna-6", guidelines: [] }],
+	} });
+	assert.deepEqual(result.warnings, [
+		'Converted ratings for "custom": capability 56, cost $1.05.', 'Ignored guidelines for "custom".',
+		'Converted ratings for "silent-guidelines": capability 56, cost $1.05.',
+		'Converted ratings for "sol-6.2": cost $3.77.', 'Ignored guidelines for "sol-6.2".',
+	]);
+});
+
+test("documented configurations still resolve model names and compressor order", () => {
+	assert.deepEqual(names(ratedPolicy({ models: { include: ["sol-6.2", "fable-5-2"] } })), ["sol-6.2", "fable-5-2"]);
+	const example = ratedPolicy({ models: { include: ["luna-6", "claude-sonnet-5.5", "gpt-6-astra"], add: [], replace: [], exclude: [] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } });
+	assert.deepEqual(names(example), ["luna-6", "claude-sonnet-5.5", "gpt-6-astra"]);
+	assert.deepEqual(example.compressor, [{ model: "claude-sonnet-5.5", effort: "medium" }]);
+	const add = ratedPolicy({ models: { include: [], add: [{ model: "project-fast", capabilityRating: 48, effort: "medium", costRating: 20, preferredProvider: "acme", providers: { acme: "acme-fast-v2", "acme-backup": "acme/fast-v2" }, guidelines: ["small bounded changes"], cautions: [] }] } });
+	assert.deepEqual(add.ordinary.map(ratedRows), [["project-fast", "acme", [["acme", "acme-fast-v2"], ["acme-backup", "acme/fast-v2"]], [["medium", 40, 711]]]]);
+	const replace = ratedPolicy({ models: { replace: [{ model: "sol-6.2", effort: "max", capabilityRating: 73, costRating: 9, preferredProvider: "gateway", providers: { gateway: "openai/gpt-6.2-sol" }, guidelines: ["repository-wide implementation"], cautions: [] }] } });
+	assert.deepEqual(names(replace), formerPool);
+	assert.deepEqual(ratedRows(replace.definitions["sol-6.2"]!), ["sol-6.2", "gateway", [["gateway", "openai/gpt-6.2-sol"]], [["max", 56, 105]]]);
+	assert.deepEqual(ratedPolicy({ models: { include: [], exclude: ["gemini-helium"] }, compressor: { models: [{ model: "gemini-helium", effort: "max" }, { model: "luna-6", effort: "off" }] } }).compressor, [{ model: "gemini-helium", effort: "max" }, { model: "luna-6", effort: "off" }]);
+	for (const model of ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "claude-opus-5", "sol-6", "claude-sonnet-5"]) {
+		for (const router of [{ models: { include: [model] } }, { models: { exclude: [model] } }, { models: { replace: [{ model }] } }, { compressor: { models: [{ model, effort: "high" }] } }]) {
+			assert.match(resolveRated(router).errors.join("\n"), new RegExp(`unknown model ${JSON.stringify(model)}`));
+		}
+		assert.deepEqual(names(ratedPolicy({ models: { include: [], add: [{ ...legacyModel, model }] } })), [model]);
+	}
+	assert.match(resolveRated({ compressor: { models: [] } }).errors.join("\n"), /must not be empty/);
+	const legacy = { trusted: true, projectConfig: { modelFailover: {}, episodeModel: "old", router: { models: [], showWarnings: true, allowUnmeasuredEffort: true } } };
+	const warnings = resolveCategoryModelPolicy(legacy).warnings;
+	assert.equal(warnings.length, 5);
+	assert.deepEqual(warnings, resolveLogicalModelPolicy(legacy).warnings);
+});
+
+test("category policy ignores untrusted configuration and freezes every published collection", () => {
+	const inaccessible = new Proxy({}, { ownKeys: () => assert.fail("read untrusted configuration"), get: () => assert.fail("read untrusted configuration") });
+	const result = resolveCategoryModelPolicy({ trusted: false, projectConfig: inaccessible });
+	assert.deepEqual(result, resolveRated());
+	const value = result.policy!;
+	for (const object of [result, result.errors, result.warnings, value, value.minimumRatings, value.ordinary, value.definitions, value.compressor, value.compressor[0], value.ordinary[0], value.ordinary[0]?.ratings, value.ordinary[0]?.ratings[0], value.ordinary[0]?.providers, value.ordinary[0]?.cautions]) {
+		assert.ok(object !== undefined && Object.isFrozen(object));
+	}
+});
+
 const EARLIER_GUIDANCE_SOURCE = {"publisher":"DeepSWE/DataCurve","retrieved":"2026-09-11","sourceUrl":"https://deepswe.datacurve.ai/artifacts/v1.1/leaderboard-live.json","basis":"Project judgment informed by DeepSWE v1.1 and reviewed supporting evidence"};
 const SCALED_RATING_SOURCE = {"publisher":"Slate project","decided":"2026-11-12","basis":"Project judgment proportionally scaled on 2026-11-12 from earlier judgments informed by DeepSWE v1.1 and reviewed supporting evidence"};
 const PROJECT_RATING_SOURCE = {"publisher":"Slate project","decided":"2026-11-12","basis":"Project judgment proportionally scaled on 2026-11-12 without a benchmark source for this rating"};

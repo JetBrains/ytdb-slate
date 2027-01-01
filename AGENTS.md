@@ -455,7 +455,7 @@ must retain five-percent reserve. The separate runtime controls accept exactly
 28,624 whole-doctrine ceiling. A valid logical policy with an enlarged supported
 worker-tool roster supplies the over-cap counterfactual.
 
-The suite loads the six active `logical-model-*` modules, `mode.ts`, `paths.ts`,
+The suite loads the seven `logical-model-*` modules, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and
 reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder as well after
 changes to shared model-switch, handoff, worker-session, or saved-default

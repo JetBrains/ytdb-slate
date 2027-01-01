@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 export const PROTECTED_LOGICAL_MODEL_MODULES = Object.freeze([
+	"extension/logical-model-categories",
 	"extension/logical-model-definitions",
 	"extension/logical-model-resolver",
 	"extension/logical-model-render",
@@ -28,11 +29,13 @@ export const REVIEWED_LOGICAL_MODEL_EDGES = Object.freeze([
 	"extension/index.ts|import|extension/logical-model-runtime",
 	"extension/logical-model-adapters.ts|import|extension/logical-model-definitions",
 	"extension/logical-model-adapters.ts|import|extension/logical-model-recovery",
+	"extension/logical-model-categories.ts|import|extension/logical-model-definitions",
 	"extension/logical-model-recovery.ts|import|extension/logical-model-definitions",
 	"extension/logical-model-recovery.ts|import|extension/logical-model-resolver",
 	"extension/logical-model-render.ts|import|extension/logical-model-definitions",
 	"extension/logical-model-render.ts|import|extension/logical-model-resolver",
 	"extension/logical-model-resolver.ts|import|extension/logical-model-definitions",
+	"extension/logical-model-resolver.ts|import|extension/logical-model-categories",
 	"extension/logical-model-runtime.ts|import|extension/logical-model-definitions",
 	"extension/logical-model-runtime.ts|import|extension/logical-model-resolver",
 	"extension/logical-model-runtime.ts|import|extension/logical-model-render",

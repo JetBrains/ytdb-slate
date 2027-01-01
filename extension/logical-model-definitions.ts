@@ -38,15 +38,18 @@ export interface LogicalModelSource {
 	guidelines?: Readonly<LogicalFieldSource>;
 }
 
-export interface LogicalModelDefinition {
+interface ModelRoutes {
 	model: string;
+	preferredProvider: string;
+	providers: Readonly<Record<string, string>>;
+	cautions: readonly string[];
+}
+
+export interface LogicalModelDefinition extends ModelRoutes {
 	capabilityRating: number;
 	effort: LogicalModelEffort;
 	costRating: number;
-	preferredProvider: string;
-	providers: Readonly<Record<string, string>>;
 	guidelines: readonly string[];
-	cautions: readonly string[];
 	source?: Readonly<LogicalModelSource>;
 }
 
@@ -176,6 +179,43 @@ export const SHIPPED_LOGICAL_MODELS: readonly LogicalModelDefinition[] = deepFre
 export const SHIPPED_COMPRESSOR_MODELS: readonly LogicalCompressorEntry[] = deepFreeze([
 	{ model: "sol-6.2", effort: "low" },
 ]);
+
+export interface VariantRating {
+	readonly effort: LogicalModelEffort;
+	readonly capability: number;
+	readonly costCents: number;
+}
+
+export interface RatedModel extends Readonly<ModelRoutes> {
+	readonly ratings: readonly VariantRating[];
+}
+
+export const NEW_RATED_MODELS = deepFreeze([
+	{ model: "sonnet-5-6", preferredProvider: "anthropic", providers: providers("anthropic", "claude-sonnet-5-6"), cautions: [SONNET_OPUS_CAUTION] },
+	{ model: "gemini-4-neon", preferredProvider: "google", providers: providers("google", "gemini-4-neon"), cautions: [] },
+	{ model: "gemini-helium", preferredProvider: "google", providers: providers("google", "gemini-helium"), cautions: [] },
+]);
+
+// These are Slate project estimates from January 2027 evidence.
+// Slate combines Ramp SWE-Bench results into one family.
+// Estimates with one benchmark family are also Slate calculations, not copies of a source table.
+// The estimates also use CursorBench, LiveBench (https://livebench.ai/, licensed under CC BY 4.0),
+// Terminal-Bench and effort comparisons that OpenAI and Anthropic published.
+// Costs include the Google charge announced for January 12, 2027.
+export const SHIPPED_VARIANT_RATINGS: Readonly<Partial<Record<string, readonly (readonly [LogicalModelEffort, number, number])[]>>> = deepFreeze({
+	"luna-6": [["off", 10, 10], ["low", 14, 2], ["medium", 24, 7], ["high", 28, 8], ["xhigh", 30, 11], ["max", 32, 22]],
+	"sol-6.2": [["low", 40, 36], ["medium", 52, 76], ["high", 56, 105], ["xhigh", 56, 123], ["max", 58, 169]],
+	"astra-6.3": [["low", 46, 90], ["medium", 58, 214], ["high", 64, 460], ["xhigh", 64, 627], ["max", 66, 989]],
+	"opus-5-6": [["low", 60, 205], ["medium", 60, 226], ["high", 64, 293], ["xhigh", 64, 444], ["max", 68, 1696]],
+	"sonnet-5-6": [["low", 50, 79], ["medium", 52, 100], ["high", 56, 168], ["xhigh", 58, 277], ["max", 62, 772]],
+	"gemini-4-neon": [["low", 46, 139], ["medium", 60, 338], ["high", 64, 760], ["xhigh", 64, 1064]],
+	"gemini-helium": [["minimal", 24, 18], ["low", 28, 23], ["medium", 46, 84], ["high", 56, 219], ["xhigh", 60, 293]],
+	"sol-6.1": [["high", 40, 84]],
+	"astra-6.2": [["high", 64, 434]],
+	"claude-opus-5.5": [["high", 56, 302]],
+	"claude-sonnet-5.5": [["high", 44, 95]],
+	"fable-5-2": [["high", 58, 996]],
+});
 
 export const LOGICAL_MODEL_SOURCE_NOTES = deepFreeze({
 	ratings: "The project set ratings for Sol 6.2 and Astra 6.2 on 2026-11-18 without benchmark sources. Sol 6.2 capability is scaled from Sol 6.1 and its cost is copied from Sol 6.1. Astra 6.2 capability is a direct project decision and its cost is scaled from gpt-6-astra. The project set Astra 6.3 ratings on 2026-12-18 without benchmark sources. Astra 6.3 capability is copied from Fable 5.2 and its cost is scaled from Fable 5.2. The project set Opus 5.6 ratings on 2026-12-22 without benchmark sources. Opus 5.6 capability is copied from Fable 5.2 and its cost is scaled from Fable 5.2. The other shipped ratings use project judgments proportionally scaled on 2026-11-12. Fable 5.2 ratings are project judgments with no benchmark source. Earlier Sol 6.1 and Sonnet 5.5 judgments had no new benchmark evidence. DeepSWE v1.1 by DataCurve and reviewed supporting evidence informed the other earlier judgments",
