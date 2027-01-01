@@ -338,7 +338,7 @@ test("worker selection rejects each lookup name with either setting value", { ti
   }
 });
 
-test("restart and handoff load complete results without separate warnings", { timeout: 3_000 }, async (t) => {
+test("restart and completed sessions load complete results without separate warnings", { timeout: 3_000 }, async (t) => {
   const f = fixture(t);
   const text = "Worker warning preserved in the episode.\n";
   const folder = join(f.cwd, ".pi", "slate", "episodes");
@@ -362,16 +362,18 @@ test("restart and handoff load complete results without separate warnings", { ti
       { id: "t4.e1", threadId: "t4", task: "test", status: "failed", file: failed, createdAt: 2 },
     ],
   };
-  for (const transition of ["restart", "handoff"]) {
+  for (const completed of [false, true]) {
     const api = new Api(), tools = new Map<string, ToolDefinition>();
     let active: string[] = [];
     api.registerTool = tool => { tools.set(tool.name, tool); active.push(tool.name); };
     api.getActiveTools = () => active;
     api.setActiveTools = names => { active = names; };
     api.getAllTools = () => [...tools.values()];
-    const entries = transition === "handoff"
-      ? [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor", snapshot } }]
-      : [{ type: "custom", customType: "slate-state", data: snapshot }];
+    const saved = { type: "custom", customType: "slate-state", data: snapshot };
+    const entries = completed
+      ? [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor",
+          snapshot: { ...snapshot, threads: [], episodes: [] } } }, saved]
+      : [saved];
     const ctx = { cwd: f.cwd, mode: "print", isProjectTrusted: () => true, hasUI: false, modelRegistry: {},
       sessionManager: { getBranch: () => entries, getEntries: () => entries, getSessionId: () => "successor" },
     } as unknown as ExtensionToolContext;

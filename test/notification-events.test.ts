@@ -432,9 +432,8 @@ test("uncertainty ends only when a settlement leaves no counted request and pi r
 
 test("preparation during suspension cannot qualify after restoration", { timeout: 5000 }, async (t) => {
 	const f = evidenceTrace(t);
-	await f.events.ownReplacement(f.ctx, async () => {
-		await f.emit("session_before_switch"); await f.prepare();
-	});
+	await f.emit("session_before_switch"); await f.prepare();
+	await f.emit("input", { source: "interactive" });
 	await f.loop([threadCall]); await f.settle();
 	assert.equal(f.timers.size, 1);
 	await f.run([threadCall]); assert.equal(f.timers.size, 0);
@@ -478,7 +477,8 @@ test("unmatched events and a live signal cannot prove settlement ownership", { t
 test("restoration preserves outstanding accounting without qualifying a partial run", { timeout: 5000 }, async (t) => {
 	const f = evidenceTrace(t);
 	await f.prepare(); await f.loop([threadCall]);
-	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.emit("session_before_switch");
+	await f.emit("input", { source: "interactive" });
 	await f.loop([threadCall]); await f.settle();
 	assert.equal(f.timers.size, 1, "restoration does not prove complete observation");
 	await f.run([threadCall]); assert.equal(f.timers.size, 0, "a complete later run qualifies");
@@ -559,79 +559,12 @@ test("replacement requests retire waits and only idle interactive input restores
 	}
 });
 
-test("confirmed cancellation restores only a suspended live session", { timeout: 5000 }, async (t) => {
-	const f = policy(t);
-	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
-	assert.equal(f.keys.size, 1);
-	await f.emit("ui_prompt_start"); await f.advance(30); await f.advance(0);
-	assert.equal(f.delivered.length, 1, "confirmation needs no submission");
-	await f.events.ownReplacement(f.ctx, async () => { await f.emit("session_before_fork"); f.events.retire(); });
-	assert.equal(f.keys.size, 0); await f.emit("ui_prompt_start"); await f.advance(100);
-	assert.equal(f.delivered.length, 1, "shutdown retirement cannot be reversed");
-	f.events.start(f.config, f.ctx);
-	await f.events.ownReplacement(f.ctx, async () => { await f.emit("session_before_switch"); f.loseOwner(); });
-	assert.equal(f.keys.size, 0, "lifecycle retirement cannot be reversed");
-	await f.emit("ui_prompt_start"); await f.advance(100); assert.equal(f.delivered.length, 1);
-});
-
-test("a question opened during a cancelled Slate handoff notifies on return", { timeout: 5000 }, async (t) => {
-	const f = policy(t);
-	await f.events.ownReplacement(f.ctx, async () => {
-		await f.emit("session_before_switch");
-		assert.equal(f.keys.size, 0);
-		await f.emit("ui_prompt_start");
-		await f.advance(30);
-		assert.deepEqual(f.delivered, []);
-	});
-	await f.advance(30);
-	await f.advance(0);
-	assert.equal(f.delivered.length, 1);
-	await f.emit("ui_prompt_end");
-	await f.advance(30);
-	assert.equal(f.delivered.length, 1);
-});
-
-for (const open of [0, 1, 2]) {
-	test(`prompt balance survives replacement with ${open} open questions`, { timeout: 2000 }, async (t) => {
-		const f = policy(t);
-		for (let i = 0; i < open; i++) await f.emit("ui_prompt_start");
-		await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
-		await f.advance(30);
-		await f.advance(0);
-		assert.deepEqual(f.delivered, [], "old waits stay retired");
-		if (open === 0) await f.emit("ui_prompt_end");
-		await f.emit("ui_prompt_start");
-		for (let i = 0; i < open; i++) await f.emit("ui_prompt_end");
-		await f.advance(30);
-		await f.advance(0);
-		assert.equal(f.delivered.length, open === 0 ? 0 : 1);
-		if (open > 0) await f.emit("ui_prompt_end");
-		await f.emit("ui_prompt_start");
-		await f.advance(30);
-		await f.advance(0);
-		assert.equal(f.delivered.length, open === 0 ? 1 : 2);
-	});
-}
-
-test("a reversed prompt pair cancels across dispatcher replacement", { timeout: 2000 }, async (t) => {
-	const f = policy(t);
-	await f.emit("ui_prompt_end");
-	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
-	await f.emit("ui_prompt_start");
-	await f.advance(30);
-	await f.advance(0);
-	assert.deepEqual(f.delivered, []);
-	await f.emit("ui_prompt_start");
-	await f.advance(30);
-	await f.advance(0);
-	assert.equal(f.delivered.length, 1);
-});
-
 test("a prompt end from before a cancelled switch does not silence later overlapping waits", { timeout: 5000 }, async (t) => {
 	const f = policy(t);
 	await f.emit("ui_prompt_start");
-	await f.events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.emit("session_before_switch");
 	await f.emit("ui_prompt_end");
+	await f.emit("input", { source: "interactive" });
 	await f.emit("ui_prompt_start");
 	assert.equal(f.timers.size, 1, "the first real question after replacement arms a wait");
 	await f.emit("ui_prompt_start");
@@ -648,10 +581,9 @@ test("replacement restoration preserves existing and later cancellation evidence
 		const f = policy(t), controller = new AbortController();
 		f.setSignal(later ? undefined : controller.signal);
 		await f.emit("agent_start");
-		await f.events.ownReplacement(f.ctx, async () => {
-			await f.emit("session_before_switch");
-			if (!later) { controller.abort(); f.setSignal(undefined); }
-		});
+		await f.emit("session_before_switch");
+		if (!later) { controller.abort(); f.setSignal(undefined); }
+		await f.emit("input", { source: "interactive" });
 		assert.equal(f.keys.size, 1, "policy restores while the run remains active");
 		if (later) {
 			await f.emit("session_before_compact", { reason: "overflow", signal: controller.signal });
@@ -662,44 +594,6 @@ test("replacement restoration preserves existing and later cancellation evidence
 		await f.advance(100); assert.deepEqual(f.delivered, []);
 		f.events.retire();
 	}
-});
-
-test("two owned requests restore only after both settle", { timeout: 5000 }, async (t) => {
-	const f = policy(t);
-	let firstRelease!: () => void, secondRelease!: () => void;
-	const first = f.events.ownReplacement(f.ctx, async () => {
-		await f.emit("session_before_switch");
-		await new Promise<void>((resolve) => { firstRelease = resolve; });
-	});
-	const second = f.events.ownReplacement(f.ctx, async () => {
-		await f.emit("session_before_fork");
-		await new Promise<void>((resolve) => { secondRelease = resolve; });
-	});
-	try {
-		for (let i = 0; i < 10 && !secondRelease; i++) await Promise.resolve();
-		await f.emit("input", { source: "interactive" }); assert.equal(f.keys.size, 0);
-		firstRelease(); await first; assert.equal(f.keys.size, 0);
-		secondRelease(); await second; assert.equal(f.keys.size, 1);
-		await f.emit("ui_prompt_start"); await f.advance(30); await f.advance(0);
-		assert.equal(f.delivered.length, 1);
-	} finally { firstRelease?.(); secondRelease?.(); await Promise.all([first, second]); }
-});
-
-test("retirement fences an owned result from a restarted adapter generation", { timeout: 5000 }, async (t) => {
-	const f = policy(t); let release!: () => void;
-	const pending = f.events.ownReplacement(f.ctx, async () => {
-		await f.emit("session_before_switch");
-		await new Promise<void>((resolve) => { release = resolve; });
-	});
-	try {
-		for (let i = 0; i < 10 && !release; i++) await Promise.resolve();
-		f.events.retire(); f.events.start(f.config, f.ctx);
-		release(); await pending;
-		await f.events.ownReplacement(f.ctx, () => f.emit("session_before_fork"));
-		assert.equal(f.keys.size, 1, "late settle cannot decrement the new generation's counter");
-		await f.emit("ui_prompt_start"); await f.advance(30); await f.advance(0);
-		assert.equal(f.delivered.length, 1);
-	} finally { release?.(); await pending; }
 });
 
 test("unobserved starts, run ends and teardown settlement cannot create live waits", { timeout: 5000 }, async (t) => {
@@ -754,7 +648,8 @@ test("real failover registers before notification settlement and shares cancella
 	};
 	const abort = new AbortController(); f.setSignal(abort.signal); await f.emit("agent_start"); await turn(error);
 	abort.abort(); f.setSignal(undefined);
-	await events.ownReplacement(f.ctx, () => f.emit("session_before_switch"));
+	await f.emit("session_before_switch");
+	await f.emit("input", { source: "interactive" });
 	assert.equal(events.cancelled(), true, "restoring policy does not erase failover cancellation evidence");
 	await f.emit("agent_settled"); await pause();
 	assert.equal(switches, 0); assert.deepEqual(delivered, []);

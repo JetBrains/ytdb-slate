@@ -7,8 +7,6 @@ import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { AgentTool, runToolCall as RunToolCall } from "@earendil-works/pi-agent-core";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { createBaseModelTracker } from "../extension/base-model.ts";
-import { registerSlateHandoff } from "../extension/handoff.ts";
 import { sanitizeEpisodeRecord, sanitizeThreadRecord, SlateStore, type EpisodeRecord, type SlateSnapshot, type ThreadRecord } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
@@ -434,10 +432,9 @@ test("restore keeps valid reset boundaries above the counter and clears absent b
   assert.equal((await f.page({ parentSession: true })).mode, "Listing: parent session, 0 threads.");
 });
 
-test("branch save and replacement keep reset parts without transferring the reserved ordinal", { timeout: 5000 }, async t => {
+test("branch save keeps reset parts", { timeout: 5000 }, async t => {
   const { cwd } = project(t);
   const parent = SessionManager.inMemory(cwd);
-  const successor = SessionManager.inMemory(cwd);
   const f = fixture(undefined, cwd, parent);
   const add = (ordinal: number) => f.add(ordinal, { status: "failed", episodeId: undefined });
   add(1);
@@ -458,15 +455,23 @@ test("branch save and replacement keep reset parts without transferring the rese
   f.store.restore(f.ctx);
   assert.equal((await f.page()).mode, "Listing: current session since the latest reset, 0 threads.");
 
-  const tracker = () => createBaseModelTracker({ warn() {} });
-  const handoff = registerSlateHandoff(f.pi, f.store, () => ({}), tracker);
-  await handoff.startHandoff({ ...f.ctx, isProjectTrusted: () => false, waitForIdle: async () => {},
-    newSession: async (options) => { await options?.setup?.(successor); return { cancelled: false }; },
-  } satisfies Partial<Parameters<typeof handoff.startHandoff>[0]> as unknown as Parameters<typeof handoff.startHandoff>[0]);
-  const fresh = fixture(undefined, cwd, successor);
-  registerSlateHandoff(fresh.pi, fresh.store, () => ({}), tracker);
-  t.mock.method(console, "warn", () => {});
-  await fresh.handlers.get("session_start")!({}, fresh.ctx);
+});
+
+test("a fork lists saved parent threads and assigns the next thread number", { timeout: 5000 }, async t => {
+  const { cwd } = project(t);
+  const parent = SessionManager.create(cwd, join(cwd, "sessions"));
+  const f = fixture(undefined, cwd, parent);
+  f.add(1, { status: "failed", episodeId: undefined });
+  f.store.recordResetBoundary(f.sessionId);
+  f.add(2, { status: "failed", episodeId: undefined });
+  f.store.save();
+  const at = parent.appendMessage({ role: "user", content: "Before fork", timestamp: Date.now() });
+  f.add(4, { status: "failed", episodeId: undefined });
+  f.store.save();
+  const fork = SessionManager.open(parent.getSessionFile()!);
+  fork.createBranchedSession(at);
+  const fresh = fixture(undefined, cwd, fork);
+  fresh.store.restore(fresh.ctx);
   assert.equal((await fresh.page()).mode, "Listing: current session, 0 threads.");
   const earlier = await fresh.page({ parentSession: true });
   assert.equal(earlier.mode, "Listing: part of the parent session, 1 thread.");

@@ -6,7 +6,7 @@ This repo is a [pi package](https://pi.dev/docs/latest/packages). It provides th
 
 The shipped doctrine uses eleven risk-defined focus areas as workflow triggers. Orchestrator-judged proofs select gates and routine implementation reviewers. A track with at least one proved area gets one general Reviewer I plus its required specialists. An implementer's approximate size above 100 counted lines also adds Reviewer I, except on documentation-only tracks. Before implementation, an orchestrator estimate above 100 counted lines requires a high-level design even for documentation-only tracks. Counted lines exclude lockfiles, migration files and generated output. With neither review trigger, a track gets no routine implementation reviewer. Each change uses one branch and one optional draft pull request. Levels group planning only. Root final acceptance follows every required whole-subtree acceptance and precedes merge handoff. Record the accepted final head before handoff and verify the host merged that head before root closure.
 
-Dispatch uses **logical-model routing and common recovery**. `router.models` defines provider-free action choices, fixed effort, ratings, guidance, cautions, and exact physical permissions. `router.compressor.models` is an independent ordered list. Slate resolves one immutable trusted parent-session policy. Dispatch, compression, main recovery, handoff, doctrine, and effective output share it. Reference: `docs/model-routing.md`.
+Dispatch uses **logical-model routing and common recovery**. `router.models` defines provider-free action choices, fixed effort, ratings, guidance, cautions, and exact physical permissions. `router.compressor.models` is an independent ordered list. Slate resolves one immutable trusted parent-session policy. Dispatch, compression, main recovery, doctrine, and effective output share it. Reference: `docs/model-routing.md`.
 
 - Extension entry point: `extension/index.ts`
 - Shipped doctrine docs: `docs/` — `track-workflow.md`, `review-rules.md`, `design-principles.md`, `pr-publishing.md` and (since routing shipped) `model-routing.md` are cited by ABSOLUTE path resolved inside the installed package (`extension/paths.ts`)
@@ -181,16 +181,16 @@ The following failures leave the exit code at 0. Their diagnostic channels diffe
 
   The typecheck is NOT one of these nets. It sees shapes, while each listed mechanism can fail with correct types. Run every net that covers a shared change. For example, `extension/writing-check.mjs` implicates its correctness suite, scaling gate and the resolver suite's `writing-*` families.
 
-  `failover.ts`, `episodes.ts`, `worker.ts` and the router use the model-spec helpers in `extension/state.ts`. `failover.ts` and `handoff.ts` drive `extension/base-model.ts` and are the protected main-session switch sites in the ladder. Changes to either module require both nets. `project-model-startup.ts` switches before the tracker seed and uses no global-settings guard.
+  `failover.ts`, `episodes.ts`, `worker.ts` and the router use the model-spec helpers in `extension/state.ts`. `failover.ts` performs the main-session switch that the ladder checks, through the shared switch wrapper in `extension/base-model.ts`. Run the resolver checks and the ladder after a change to either file. `project-model-startup.ts` switches before the tracker seed and uses no global-settings guard.
 
 ### Verification ladder (global model defaults across slate's model switches)
 
 `verification/run-ladder.sh` is the deepest regression net in this repo. It is not the only net. § CI names the five checks on Linux and macOS and the two narrow jobs that run on every pull request. The sections below add the package-content check, the writing checker's two nets and the writing-reminder integration check. The ladder is the only net that touches the global model-default machinery. It covers:
 
-- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
+- `extension/model-default.ts` and its protected main-session switch site (`extension/failover.ts`): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
 - `extension/worker.ts`'s worker-session settings isolation, in rung `WK1`: a **worker-side per-dispatch model AND effort switch** — what every routed action performs — writes zero bytes to the global settings file and does not survive into a reopened session as a sticky default. A file-backed control uses explicit persistence to prove the read-only worker settings boundary has teeth. It is the only automated net for that guarantee, and the only rung that opens a worker session at all.
 
-The third main-session switch site is `extension/project-model-startup.ts`. It applies the private project model without the global-settings guard. Unit tests cover the plain setters and startup order. A recorded interactive run covers the switch and the global settings file. No ladder rung exercises this site.
+`extension/project-model-startup.ts` also switches the main-session model. It applies the private project model without the global-settings guard. Unit tests cover the plain setters and startup order. A recorded interactive run covers the switch and the global settings file. No ladder rung exercises this site.
 
 Everything in the ladder runs against fake offline providers in a throwaway agent directory, so real pi settings are never touched (the run fails if the real file changes).
 
@@ -219,7 +219,7 @@ The harness takes `pi` from the search path. The search path can provide a diffe
 Record `pi --version` with the run. The ladder requires pi on `PATH` and has no version-drift guard (`verification/README.md` § Requirements and hard constraints). Compare that version with the exact `@earendil-works/pi-coding-agent` devDependency pin in `package.json`. If the isolated run fails, run the same ladder on branch `main` with the same isolated-home setup, command shape and pi version. Treat a failure as a current-branch regression only after that comparison. The final safety verdict is based on the before-and-after watched-file fingerprint (`verification/run-ladder.sh`, Guard 4 and its second half).
 
 - Run it with `bash verification/run-ladder.sh --repo .` (~3 min; `--only <ids>` for a subset). Not as root, and needs GNU coreutils. Exit 0 means nothing failed and the real settings file is unchanged — rungs can still report NOT RUN, so read the lines; automation should pass `--strict`, which makes any NOT RUN fatal.
-- **Re-run it after any change to `extension/model-default.ts` or to a main-session switch site** (failover, handoff adoption, or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
+- **Re-run it after any change to `extension/model-default.ts`, to the shared switch wrapper in `extension/base-model.ts` or to a main-session switch site** (failover or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
 
 ### Pure-resolver checks
 
@@ -257,8 +257,8 @@ results for every check it reaches, including `NOT RUN` results. A startup
 import failure stops the run before the check bodies. The run then reports
 the driver failure and the roster result. Exit 2 means the wrapper refused
 to start. Full runs report each expected name once. A clean full run reports
-243 expected checks plus the `roster` audit for 244 result lines. Excluding both
-original-base checks reports 242 passes and two exclusions in the same 244 lines.
+241 expected checks plus the `roster` audit for 242 result lines. Excluding both
+original-base checks reports 240 passes and two exclusions in the same 242 lines.
 With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result
@@ -457,9 +457,7 @@ worker-tool roster supplies the over-cap counterfactual.
 
 The suite loads the six active `logical-model-*` modules, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and
-reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder as well after
-changes to shared model-switch, handoff, worker-session, or saved-default
-behavior.
+reminder modules, `worker.ts`, and `threads.ts`. Re-run the ladder after changes to the shared switch wrapper in `extension/base-model.ts`, failover or private project model application, worker session opening or switching, or saved-default protection.
 
 ### Writing-reminder integration check
 
@@ -505,9 +503,8 @@ structurally, not visual TUI invisibility. Check that presentation manually.
 
 See the [writing-reminder integration re-run rules](verification/README.md#boundary-and-re-run-rules).
 
-A change to `extension/handoff.ts` still requires the full ladder. Run the
-pure-resolver checks for reminder policy, config, mode, doctrine or ordering
-changes.
+Run the pure-resolver checks after changes to reminder policy, writing configuration, mode wiring, doctrine rendering, or reset order.
+Run `npm test` after changes to `extension/handoff.ts`. It runs the normal and hard reset tests in `test/recovery-ownership-host.test.ts`.
 
 ### Worker-reminder integration check
 

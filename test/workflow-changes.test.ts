@@ -16,8 +16,6 @@ import { ThreadManager } from "../extension/threads.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { workerPreamble, type WorkerSession } from "../extension/worker.ts";
 import { implementerReportName, readOnlyEarlierLogLine, trackIdentifier } from "../extension/record-names.ts";
-import { registerSlateHandoff } from "../extension/handoff.ts";
-import { createBaseModelTracker } from "../extension/base-model.ts";
 import { pathToFileURL } from "node:url";
 import type { AgentTool, runToolCall as RunToolCall } from "@earendil-works/pi-agent-core";
 
@@ -344,12 +342,13 @@ function harness(t: import("node:test").TestContext, trusted = true) {
     failNextSave() { failNextSave = true; },
     headless() { hasUI = false; },
     handoff(snapshot: SlateSnapshot) {
-      branch = [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor", snapshot } as unknown as SlateSnapshot }];
+      branch = [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor", snapshot: { ...snapshot, currentChange: undefined } } as unknown as SlateSnapshot },
+        { type: "custom", customType: "slate-state", data: snapshot }];
     },
   };
 }
 
-test("start, close, resume, reload and handoff preserve one visible change without deletion", { timeout: 10000 }, async (t) => {
+test("start, close and saved session restore preserve the change folder", { timeout: 10000 }, async (t) => {
   const f = harness(t);
   await f.start("startup");
   assert.ok(!f.active().includes("slate_change"), "mode off hides the action");
@@ -373,10 +372,10 @@ test("start, close, resume, reload and handoff preserve one visible change witho
     await f.start(reason);
     assert.equal(snapshot().currentChange, name, `${reason} continues the folder`);
   }
-  const handoff = structuredClone(snapshot());
-  f.branchTo(handoff);
+  const savedState = structuredClone(snapshot());
+  f.branchTo(savedState);
   await f.start("startup");
-  assert.equal(snapshot().currentChange, name, "saved successor state continues the folder");
+  assert.equal(snapshot().currentChange, name, "saved state for the same session continues the folder");
   await f.action("close");
   assert.equal(snapshot().currentChange, undefined);
   assert.equal(existsSync(log), true, "close deletes nothing");
@@ -521,21 +520,6 @@ test("headless invalid names and owner have a diagnostic", { timeout: 10000 }, a
   assert.match(messages.join("\n"), /invalid currentChange/);
   assert.match(messages.join("\n"), /invalid sourceChange/);
   assert.match(messages.join("\n"), /invalid changeOwnerSessionId/);
-});
-
-test("real handoff session_start adopts and saves the same current change", { timeout: 10000 }, async (t) => {
-  const f = harness(t);
-  const folder = createChangeFolder();
-  createChangeDirectory(f.project, folder);
-  f.handoff({ format: "single-action-v1", threads: [], episodes: [], currentChange: folder,
-    orchestratorMode: true, paused: false, workerCostUsd: 0, carriedCostUsd: 0 });
-  await f.start("startup");
-  assert.equal(f.saved().currentChange, folder);
-  assert.equal(f.saved().changeOwnerSessionId, "successor");
-  assert.equal(f.saved().paused, true);
-  await f.start("reload");
-  assert.equal(f.saved().currentChange, folder, "handoff successor continues the folder");
-  assert.equal(readFileSync(join(f.project, "slate-changes", folder, "research-log.md"), "utf8"), "# Research log\n");
 });
 
 test("hostile snapshot and fork source names are refused, reported, and never used", { timeout: 10000 }, async (t) => {
@@ -984,27 +968,8 @@ for (const event of ["session_start", "session_shutdown"]) {
   });
 }
 
-for (const reject of [false, true]) {
-  test(`handoff ${reject ? "rejects idle cancellation without replacement" : "awaits ordinary worker idle before replacement"}`, { timeout: 1000 }, async (t) => {
-    const f = harness(t), store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
-    const hooks = registerSlateHandoff({ on() {}, registerCommand() {}, appendEntry() {} } as unknown as ExtensionAPI, store, () => ({}), () => createBaseModelTracker({ warn() {} }));
-    let release!: () => void;
-    const operation = new Promise<void>((resolve) => { release = resolve; });
-    let replacements = 0;
-    const transfer = hooks.startHandoff({ ...f.ctx,
-      waitForIdle: async () => { await operation; if (reject) throw new Error("idle cancelled"); },
-      newSession: async () => { replacements++; return { cancelled: true }; },
-    } as any);
-    const outcome = reject ? assert.rejects(transfer, /idle cancelled/) : transfer;
-    try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(replacements, 0, "replacement must wait for the worker operation");
-    } finally { release(); await outcome; }
-    assert.equal(replacements, reject ? 0 : 1);
-  });
-}
 
-test("startup preserves planted versions and temporary record bytes across resume, fork and handoff", { timeout: 1000 }, async (t) => {
+test("startup preserves planted versions and temporary record bytes across resume, fork and reload", { timeout: 1000 }, async (t) => {
   const f = harness(t), folder = createChangeFolder();
   createChangeDirectory(f.project, folder);
   const directory = join(f.project, "slate-changes", folder);
@@ -1014,10 +979,10 @@ test("startup preserves planted versions and temporary record bytes across resum
   const bytes = files.map((name, index) => { const value = Buffer.from([0, index, 255, 10]); writeFileSync(join(directory, name), value); return value; });
   const state: SlateSnapshot = { format: "single-action-v1", threads: [], episodes: [], currentChange: folder,
     changeOwnerSessionId: "successor", orchestratorMode: true, paused: false, workerCostUsd: 0, carriedCostUsd: 0 };
-  for (const reason of ["startup", "resume", "fork", "handoff"]) {
+  for (const reason of ["startup", "resume", "fork", "reload"]) {
     f.branchTo(state);
     if (reason === "fork") f.session("fork-owner");
-    if (reason === "handoff") { f.session("successor"); f.handoff(state); }
+    if (reason === "reload") { f.session("successor"); f.handoff(state); }
     await f.start(reason);
     files.forEach((name, index) => assert.deepEqual(readFileSync(join(directory, name)), bytes[index], `${reason}: ${name}`));
   }

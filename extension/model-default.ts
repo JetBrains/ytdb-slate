@@ -26,8 +26,7 @@
  *
  * Restore the thinking level independently. AgentSession.setModel does not
  * persist the thinking level by itself. An explicitly persistent thinking
- * setter or a persistence fixture can write it separately. Handoff can call
- * only the thinking setter when its model equality guard skips the model switch.
+ * setter or a persistence fixture can write it separately.
  *
  * Invariants baked in here, each one a defect this shape had to reverse:
  *  - NO STATE OUTLIVES A SINGLE SWITCH. Everything consulted is read during the
@@ -77,8 +76,7 @@ import {
 import type { SlateConfig } from "./state.ts";
 
 // pi-coding-agent does not re-export ThinkingLevel (it lives in the transitive
-// pi-agent-core package, which is not one of our peer deps) — derive it, as
-// handoff.ts does.
+// pi-agent-core package, which is not one of our peer deps).
 type ThinkingLevel = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 
 /**
@@ -516,9 +514,6 @@ function switchMayHavePersisted<T>(predicate: ((result: T) => boolean) | undefin
  * Wrap one slate-initiated model switch to preserve the user's global defaults.
  * `performSwitch` must contain every setter call for that switch.
  * The post-switch read must follow the last write.
- * Explicit persistence or a host that persists switches can write the thinking
- * default alone during handoff adoption. Ordinary pi 1.10.0 switches write no
- * global defaults.
  *
  * The restore runs even when `performSwitch` throws.
  * With persist:true, pi's model setter writes the pair before updating thinking

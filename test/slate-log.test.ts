@@ -665,14 +665,11 @@ test("admission requires live mode and an owned change without a trust condition
 	await assert.rejects(queued, /ownership changed/);
 	assert.deepEqual(fromLog(f), initial);
 	f.store.currentChange = f.folder;
-	const end = f.store.recordAdmission.beginTransfer();
-	await assert.rejects(f.call(), /ownership transfer active/);
-	end();
 	await f.call();
 	assert.deepEqual(fromLog(f), Buffer.concat([initial, Buffer.from(`\n${render()}`)]));
 });
 
-test("real close, fork and successor adoption refuse during an admitted write", { timeout: 3000 }, async t => {
+test("real close and fork refuse during an admitted write", { timeout: 3000 }, async t => {
 	const f = fixture(t);
 	const handlers: Array<(event: object, ctx: ExtensionContext) => unknown> = [];
 	const tools = new Map<string, { name: string; execute: (...args: unknown[]) => Promise<unknown> }>();
@@ -700,12 +697,7 @@ test("real close, fork and successor adoption refuse during an admitted write", 
 	try {
 		await assert.rejects(tools.get("slate_change")!.execute("id", { action: "close" }, undefined, undefined, ctx), /record operation/);
 		const fork = { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionId: () => "fork" } } as ExtensionContext;
-		assert.throws(() => handlers[2]!({}, fork), /record operation/);
-		const successor = { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionId: () => "successor",
-			getBranch: () => [{ type: "custom", customType: "slate-handoff", data: { sessionId: "successor", snapshot: live.snapshot() } }],
-		} } as unknown as ExtensionContext;
-		await handlers[1]!({}, successor);
-		assert.match(notices.join("\n"), /could not adopt successor handoff.*record operation/);
+		assert.throws(() => handlers[1]!({}, fork), /record operation/);
 		assert.equal(live.changeOwnerSessionId, "owner");
 		assert.equal(live.currentChange, f.folder);
 		assert.deepEqual(fromLog(f), initial);

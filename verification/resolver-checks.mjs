@@ -267,7 +267,7 @@ function writingStatusFixture({ writing = true, writingConfig, trusted = true, o
 		threads: new Map(),
 		workerCostUsd: 0,
 		carriedCostUsd: 0,
-		writingReminder: { turnsSinceDelivery: 0, findingPending: false, sentThisRound: false, forceNext: false, deliverySequence: 0, adoptedThisSessionStart: false },
+		writingReminder: { turnsSinceDelivery: 0, findingPending: false, sentThisRound: false, deliverySequence: 0 },
 		save: () => { saves++; },
 		set onDidChange(_value) {},
 	};
@@ -304,7 +304,6 @@ function writingStatusFixture({ writing = true, writingConfig, trusted = true, o
 		pi,
 		store,
 		{
-			startHandoff: async () => {},
 			effectiveContextBudget: (window, eventCtx) => {
 				budgetCalls.push([window, eventCtx]);
 				return effectiveBudget;
@@ -381,7 +380,7 @@ async function doctrine(extSet, getRouter, trusted = false, config = {}, change 
 	};
 	// The sixth parameter supplies the exact parent-session logical runtime. It is
 	// omitted only when a check needs the blocked no-runtime path.
-	const args = [pi, store, { startHandoff: async () => {} }, () => config, () => extSet];
+	const args = [pi, store, {}, () => config, () => extSet];
 	if (getRouter !== undefined) args.push(getRouter);
 	register(...args);
 	// Trust defaults to false. Doctrine checks pass true only when they exercise
@@ -472,7 +471,6 @@ const BASE_IDS = [
 	"base-user-switch",
 	"base-cycle",
 	"base-restore",
-	"base-adopt",
 	"base-stale-declaration",
 	"base-two-in-flight",
 	"base-throwing-switch",
@@ -982,12 +980,11 @@ try {
 			["finding raises trigger", findingTurn.turnsSinceDelivery === 2 && findingTurn.findingPending, findingTurn],
 			["closed gate cannot stop advance or clear trigger", closedAdvance.turnsSinceDelivery === 3 && closedAdvance.findingPending, closedAdvance],
 		]);
-		checkAll("writing-reminder-cadence", "the interval and optional finding trigger decide eligibility while force remains authoritative", [
-			["below interval stays silent", !decide(3, 4, false, true, false).send, decide(3, 4, false, true, false)],
-			["interval equality sends", decide(4, 4, false, true, false).send, decide(4, 4, false, true, false)],
-			["finding sends when enabled", decide(1, 4, true, true, false).send, decide(1, 4, true, true, false)],
-			["finding stays silent when disabled", !decide(1, 4, true, false, false).send, decide(1, 4, true, false, false)],
-			["force sends", decide(0, 4, false, false, true).send, decide(0, 4, false, false, true)],
+		checkAll("writing-reminder-cadence", "the interval and optional finding trigger decide eligibility", [
+			["below interval stays silent", !decide(3, 4, false, true).send, decide(3, 4, false, true)],
+			["interval equality sends", decide(4, 4, false, true).send, decide(4, 4, false, true)],
+			["finding sends when enabled", decide(1, 4, true, true).send, decide(1, 4, true, true)],
+			["finding stays silent when disabled", !decide(1, 4, true, false).send, decide(1, 4, true, false)],
 		]);
 		checkAll("writing-reminder-delivery-mode", "delivery follows whether the completed turn carried a tool result", [
 			["tool result selects steer", reminder.writingReminderDeliveryMode(true) === "steer", reminder.writingReminderDeliveryMode(true)],
@@ -1010,23 +1007,20 @@ try {
 		const measured = writing.measureWritingTurn({ role: "assistant", content: [{ type: "text", text: prose }] }, checker, counters);
 		const worstSummary = counters.latest ?? {};
 		const worstReminderContent = reminder.renderWritingReminderMessage(worstSummary);
-		const claimBase = { ...closedAdvance, forceNext: true };
-		const claimed = reminder.claimWritingReminder(claimBase, { send: true }, reminderContent);
+		const claimed = reminder.claimWritingReminder(closedAdvance, { send: true }, reminderContent);
 		const wrongIdCommit = reminder.commitWritingReminder(claimed, { deliveryId: 99 }, reminderContent);
 		const wrongContentCommit = reminder.commitWritingReminder(claimed, { deliveryId: 1 }, `${reminderContent} wrong`);
 		const committed = reminder.commitWritingReminder(claimed, { deliveryId: 1 }, reminderContent);
 		const retried = reminder.rearmWritingReminder(claimed);
 		const secondClaim = reminder.claimWritingReminder(retried, { send: true }, reminderContent);
-		const adoptedReset = reminder.resetWritingReminderSession({ ...claimed, turnsSinceDelivery: 19, findingPending: true, adoptedThisSessionStart: true, forceNext: true });
-		const genericReset = reminder.resetWritingReminderSession({ ...claimed, turnsSinceDelivery: 19, findingPending: true, adoptedThisSessionStart: false, forceNext: true });
-		checkAll("writing-reminder-state-machine", "the claim restarts cadence, clears trigger and force, allocates a monotone id, and reset clears session cadence", [
-			["claim is completed cadence delivery", claimed.sentThisRound && !claimed.forceNext && claimed.turnsSinceDelivery === 0 && !claimed.findingPending && claimed.deliverySequence === 1 && claimed.pending?.deliveryId === 1 && claimed.pending?.expectedContent === reminderContent, claimed],
+		const sessionReset = reminder.resetWritingReminderSession({ ...claimed, turnsSinceDelivery: 19, findingPending: true });
+		checkAll("writing-reminder-state-machine", "the claim restarts cadence, clears the trigger, allocates a monotone id, and reset clears session cadence", [
+			["claim is completed cadence delivery", claimed.sentThisRound && claimed.turnsSinceDelivery === 0 && !claimed.findingPending && claimed.deliverySequence === 1 && claimed.pending?.deliveryId === 1 && claimed.pending?.expectedContent === reminderContent, claimed],
 			["wrong delivery cannot commit", wrongIdCommit === claimed && wrongContentCommit === claimed, { wrongIdCommit, wrongContentCommit }],
 			["matching delivery clears only correlation", committed.sentThisRound && committed.turnsSinceDelivery === 0 && committed.pending === undefined, committed],
-			["rearm retains completed cadence", !retried.sentThisRound && !retried.forceNext && retried.turnsSinceDelivery === 0 && retried.pending === undefined, retried],
+			["rearm retains completed cadence", !retried.sentThisRound && retried.turnsSinceDelivery === 0 && retried.pending === undefined, retried],
 			["next claim increments id", secondClaim.deliverySequence === 2 && secondClaim.pending?.deliveryId === 2, secondClaim],
-			["adopted reset preserves force once and clears cadence", adoptedReset.forceNext && adoptedReset.turnsSinceDelivery === 0 && !adoptedReset.findingPending && !adoptedReset.adoptedThisSessionStart, adoptedReset],
-			["generic reset clears force and cadence", !genericReset.forceNext && genericReset.turnsSinceDelivery === 0 && !genericReset.findingPending, genericReset],
+			["session reset clears cadence and pending delivery but keeps the sequence", sessionReset.turnsSinceDelivery === 0 && !sessionReset.findingPending && !sessionReset.sentThisRound && sessionReset.pending === undefined && sessionReset.deliverySequence === 1, sessionReset],
 		]);
 
 		const scope = reminder.WRITING_SCOPE_EXCLUSION;
@@ -1192,9 +1186,10 @@ try {
 		const reset = writingStatusFixture({ writingConfig: { remindTurns: 4 } });
 		await writingSession(reset);
 		await completeTurn(reset);
-		reset.store.writingReminder.findingPending = true;
+		Object.assign(reset.store.writingReminder, { findingPending: true, sentThisRound: true, deliverySequence: 7, pending: { deliveryId: 7, expectedContent: exactContent } });
 		await reset.emit("session_start");
-		check("writing-reminder-session-reset", reset.store.writingReminder.turnsSinceDelivery === 0 && !reset.store.writingReminder.findingPending, "session start clears the turn counter and finding trigger", reset.store.writingReminder);
+		const resetRuntime = reset.store.writingReminder;
+		check("writing-reminder-session-reset", resetRuntime.turnsSinceDelivery === 0 && !resetRuntime.findingPending && !resetRuntime.sentThisRound && resetRuntime.pending === undefined && resetRuntime.deliverySequence === 7, "session start clears cadence and pending delivery but keeps the delivery sequence", resetRuntime);
 
 		const resetLocals = writingStatusFixture({ writingConfig: { remindTurns: 20, remindOnFinding: true } });
 		await writingSession(resetLocals);
@@ -1240,8 +1235,8 @@ try {
 		const realStore = state ? new state.SlateStore({ appendEntry() {} }) : undefined;
 		const makePopulatedRuntime = () =>
 			reminder.claimWritingReminder(
-				{ ...reminder.createWritingReminderRuntime(), forceNext: true },
-				decide(0, 9_000, 8_192, true),
+				{ ...reminder.createWritingReminderRuntime(), turnsSinceDelivery: 9_000 },
+				decide(9_000, 9_000, false, false),
 				reminderContent,
 			);
 		const populatedRuntime = makePopulatedRuntime();
@@ -1338,7 +1333,6 @@ try {
 
 		if (!handoff) {
 			check("writing-reminder-budget", false, "extension/handoff.ts loads for effective-budget verification", handoffLoad.error?.stack ?? handoffLoad.error);
-			check("writing-reminder-handoff-order", false, "extension/handoff.ts loads for real adoption-order verification", handoffLoad.error?.stack ?? handoffLoad.error);
 		} else {
 			const overrideConfig = { tokens: 110_000, overrides: [{ match: "p/special", tokens: 500_000 }] };
 			const branchBudgets = {
@@ -1368,71 +1362,6 @@ try {
 				["openai default", branchBudgets.openai === 400_000, branchBudgets],
 				["default clamps on a 400,000-token window", branchBudgets.clampedDefault === 350_848, branchBudgets],
 				["real hook uses config instead of bare window", hookBudget === 120_000, hookBudget],
-			]);
-
-			const handoffCwd = join(WORK, "real handoff order");
-			mkdirSync(handoffCwd, { recursive: true });
-			const successorEntries = [{ type: "custom", customType: "slate-handoff", data: {
-				sessionId: "successor", snapshot: { format: "single-action-v1", threads: [], episodes: [], orchestratorMode: true, paused: false, workerCostUsd: 0, carriedCostUsd: 0 },
-			} }];
-			const events = [];
-			let forceValue = false;
-			const runtime = {
-				turnsSinceDelivery: 19,
-				findingPending: true,
-				sentThisRound: true,
-				deliverySequence: 7,
-				adoptedThisSessionStart: false,
-				pending: { deliveryId: 7, expectedContent: "pending" },
-			};
-			Object.defineProperty(runtime, "forceNext", {
-				enumerable: true,
-				get: () => forceValue,
-				set: (value) => { forceValue = value; if (value) events.push("force"); },
-			});
-			const adoptedStore = {
-				orchestratorMode: false,
-				paused: false,
-				threads: new Map(),
-				episodes: new Map(),
-				workerCostUsd: 0,
-				carriedCostUsd: 0,
-				writingReminder: runtime,
-				adoptSnapshot(snapshot) {
-					events.push("adopt");
-					this.writingReminder.forceNext = false;
-					this.writingReminder.adoptedThisSessionStart = false;
-					this.orchestratorMode = snapshot.orchestratorMode;
-					this.snapshot = snapshot;
-				},
-				save() { successorEntries.push({ type: "custom", customType: "slate-state", data: this.snapshot ?? { format: "single-action-v1" } }); },
-				set onDidChange(_value) {},
-			};
-			const handoffHandlers = {};
-			const handoffPi = {
-				on: (event, handler) => { (handoffHandlers[event] ??= []).push(handler); },
-				sendMessage() {}, registerCommand() {}, registerTool() {}, getActiveTools: () => [], setActiveTools() {}, getAllTools: () => [],
-			};
-			const realHooks = handoff.registerSlateHandoff(handoffPi, adoptedStore, () => ({ writing: { check: true, remind: true } }), () => ({}));
-			mode.registerSlateMode(handoffPi, adoptedStore, realHooks, () => ({ writing: { check: true, remind: true } }), () => ({ units: [] }));
-			const handoffCtx = {
-				cwd: handoffCwd, mode: "tui", hasUI: false, model: undefined,
-				isProjectTrusted: () => true,
-				sessionManager: { getSessionId: () => "successor", getEntries: () => successorEntries, getBranch: () => successorEntries },
-				ui: { setStatus() {}, setWidget() {}, notify() {} },
-			};
-			for (const handler of handoffHandlers.session_start ?? []) await handler({}, handoffCtx);
-			const afterAdoptionCycle = { ...adoptedStore.writingReminder };
-			for (const handler of handoffHandlers.session_start ?? []) await handler({}, handoffCtx);
-			const afterGenericCycle = { ...adoptedStore.writingReminder };
-			const stale = writingStatusFixture({ writingConfig: { check: true, remind: true } });
-			Object.assign(stale.store.writingReminder, { forceNext: true, adoptedThisSessionStart: false, deliverySequence: 12 });
-			await writingSession(stale);
-			checkAll("writing-reminder-handoff-order", "real registration order preserves force only during the adoption cycle, then consecutive and generic starts clear stale force", [
-				["handoff forces after adoption", events[0] === "adopt" && events[1] === "force", events],
-				["first mode start preserves once", afterAdoptionCycle.forceNext && afterAdoptionCycle.turnsSinceDelivery === 0 && !afterAdoptionCycle.findingPending && !afterAdoptionCycle.sentThisRound && afterAdoptionCycle.pending === undefined && !afterAdoptionCycle.adoptedThisSessionStart && afterAdoptionCycle.deliverySequence === 7, afterAdoptionCycle],
-				["second start clears force", !afterGenericCycle.forceNext && !afterGenericCycle.adoptedThisSessionStart && afterGenericCycle.deliverySequence === 7, afterGenericCycle],
-				["generic start clears stale force", !stale.store.writingReminder.forceNext && stale.store.writingReminder.deliverySequence === 12, stale.store.writingReminder],
 			]);
 		}
 	});
@@ -2043,27 +1972,24 @@ try {
 			for (let i = 0; i < 12; i++) await expandedWindow.emit("message_end", { message: { role: "assistant", content: "Open the panel; stop." } });
 			check("writing-status-expanded-window", /writing 12 fail, 0 style \/ 20 turns/.test(expandedWindow.getStatus() ?? ""), "a configured window above the default is applied by measurement and is not shortened by rendering", expandedWindow.getStatus());
 
-			const latest = writingStatusFixture({ usageTokens: null });
+			const latest = writingStatusFixture({ usageTokens: null, writingConfig: { remindTurns: 1, remindOnFinding: false } });
 			await writingSession(latest);
 			await latest.emit("message_end", { message: { role: "assistant", content: "Open the panel; stop." } });
 			await latest.emit("message_end", { message: { role: "assistant", content: "The report is ready." } });
-			latest.store.writingReminder.forceNext = true;
 			await latest.emit("turn_end", { message: { role: "assistant", content: "The report is ready.", stopReason: "stop" }, toolResults: [] });
 			check("writing-status-latest-summary", latest.sent.length === 1 && !latest.sent[0]?.[0]?.content.includes("Recent writing findings:"), "only the newest measured turn can supply the findings section", latest.sent[0]?.[0]?.content);
 
-			const skippedLatest = writingStatusFixture({ usageTokens: null });
+			const skippedLatest = writingStatusFixture({ usageTokens: null, writingConfig: { remindTurns: 1, remindOnFinding: false } });
 			await writingSession(skippedLatest);
 			await skippedLatest.emit("message_end", { message: { role: "assistant", content: "Open the panel; stop." } });
 			await skippedLatest.emit("message_end", { message: { role: "assistant", content: "x".repeat(16 * 1024 + 1) } });
-			skippedLatest.store.writingReminder.forceNext = true;
 			await skippedLatest.emit("turn_end", { message: { role: "assistant", content: [], stopReason: "stop" }, toolResults: [] });
 			check("writing-status-skip-clears-latest", skippedLatest.sent[0]?.[0]?.content === reminder.renderWritingReminderMessage(), "an oversized newest response clears an older findings summary before reminder delivery", skippedLatest.sent[0]?.[0]?.content);
 
-			const sessionLatest = writingStatusFixture({ usageTokens: null });
+			const sessionLatest = writingStatusFixture({ usageTokens: null, writingConfig: { remindTurns: 1, remindOnFinding: false } });
 			await writingSession(sessionLatest);
 			await sessionLatest.emit("message_end", { message: { role: "assistant", content: "Open the panel; stop." } });
 			await sessionLatest.emit("session_start");
-			sessionLatest.store.writingReminder.forceNext = true;
 			await sessionLatest.emit("turn_end", { message: { role: "assistant", content: [], stopReason: "stop" }, toolResults: [] });
 			check("writing-status-session-clears-latest", sessionLatest.sent[0]?.[0]?.content === reminder.renderWritingReminderMessage(), "session_start clears the prior session findings summary before reminder delivery", sessionLatest.sent[0]?.[0]?.content);
 
@@ -2221,7 +2147,7 @@ try {
 			const historyRepairs = [];
 			const longHistory = state.sanitizeEpisodeRecord({ id: "t1.e1", threadId: "t1", task: "work", status: "ok", file: "/tmp/e.md", logicalModel: longLogicalName, createdAt: 1 }, historyRepairs);
 			check("logical-runtime", runtime.policy !== undefined && runtime.criticalErrors.length === 0 && runtimeRoute?.logicalModel === "sol-6.1" && runtimeRoute.effort === "high" && reverse.kind === "one" && published && runtime.rememberedSelections().providers?.["sol-6.1"] === runtimeRoute.provider && longResolution.policy?.definitions[longLogicalName]?.model === longLogicalName && longHistory?.logicalModel === longLogicalName && historyRepairs.length === 0, "the live runtime admits one fixed logical action, resolves and reverse-maps its physical route, publishes only through that admission, and preserves a 201-character resolver-accepted logical name through history adoption", { runtimeRoute, reverse, published, remembered: runtime.rememberedSelections(), longLogicalName: longHistory?.logicalModel, historyRepairs });
-			const producers = ["index.ts", "mode.ts", "threads.ts", "episodes.ts", "failover.ts", "handoff.ts"].map((name) => [name, readFileSync(join(REPO, "extension", name), "utf8")]);
+			const producers = ["index.ts", "mode.ts", "threads.ts", "episodes.ts", "failover.ts"].map((name) => [name, readFileSync(join(REPO, "extension", name), "utf8")]);
 			check("logical-activation", producers.every(([, source]) => source.includes("LogicalRuntime") || source.includes("logicalRuntime")) && producers.find(([name]) => name === "index.ts")?.[1].includes("createLogicalRuntime"), "session creation and every approved live consumer reference the shared logical runtime", producers.map(([name, source]) => [name, /LogicalRuntime|logicalRuntime/.test(source)]));
 
 			const longGap = " ".repeat(2_001);
@@ -4975,7 +4901,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "1308d44bd0c47c436c123a71440f8e3718ca27ec5011dda1a9728fa1361abef0";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "8fbee0db5c7a1fb038a148dbce0d67832cd6fae568186297daaaeffc9178de7f";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5956,7 +5882,7 @@ Record each grant in the override log.`,
 			const reportRule = regionUnit(/^For each code track, the implementer creates(?: |\r?\n)([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
-			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff reset keeps the session and the folder owner. Only adoption of an older saved replacement handoff transfers folder ownership. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
+			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session restores a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff reset keeps the session and the folder owner. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
 			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
 				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
 			const acceptsLateRules = (source, expectedReport = expectedReportRule, expectedFork = expectedForkRule, readReport = reportRule, readFork = forkRule) =>
@@ -8028,65 +7954,9 @@ The accounting covers:`),
 			]);
 		});
 
-		await section("base-adopt", async () => {
-			// A handoff adoption is the ONE switch that is SUPPOSED to move the base —
-			// and only when it succeeded. The failure path is the shipped shape: handoff
-			// declares its switch, pi's setter throws, and adopt() is never reached.
-			const failed = mk();
-			failed.t.seed("p/a", "medium");
-			let threw = false;
-			try {
-				failed.t.expectOwnSwitch("p/a", "p/b");
-				await Promise.resolve();
-				throw new Error("setModel: live auth check failed");
-			} catch {
-				threw = true; // handoff abandons the adoption here; no adopt() call
-			}
-
-			const ok = mk();
-			ok.t.seed("p/a", "medium");
-			ok.t.expectOwnSwitch("p/a", "p/b");
-			ok.t.observe(ev("p/b", "p/a"), "low");
-			const beforeAdopt = at(ok.t);
-			ok.t.adopt("p/b", "high");
-			const afterAdopt = at(ok.t);
-
-			const junk = mk();
-			junk.t.seed("p/a", "medium");
-			junk.t.adopt("not-a-spec");
-			junk.t.adopt(7);
-
-			// handoff's equality guard can skip the setter entirely, leaving the
-			// adoption's own declaration unmatched: adopt() must clear it (else it would
-			// swallow a later user switch to the same model) while leaving a DIFFERENT
-			// target's declaration — a failover in flight — alone.
-			const guard = mk();
-			guard.t.seed("p/a", "medium");
-			guard.t.expectOwnSwitch("p/a", "p/x"); // failover in flight
-			guard.t.expectOwnSwitch("p/a", "p/b"); // the adoption's own, whose setter was skipped
-			guard.t.adopt("p/b", "high");
-			guard.t.observe(ev("p/d", "p/b", "cycle"), "low"); // move the base away
-			guard.t.observe(ev("p/b", "p/d"), "low"); // a genuine user switch back
-			const reclaimed = at(guard.t);
-			guard.t.observe(ev("p/x", "p/b"), "low"); // the failover's event, still declared
-			const otherKept = at(guard.t);
-
-			checkAll("base-adopt", "a handoff adoption moves the base ONLY on success: a declared switch whose setter threw leaves it alone, while adopt() re-seeds base AND effort deliberately; an unusable adopted model is reported once and changes nothing; adopt clears its OWN target's outstanding declaration but not another target's", [
-				["the setter really threw (non-vacuous)", threw === true, threw],
-				["failed adoption leaves the base alone", at(failed.t) === "p/a@medium", at(failed.t)],
-				["...silently", failed.warned.length === 0, failed.warned],
-				["the adoption's own switch event does not move it", beforeAdopt === "p/a@medium", beforeAdopt],
-				["adopt() moves base and effort", afterAdopt === "p/b@high", afterAdopt],
-				["unusable adopted model → unchanged", at(junk.t) === "p/a@medium", at(junk.t)],
-				["...reported once for both", junk.warned.length === 1 && /adopted model/.test(junk.warned[0]), junk.warned],
-				["adopt cleared its own stale declaration", reclaimed === "p/b@low", reclaimed],
-				["...and left the other target's declaration outstanding", otherKept === "p/b@low", otherKept],
-			]);
-		});
-
 		await section("base-stale-declaration", async () => {
 			// A declaration can settle WITHOUT ever being matched: the setter threw before pi
-			// emitted, handoff's equality guard skipped the setter, or pi suppressed the
+			// emitted, or Pi suppressed the
 			// emission because the pair was already equal. Such a declaration gets exactly ONE
 			// further event of grace (for a future pi that emits outside the setter, so the
 			// event is still attributed and REPORTED rather than silently re-basing the
@@ -8125,7 +7995,7 @@ The accounting covers:`),
 
 			// THE RESIDUAL, stated by the module and pinned here: a declaration whose settle
 			// callback is NEVER invoked stays in flight and keeps absorbing events for its
-			// target. `ownSwitch` makes that unreachable at the shipped sites; a direct
+			// target. `ownSwitch` makes that unreachable in failover; a direct
 			// expectOwnSwitch caller that drops the callback is a defect, bounded only by
 			// MAX_PENDING.
 			const neverSettled = mk();
@@ -8266,7 +8136,7 @@ The accounting covers:`),
 						throw new Error("nope");
 					});
 				} catch {
-					/* ignored, as the switch sites do */
+					/* ignored, as failover does */
 				}
 			}
 			repeated.t.observe(ev("p/u1", "p/a"), "high");
@@ -8572,7 +8442,7 @@ The accounting covers:`),
 		"doctrine-logical", "doctrine-untrusted", "doctrine-numbering", "doctrine-inject", "doctrine-no-trace", "doctrine-budget", "doctrine-budget-boundaries", "doctrine-duty-contract", "doctrine-original-base", "doctrine-original-controls", "doctrine-p14",
 		"writing-config-default", "writing-config-reminder-turns", "writing-config-reminder-trigger", "writing-config-trigger-interaction", "writing-config-sentence-limit", "writing-config-status-window", "writing-config-show-status", "writing-config-findings", "writing-config-reminder-ignored", "writing-config-reminder-percent", "writing-config-invalid", "writing-config-hostile",
 		"writing-reminder-load", "writing-reminder-roster", "writing-copy-independence", "writing-reminder-render", "writing-reminder-full-render", "writing-reminder-size", "writing-reminder-model-visible-rules", "writing-reminder-counter", "writing-reminder-cadence", "writing-reminder-delivery-mode", "writing-reminder-gates", "writing-reminder-state-machine",
-		"writing-reminder-mode-send", "writing-reminder-mode-delivery", "writing-reminder-trigger", "writing-reminder-trigger-switch", "writing-reminder-trigger-reset", "writing-reminder-mode-gates", "writing-reminder-delivery-failure-independent", "writing-reminder-checker-failure-independent", "writing-reminder-findings-off", "writing-reminder-retry-boundary", "writing-reminder-completed-shapes", "writing-reminder-abort-round", "writing-reminder-summary-staleness", "writing-reminder-session-reset", "writing-reminder-local-reset", "writing-reminder-round-gate", "writing-reminder-gate-claim-order", "writing-reminder-claim-delivery", "writing-reminder-correlation", "writing-reminder-runtime-only", "writing-reminder-budget", "writing-reminder-handoff-order",
+		"writing-reminder-mode-send", "writing-reminder-mode-delivery", "writing-reminder-trigger", "writing-reminder-trigger-switch", "writing-reminder-trigger-reset", "writing-reminder-mode-gates", "writing-reminder-delivery-failure-independent", "writing-reminder-checker-failure-independent", "writing-reminder-findings-off", "writing-reminder-retry-boundary", "writing-reminder-completed-shapes", "writing-reminder-abort-round", "writing-reminder-summary-staleness", "writing-reminder-session-reset", "writing-reminder-local-reset", "writing-reminder-round-gate", "writing-reminder-gate-claim-order", "writing-reminder-claim-delivery", "writing-reminder-correlation", "writing-reminder-runtime-only", "writing-reminder-budget",
 		"writing-doctrine-off", "writing-doctrine-untrusted", "writing-doctrine-numbering", "design-doctrine-size", "writing-prompt-check", "writing-doctrine-inject", "writing-doctrine-cite",
 		"writing-checker-length", "writing-checker-para", "writing-checker-semicolon", "writing-checker-contraction",
 		"writing-checker-class", "writing-checker-not-checked", "writing-checker-caps", "writing-checker-modes", "writing-checker-determinism",
@@ -8591,7 +8461,7 @@ The accounting covers:`),
 		"state-load", "logical-load", ...LOGICAL_IDS,
 		"wiring", "spec-invisible", "state-thread-record", "state-episode-record",
 		"base-load", "base-seed", "base-own-switch", "base-user-switch", "base-cycle", "base-restore",
-		"base-adopt", "base-stale-declaration", "base-two-in-flight", "base-throwing-switch",
+		"base-stale-declaration", "base-two-in-flight", "base-throwing-switch",
 		"episode-load", "episode-header",
 	];
 	const seen = new Set(reported);

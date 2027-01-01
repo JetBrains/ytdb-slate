@@ -18,7 +18,7 @@
  *   threads.ts  — ThreadManager: queueing, dispatch lifecycle
  *   tools.ts    — thread / threads / episode tools
  *   handoff.ts  — absolute-token context-budget auto-pause (with threshold-
- *                 compaction intercept) + same-session handoff reset and adoption of saved successor sessions
+ *                 compaction intercept) + same-session handoff reset
  *   base-model.ts — the orchestrator's base model/effort, excluding slate's own
  *                 failover fallbacks (what a new worker thread defaults to)
  *   logical-model-runtime.ts — frozen parent-session policy and recovery state
@@ -87,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 	let resolveWorkerExtensionSet: () => WorkerExtensionSet = () => EMPTY_WORKER_EXTENSION_SET;
 
 	// Each session gets a new base-model tracker with its own seed and warnings.
-	// Failover and handoff read the current tracker when they switch models.
+	// Failover reads the current tracker when it switches models.
 	// The initial tracker receives selections before session_start.
 	// It reports through the console because no extension context exists yet.
 	let baseModel: BaseModelTracker = createBaseModelTracker({ warn: (msg) => console.warn(msg) });
@@ -196,10 +196,8 @@ export default function (pi: ExtensionAPI) {
 		if (epoch !== logicalSessionEpoch || !lifecycleRecoveryOwnership.isCurrentLifecycle()) return;
 		// Fresh tracker per session, seeded from the session's OWN resolved model —
 		// undefined is legitimate (no model, or no auth for one) and stays silent.
-		// Same warn channel as the sanitizers above. A handoff adoption re-seeds it
-		// later, from registerSlateHandoff's session_start handler (registered below,
-		// so it runs after this one). Created BEFORE the ThreadManager below on
-		// purpose: a consumer that binds it BY VALUE at construction (the CN20 rule the
+		// Create the tracker before the thread manager.
+		// A consumer that binds it BY VALUE at construction (the CN20 rule the
 		// worker-extension resolver follows) must capture THIS session's tracker, not
 		// the previous session's.
 		// pi's OWN model value is handed over raw, never pre-canonicalised (BG13):
@@ -255,10 +253,9 @@ export default function (pi: ExtensionAPI) {
 		await manager.disposeAll(event.reason);
 	});
 
-	// session_start ordering: restore → adopt successor → reconcile change owner
-	// → re-apply mode tools. Handoff must adopt before ownership is checked.
+	// At startup, restore the state, check folder ownership, then apply mode tools.
 	// getConfig reads the CURRENT `manager` (reassigned on session_start).
-	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => baseModel, () => logicalRuntime, notifications.ownReplacement, () => manager.occupancy());
+	const handoff = registerSlateHandoff(pi, store, () => manager.getConfig(), () => manager.occupancy());
 	const handoffTool = createHandoffTool(pi, handoff.acceptNormalHandoff);
 
 	// Ownership is tied to Pi's session identifier, not the startup reason.
@@ -267,7 +264,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		if (!store.currentChange || store.changeOwnerSessionId === ctx.sessionManager.getSessionId()) return;
 		store.recordAdmission.invalidate();
-		const source = store.currentChange; // validated during restore or handoff adoption
+		const source = store.currentChange; // validated during restore
 		try {
 			const next = createChangeFolder();
 			createChangeDirectory(ctx.cwd, next, source);
