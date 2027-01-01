@@ -5,6 +5,8 @@ rules. It is reference documentation, not workflow doctrine.
 
 ## Action contract
 
+Every action requires a [time limit](configuration.md#action-time-limit). The same clock applies across all routes.
+
 Every `thread` call names one logical `model` and one non-empty `reason` of at
 most 200 characters. The caller does not choose effort. Each logical definition
 owns one fixed ordinary effort. A definition also owns capability and cost
@@ -359,7 +361,7 @@ header, formatting, and every ordinary row after sanitation. Slate rejects a
 policy above 19,400 portable characters or 105 lines. Equality is accepted.
 Nothing is truncated. The error identifies a responsible model or field.
 Portable measurement removes each installed documentation-directory prefix and
-keeps each filename. The whole-doctrine verification ceiling of 27,664 portable
+keeps each filename. The whole-doctrine verification ceiling of 28,624 portable
 characters is separate. [context-budget.md](context-budget.md) publishes the
 current measured fixtures.
 

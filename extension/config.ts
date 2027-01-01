@@ -66,6 +66,14 @@ function readSource(file: string, root: string, warn: (message: string) => void)
 	}
 }
 
+export const DEFAULT_WORKER_ASK_INTERVAL_MINUTES = 120;
+
+export function sanitizeWorkerAskInterval(value: unknown, warn: (message: string) => void): number {
+	if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 1440) return value;
+	if (value !== undefined) warn("slate: workerAskIntervalMinutes must be a whole number from 1 to 1440. Using 120.");
+	return DEFAULT_WORKER_ASK_INTERVAL_MINUTES;
+}
+
 /** Read once per parent session. Pi project trust remains a separate decision. */
 export function loadConfig(cwd: string, projectTrusted: boolean, warn: (message: string) => void): SlateConfig {
 	const agentDir = getAgentDir();

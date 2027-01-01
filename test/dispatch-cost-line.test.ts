@@ -1,9 +1,9 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { EpisodeRecord, SlateStore, ThreadRecord } from "../extension/state.ts";
+import { sanitizeEpisodeRecord, type EpisodeRecord, type SlateStore, type ThreadRecord } from "../extension/state.ts";
 import type { DispatchOptions, DispatchResult, ThreadManager } from "../extension/threads.ts";
 import { registerSlateTools } from "../extension/tools.ts";
 
@@ -45,6 +45,7 @@ function episode(overrides: Partial<EpisodeRecord> = {}): EpisodeRecord {
     cacheRead: 3,
     cacheWrite: 4,
     workerCostUsd: 0.1,
+    toolCostUsd: 0.125,
     compressorUsage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
     compressorCostUsd: 0.2,
     compactionUsage: { input: 100, output: 200, cacheRead: 300, cacheWrite: 400 },
@@ -98,12 +99,12 @@ async function renderedCostLine(
   return cost;
 }
 
-test("dispatch cost totals recorded dollars from all three sources", { timeout: 1000 }, async () => {
+test("dispatch cost totals recorded dollars from all four sources", { timeout: 1000 }, async () => {
   const line = await renderedCostLine(episode(), "fallback/final");
 
   assert.equal(
     line,
-    "Cost: $0.6000 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
+    "Cost: $0.7250 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
   );
 });
 
@@ -116,7 +117,7 @@ test("dispatch cost totals recorded dollars across mixed-model calls and reports
 
   assert.equal(
     line,
-    "Cost: $0.9000 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
+    "Cost: $1.0250 across all calls and models | tokens: input 111, output 222, cache read 333, cache write 444 | ended fallback/final @high | warm",
   );
   assert.doesNotMatch(line, /primary\/first/);
 });
@@ -129,10 +130,16 @@ test("dispatch cost keeps absent usage partial and does not infer warmth from cu
 
   assert.equal(
     line,
-    "Cost: ≥$0.5000 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
+    "Cost: ≥$0.6250 across reported calls and models. Some cost was not reported | tokens: input 111, output 222, cache read ≥330, cache write 444 | ended fallback/final @high",
   );
   assert.doesNotMatch(line, /\| warm/);
   assert.doesNotMatch(line, /\|\s*$/);
+});
+
+test("dispatch cost stays complete without a tool cost", { timeout: 1000 }, async () => {
+  const record = episode();
+  delete record.toolCostUsd;
+  assert.match(await renderedCostLine(record), /^Cost: \$0\.6000 across all calls and models/);
 });
 
 test("dispatch cost distinguishes a reported zero from absent usage and keeps a cold dispatch cold", { timeout: 1000 }, async () => {
@@ -145,6 +152,7 @@ test("dispatch cost distinguishes a reported zero from absent usage and keeps a 
     compactionUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   });
   zero.workerCostUsd = 0;
+  zero.toolCostUsd = 0;
   zero.compressorCostUsd = 0;
   zero.compactionCostUsd = 0;
   const line = await renderedCostLine(zero);
@@ -156,17 +164,21 @@ test("dispatch cost distinguishes a reported zero from absent usage and keeps a 
   assert.doesNotMatch(line, /reported calls|≥|\| warm/);
 });
 
-test("dispatch cost stays readable when whole usage sources and the ending route are unknown", { timeout: 1000 }, async () => {
-  const unknown = episode({
+test("dispatch cost stays partial for a restored legacy episode with unknown sources and ending route", { timeout: 1000 }, async () => {
+  const unknown = sanitizeEpisodeRecord(episode({
     cacheRead: 0,
     compressorUsage: undefined,
     compactionUsage: undefined,
     workerCostUsd: undefined,
+    toolCostUsd: undefined,
     compressorCostUsd: undefined,
     compactionCostUsd: undefined,
     model: undefined,
     effort: undefined,
-  });
+  }), []);
+  assert.ok(unknown);
+  assert.equal(Object.hasOwn(unknown, "compactionUsage"), false);
+  assert.equal(Object.hasOwn(unknown, "compressorCostUsd"), false);
   const line = await renderedCostLine(unknown);
 
   assert.equal(

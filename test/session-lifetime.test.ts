@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "luna-6", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "luna-6", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -39,12 +39,14 @@ interface PromptGate {
 
 function session(counter: { disposed: number }, promptGate?: PromptGate) {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
-  const messages: unknown[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   let delegatedRequests = 0;
   return {
     messages,
     get delegatedRequests() { return delegatedRequests; },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -73,7 +75,14 @@ function session(counter: { disposed: number }, promptGate?: PromptGate) {
     },
     async abort() {},
     async bindExtensions() {},
-    extensionRunner: { async emit() {} },
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
+    extensionRunner: { async emit() {}, createToolContext() {} },
+    _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
+    _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
+    _executeNestedToolCall() {},
     dispose() { counter.disposed++; },
     async setModel(model: unknown) { (this as { model?: unknown }).model = model; return true; },
     setThinkingLevel(level: string) { this.thinkingLevel = level; },

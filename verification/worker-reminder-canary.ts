@@ -20,11 +20,11 @@ const PROFILE = process.env.SLATE_WORKER_REMINDER_PROFILE ?? "normal";
 const THRESHOLD = PROFILE === "threshold" || PROFILE === "handler" || PROFILE.startsWith("compact-");
 const LENGTH_CADENCE = PROFILE === "length-cadence";
 const OVERFLOW = PROFILE === "overflow" || PROFILE === "overflow-disabled" || PROFILE === "length" || LENGTH_CADENCE;
-const INPUT_BUDGET = 3628;
-const OVERFLOW_ERROR = "context_length_exceeded: canary request exceeds 3628 test tokens";
+const INPUT_BUDGET = 3885;
+const OVERFLOW_ERROR = `context_length_exceeded: canary request exceeds ${INPUT_BUDGET} test tokens`;
 const QUEUED_GUIDANCE = "CANARY_EARLIER_GUIDANCE_51c824";
 const HANDLER_GUIDANCE = "CANARY_COMPACTION_FOLLOW_UP_51c824";
-const WORKER_SUCCESS = "WORKER_REMINDER_CONTINUATION_OK_51c824" + (THRESHOLD ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
+const WORKER_SUCCESS = "WORKER_REMINDER_CONTINUATION_OK_51c824" + (THRESHOLD ? "\n" + "Saved final answer. ".repeat(30).trimEnd() : "");
 const HANDLER_SUCCESS = WORKER_SUCCESS + "\nExact handler follow-up answer.";
 const HOST_SUCCESS = "WORKER_REMINDER_DISPATCH_OK_51c824";
 const REMINDER_TYPE = "slate-worker-reminder";
@@ -146,15 +146,27 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	const kind = classify(context);
 	const prior = evidence.calls.filter((call) => call.kind === kind).length;
 	const texts = context.messages.map(item => textOf(item.content));
+	const system = getCurrentSystemPrompt(context.messages) ?? "";
+	if ((kind === "worker" || kind === "compressor") &&
+		[system, ...texts].some(text => text.includes("Ask before long work:"))) {
+		throw new Error("The main session rule entered a worker or compressor request.");
+	}
 	evidence.calls.push({ kind, ordinal: prior + 1, provider: model.provider, model: model.id, context: snapshot(context) });
 	persist();
 
 	if (kind === "orchestrator" && prior === 0) {
+		if (!system.includes("Ask before long work:") || !system.includes("the total exceeds 75 minutes") ||
+			!system.includes("If an ended worker\x27s used time is not recorded, use its full limit. If its clock did not start, use zero.") ||
+			!system.includes("Start only workers that the user permits.") ||
+			!system.includes("give the user a notice and do not wait. Ask instead if a question is due.")) {
+			throw new Error("The dispatch request is missing the configured long work rule.");
+		}
 		return completedStream(message(model, [{
 			type: "toolCall",
 			id: "worker-reminder-thread-call",
 			name: "thread",
 			arguments: {
+				timeLimitMinutes: 30,
 				name: "worker-reminder-canary",
 				type: "general",
 				task: WORKER_TASK,

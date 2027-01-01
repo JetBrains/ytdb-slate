@@ -139,6 +139,9 @@ export interface ThreadRecord {
 	selectedModel?: string;
 	selectedEffort?: string;
 	finalTimeMs?: number;
+	timeLimitMinutes?: number;
+	actionUsedMs?: number | null;
+	actionLimitReached?: true;
 	finalCostUsd?: number;
 	finalContextTokens?: number;
 	createdAt: number;
@@ -186,6 +189,7 @@ export interface EpisodeRecord {
 	contextTokens?: number;
 	/** Reported worker-call cost in USD. Absent means no worker call reported cost. */
 	workerCostUsd?: number;
+	toolCostUsd?: number;
 	/** Usage billed by episode compression. Each absent quantity was not reported. */
 	compressorUsage?: EpisodeUsage;
 	/** Reported compression-call cost in USD. Absent means no compression call reported cost. */
@@ -460,6 +464,14 @@ function counter(value: unknown): number | undefined {
 function tokenQuantity(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
+export function actionCost(cost: Partial<Pick<EpisodeRecord, "workerCostUsd" | "compressorCostUsd" | "compactionCostUsd" | "toolCostUsd">>) {
+	const parts = [cost.workerCostUsd, cost.compressorCostUsd, cost.compactionCostUsd, cost.toolCostUsd];
+	return {
+		total: parts.some(part => part !== undefined) ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) : undefined,
+		partial: parts.slice(0, 3).some(part => part === undefined),
+	};
+}
+
 function nonnegativeNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -575,6 +587,9 @@ export const ADOPTED_THREAD_FIELDS = {
 	selectedModel: true,
 	selectedEffort: true,
 	finalTimeMs: true,
+	timeLimitMinutes: true,
+	actionUsedMs: true,
+	actionLimitReached: true,
 	finalCostUsd: true,
 	finalContextTokens: true,
 	createdAt: true,
@@ -601,6 +616,7 @@ export const ADOPTED_EPISODE_FIELDS = {
 	cacheWrite: true,
 	contextTokens: true,
 	workerCostUsd: true,
+	toolCostUsd: true,
 	compressorUsage: true,
 	compressorCostUsd: true,
 	compactionUsage: true,
@@ -650,6 +666,32 @@ export function noteUnadoptedFields(
  * `repairs` collects a human-readable note per dropped field so a corrupted snapshot is
  * VISIBLE rather than silently reshaped.
  */
+export function validActionTimeLimit(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 1440;
+}
+
+export function requireActionTimeLimit(value: unknown): asserts value is number {
+	if (!validActionTimeLimit(value)) throw new Error("timeLimitMinutes must be a whole number from 1 to 1,440.");
+}
+
+const timeUnit = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
+export const actionLimitLabel = (minutes: number) => timeUnit(minutes, "minute");
+
+export function actionDurationLabel(ms: number): string {
+	const seconds = Math.floor(ms / 1000);
+	return `${timeUnit(Math.floor(seconds / 60), "minute")} ${timeUnit(seconds % 60, "second")}`;
+}
+
+export function actionTimeText(thread: Pick<ThreadRecord, "timeLimitMinutes" | "actionUsedMs" | "actionLimitReached">, pending = false): string {
+	if (thread.timeLimitMinutes === undefined) return "";
+	const limit = `Time limit: ${actionLimitLabel(thread.timeLimitMinutes)}.`;
+	const reached = thread.actionLimitReached ? " The action reached its time limit." : "";
+	if (pending) return limit + reached;
+	if (thread.actionUsedMs === null) return `${limit} The action clock did not start.`;
+	const used = thread.actionUsedMs === undefined ? "not recorded" : actionDurationLabel(thread.actionUsedMs);
+	return `Used time: ${used}. ${limit}${reached}`;
+}
+
 export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRecord | undefined {
 	if (typeof raw !== "object" || raw === null) return undefined;
 	const t = raw as Record<string, unknown>;
@@ -684,16 +726,23 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		repairs.push(`thread ${id}: ignoring episodeId because it is not ${id}.e1`);
 	}
 	let outcomeReason = keep("outcomeReason", t.outcomeReason, str(t.outcomeReason));
+	const timeLimitMinutes = keep("timeLimitMinutes", t.timeLimitMinutes, validActionTimeLimit(t.timeLimitMinutes) ? t.timeLimitMinutes : undefined);
+	const actionLimitReached = keep("actionLimitReached", t.actionLimitReached, timeLimitMinutes !== undefined && t.actionLimitReached === true ? true as const : undefined);
 	let adoptedStatus = status;
 	if (status === "running" || status === "queued") {
 		adoptedStatus = "failed";
-		outcomeReason = "the session ended before the action finished";
+		outcomeReason = actionLimitReached
+			? `The action reached its time limit of ${actionLimitLabel(timeLimitMinutes!)}. The session ended before the action finished.`
+			: "the session ended before the action finished";
 		repairs.push(`thread ${id}: normalized unfinished ${status} action to failed`);
 	} else if (status === "successful" && episodeId === undefined) {
 		adoptedStatus = "failed";
 		outcomeReason = "the stored successful action has no valid episode id";
 		repairs.push(`thread ${id}: normalized successful action without a valid episode id to failed`);
 	}
+	const actionUsedMs = keep("actionUsedMs", t.actionUsedMs, t.actionUsedMs === null ? null : nonnegativeNumber(t.actionUsedMs));
+	const dropUsedTime = timeLimitMinutes === undefined || status === "queued" || status === "running";
+	if (dropUsedTime && actionUsedMs !== undefined) refused.add("actionUsedMs");
 	const now = Date.now();
 	const built: ThreadRecord = {
 		id,
@@ -715,6 +764,9 @@ export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRec
 		...(t.taskPrefixLength === undefined ? {} : { taskPrefixLength: keep("taskPrefixLength", t.taskPrefixLength, counter(t.taskPrefixLength)) }),
 		...(t.selectedModel === undefined ? {} : { selectedModel: keep("selectedModel", t.selectedModel, str(t.selectedModel)) }),
 		...(t.selectedEffort === undefined ? {} : { selectedEffort: keep("selectedEffort", t.selectedEffort, str(t.selectedEffort)) }),
+		...(timeLimitMinutes === undefined ? {} : { timeLimitMinutes }),
+		...(actionLimitReached === undefined ? {} : { actionLimitReached }),
+		...(dropUsedTime || actionUsedMs === undefined ? {} : { actionUsedMs }),
 		...(t.finalTimeMs === undefined ? {} : { finalTimeMs: keep("finalTimeMs", t.finalTimeMs, nonnegativeNumber(t.finalTimeMs)) }),
 		...(t.finalCostUsd === undefined ? {} : { finalCostUsd: keep("finalCostUsd", t.finalCostUsd, nonnegativeNumber(t.finalCostUsd)) }),
 		...(t.finalContextTokens === undefined ? {} : { finalContextTokens: keep("finalContextTokens", t.finalContextTokens, tokenQuantity(t.finalContextTokens)) }),
@@ -795,6 +847,9 @@ export function sanitizeEpisodeRecord(raw: unknown, repairs: string[]): EpisodeR
 		...(keep("cacheWrite", e.cacheWrite, tokenQuantity(e.cacheWrite)) !== undefined ? { cacheWrite: tokenQuantity(e.cacheWrite) } : {}),
 		...(keep("contextTokens", e.contextTokens, tokenQuantity(e.contextTokens)) !== undefined
 			? { contextTokens: tokenQuantity(e.contextTokens) }
+			: {}),
+		...(keep("toolCostUsd", e.toolCostUsd, nonnegativeNumber(e.toolCostUsd)) !== undefined
+			? { toolCostUsd: nonnegativeNumber(e.toolCostUsd) }
 			: {}),
 		...(keep("workerCostUsd", e.workerCostUsd, nonnegativeNumber(e.workerCostUsd)) !== undefined
 			? { workerCostUsd: nonnegativeNumber(e.workerCostUsd) }
@@ -907,6 +962,7 @@ export interface SlateConfig {
 	contextWindowCheck?: boolean; // default true
 	cacheKeyShards?: number; // REMOVED partitioning setting: accepted, reported once at session load, and ignored
 	requestThrottle?: unknown; // accepted and ignored
+	workerAskIntervalMinutes?: number;
 	maxConcurrent?: number; // per-manager action cap, validated as a positive safe integer with fallback 8. See docs/design-principles.md §5.
 	pauseThresholdPercent?: number; // DEPRECATED: legacy percent-based auto-pause (default 40); applies only when set AND contextBudget is absent or entirely invalid (invalid sanitizes to absent — a partially invalid object stays budget mode)
 	contextBudget?: number | ContextBudgetObject; // A number sets the token budget. An empty object uses the 400,000-token default.

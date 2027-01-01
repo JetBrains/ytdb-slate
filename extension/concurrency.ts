@@ -1,3 +1,4 @@
+export const WORKER_SCRIPT_SLOTS = 4;
 export const DEFAULT_MAX_CONCURRENT = 8;
 
 export function sanitizeMaxConcurrent(
@@ -14,7 +15,7 @@ const limitKey = Symbol.for("ytdb-slate.codemode-limit.v1");
 type LimitRecord = { lastWritten?: string };
 
 /** Commit the validated process default without yielding before manager publication. */
-export function commitCodemodeLimit(limit: number): void {
+export function commitCodemodeLimit(limit: number | bigint): void {
 	const shared = globalThis as typeof globalThis & { [limitKey]?: LimitRecord };
 	const record = shared[limitKey] ??= {};
 	const current = process.env.PI_CODEMODE_MAX_WORKERS;

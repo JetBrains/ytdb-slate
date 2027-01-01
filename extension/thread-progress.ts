@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-/** Limit display updates to one per second. A final update bypasses the limit. */
+/** Limit routine display updates to one per second. */
 export class ThreadProgress<T> {
 	private timer?: ReturnType<typeof setTimeout>;
 	private pending?: () => T;
@@ -16,9 +16,10 @@ export class ThreadProgress<T> {
 		this.now = now;
 	}
 
-	update(snapshot: () => T, final = false): void {
+	update(snapshot: () => T, final = false, immediate = false): void {
 		if (this.closed) return;
 		if (final) this.close();
+		else if (immediate) this.clear();
 		else {
 			const remaining = this.next - this.now();
 			if (remaining > 0 || this.timer !== undefined) {

@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -55,13 +55,14 @@ interface RegisteredThreadTool {
       reviewPerspectives: { description: string; items: { type: string; description: string } };
     };
   };
+  prepareArguments(args: Record<string, unknown>): unknown;
   execute(
     id: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
     onUpdate: undefined,
     ctx: ExtensionContext,
-  ): Promise<{ isError?: boolean }>;
+  ): Promise<{ isError?: boolean; content: { text: string }[] }>;
 }
 
 function registeredThreadTool(status: "ok" | "failed" = "ok"): { tool: RegisteredThreadTool; calls: DispatchOptions[] } {
@@ -111,10 +112,12 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   );
   const descriptionBytes = Buffer.byteLength(tool.description, "utf8");
   const parameterSchemaBytes = Buffer.byteLength(JSON.stringify(tool.parameters), "utf8");
-  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "description", "longDescription", "model", "reason"]);
-  const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number }>;
+  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "timeLimitMinutes", "description", "longDescription", "model", "reason"]);
+  const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number; description?: string }>;
   assert.equal(routeProperties.model?.type, "string");
   assert.equal(routeProperties.effort, undefined);
+  assert.equal(routeProperties.timeLimitMinutes?.description,
+    "Action time limit in whole minutes. Choose a limit that fits the work.");
   assert.equal(routeProperties.reason?.type, "string");
   assert.equal(routeProperties.reason?.maxLength, 200);
   assert.match(tool.parameters.properties.reviewPerspectives.description, /implementation review only/);
@@ -125,10 +128,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
   assert.equal(descriptionBytes, 973, "thread description byte budget changed; update docs/context-budget.md in the same commit");
-  assert.equal(parameterSchemaBytes, 3_435, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
+  assert.equal(parameterSchemaBytes, 3_606, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    4_408,
+    4_579,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 
@@ -153,12 +156,31 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   assert.deepEqual(calls.at(-1)?.reviewPerspectives, ["Security reviewer"]);
 });
 
+test("thread refuses raw time limits before coercion and dispatch", { timeout: 3_000 }, async () => {
+  const { tool, calls } = registeredThreadTool();
+  const args = { ...TEST_ROUTE, task: "x", type: "general", description: "Run work.", longDescription: "Check the worker action." };
+  for (const limit of [undefined, "30", null, 0, 1.5, 1441, Number.NaN, Infinity]) {
+    const input = { ...args, timeLimitMinutes: limit };
+    assert.throws(() => tool.prepareArguments(input), /timeLimitMinutes must/);
+    const result = await tool.execute("invalid", input, undefined, undefined, ctx);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]!.text, /timeLimitMinutes must/);
+  }
+  assert.equal(calls.length, 0);
+  for (const limit of [1, 1440]) {
+    const input = { ...args, timeLimitMinutes: limit };
+    assert.deepEqual(tool.prepareArguments(input), input);
+    assert.notEqual((await tool.execute("valid", input, undefined, undefined, ctx)).isError, true);
+  }
+  assert.deepEqual(calls.map(call => call.timeLimitMinutes), [1, 1440]);
+});
+
 test("thread descriptions require visible text and accept at most 200 characters", { timeout: 3_000 }, async () => {
   const { tool, calls } = registeredThreadTool();
   const base = { ...TEST_ROUTE, task: "x", type: "general", longDescription: "Check the task." };
   for (const description of [undefined, "", " \u200b\u3164\u200d\x1b\t", "x".repeat(201)]) {
     const result = await tool.execute("bad", { ...base, description }, undefined, undefined, ctx);
-    assert.partialDeepStrictEqual(result, { isError: true, content: [{ type: "text", text: "description must be visible text of at most 200 characters." }] });
+    assert.partialDeepStrictEqual(result, { isError: true, content: [{ type: "text", text: "description must be visible text of at most 200 characters. Time limit: 30 minutes. The action clock did not start." }] });
   }
   assert.equal(calls.length, 0);
   assert.notEqual((await tool.execute("limit", { ...base, description: "🍎".repeat(200) }, undefined, undefined, ctx)).isError, true);
@@ -198,7 +220,7 @@ test("new records persist every valid type", () => {
   const view = internals(manager);
 
   for (const type of THREAD_TYPES) {
-    const created = view.createThread({ task: "x", type }, {});
+    const created = view.createThread({ task: "x", type, timeLimitMinutes: 30 }, {});
     assert.equal(created.type, type);
     assert.equal(store.threads.get(created.id)?.type, type);
   }

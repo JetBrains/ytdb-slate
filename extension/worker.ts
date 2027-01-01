@@ -55,13 +55,17 @@ import { createWorkerStep, WORKER_STEP_COMPONENT, WORKER_STEP_SOURCE, WORKER_STE
 import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
-import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
+import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
+import { bindWorkerScripts, type WorkerActionTiming } from "./worker-script-host.ts";
 import { isTranscriptPiTool } from "./transcript-rows.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
 	workerReminderHandledToolResult(): boolean;
+	workerScripts?: WorkerScripts;
+	workerHasQueuedWork?(): boolean;
 	/** Close extension-managed Pi operation admission before terminal settlement. */
-	closeManagedOperations(): void;
+	closeManagedOperations(cause?: "limit" | "stop"): void;
 	/** Abort and join startup, admitted operations, and Pi idle state. */
 	settleManagedOperations(): Promise<void>;
 	/** Test and diagnostics view. Settled operations are removed immediately. */
@@ -95,7 +99,7 @@ export function isJudgementThreadType(type: unknown): type is (typeof JUDGEMENT_
 // The node test pins this copy to pi-ai's declaration.
 export const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64;
 
-// Configuration permission gates writing guidance in both role forms.
+// Configuration permission controls whether workers receive writing guidance.
 // Reviewer and adversarial workers receive the reviewer evidence charter.
 export const WORKER_PREAMBLE = [
 	"You are a worker thread executing ONE bounded action for an orchestrator.",
@@ -107,7 +111,11 @@ export const WORKER_PREAMBLE = [
 	"and anything the orchestrator must know.",
 	"When codemode is available, use one script to run independent tool calls together, chain dependent calls, or filter large output.",
 	"Keep large intermediate data, such as copied text, in script variables instead of the context.",
-	"Pi waits for script capacity. If a codemode script fails or does not start, call still-needed tools directly instead of resubmitting the script, even if an error suggests a retry. Apply the independent-call rule above to direct calls. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+	"Pi waits for script capacity. A script that did not start caused no tool effects. You may submit it again. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
+	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
+	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script and the action limit. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
+	"At 80 percent of the action limit, a warning asks you to finish or report. At the limit, a notice asks you to check and clean up the work. Report what is done, what remains and how much more time you need.",
+	"Report in a text response without tool calls after scripts stop running and results arrive.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
 
@@ -252,6 +260,7 @@ export interface WorkerRequestContract {
 	readonly ownerSignal?: AbortSignal;
 	expect(candidate: Pick<RecoveryCandidate, "provider" | "model" | "effort">): void;
 	invalidate(): void;
+	requestStarted(): boolean;
 	latestAccepted(): { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
 	/**
 	 * The refusal message of this action, when one attempted request was refused.
@@ -266,6 +275,7 @@ export interface WorkerRequestContract {
 	 * the owner now expects.
 	 */
 	refusal(): string | undefined;
+	timing?: WorkerActionTiming;
 	accept<T>(
 		model: { provider?: unknown; id?: unknown },
 		reasoning: unknown,
@@ -274,12 +284,13 @@ export interface WorkerRequestContract {
 	): T;
 }
 
-/** One action-local request owner. It stores only the latest accepted pair. */
-export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void): WorkerRequestContract {
+/** One action-local request owner. It stores request start and the latest accepted pair. */
+export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal?: (reason: string) => void, timing?: WorkerRequestContract["timing"]): WorkerRequestContract {
 	let active = true;
 	let expected: { provider: string; model: string; effort: LogicalModelEffort } | undefined;
 	let latest: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
 	let refused: string | undefined;
+	let requestStarted = false;
 	const invalidation = new AbortController();
 	const fail = (): never => { throw new Error(WORKER_REQUEST_CONTRACT_ERROR); };
 	// One attempted request was blocked here. The message is constant, so a later
@@ -292,6 +303,7 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 	return {
 		invalidationSignal: invalidation.signal,
 		ownerSignal,
+		timing,
 		expect(candidate) {
 			if (!active) fail();
 			expected = { provider: candidate.provider, model: candidate.model, effort: candidate.effort };
@@ -301,6 +313,9 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 			active = false;
 			expected = undefined;
 			invalidation.abort();
+		},
+		requestStarted() {
+			return requestStarted;
 		},
 		latestAccepted() {
 			return latest === undefined ? undefined : { model: { ...latest.model }, effort: latest.effort };
@@ -320,6 +335,7 @@ export function createWorkerRequestContract(ownerSignal?: AbortSignal, onRefusal
 			if (refused !== undefined) return fail();
 			if (!active || current === undefined) return refuse();
 			if (model.provider !== current.provider || model.id !== current.model || actualEffort !== current.effort) return refuse();
+			requestStarted = true;
 			const value = handoff();
 			latest = {
 				model: { provider: current.provider, id: current.model },
@@ -350,6 +366,7 @@ function workerRequestOptions(
 export function installWorkerRequestContract(session: WorkerSession, contract: WorkerRequestContract): void {
 	const previous: WorkerStreamFunction = session.agent.streamFunction;
 	session.agent.streamFunction = (model, context, options) => {
+		contract.timing?.checkDeadline();
 		const signal = options?.signal;
 		if (signal?.aborted === true || contract.ownerSignal?.aborted === true || contract.invalidationSignal.aborted) {
 			throw new Error(WORKER_REQUEST_STOP_ERROR);
@@ -461,6 +478,11 @@ export async function openWorkerSession(opts: {
 	requestContract?: WorkerRequestContract; // action-local expected pair and accepted attribution
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
+	testOnlyScriptSchedule?: Parameters<typeof createWorkerScripts>[1];
+	testOnlyHeartbeatClock?: Parameters<typeof createWorkerScripts>[5];
+	recordScript?: (fact: ScriptFact) => void;
+	recordScriptToolFailure?: (name: string, script?: number) => void;
+	recordScriptNested?: (name: string, failed: boolean) => void;
 	onStep?: (label: string, longDescription: string) => void;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
 	reportCleanup?: WorkerCleanupReport;
@@ -547,7 +569,11 @@ export async function openWorkerSession(opts: {
 			void Promise.resolve(opts.reportCleanup(operation, error)).catch(() => {});
 		} catch { /* A report failure must not interrupt cleanup. */ }
 	};
-	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs);
+	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
+	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline);
+	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
+		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
 	let codemodeName: string | undefined;
 	let codemodeFactory: ExtensionFactory | undefined;
@@ -559,7 +585,14 @@ export async function openWorkerSession(opts: {
 			|| typeof codemode.createWorkerCodemodeComponent !== "function") {
 			throw new Error("Invalid worker codemode component exports");
 		}
-		const factory = codemode.createWorkerCodemodeComponent(warn);
+		const factory = codemode.createWorkerCodemodeComponent(warn, {
+			scripts,
+			context: (owner, signal) => {
+				if (!scriptHost) throw new Error("Pi worker script host is unavailable");
+				return scriptHost.context(owner, signal);
+			},
+			attachEvidence: (owner, id) => scriptHost?.attachEvidence(owner, id),
+		});
 		if (typeof factory !== "function") throw new Error("Invalid worker codemode component factory");
 		codemodeName = codemode.WORKER_CODEMODE_COMPONENT_NAME;
 		codemodePath = `<inline:${codemodeName}>`;
@@ -606,7 +639,7 @@ export async function openWorkerSession(opts: {
 	await loader.reload();
 	const loaded = loader.getExtensions();
 	const stepOwner = loaded.extensions?.find(ext => ext.tools?.has(WORKER_STEP_TOOL))?.path;
-	// Codemode load failures get their own warning. Other loader errors also warn.
+	// The required component check reports its own loader error.
 	for (const err of loaded.errors ?? []) {
 		if (err.path === codemodePath) { codemodeFailure = err.error; continue; }
 		if (err.path === WORKER_STEP_SOURCE && stepOwner !== undefined && stepOwner !== WORKER_STEP_SOURCE &&
@@ -614,11 +647,7 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension failed to load — ${sanitizeForNotify(String(err.path))}: ${sanitizeForNotify(String(err.error))}`);
 	}
 	const ownedCodemode = codemodeFailure === undefined && (loaded.extensions ?? []).some(ext =>
-		ext.path === codemodePath && ext.tools instanceof Map && ext.tools.has("codemode"));
-	if (!ownedCodemode) {
-		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "internal component did not register codemode");
-		warn(`slate: codemode is unavailable for this worker — ${sanitizeForNotify(reason)}`);
-	}
+		ext.path === codemodePath && ext.tools instanceof Map && OWNED_SCRIPT_TOOLS.every(name => ext.tools.has(name)));
 
 	// Extension tool names actually registered by the whitelisted units — needed
 	// both for the collision re-check and for the tools allowlist below. Stays
@@ -647,7 +676,7 @@ export async function openWorkerSession(opts: {
 				// gap-closer (the worker needs the real built-in), so this scan catches a
 				// LOAD-TIME shadow and fails the dispatch closed; a deferred shadow cannot
 				// be prevented.
-				if (SLATE_TOOL_NAMES.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (name === "codemode" && e.path !== codemodePath)) {
+				if (SLATE_TOOL_NAMES.includes(name) || PI_BUILTIN_TOOL_NAMES.includes(name) || (OWNED_SCRIPT_TOOLS.includes(name) && e.path !== codemodePath)) {
 					const path = typeof e.path === "string" ? e.path : "extension";
 					collisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 				}
@@ -676,12 +705,12 @@ export async function openWorkerSession(opts: {
 	// refresh. PI_OFFLINE also disables model-network access.
 	const baseTools = opts.tools && opts.tools.length > 0 ? opts.tools : DEFAULT_WORKER_TOOLS;
 	const modifierTools = baseTools.every(name => name.startsWith("+") || name.startsWith("-"));
-	const isCodemode = (name: string) => /^(?:[+-])?codemode$/.test(name);
+	const isCodemode = (name: string) => OWNED_SCRIPT_TOOLS.includes(name.replace(/^[+-]/, ""));
 	const appendedTools = [
 		...extensionToolNames,
 		...(extensionPaths.length > 0 ? (opts.extensionToolNames ?? []) : []),
 	].filter(name => !isCodemode(name));
-	if (ownedCodemode) appendedTools.push("codemode");
+	if (ownedCodemode) appendedTools.push(...OWNED_SCRIPT_TOOLS);
 	appendedTools.push(WORKER_STEP_TOOL);
 	const workerTools = [...new Set([
 		...baseTools.filter(name => !isCodemode(name) && name !== WORKER_STEP_TOOL &&
@@ -713,7 +742,7 @@ export async function openWorkerSession(opts: {
 		// thread/threads/episode is filtered out no matter when it is registered
 		// (including a deferred before_agent_start registration) — a worker can never
 		// re-enter the orchestrator's dispatch surface (D7).
-		excludeTools: ownedCodemode ? SLATE_TOOL_NAMES : [...SLATE_TOOL_NAMES, "codemode"],
+		excludeTools: ownedCodemode ? SLATE_TOOL_NAMES : [...SLATE_TOOL_NAMES, ...OWNED_SCRIPT_TOOLS],
 		resourceLoader: loader,
 		sessionManager,
 		settingsManager,
@@ -727,14 +756,52 @@ export async function openWorkerSession(opts: {
 		}
 		return owner === WORKER_STEP_SOURCE && session.getActiveToolNames().includes(WORKER_STEP_TOOL);
 	};
+	const ownsScriptTool = (name: string) => session.getAllTools().some(tool => tool.name === name && tool.sourceInfo.path === codemodePath);
+	const scriptToolsReady = () => ownedCodemode && OWNED_SCRIPT_TOOLS.every(name =>
+		session.getActiveToolNames().includes(name) && ownsScriptTool(name));
+	const missingScriptTools = () => {
+		const reason = codemodeFailure instanceof Error ? codemodeFailure.message : String(codemodeFailure ?? "Slate must own active codemode and codemode_cancel tools");
+		return new Error(`slate: required worker script tools are unavailable — ${sanitizeForNotify(reason)}`);
+	};
+	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";
+	let firstTaskPrepared = false;
+	let scriptToolRefusal: Error | undefined;
+	let warnedScriptLoss = false;
+	// Hidden declarations leave the tools active. This hook remains installed when both script tools leave the loadout.
+	const loadout = session as unknown as {
+		_applyToolLoadout?(names: string[]): { name: string }[];
+		_hiddenDeclarations: Set<string>;
+	};
+	const bindLoadout = () => {
+		if (typeof loadout._applyToolLoadout !== "function" || !(loadout._hiddenDeclarations instanceof Set)) {
+			throw new Error("Pi worker tool loadout is missing _applyToolLoadout or _hiddenDeclarations");
+		}
+		const applyLoadout = loadout._applyToolLoadout.bind(session);
+		loadout._applyToolLoadout = names => {
+			const active = applyLoadout(names);
+			loadout._hiddenDeclarations.add("bash");
+			if (firstTaskPrepared && !warnedScriptLoss && (!active.some(tool => tool.name === "codemode") || !ownsScriptTool("codemode"))) {
+				warnedScriptLoss = true;
+				warn("slate: codemode became unavailable during the worker action.");
+			}
+			return active;
+		};
+	};
+	const checkRequestTools = () => {
+		if (firstTaskPrepared) return;
+		if (!scriptToolsReady()) scriptToolRefusal ??= missingScriptTools();
+		if (scriptToolRefusal) throw scriptToolRefusal;
+	};
 	const prepareRequest = session.agent.prepareRequest?.bind(session.agent);
 	session.agent.prepareRequest = async (request, signal) => {
+		checkRequestTools();
 		const prepared = await prepareRequest?.(request, signal);
 		const executable = stepAvailable() ? session.agent.state.tools.find(tool => tool.name === WORKER_STEP_TOOL) : undefined;
 		step.capture(executable !== undefined && (prepared?.context ?? request.context).tools?.includes(executable) === true);
+		checkRequestTools();
+		if (lifecyclePhase === "running") firstTaskPrepared = true;
 		return prepared ?? undefined;
 	};
-	let lifecyclePhase: "startup" | "running" | "shutdown" = "startup";
 	const startupErrors: string[] = [];
 	let startupPromise: Promise<void> | undefined;
 	let settlementPromise: Promise<void> | undefined;
@@ -763,6 +830,8 @@ export async function openWorkerSession(opts: {
 		warn(`slate: worker extension ${phase} failed — ${detail}`);
 		if (error.event === "session_shutdown") reportCleanup("worker extension shutdown", error.error);
 	};
+	const reportSettlementError = (operation: string, error: unknown) =>
+		warn(`slate: worker settlement ${operation} failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}`);
 	// Record the tool source with the call. A tool name alone does not identify its owner.
 	session.subscribe((event) => {
 		if (event.type !== "tool_execution_start") return;
@@ -780,9 +849,12 @@ export async function openWorkerSession(opts: {
 	const workerSession = Object.assign(session, {
 		isWorkerStepCall: step.isCall,
 		workerReminderHandledToolResult: workerReminder.handledToolResult,
+		workerScripts: ownedCodemode ? scripts : undefined,
+		workerHasQueuedWork: () => scriptHost?.hasQueue() ?? false,
 		workerReminderCompletedTurn: workerReminder.completedTurn,
-		closeManagedOperations(): void {
+		closeManagedOperations(cause: "limit" | "stop" = "stop"): void {
 			managedAdmissionOpen = false;
+			scripts.stop(cause);
 			nestedLifecycle.close();
 		},
 		activeManagedOperationCount(): number {
@@ -797,13 +869,15 @@ export async function openWorkerSession(opts: {
 		settleManagedOperations(): Promise<void> {
 			if (settlementPromise !== undefined) return settlementPromise;
 			settlementPromise = Promise.resolve().then(async () => {
-				try { await session.abort(); } catch { /* classification uses captured messages */ }
+				try { await session.abort(); } catch (error) { reportSettlementError("abort", error); }
 				try { await startupPromise; } catch { /* startup failure remains independently visible */ }
 				while (activeManagedOperations.size > 0) {
 					await Promise.allSettled([...activeManagedOperations]);
 				}
-				try { await session.waitForIdle(); } catch { /* shutdown still runs */ }
-				try { await nestedLifecycle.join(); } finally { nestedLifecycle.clearWarning(); }
+				try { await session.waitForIdle(); } catch (error) { reportSettlementError("idle wait", error); }
+				try {
+					await Promise.all([nestedLifecycle.join(), scripts.join()]);
+				} finally { nestedLifecycle.clearWarning(); }
 			});
 			workerSession.closeManagedOperations();
 			nestedLifecycle.startWarning();
@@ -876,6 +950,8 @@ export async function openWorkerSession(opts: {
 		// Worker extension registrations flush during AgentSession construction.
 		// Compare the realized union only after createAgentSession returns and
 		// before extension startup can select a route or issue the first request.
+		bindLoadout();
+		if (ownedCodemode) scriptHost = bindWorkerScripts(session, scripts, (name, failed) => opts.recordScriptNested?.(name, failed), warn, opts.requestContract?.timing);
 		inheritHostProviderRegistrations(ctx.modelRegistry, session.modelRuntime);
 	} catch (error) {
 		await workerSession.shutdownWorker();
@@ -911,7 +987,7 @@ export async function openWorkerSession(opts: {
 			const candidate = ext as unknown as { path?: unknown; tools?: unknown };
 			if (!(candidate.tools instanceof Map)) continue;
 			for (const name of candidate.tools.keys()) {
-				if (typeof name !== "string" || (!SLATE_TOOL_NAMES.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(name === "codemode" && candidate.path !== codemodePath))) continue;
+				if (typeof name !== "string" || (!SLATE_TOOL_NAMES.includes(name) && !PI_BUILTIN_TOOL_NAMES.includes(name) && !(OWNED_SCRIPT_TOOLS.includes(name) && candidate.path !== codemodePath))) continue;
 				const path = typeof candidate.path === "string" ? candidate.path : "extension";
 				startupCollisions.push(`${sanitizeForNotify(path)} → "${sanitizeForNotify(name)}"`);
 			}
@@ -921,6 +997,7 @@ export async function openWorkerSession(opts: {
 				`slate: refusing to start worker — selected extension(s) registered tool(s) during startup that overwrite a slate or pi built-in tool: ${startupCollisions.join(", ")}`,
 			);
 		}
+		checkRequestTools();
 		if (shutdownPromise === undefined) lifecyclePhase = "running";
 	});
 	// The action installs its event capture before session_start can submit work.
