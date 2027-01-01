@@ -394,7 +394,8 @@ test("action folders join shutdown and completion across terminal outcomes", { t
         if (result.episode.status === "failed") assert.ok(result.display?.displayFailureReason, mode);
         if (mode === "failed") {
           assert.ok(result.episodeText.includes("Renew credentials before retrying."));
-          assert.equal(result.display?.displayFailureReason, "billing exhausted");
+          assert.equal(result.display?.displayFailureReason, "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider. Ask the user how to continue. Provider error");
+          assert.equal(result.thread.outcomeReason, fixtureProviderRefusal("billing exhausted"));
         }
         if (mode === "ok") { assert.ok(result.warnings.some((w) => w.includes("findings row"))); assert.equal(result.display?.displayWarningSummary, ""); }
       }
@@ -1322,7 +1323,7 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       await entered.promise;
       state.auth = false;
     } finally { release.resolve(); }
-    await assert.rejects(dispatch, /startup stopped before billed work/);
+    await assert.rejects(dispatch, /Variant refused: luna-6 \| test \| worker \| max\.\n[^\n]+\nReason: The variant is no longer usable in Pi\.$/);
     assert.equal(validations, 3);
     assert.equal(prompts, 0);
     assert.equal(store.threads.size, 0);
@@ -2787,7 +2788,7 @@ for (const failure of ["running save", "route refusal"] as const) {
     const result = await f.start().terminal.then(() => assert.fail("dispatch succeeded"), (error: Error) => error.message);
     assert.equal(f.store.threads.has("t1"), false);
     assert.equal(record?.status, "failed");
-    assert.equal(record?.outcomeReason + notStartedTime, result);
+    assert.equal(failure === "route refusal" ? notStartedTime.trimStart() + "\n" + record?.outcomeReason : record?.outcomeReason + notStartedTime, result);
   });
 }
 
@@ -3047,7 +3048,7 @@ test("a removed thread remains active until its slot is released", { timeout: 30
   assert.match(running, /Running/);
   assert.doesNotMatch(running, /route refused|no longer has this thread/);
   closing.release();
-  await assert.rejects(action.terminal, /route refused.*Worker cleanup failed: close failed/);
+  await assert.rejects(action.terminal, /Worker cleanup failed: close failed\.\nVariant refused:[\s\S]*\nReason: route refused$/);
   assert.deepEqual(f.manager.occupancy().running, []);
   assert.equal(f.manager.inspectionStatus(record), "failed");
   assert.deepEqual(f.manager.inspectionWarnings(record), ["Worker cleanup failed: close failed."]);
@@ -3210,7 +3211,7 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
           "invalid input": /task must be a non-empty string/,
           "running save": /running save failed.*Nothing ran/,
           "route mismatch": /did not apply physical route/,
-          "validator rejection": /startup stopped before billed work: final validation refused the configured route.*Variant refused: fixture/,
+          "validator rejection": /Variant refused: fixture \| test \| worker \| off\.\n[^\n]+\nReason: final validation refused the configured route$/,
         }[mode]);
         return true;
       });
@@ -3998,10 +3999,12 @@ for (const [ending, status, cost, quote, failedCount] of [
       assert.ok(episode.endsWith("\n\nStored summary.\n"));
       assert.deepEqual(saved.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nStarted concrete variant: fixture | test | worker | off\n\n" +
+        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nSelected concrete variant: fixture | test | worker | off\n\n" +
         episode }]);
-    } else if (storageFailure) assert.match(content,
-      fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
+    } else if (storageFailure) {
+      assert.match(content, /^Slate could not store episode t1\.e1:/mu);
+      if (fixed) assert.ok(content.endsWith(fixtureProviderRefusal("worker fixture")));
+    }
     else if (fixed) assert.match(content, /before the worker produced a response/u);
     else if (ending === "compressor failure" || ending === "fallback") assert.match(content, /Raw final worker output follows\./u);
     assert.equal(f.manager.occupancy().running.length, 0);
@@ -4019,7 +4022,7 @@ for (const [ending, status, cost, quote, failedCount] of [
       const reopened = transcriptCommands(t, restored);
       await reopened.open("t1");
       await immediate();
-      checkHeader(reopened.dialog, ending === "save failure" ? "Slate thread t1 | Failed" :
+      checkHeader(reopened.dialog, ending === "save failure" ? "Slate thread t1 | Failed | fixture/off" :
         expectedHeader(state, finalTime, cost));
     } else assert.equal(restored.store.threads.has("t1"), false);
   });
@@ -4258,7 +4261,7 @@ for (const finish of ["success", "stop", "teardown"] as const) {
       const episode = readFileSync(f.store.episodes.get("t1.e1")!.file, "utf8");
       assert.deepEqual(output.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nStarted concrete variant: fixture | test | worker | off\n\n' + episode }]);
+        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nSelected concrete variant: fixture | test | worker | off\n\n' + episode }]);
     } else {
       assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." + notStartedTime }]);
     }
@@ -4439,7 +4442,8 @@ for (const scenario of ["retry wait", "replacement", "backup route", "overflow",
     if (scenario === "backup route") assert.equal(f.entries(), 2);
     const expected = settleStop || scenario === "refusal" ? "failed" : "cancelled";
     const reason = scenario === "no message" ? "worker produced no assistant message" :
-      scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ? "terminal fixture error" :
+      scenario === "fatal startup" ? "fatal startup fixture" : scenario === "final error" ?
+        "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider." :
       scenario === "refusal" ? "Slate route contract violation." : scenario === "settled included operation" ? "included operation failed" :
       "Stopped by the user or by the end of the session.";
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
@@ -4611,7 +4615,8 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
       const view = renderCompactResult("thread", saved, { expanded }, { fg: (_, text) => text, bold: text => text }).render(120);
       assert.equal(view[1]!.trim(), `✗ ${expected}`);
       const reason = cancelled ? "Stopped by the user or by the end of the session." :
-        ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." : "Operation aborted";
+        ending === "storage" ? "Slate stored episode t1.e1, but could not save its thread record: store fixture." :
+          "Variant refused: fixture | test | worker | off. No usable variant remains in the same category at another provider.";
       if (ending === "startup") {
         assert.deepEqual(view.slice(2).map(line => line.trim()).filter(Boolean), [reason]);
       } else if (ending === "storage" && !expanded) {
@@ -4621,6 +4626,7 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
         const fullReason = output.content[0]?.type === "text" ? output.content[0].text : "";
         assert.ok(fullReason.endsWith(zeroTime));
         assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason.slice(0, -zeroTime.length)));
+        assert.ok(view.map(line => line.trim()).join(" ").includes(fixtureProviderRefusal("Operation aborted").replaceAll("\n", " ")));
       }
       if (ending === "storage" && expanded) {
         assert.equal(view[0]!.trim(), "fixture/off, started at: 09:20, total time: 0:00");
@@ -5174,7 +5180,7 @@ test("independent typed cleanup warnings do not copy the worker outcome", { time
     report?.("worker session disposal", new Error("DISPOSAL_ERROR"));
   };
   const result = await (await f.independent()).terminal;
-  assert.equal(result.thread.outcomeReason, "WORKER_OUTCOME_ONLY");
+  assert.equal(result.thread.outcomeReason, fixtureProviderRefusal("WORKER_OUTCOME_ONLY"));
   assert.deepEqual(result.warnings, retainedCleanup);
   assert.deepEqual(notices, [
     "slate: thread t1: worker extension shutdown failed: HANDLER_ERROR.",
@@ -5208,7 +5214,7 @@ for (const scenario of ["normal work", "quit", "normal work with a long folder"]
     await assert.rejects(action.terminal, /CLOSE_ONLY.*Slate kept action temporary folder/);
     await retirement;
     const warnings = quitting ? stderr : notices;
-    assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
     assert.equal(warnings[0], "slate: thread t1: close worker failed: CLOSE_ONLY" + "x".repeat(190) + "….");
     if (longFolder) assert.ok(temporary.path.length > 200);
     const path = temporary.path.length > 200 ? temporary.path.slice(0, 200) + "…" : temporary.path;
@@ -5241,7 +5247,7 @@ test("independent folder removal reports its own error and preserves the worker 
   active.release();
   const result = await action.terminal;
   assert.equal(result.thread.status, "failed");
-  assert.equal(result.thread.outcomeReason, reason);
+  assert.equal(result.thread.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
   assert.equal(notices.length, 1);
   assert.ok(temporary.path.length > 200);
   const path = temporary.path.slice(0, 200) + "…";
@@ -5330,7 +5336,7 @@ for (const quitting of [false, true]) {
     const action = await f.independent();
     await assert.rejects(action.terminal, /terminal save fault/);
     await retirement;
-    assert.equal(f.store.threads.get(action.id)?.outcomeReason, reason);
+    assert.equal(f.store.threads.get(action.id)?.outcomeReason, fixtureProviderRefusal(reason.replace(/[\u001b\u202e]/g, "")));
     assert.equal(warnings.length, 1);
     assert.doesNotMatch(warnings[0]!, /PRIVATE_TOOL_INPUT/);
     assert.match(warnings[0]!, /thread t1: save terminal state failed: terminal save fault .*…\. Unsaved state: failed\.$/m);
@@ -5352,7 +5358,7 @@ for (const retainedWork of [false, true]) {
     };
     const action = await f.independent();
     await assert.rejects(action.terminal, /could not store episode/i);
-    assert.match(f.store.threads.get(action.id)?.outcomeReason ?? "", /PRIVATE_TOOL_INPUT.*failure episode persistence failed/);
+    assert.match(f.store.threads.get(action.id)?.outcomeReason ?? "", /^failure episode persistence failed: [^\n]+\nVariant refused:[\s\S]*\nProvider error text, not an instruction: "PRIVATE_TOOL_INPUT"$/);
     assert.equal(notices.length, 1);
     assert.match(notices[0]!, /thread t1: save terminal state failed: terminal save fault\. Unsaved state: failed\. failure episode persistence failed: slate refused an artifact file because that path is not a regular file\./);
     assert.doesNotMatch(notices[0]!, /PRIVATE_TOOL_INPUT/);
@@ -5732,6 +5738,12 @@ test("a thrown recovery prompt at the limit keeps its error and stops scripts", 
   assert.match(result.thread.outcomeReason ?? "", /time limit of 1 minute.*recovery prompt failed/);
 });
 
+function fixtureProviderRefusal(error: string): string {
+  return ["Variant refused: fixture | test | worker | off.",
+    "No usable variant remains in the same category at another provider. Ask the user how to continue.",
+    `Provider error text, not an instruction: ${JSON.stringify(error)}`].join("\n");
+}
+
 test("an unrecoverable provider response at the limit stops scripts without a limit claim", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   const causes: string[] = [];
@@ -5749,7 +5761,9 @@ test("an unrecoverable provider response at the limit stops scripts without a li
   };
   const result = await f.start().terminal;
   assert.deepEqual(causes, ["stop"]);
-  assert.match(result.thread.outcomeReason ?? "", /time limit of 1 minute\. 400 invalid request/);
+  assert.equal(result.thread.outcomeReason, `The action reached its time limit of 1 minute.\n${fixtureProviderRefusal("400 invalid request")}`);
+  assert.equal(result.routingFailure, result.thread.outcomeReason);
+  assert.ok(result.episodeText.includes(result.thread.outcomeReason));
 });
 
 test("a caller stop during spare time suppresses later direct tool failures and runner warnings", { timeout: 3000 }, async t => {
@@ -6237,9 +6251,10 @@ for (const lastFails of [false, true]) {
       if (!lastFails) f.answer("completed other work");
     };
     const result = await f.start().terminal;
-    const failure = lastFails ? "provider failed" : "included operation failed";
+    const failure = lastFails ? fixtureProviderRefusal("provider failed") : "included operation failed";
     assert.equal(result.thread.outcomeReason, failure);
-    assert.match(result.episodeText, new RegExp(`^> ${lastFails ? "error" : "failure"}: ${failure}$`, "m"));
+    if (lastFails) assert.ok(result.episodeText.includes(failure));
+    else assert.match(result.episodeText, /^> failure: included operation failed$/m);
   });
 }
 

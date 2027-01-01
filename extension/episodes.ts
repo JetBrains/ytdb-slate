@@ -711,6 +711,7 @@ export interface FailedEpisodeOptions {
 	threadName: string;
 	task: string;
 	diagnostics: string;
+	failureReport?: boolean;
 	actionTime?: string;
 	noCompleteReport?: boolean;
 	workerModel?: { provider: string; id: string };
@@ -738,12 +739,13 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 		"> status: FAILED",
 		...(opts.actionTime ? [`> ${opts.actionTime}`] : []),
 		...(opts.noCompleteReport ? ["> No complete worker report exists."] : []),
-		`> error: ${failure}`,
+		...(!opts.failureReport ? [`> error: ${failure}`] : []),
 		`> model: ${model}`,
 		`> cost: USD ${cost}`,
 		"",
 		"## Failure",
 		"The action failed before the worker produced a response.",
+		...(opts.failureReport ? ["", opts.diagnostics] : []),
 		"",
 	].join("\n");
 	try {

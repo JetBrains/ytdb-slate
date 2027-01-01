@@ -526,6 +526,8 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   });
   writeFileSync(f.project, "{ malformed untrusted project");
   const api = new Api();
+  const workerTools = new Map<string, ToolDefinition>();
+  api.registerTool = (tool) => { workerTools.set(tool.name, tool); };
   const statuses: string[] = [];
   const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => false,
     isIdle: () => true,
@@ -563,6 +565,9 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   f.put(f.project, { orchestratorPromptDocs: ["role.md"], writing: { remindTurns: 2 }, router: { models: { include: ["luna-6"] } } });
   ctx.isProjectTrusted = () => true;
   await api.emit("session_start", {}, ctx);
+  const prepare = workerTools.get("thread")!.prepareArguments!;
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "luna-6", effort: null }), /Supply a rated effort for luna-6:/);
+  assert.throws(() => prepare({ timeLimitMinutes: 1, model: "sol-6.1", effort: null }), /Choose a model in the active pool: luna-6./);
   const projectDoctrine = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
   assert.match(projectDoctrine, /PROJECT ROLE CONTENT/);
   assert.match(projectDoctrine, /Every `thread` call supplies either `category`/);

@@ -190,7 +190,7 @@ function readCategorySettings(router: UnknownRecord | undefined, errors: string[
 			}
 			if (errors.length === startErrors
 				&& MODEL_CATEGORIES.some((category, index) => index > 0 && minimumRatings[category] <= minimumRatings[MODEL_CATEGORIES[index - 1]!])) {
-				errors.push(`${path} values must rise strictly from auxiliary to routine to demanding to critical.`);
+				errors.push(`${path} values must rise strictly from auxiliary to routine to demanding to critical. The effective values are ${MODEL_CATEGORIES.map((category) => `${category} ${minimumRatings[category]}`).join(", ")}. Missing values come from the defaults.`);
 			}
 		}
 	}

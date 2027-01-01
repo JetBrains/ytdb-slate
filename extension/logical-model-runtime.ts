@@ -56,14 +56,14 @@ export interface WorkerChoiceInput {
 export type WorkerChoice = { category: ModelCategory } | { route: RecoveryCandidate; category?: ModelCategory };
 
 export function checkWorkerChoice(input: WorkerChoiceInput): void {
-	if ((input.category === undefined) === (input.model === undefined)) {
+	if ((input.category == null) === (input.model == null)) {
 		throw new Error("Supply either category, or model with effort and an optional provider. Do not supply both forms.");
 	}
-	if (input.category !== undefined) {
+	if (input.category != null) {
 		if (!MODEL_CATEGORIES.some((category) => category === input.category)) {
 			throw new Error(`Choose a category: ${MODEL_CATEGORIES.join(", ")}.`);
 		}
-		if (input.effort !== undefined || input.provider !== undefined) throw new Error("Remove effort and provider from the category call.");
+		if (input.effort != null || input.provider != null) throw new Error("Remove effort and provider from the category call.");
 	}
 }
 
@@ -166,6 +166,7 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 	const resolveWorkerChoice = (input: WorkerChoiceInput) => {
 		checkWorkerChoice(input);
 		if (!categoryPolicy) throw new Error(criticalErrors.join(" ") || "The worker model policy is unavailable.");
+		if (pool.size === 0) throw new Error("No models are enabled for worker actions. Check router.models.include and router.models.exclude in slate.json.");
 		const category = MODEL_CATEGORIES.find((value) => value === input.category);
 		if (category) return { kind: "category" as const, category };
 		const definition = typeof input.model === "string" ? pool.get(input.model) : undefined;
@@ -173,7 +174,7 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 		const rating = definition.ratings.find(({ effort }) => effort === input.effort);
 		if (!rating) throw new Error(`Supply a rated effort for ${definition.model}: ${definition.ratings.map(({ effort }) => effort).join(", ")}.`);
 		let providers = providerOrder(definition, undefined);
-		if (input.provider !== undefined) {
+		if (input.provider != null) {
 			if (typeof input.provider !== "string" || !Object.hasOwn(definition.providers, input.provider)) {
 				throw new Error(`Choose a permitted provider for ${definition.model}: ${providers.join(", ")}.`);
 			}

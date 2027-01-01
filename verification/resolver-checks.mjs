@@ -1732,6 +1732,8 @@ try {
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
 		const fixedCurrent = await doctrine(EMPTY_EXT, () => newRuntimes[4], true, { workerAskIntervalMinutes: 1440 });
 		const fixedAfter = fixedCurrent.replace("   critical:", "   critical:" + excess(fixedBefore, fixedCurrent));
+		requireOriginal(newRuntimes[4].promptText().length === 1603, "fixed project routing text keeps its exact size");
+		requireOriginal(fixedCurrent.split(prefix).join("").length === 7831, `fixed project doctrine keeps its exact size (observed ${fixedCurrent.split(prefix).join("").length})`);
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
 			const current = await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 }, { paused });

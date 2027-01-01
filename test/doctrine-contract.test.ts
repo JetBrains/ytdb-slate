@@ -264,6 +264,8 @@ test("every declared doctrine composition fits the original production hook", { 
   const fixed = await renderDoctrine(newRuntimes[4]!);
   assert.deepEqual(comparison(fixedBefore, fixed, true), [true, true, true, true]);
   assert.equal(comparison(fixedBefore, fixed.replace("   critical:", "   critical:" + excess(fixedBefore, fixed)), true)[0], false, "fixed project input exposes category rule growth");
+  assert.equal(newRuntimes[4]!.promptText()!.length, 1603, "fixed project routing text keeps its exact size");
+  assert.equal(fixed.split(prefix).join("").length, 7830, "fixed project doctrine keeps its exact size");
   for (const paused of domains.paused) {
     const pausedBefore = await renderDoctrine(oldRuntimes[0], {}, true, paused, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
     const current = await renderDoctrine(newRuntimes[0], {}, true, paused);
