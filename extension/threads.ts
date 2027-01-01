@@ -1617,6 +1617,9 @@ export class ThreadManager {
 			if (event.type === "message_update") {
 				// Streaming deltas are deliberately not completed facts.
 			} else if (event.type === "tool_execution_start") {
+				if (typeof event.parentToolCallId !== "string" && typeof event.toolCallId === "string") {
+					completedFacts.startTool(event.toolCallId, event.args);
+				}
 				display.toolStarted(event.toolName);
 				display.previewTool(event.toolName, event.args);
 				lines.push(`→ ${(event as unknown as { toolName: string }).toolName}`);
@@ -1636,8 +1639,11 @@ export class ThreadManager {
 				if (typeof event.parentToolCallId === "string") {
 					if (!ownedNested) recordNested(tool.toolName, tool.isError);
 				} else if (!ownedReply) {
-					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
+					completedFacts.addTool(tool.toolName, tool.result, tool.isError,
+						typeof event.toolCallId === "string" ? event.toolCallId : undefined);
 					if (tool.isError && !stoppedAfterLimit) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
+				} else if (typeof event.toolCallId === "string") {
+					completedFacts.discardToolStart(event.toolCallId);
 				}
 			} else if (event.type === "turn_end") {
 				const message = (event as unknown as { message: WorkerAssistantMsg }).message;
@@ -1786,9 +1792,9 @@ export class ThreadManager {
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
 					},
-					recordScript: ({ number, outcome, result, cause }) => {
+					recordScript: ({ number, outcome, result, cause, input }) => {
 						sawScript = true;
-						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result);
+						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result, input);
 					},
 					recordScriptToolFailure: (name, script) => {
 						if (isTerminalEnd() || attemptsEnded) return;
@@ -2419,6 +2425,7 @@ export class ThreadManager {
 				task: opts.task,
 				status,
 				diagnostics,
+				contextEpisodeIds: normalizeContextEpisodeIds(opts.contextEpisodeIds),
 				actionTime: actionTimeText(thread),
 				report: answer?.heading ? answer.message?.content?.filter(part => part.type === "text").map(part => part.text).join("\n") : undefined,
 				noCompleteReport: answer?.heading === "Last worker text",

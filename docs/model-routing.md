@@ -161,9 +161,15 @@ Flash uses this caution: `Do not use as a reviewer. It relies too much on passin
 
 The independent shipped compressor list contains one entry: `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-Compression sends completed worker content to provider `openai` by default.
-Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
-keeps the bounded uncompressed result with the existing compression-failure notice.
+The configured compressor provider receives worker messages, tool input and tool results.
+Each script record holds the arguments that the script tool received, including the script text.
+The reply that says the script is still running adds no record.
+An accepted cancellation also adds no record of its own.
+For ordinary calls, Slate shows `[input unknown]` when calls overlap and share an identifier.
+The default provider is `openai`.
+Arguments can contain secrets typed into a command. Slate does not redact these arguments.
+An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
+With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
 
 Compression requests on OpenAI GPT-6-or-later routes use a context window
 of at least 1,050,000 tokens. A larger registered window is kept.
@@ -174,8 +180,9 @@ Above 272,000 input tokens, the provider bills long-context rates for the full r
 The provider accepts at most 922,000 input tokens.
 It rejects larger input, which produces the existing compression-failure notice.
 
-The 300,000-character transcript limit and 4,096-token output limit still apply.
-The task and diagnostics add input beyond the transcript limit.
+The transcript limit is 300,000 characters. The output limit is 4,096 tokens.
+The instructions, task, status and failure reason, prior episode identifiers, and stored answer reference add input outside the transcript limit.
+The request labels and final instruction also add input outside that limit.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.
@@ -487,13 +494,20 @@ at `message_end`. Finalized text counts for every stop reason, including
 `error`, `aborted`, and `length`. Streaming deltas, blank finalized text, and a
 tool-call-only assistant message are not completed facts. Empty and non-text
 tool results still record their completion. Slate need not retain image or
-binary bytes. The omission marker reports content that the record does not keep.
+binary bytes. An ordinary completed top-level call records the requested input
+from its start event. A top-level call comes from the worker, not from another
+tool. Each script record instead uses the arguments that the script tool
+received. Slate keeps the first 4,000 characters of the argument text. The
+`[input shortened]` mark shows when Slate cuts that text. This mark is
+separate from the record's omission marker.
 
 Completed-fact capture starts before `session_start`. It continues through
-ordinary turns, retry, compaction, recovery, cancellation, and teardown. The
-capture keeps a bounded suffix of the newest facts in completion order. It
-bounds each fact while it traverses the input and before aggregate serialization.
-One marker states when older facts or fact content were omitted or truncated.
+ordinary turns, retry, compaction, recovery, cancellation, and teardown.
+Slate bounds each fact as it reads the input. The record holds up to 300,000
+characters. When space runs out, Slate removes the oldest tool fact first.
+Slate removes the oldest worker message only when no tool fact is left.
+Kept facts stay in completion order. One omission marker shows when Slate
+drops facts or cuts fact content.
 Mutable Pi message history is not the retention authority. Managed-operation
 bookkeeping tracks active operations and keeps the first failure signal for the
 action. A settled operation leaves the active set. Pi command errors reported
@@ -539,13 +553,16 @@ bytes without a proved durable reference.
 
 Cancellation or manager teardown after a completed fact creates a durable failed
 episode. Cancellation before any completed fact can end without an episode even
-when Slate accepted a request. Slate sets no new timeout. A startup handler,
+when Slate accepted a request. The action time limit and spare time govern worker work.
+For settlement after cancellation, Slate sets no new timeout. A startup handler,
 tool, provider, or included extension message call that ignores abort can keep
-settlement pending. Independent background tasks remain outside this guarantee.
+settlement pending. Slate tracks its own background scripts. It does not track
+independent work started outside its managed operations.
 
-Completed tool and assistant content can reach the configured compressor and
-current local worker and episode artifacts. Existing process umask and ancestor
-directory permissions still govern local access. Slate adds no redaction,
-confidentiality, permission, migration, replay, queue, attempt ledger, or
-accepted-pair ledger. A real durable-write failure can still prevent an episode
-and remains visible.
+Worker messages, requested tool arguments, and tool results can appear in local worker and episode files.
+The process umask and parent directory permissions govern access to these files.
+The umask limits the permissions of newly created files.
+Slate adds no separate access control for this content.
+Slate does not migrate or replay this content.
+Slate keeps no queue, attempt ledger, or accepted-pair ledger for this content.
+A file write failure can prevent episode storage. Slate reports that failure.

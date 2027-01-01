@@ -286,6 +286,11 @@ walk(process.argv[1]);if(files.length===1&&/\/runtime-\d{8}T\d{6}Z-[0-9a-f]{32}\
 (cd "$REPO" && node - "$STDOUT" "$HOST_SESSION" "$WORKER_SESSION" "$EVIDENCE" "$PROJECT" "$REPO" "$ANALYSIS" "$PROFILE" <<'NODE'
 const fs = require("node:fs");
 const { createHash } = require("node:crypto");
+const { WRITING_REQUIREMENTS, WRITING_STYLE_RULES } = require("./extension/writing-reminder.ts");
+const expectedWriting = [
+  WRITING_STYLE_RULES.map(({text})=>text).join(" "),
+  ...WRITING_REQUIREMENTS.map(({text})=>"- "+text),
+].join("\n");
 const [outFile, hostFile, workerFile, evidenceFile, project, repo, analysisFile, profile] = process.argv.slice(2);
 const unsuccessfulCompaction = profile === "compact-cancel" || profile === "compact-fail";
 const thresholdCase = profile === "threshold" || profile === "handler" || unsuccessfulCompaction;
@@ -498,7 +503,18 @@ const expectedStops = ["toolUse", "toolUse",
   ...Array(defaultCadence ? 3 : lengthCadence ? 2 : 0).fill("toolUse"),
   ...(tailWorkerCount ? ["stop"] : [])];
 const ordinaryMarkers = [overflowFailed ? overflowDiagnostic : answerMarker, "ALPHA_CANARY_RESULT", "BETA_CANARY_RESULT"];
-const episodeFindings = episodeText.match(/^## Key Findings\n([\s\S]*?)\n\n## Artifacts Changed$/m)?.[1];
+const episodeFindings = episodeText.match(/^## Key Findings\n([\s\S]*?)\n\n## Steps$/m)?.[1];
+const compressorContext = compressorCalls[0]?.context;
+const compressorSystemMessages = compressorContext?.messages.filter(message => message.role === "system") ?? [];
+const compressorEvidence = compressorContext?.messages.filter(message => message.role !== "system");
+let sharedWritingSeen = false;
+const systemMessagesClean = compressorSystemMessages.every(message => {
+  const hasSharedWriting = !sharedWritingSeen && message.content.includes(expectedWriting);
+  sharedWritingSeen ||= hasSharedWriting;
+  const text = hasSharedWriting ? message.content.replace(expectedWriting, "") : message.content;
+  return !containsReminder(text) && !containsReminder(message.customType ?? "");
+});
+const compressorMessage = compressorEvidence?.length === 1 && compressorEvidence[0].role === "user" ? compressorEvidence[0] : undefined;
 const result={
   extraChecks,
   profileEvidence: { profile, inputTokens, phases, stops: assistantEntries.map(e => e.message.stopReason),
@@ -552,10 +568,15 @@ const result={
     observationBytes: observation?.length, observationHash: observation && createHash("sha256").update(observation).digest("hex") },
   silentLossClean:cleanToolResults&&Array.isArray(warnings)&&!warnings.some((warning)=>/reminder/i.test(String(warning)))&&
     !textOf(threadResult?.content).includes(MISS_WARNING),
-  compressorClean:compressorCalls.length===1&&
-    !compressorCalls[0].context.messages.some(message => containsReminder(message.content) || containsReminder(message.customType??"") ||
-      message.content.includes("WORKER_HISTORY_SUMMARY_51c824") || /LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(message.content)) &&
-    ordinaryMarkers.every(marker => compressorCalls[0].context.messages.some(message => message.content.includes(marker))),
+  compressorClean:compressorCalls.length===1 && compressorMessage!==undefined &&
+    compressorMessage.content.startsWith("<action_assignment>\n") &&
+    compressorMessage.content.endsWith("</transcript>\n\nWrite the episode now.") &&
+    !containsReminder(compressorMessage.content) && !containsReminder(compressorMessage.customType??"") &&
+    !compressorMessage.content.includes("WORKER_HISTORY_SUMMARY_51c824") &&
+    !/LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(compressorMessage.content) &&
+    ordinaryMarkers.every(marker => compressorMessage.content.includes(marker)) &&
+    compressorContext.systemPrompt?.includes(expectedWriting) &&
+    !containsReminder(compressorContext.systemPrompt.replace(expectedWriting, "")) && systemMessagesClean,
   episodeClean:typeof episodeFile==="string"&&/^runtime-\d{8}T\d{6}Z-[0-9a-f]{32}\/episodes\/t\d+\.e1\.md$/.test(episodeFile.slice((project+"/.pi/slate/").length))&&episodeFile.startsWith(project+"/.pi/slate/")&&episodeText.length>0&&
     !containsReminder(episodeText) && !/LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
   configBoundary:JSON.stringify(config.workerExtensions)===(profile === "normal" || profile === "model" || defaultCadence ? '[]' : '["reminder-startup-probe[.]mjs$"]')&&config.cacheKeyEnabled===false&&
@@ -639,7 +660,7 @@ if [ "$OBSERVATION" = 1 ]; then
   else report observation-bytes FAIL "the stored observation or its recorded byte count differs"; fi
 fi
 if truev silentLossClean;then report silent-loss PASS "the delivered reminder produces no false reminder-miss warning";else report silent-loss FAIL "the delivered reminder or returned warnings are inconsistent";fi
-if truev compressorClean;then report compressor-input PASS "the compressor received ordinary markers and no automatic reminder or summary";else report compressor-input FAIL "the compressor input lost ordinary markers or includes a reminder or summary";fi
+if truev compressorClean;then report compressor-input PASS "the compressor received shared writing rules and a request without reminders";else report compressor-input FAIL "the compressor request lacks shared rules or ordinary markers, or includes a reminder, summary or step";fi
 if truev episodeClean;then report durable-episode PASS "the saved episode body contains the expected compressor findings and no automatic reminder";else report durable-episode FAIL "the saved episode is missing, lacks the expected findings, or includes a reminder";fi
 if truev configBoundary;then report config-boundary PASS "the expected extension allowlist and cacheKeyEnabled:false did not prevent delivery";else report config-boundary FAIL "the required scratch config boundary or delivery proof is missing";fi
 if truev hostSuccess;then report host-completion PASS "the orchestrator received the thread result and returned its fixed marker";else report host-completion FAIL "the orchestrator completion marker is missing";fi

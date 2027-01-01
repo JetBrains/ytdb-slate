@@ -966,9 +966,15 @@ The guide also explains what happens when a route is missing or matches more tha
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-Compression sends completed worker content to provider `openai` by default.
-Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
-keeps the bounded uncompressed result with the existing compression-failure notice.
+The configured compressor provider receives worker messages, tool input and tool results.
+Each script record holds the arguments that the script tool received, including the script text.
+The reply that says the script is still running adds no record.
+An accepted cancellation also adds no record of its own.
+For ordinary calls, Slate shows `[input unknown]` when calls overlap and share an identifier.
+The default provider is `openai`.
+Arguments can contain secrets typed into a command. Slate does not redact these arguments.
+An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
+With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
 Compression requests on OpenAI GPT-6-or-later routes use a context window of at least 1,050,000 tokens.
 A larger registered window is kept. Only the compression request model changes.
 Worker sessions, the main session, registry entries, prices, cost tiers and route identity stay unchanged.
@@ -977,8 +983,9 @@ Above 272,000 input tokens, the provider bills long-context rates for the full r
 The provider accepts at most 922,000 input tokens.
 It rejects larger input, which produces the existing compression-failure notice.
 
-The 300,000-character transcript limit and 4,096-token output limit still apply.
-The task and diagnostics add input beyond the transcript limit.
+The transcript limit is 300,000 characters. The output limit is 4,096 tokens.
+The instructions, task, status and failure reason, prior episode identifiers, and stored answer reference add input outside the transcript limit.
+The request labels and final instruction also add input outside that limit.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.

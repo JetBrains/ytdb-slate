@@ -626,7 +626,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
           return { session };
         };
         next([{ type: 'toolCall', id: 's', name: 'codemode', arguments: {
-          heartbeatMinutes: 1, code: 'await tools.leaf({}); await tools.hold({}); text("FINAL-SCRIPT-RESULT");',
+          heartbeatMinutes: 1, code: 'await tools.leaf({}); await tools.hold({}); text(["FINAL", "SCRIPT", "RESULT"].join("-"));',
         } }]);
         const run = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
         try {
@@ -661,7 +661,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
             held.resolve();
           }
           const result = await within(run, 'heartbeat dispatch completes');
-          const modelRequests = requests.filter(request => !JSON.stringify(request).includes('Transcript:'));
+          const modelRequests = requests.filter(request => !JSON.stringify(request).includes('<transcript>'));
           const saved = readFileSync(result.episode.file, 'utf8');
           if (mode === 'heartbeat abort') {
             assert.deepEqual(types, [SCRIPT_HEARTBEAT_TYPE]);
@@ -699,7 +699,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
             assert.doesNotMatch(sample, /\nleaf /);
             assert.match(sample, /\[4 characters omitted from the latest update\]/);
             if (mode === 'batch') t.diagnostic(sample);
-            const compressor = requests.find(item => JSON.stringify(item).includes('Transcript:'));
+            const compressor = requests.find(item => JSON.stringify(item).includes('<transcript>'));
             assert.ok(compressor);
             assert.match(JSON.stringify(compressor), /FINAL-SCRIPT-RESULT/);
             if (mode === 'batch') assert.match(saved, /compressor: codemode-offline\/compressor/);
@@ -716,6 +716,232 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
         }
       }, false, undefined, mode === 'batch');
     } finally { delete globals[key]; }
+  });
+}
+
+test("one episode keeps each script input through reverse completion, heartbeats and the limit", { timeout: 15000 }, async () => {
+  const jobs = Array.from({ length: 4 }, () => ({ entered: gate(), release: gate(), pending: gate(), recorded: gate() }));
+  const waiting = gate(), heartbeatDelivered = gate();
+  const heartbeat = manualHeartbeatClock();
+  const key = Symbol.for("slate-test-script-evidence");
+  const globals = globalThis as Record<symbol, unknown>;
+  const control = {
+    async hold(index: number) {
+      const job = jobs[index]!;
+      job.entered.resolve();
+      await job.release.promise;
+    },
+    async sendTask() {},
+  };
+  globals[key] = control;
+  try {
+    await worker(`const state = globalThis[Symbol.for("slate-test-script-evidence")];
+      pi.registerCommand("check_scripts", { handler: () => state.sendTask() });
+      for (let i = 0; i < 4; i++) register("hold" + i, { executionMode: "parallel", execute: async () => {
+        await state.hold(i);
+        return { content: [], details: undefined };
+      }});`, async (_raw, _root, requests, _reports, ctx, path, next) => {
+      const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+        models: { include: [], add: [
+          { model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+            providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [] },
+          { model: "summary", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+            providers: { "codemode-offline": "compressor" }, guidelines: [], cautions: [] },
+        ] },
+        compressor: { models: [{ model: "summary", effort: "off" }] },
+      } } });
+      process.env.PI_CODEMODE_MAX_WORKERS = "4";
+      let now = 0, deadline: (() => void) | undefined, pending: (() => void) | undefined;
+      const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI),
+        {}, undefined, runtime, undefined, {}, undefined, {
+          now: () => now,
+          schedule(callback) { deadline = callback; return () => { deadline = undefined; }; },
+        });
+      const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+        thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
+        observeSession?: (session: WorkerSession) => void; recordScript: (fact: ScriptFact) => void;
+        report(message: string): void;
+      }): Promise<{ session: WorkerSession }> };
+      const inputs = [
+        { code: 'text("fast evidence");', heartbeatMinutes: 1 },
+        { code: 'throw new Error("failing evidence");', heartbeatMinutes: 1 },
+        ...jobs.map((_, i) => ({ code: `await tools.hold${i}({}); text("background ${i}");`, heartbeatMinutes: 1 })),
+        { code: 'throw new Error("refused evidence");', heartbeatMinutes: 1 },
+      ];
+      const call = (index: number) => next([{ type: "toolCall", id: "script-" + index, name: "codemode", arguments: inputs[index]! }]);
+      let opened: WorkerSession | undefined;
+      internal.openWorkerFor = async args => {
+        const session = opened = await openWorkerSession({ ctx, tools: ["read"], extensionPaths: [path],
+          requestContract: args.requestContract, onCreated: args.observeSession, report: args.report,
+          testOnlyHeartbeatClock: heartbeat.clock,
+          testOnlyScriptSchedule: callback => { pending = callback; return () => { pending = undefined; }; },
+          recordScript: fact => { args.recordScript(fact); jobs[fact.number - 3]?.recorded.resolve(); },
+        });
+        internal.live.set(args.thread.id, session);
+        control.sendTask = async () => { await session.sendUserMessage("Check script evidence"); };
+        const wait = session.workerScripts!.wait;
+        session.workerScripts!.wait = signal => { waiting.resolve(); return wait(signal); };
+        type Draft = { customType?: string };
+        const host = session as unknown as { _commitBoundaryDrafts(drafts: Draft[]): Promise<void> };
+        const commit = host._commitBoundaryDrafts.bind(host);
+        host._commitBoundaryDrafts = async drafts => {
+          await commit(drafts);
+          if (drafts.some(draft => draft.customType === SCRIPT_HEARTBEAT_TYPE)) heartbeatDelivered.resolve();
+        };
+        session.subscribe(event => {
+          if (event.type === "tool_execution_end" && event.toolName === "codemode") {
+            if (event.toolCallId === "script-0") call(1);
+            if (event.toolCallId === "script-1") call(2);
+            const index = Number(event.toolCallId.slice("script-".length)) - 2;
+            jobs[index]?.pending.resolve();
+          }
+        });
+        return { session };
+      };
+      call(0);
+      const run = manager.dispatch({ timeLimitMinutes: 2, model: "fixture", reason: "check script input",
+        task: "/check_scripts", type: "general" }, ctx, undefined);
+      void run.catch(() => {});
+      try {
+        for (const [index, job] of jobs.entries()) {
+          await within(job.entered.promise, "script entered " + index);
+          call(index + 3);
+          assert.ok(pending);
+          pending();
+          await within(job.pending.promise, "pending reply " + index);
+        }
+        await within(waiting.promise, "worker waits after refusing the fifth background script");
+        now = 60_000;
+        heartbeat.advance(now);
+        await within(heartbeatDelivered.promise, "heartbeat reached worker");
+        for (const index of [1, 0]) {
+          jobs[index]!.release.resolve();
+          await within(jobs[index]!.recorded.promise, "reverse completion " + index);
+        }
+        now = 120_000;
+        assert.ok(deadline);
+        deadline();
+        jobs[2]!.release.resolve();
+        jobs[3]!.release.resolve();
+        const result = await within(run, "worker action settles");
+        assert.equal(result.episode.status, "failed");
+        const entries = opened!.sessionManager.getBranch();
+        for (const type of ["slate-action-limit", "slate-action-timing", SCRIPT_HEARTBEAT_TYPE]) {
+          assert.ok(entries.some(entry => entry.type === "custom_message" && entry.customType === type), type);
+        }
+        const userText = (request: TranscriptContext) => request.messages.filter(message => message.role === "user")
+          .map(message => typeof message.content === "string" ? message.content :
+            message.content.map(part => part.type === "text" ? part.text : "").join("")).join("\n");
+        const compressor = requests.find(request => userText(request).includes("<transcript>"));
+        assert.ok(compressor);
+        const evidence = /<transcript>\n([\s\S]+)\n<\/transcript>/.exec(userText(compressor))?.[1];
+        assert.ok(evidence);
+        const fallback = /\n## Key Findings\n\([^\n]+ Raw final worker output follows\.\)\n\n([\s\S]*?)\n(?:\n## (?:Worker report|Last worker text)\n\n[\s\S]*)?$/.exec(result.episodeText)?.[1];
+        assert.equal(fallback, evidence, "the uncompressed fallback keeps exactly the request evidence");
+        assert.doesNotMatch(evidence, /slate-action-limit|slate-action-timing|slate-worker-script-heartbeat|At the limit, this action fails|Spare time left:|heartbeat\. Elapsed:|is still running\./);
+        const scripts = [...evidence.matchAll(/^\[codemode script (\d+): ([^\n]+)\]\nrequested input: ([^\n]+)\nresult:\n([\s\S]*?)(?=\n\n\[|(?![\s\S]))/gm)];
+        const completed = (text: string) => "Script completed\nWall time <elapsed> seconds\nOutput:\n\n" + text;
+        const failed = "Script failed\nWall time <elapsed> seconds\nOutput:\n\nScript error:\n";
+        const cancelled = (tool: string) => failed + "Script aborted: This operation was aborted\n\n" +
+          `Tool calls made before the failure (they are not undone): ${tool} (cancelled)`;
+        const results = [
+          completed("fast evidence"), failed + "Error: failing evidence\n    at <anonymous> (codemode.js:1:25)\n\nNo tool calls were made.",
+          completed("background 0"), completed("background 1"), cancelled("hold2"), cancelled("hold3"),
+        ];
+        const expected = (number: number) => [number, number === 2 ? "failure" : number >= 5 ? "cancelled by limit" : "success",
+          JSON.stringify(inputs[number - 1]), results[number - 1]];
+        const actual = scripts.map(match => [Number(match[1]), match[2], match[3],
+          match[4]?.replace(/^Wall time [\d.]+ seconds$/m, "Wall time <elapsed> seconds")]);
+        assert.deepEqual(actual.slice(0, 4), [1, 2, 4, 3].map(expected));
+        assert.deepEqual(actual.slice(4).sort((a, b) => Number(a[0]) - Number(b[0])), [5, 6].map(expected));
+        assert.match(evidence, /\[completed tool call: codemode \(error\)\]\nrequested input: [^\n]+\nresult:\nAll four script slots are held/);
+        for (const input of inputs) assert.equal(evidence.split("requested input: " + JSON.stringify(input)).length - 1, 1);
+      } finally {
+        for (const job of jobs) job.release.resolve();
+        await manager.disposeAll();
+        await run.catch(() => {});
+      }
+    });
+  } finally { delete globals[key]; }
+});
+
+for (const mode of ["duplicate scripts", "empty script identifiers", "duplicate tools", "mixed duplicate", "sequential reuse", "interim answer", "complete answer"] as const) {
+  test(`action evidence keeps its own input and answer: ${mode}`, { timeout: 15000 }, async () => {
+    await worker(`for (const name of ["first", "second"]) register(name, { executionMode: "parallel",
+      execute: async () => ({ content: [{ type: "text", text: name + " result" }], details: undefined }) });`,
+    async (_raw, root, requests, _reports, ctx, path, next) => {
+      const model = (name: string, route: string) => ({ model: name, capabilityRating: 50, costRating: 50,
+        effort: "off" as const, preferredProvider: "codemode-offline", providers: { "codemode-offline": route },
+        guidelines: [], cautions: [] });
+      const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+        models: { include: [], add: [model("fixture", "worker"), model("summary", "compressor")] },
+        compressor: { models: [{ model: "summary", effort: "off" }] },
+      } } });
+      const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+      const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+        thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
+        observeSession?: (session: WorkerSession) => void; recordScript: (fact: ScriptFact) => void;
+      }): Promise<{ session: WorkerSession }> };
+      const id = mode === "empty script identifiers" ? "" : "reused";
+      const call = (name: string, args: Arguments): AssistantMessage["content"][number] =>
+        ({ type: "toolCall", id, name, arguments: args });
+      const first = { code: 'text("first result");', heartbeatMinutes: 1 };
+      const second = { code: 'text("second result");', heartbeatMinutes: 2 };
+      const script1 = call("codemode", first), script2 = call("codemode", second);
+      const tool1 = call("first", { value: 1 }), tool2 = call("second", { value: 2 });
+      internal.openWorkerFor = async args => {
+        const session = await openWorkerSession({ ctx, tools: ["read", "first", "second"], extensionPaths: [path],
+          requestContract: args.requestContract, onCreated: args.observeSession, recordScript: args.recordScript });
+        internal.live.set(args.thread.id, session);
+        session.subscribe(event => {
+          if (event.type !== "tool_execution_end") return;
+          if (mode === "sequential reuse" && event.toolName === "first") next([tool2]);
+          if (mode === "interim answer") next([]);
+        });
+        return { session };
+      };
+      const calls = {
+        "duplicate scripts": [script1, script2], "empty script identifiers": [script1, script2],
+        "duplicate tools": [tool1, tool2], "mixed duplicate": [script1, tool2],
+        "sequential reuse": [tool1], "interim answer": [{ type: "text" as const, text: "I will check the file." }, script1],
+        "complete answer": [script1],
+      };
+      next(calls[mode]);
+      try {
+        const result = await manager.dispatch({ timeLimitMinutes: 2, model: "fixture", reason: "check evidence",
+          task: "Check evidence", type: "general" }, ctx, undefined);
+        const request = requests.flatMap(req => req.messages.filter(msg => msg.role === "user")
+          .map(msg => typeof msg.content === "string" ? msg.content : msg.content.map(part => part.type === "text" ? part.text : "").join("")))
+          .find(body => body.startsWith("<action_assignment>"));
+        assert.ok(request);
+        if (mode === "interim answer" || mode === "complete answer") {
+          const observation = result.episode.observations;
+          assert.ok(observation?.stored);
+          const interim = mode === "interim answer";
+          const answer = interim ? "I will check the file." : "complete";
+          assert.equal(readFileSync(join(root, observation.path), "utf8"), answer);
+          assert.equal(result.episodeText.includes("> No complete worker report exists."), interim);
+          assert.ok(result.episodeText.endsWith(`## ${interim ? "Last worker text" : "Worker report"}\n\n${answer}\n`));
+          assert.equal(/<stored_final_answer>\n([\s\S]*?)\n<\/stored_final_answer>/.exec(request)?.[1],
+            interim ? "none" : observation.path + "\ncomplete");
+          return;
+        }
+        const evidence = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(request)?.[1];
+        assert.ok(evidence);
+        const record = (label: string, input: unknown, result: string) =>
+          `[${label}]\nrequested input: ${input === undefined ? "[input unknown]" : JSON.stringify(input)}\nresult:\n${result}`;
+        const completed = (text: string) => "Script completed\nWall time <elapsed> seconds\nOutput:\n\n" + text;
+        const s1 = record("codemode script 1: success", first, completed("first result"));
+        const s2 = record("codemode script 2: success", second, completed("second result"));
+        const unique = mode === "sequential reuse";
+        const t1 = record("completed tool call: first", unique ? { value: 1 } : undefined, "first result");
+        const t2 = record("completed tool call: second", unique ? { value: 2 } : undefined, "second result");
+        const expected = mode === "mixed duplicate" ? [s1, t2] :
+          mode === "duplicate tools" || unique ? [t1, t2] : [s1, s2];
+        const records = evidence.replace(/^Wall time [\d.]+ seconds$/gm, "Wall time <elapsed> seconds").split(/\n\n(?=\[)/);
+        assert.deepEqual(records.filter(part => /^\[(codemode script|completed tool call):? /.test(part)).sort(), expected.sort());
+      } finally { await manager.disposeAll(); }
+    }, false, undefined, false, undefined, ["read", "first", "second"]);
   });
 }
 
@@ -1408,14 +1634,14 @@ test("manager retains compact nested outcomes and counts only outer failures", {
           return { session };
         };
         setNext([{ type: 'toolCall', id: parent, name: 'codemode', arguments: { heartbeatMinutes: 5, code: `
-          await tools.good({secret: 'RAW-NESTED-ARGS'});
+          await tools.good({secret: ['RAW', 'NESTED', 'ARGS'].join('-')});
           await tools.good({});
           try { await tools.bad({}); } catch {}
           text('OUTER-PRINTED-SENTINEL');
           ${failOuter ? "throw new Error('outer failure');" : ''}` } }]);
         try {
           const result = await manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
-          const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('Transcript:')));
+          const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('<transcript>')));
           assert.match(compressorInput, /nested tool: good.*succeeded/);
           assert.match(compressorInput, /nested tool: bad.*failed/);
           const saved = readFileSync(result.episode.file, 'utf8');
@@ -2406,7 +2632,11 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           });
           return { session };
         };
-        const callTool = (name: string, args: Arguments) => setNext([{ type: 'toolCall', id: 'reused', name, arguments: args }]);
+        let scriptArgs: Arguments | undefined;
+        const callTool = (name: string, args: Arguments) => {
+          if (name === 'codemode') scriptArgs = args;
+          setNext([{ type: 'toolCall', id: 'reused', name, arguments: args }]);
+        };
         const background = !recovery && !['delivery-after-stop', 'foreground-stop', 'nested-refused', 'refused', 'filtered', 'replaced', 'in-place', 'metadata', 'hook-throws', 'cleared', 'recording', 'foreground-failure'].includes(mode);
         if (mode === 'refused') callTool('codemode_cancel', { number: 999 });
         else if (mode === 'recording') callTool('codemode', { heartbeatMinutes: 5, code: 'await tools.leaf({}); text("RAW-OUTPUT");' });
@@ -2414,7 +2644,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           const fault = mode === 'cancelled' ? 'try { await tools.fault({}); } catch {}' : '';
           const fail = recovery || ['late-failure', 'failure-before-stop', 'foreground-failure'].includes(mode)
             ? 'throw new Error("LATE-RUNNER-FAULT");' : '';
-          callTool('codemode', { heartbeatMinutes: 5, code: fault + (background || mode === 'foreground-stop' ? 'await tools.hold({});' : mode === 'delivery-after-stop' ? 'await tools.leaf({});' : mode === 'nested-refused' ? 'await tools.refuseChild({});' : '') + 'text("RAW-OUTPUT");' + fail });
+          callTool('codemode', { heartbeatMinutes: 5, code: fault + (background || mode === 'foreground-stop' ? 'await tools.hold({});' : mode === 'delivery-after-stop' ? 'await tools.leaf({});' : mode === 'nested-refused' ? 'await tools.refuseChild({});' : '') + 'text(["RAW", "OUTPUT"].join("-"));' + fail });
         }
         let finished = false;
         const opts = { timeLimitMinutes: 30, model: 'fixture', reason: 'verify script facts', task: 'run script',
@@ -2477,6 +2707,14 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           const result = await within(run, 'script dispatch');
           if (mode === 'provider-error') assert.ok(stopped);
           const episode = result.episodeText;
+          if (['filtered', 'cancelled', 'cancel-message', 'stop-cancel', 'retry-cancel', 'retry', 'foreground-stop', 'late-failure', 'recovery-stop'].includes(mode)) {
+            const requested = 'requested input: ' + JSON.stringify(scriptArgs);
+            assert.equal(episode.split(requested).length - 1, 1, 'the first script keeps the submitting input once');
+            assert.match(episode, /\[codemode script 1: [^\n]+\]\nrequested input: [^\n]+\nresult:\n/);
+            assert.doesNotMatch(episode, /requested input: \{"number":1\}|Script 1 is still running\./);
+            if (mode === 'retry') assert.ok(episode.includes('[codemode script 2: success]\nrequested input: ' +
+              JSON.stringify({ heartbeatMinutes: 5, code: 'text(await tools.relay({}));' }) + '\nresult:\n'));
+          }
           if (recovery || delivery) {
             const failure = mode === 'provider-settlement' || mode === 'provider-no-stop' ? 'TERMINAL-PROVIDER' :
               mode === 'delivery-before-stop' ? 'worker script result delivery failed' : undefined;
@@ -4047,6 +4285,9 @@ for (const kind of ["warning", "notice"] as const) {
               return;
             }
             if (dueBeforeReturn || waitForReturn) {
+              assert.ok(result.episodeText.includes('[codemode script 1: cancelled by limit]\nrequested input: ' +
+                JSON.stringify({ code: "await tools.hold({});", heartbeatMinutes: 1 }) + '\nresult:\ncancelled runner result'));
+              assert.equal(result.episodeText.match(/\[codemode script 1:/g)?.length, 1);
               assert.equal(requests.length, dueBeforeReturn ? 4 : 3);
               if (dueBeforeReturn) assert.match(JSON.stringify(requests[3]), /cancelled runner result/);
               assert.equal(opened?.sessionManager.getBranch().filter(entry => entry.type === "custom_message" &&
