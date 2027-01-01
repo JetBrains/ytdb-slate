@@ -923,8 +923,9 @@ try {
 		const exactScope = "Exclude research logs, worker task text, and the project's own agent instruction file.";
 		const designInLog = "A high-level design remains governed even inside a research log.";
 		const currentState = "Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior.";
-		const exactWorker = [`${writingTitle}:`, styleLines.join(" "), ...writingLines.map(line => `- ${line}`), "", exactScope, designInLog, currentState].join("\n");
-		const exactReviewer = `Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${exactScope} ${currentState}`;
+		const exactDescriptionRules = "Name the work and its purpose in plain words. Put what matters to the user before any identifier. Explain each identifier or workflow term before naming it. Do not describe work through internal record names, file locations or hashes. Explain what happens and why it matters in the long description. Do not just repeat the short description.";
+		const exactWorker = [`${writingTitle}:`, styleLines.join(" "), ...writingLines.map(line => `- ${line}`), "", exactScope, designInLog, currentState, "", `Thread and step descriptions: ${exactDescriptionRules}`].join("\n");
+
 		const interactionTitle = "Interaction requirements:";
 		const interactionLines = [
 			"- Actively draw diagrams for event order, state changes, connected parts or data flow unless a short text is clearer. Use tables or pseudocode if clearer. No form replaces text. Mermaid: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie, mindmap, timeline, gitGraph.",
@@ -965,7 +966,7 @@ try {
 			["scope source exact", reminder.WRITING_SCOPE_EXCLUSION === exactScope, reminder.WRITING_SCOPE_EXCLUSION],
 			["doctrine scope exact and indented", reminder.renderWritingScopeExclusion("   ") === `   ${exactScope}`, reminder.renderWritingScopeExclusion("   ")],
 			["reminder exact", reminder.renderWritingReminder() === exactReminder, reminder.renderWritingReminder()],
-			["role forms are exact", reminder.WORKER_WRITING_GUIDANCE === exactWorker && reminder.REVIEWER_WRITING_GUIDANCE === exactReviewer && reminder.WORKER_DESIGN_SCOPE_EXCEPTION === designInLog, "independent ordered rosters and literal role guidance"],
+			["worker form and description rules are exact", reminder.WORKER_WRITING_GUIDANCE === exactWorker && reminder.DESCRIPTION_RULES === exactDescriptionRules && reminder.WORKER_DESIGN_SCOPE_EXCEPTION === designInLog, "independent ordered rosters and literal role guidance"],
 			["parsed reminder rosters exactly match code order and text", (() => { const parsed = parseReminderRosters(reminder.renderWritingReminder()); return parsed.shape && JSON.stringify(parsed.writing) === JSON.stringify(writingLines) && JSON.stringify(parsed.design) === JSON.stringify(designLines); })(), parseReminderRosters(reminder.renderWritingReminder())],
 		]);
 
@@ -1051,7 +1052,7 @@ try {
 		const cappedFindings = checker.checkText("Word; ".repeat(1201)).findings.length;
 		checkAll("writing-reminder-size", "the multibyte two-class render stays inside the measured bound with reserve and keeps its structural labels", [
 			["checker keeps the actual reminder finding cap at 1000", checker.MAX_FINDINGS === 1000 && cappedFindings === 1000, { exported: checker.MAX_FINDINGS, observed: cappedFindings }],
-			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE, reminder.REVIEWER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2795,3265,1161,543", "clean, findings, full, short"],
+			["canonical content byte counts remain exact", [reminderContent, worstReminderContent, reminder.WORKER_WRITING_GUIDANCE].map(text => Buffer.byteLength(text)).join(",") === "2795,3265,1534", "clean, findings, full worker form"],
 			["reachable turn yields both capped quotations", measured === "measured" && Buffer.byteLength(prose) === 4461 && quotationBytes.every((bytes) => bytes === 120), { measured, quotationBytes }],
 			["the 3429-byte bound keeps five percent reserve", worstReminderBytes <= 3429 && hasReminderReserve(worstReminderBytes, 3429), { bytes: worstReminderBytes, bound: 3429, reserveRequired: Math.ceil(worstReminderBytes * 1.05), reserve: 3429 - worstReminderBytes }],
 			["one byte below the measured reserve bound loses five-percent reserve", !hasReminderReserve(worstReminderBytes, 3428)],
@@ -7211,8 +7212,8 @@ The accounting covers:`),
 				"The harness runs calls issued in one turn at the same time.",
 				"Cumulative token cost grows with the square of the number of turns because each turn resends the conversation history.",
 			];
-			const reviewGuidance = "Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. Exclude research logs, worker task text, and the project's own agent instruction file. Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior.";
-			const currentGuidance = [`${reminder.WRITING_REQUIREMENTS_TITLE}:`, reminder.WRITING_STYLE_RULES.map(({ text }) => text).join(" "), reminder.renderWritingDoctrineRequirements(), "", reminder.WRITING_SCOPE_EXCLUSION, "A high-level design remains governed even inside a research log.", "Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior."].join("\n");
+
+			const currentGuidance = [`${reminder.WRITING_REQUIREMENTS_TITLE}:`, reminder.WRITING_STYLE_RULES.map(({ text }) => text).join(" "), reminder.renderWritingDoctrineRequirements(), "", reminder.WRITING_SCOPE_EXCLUSION, "A high-level design remains governed even inside a research log.", "Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior.", "", `Thread and step descriptions: ${reminder.DESCRIPTION_RULES}`].join("\n");
 			const workerRawSource = readFileSync(join(REPO, "extension", "worker.ts"), "utf8");
 			const workerSource = workerRawSource
 				.replace(/\/\*[\s\S]*?\*\//g, " ")
@@ -7245,7 +7246,7 @@ The accounting covers:`),
 			const writingSource = readFileSync(join(REPO, "extension", "writing-reminder.ts"), "utf8");
 			const writingAst = parse("writing-reminder.ts", writingSource);
 			const edge = (kind, specifier, names) => JSON.stringify([kind, specifier, [...names].sort()]);
-			const workerForms = ["REVIEWER_WRITING_GUIDANCE", "WORKER_WRITING_GUIDANCE"];
+			const workerForms = ["WORKER_WRITING_GUIDANCE"];
 			function writingBoundary(source, moduleName) {
 				const edges = [];
 				const sends = [];
@@ -7314,10 +7315,10 @@ The accounting covers:`),
 			}
 			const workerControl = `
 				import {
-					WORKER_WRITING_GUIDANCE, REVIEWER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER,
+					WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER,
 				} from './writing-reminder.ts'
 				export {
-					WORKER_WRITING_GUIDANCE, WORKER_DESIGN_SCOPE_EXCEPTION, REVIEWER_WRITING_GUIDANCE,
+					WORKER_WRITING_GUIDANCE, WORKER_DESIGN_SCOPE_EXCEPTION,
 				} from './writing-reminder.ts'
 				trackManaged(() => originalSendCustomMessage(...args))
 			`;
@@ -7439,7 +7440,7 @@ The accounting covers:`),
 			const reportRule = '"Report a failed or unclear append or check and stop. Never retry that append. "';
 			const reportSource = readFileSync(join(REPO, "extension", "tools.ts"), "utf8");
 			const folderBudget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
-			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates both writing forms, and the removed configuration parameter is absent", [
+			checkAll("worker-preamble", "common worker guidance keeps its exact text, configuration permission gates the writing form, and the removed configuration parameter is absent", [
 				["each worker guidance anchor occurs once", preambleRules.every(([source, rule]) => appearsOnce(source, rule)), preambleRules],
 				["the report stop rule occurs once", appearsOnce(reportSource, reportRule), reportRule],
 				["four change guidance states match independent complete expectations and measured limits including separators", guidanceStates.every(([change, review, expected, bytes, limit]) => worker.changeGuidance(change, review) === expected && guidanceBytes(worker.changeGuidance(change, review), review) + 2 === bytes && bytes <= limit), guidanceStates.map(([change, review]) => guidanceBytes(worker.changeGuidance(change, review), review) + 2)],
@@ -7456,7 +7457,7 @@ The accounting covers:`),
 				["published system totals use production preambles and change blocks", [false, true].every((review) => { const totals = [false, true].map((trusted) => guidanceBytes(worker.workerSystemPromptBlocks(trusted, review, undefined, [], worker.changeGuidance(canonicalChange, review)).join("\n\n"), review).toLocaleString("en-US")); return folderBudget.includes(`Open-change ${review ? "review" : "record-writing"} system totals${review ? " (portable)" : ""} are ${totals[0]} or ${totals[1]} bytes without or with writing guidance.`); }), folderBudget],
 				["published preamble rows and component sizes match production", [
  ["Base", false, false], ["Base + complete writing guidance", true, false],
- ["Base + reviewer charter", false, true], ["Base + short writing guidance + reviewer charter", true, true]
+ ["Base + reviewer charter", false, true], ["Base + complete writing guidance + reviewer charter", true, true]
  ].every(([label, trusted, review]) => {
  const size = Buffer.byteLength(worker.workerPreamble(trusted, review));
  const base = Buffer.byteLength(worker.workerPreamble(false, false));
@@ -7477,12 +7478,12 @@ The accounting covers:`),
 				["a repeated sample occurrence fails", !appearsOnce("Red. Red.", "Red."), "Red. Red."],
 				["parallel tool guidance appears exactly once across every worker configuration", [worker.workerPreamble(false, false), worker.workerPreamble(true, false), worker.workerPreamble(false, true), worker.workerPreamble(true, true)].every((preamble) => preamble.split(parallelToolRule).length === 2), { base: worker.workerPreamble(false, false), writing: worker.workerPreamble(true, false), reviewer: worker.workerPreamble(false, true), both: worker.workerPreamble(true, true) }],
 				["the two cost-reason sentences appear exactly once across every worker configuration", [worker.workerPreamble(false, false), worker.workerPreamble(true, false), worker.workerPreamble(false, true), worker.workerPreamble(true, true)].every((preamble) => reasonSentences.every((sentence) => preamble.split(sentence).length === 2)), { sentences: reasonSentences, base: worker.workerPreamble(false, false) }],
-				["false trust omits writing guidance with or without the reviewer charter", worker.workerPreamble(false, false) === commonPreamble && !worker.workerPreamble(false, true).includes(reviewGuidance), { plain: worker.workerPreamble(false, false), reviewer: worker.workerPreamble(false, true) }],
-				["worker assembly imports only the role forms and header and defines no separate writing sender", writingBoundary(workerAst, "worker") && writingBoundary(threadsAst, "threads") && writingBoundary(writingAst, "writing") && writingBoundaryControls.length === 0, { scope: "writing-related edges and direct sender calls", mismatchedControls: writingBoundaryControls }],
-				["shared exports remain available through worker assembly", ["WORKER_WRITING_GUIDANCE", "REVIEWER_WRITING_GUIDANCE", "WORKER_DESIGN_SCOPE_EXCEPTION"].every(name => worker[name] === reminder[name]), "full, short and design-in-log exception"],
-				["permitted non-review configuration enables the 2479-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 2479, worker.workerPreamble(true, false)],
-				["reviewer variants keep exact writing bytes", worker.REVIEWER_WRITING_GUIDANCE === reviewGuidance && worker.workerPreamble(true, true) === `${commonPreamble} ${reviewGuidance}\n${worker.REVIEWER_CHARTER}`, worker.REVIEWER_WRITING_GUIDANCE],
-				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 3472 && Buffer.byteLength(worker.workerPreamble(true, true)) === 4016, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
+				["false trust omits writing guidance with or without the reviewer charter", worker.workerPreamble(false, false) === commonPreamble && !worker.workerPreamble(false, true).includes(currentGuidance), { plain: worker.workerPreamble(false, false), reviewer: worker.workerPreamble(false, true) }],
+				["worker assembly imports only the writing form and header and defines no separate writing sender", writingBoundary(workerAst, "worker") && writingBoundary(threadsAst, "threads") && writingBoundary(writingAst, "writing") && writingBoundaryControls.length === 0, { scope: "writing-related edges and direct sender calls", mismatchedControls: writingBoundaryControls }],
+				["shared exports remain available through worker assembly", ["WORKER_WRITING_GUIDANCE", "WORKER_DESIGN_SCOPE_EXCEPTION"].every(name => worker[name] === reminder[name]), "full and design-in-log exception"],
+				["permitted non-review configuration enables the 2852-byte preamble with writing guidance", worker.WORKER_WRITING_GUIDANCE === currentGuidance && worker.workerPreamble(true, false) === `${commonPreamble} ${currentGuidance}` && Buffer.byteLength(worker.workerPreamble(true, false)) === 2852, worker.workerPreamble(true, false)],
+				["reviewer variants keep exact writing bytes", worker.workerPreamble(true, true) === `${commonPreamble} ${currentGuidance}\n${worker.REVIEWER_CHARTER}`, worker.WORKER_WRITING_GUIDANCE],
+				["reviewer variants match the current measured byte boundaries", Buffer.byteLength(worker.workerPreamble(false, true)) === 3472 && Buffer.byteLength(worker.workerPreamble(true, true)) === 5007, { reviewer: Buffer.byteLength(worker.workerPreamble(false, true)), both: Buffer.byteLength(worker.workerPreamble(true, true)) }],
 				["worker prompt uses permitted Slate configuration and passes charter and selected guidance to the system blocks", /const configPermitted = permitsSlateConfig\(opts\.config, trusted\)/.test(workerSource) && /appendSystemPrompt\s*:\s*workerSystemPromptBlocks\(configPermitted\s*,\s*opts\.reviewerCharter\s*===\s*true\s*,\s*opts\.reviewGuidance\s*,\s*promptDocs\s*,\s*opts\.changeGuidance\)\s*,/.test(workerSource), workerSource.match(/appendSystemPrompt\s*:[^\n]*/)?.[0] ?? "not found"],
 				["the removed writingCheck parameter and dispatch field are absent", !/writingCheck/.test(workerSource) && !/writingCheck/.test(threadsSource), { worker: workerSource.match(/writingCheck/)?.[0] ?? "absent", threads: threadsSource.match(/writingCheck/)?.[0] ?? "absent" }],
 				["ThreadManager derives the charter switch from effective thread type through the shared judgement-type predicate", /effectiveThreadType\(args\.thread\s*,\s*args\.report\)/.test(threadsSource) && /reviewerCharter\s*:\s*isJudgementThreadType\(type\)/.test(threadsSource) && worker.JUDGEMENT_THREAD_TYPES?.join(",") === "reviewer,adversarial", { typeRead: threadsSource.match(/effectiveThreadType\([^)]*\)/)?.[0] ?? "not found", charter: threadsSource.match(/reviewerCharter\s*:[^,\n]*/)?.[0] ?? "not found", judgementTypes: worker.JUDGEMENT_THREAD_TYPES }],

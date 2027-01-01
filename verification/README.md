@@ -1272,10 +1272,10 @@ exact current production renders are:
 | same boundary composition plus deferred issues | 6 | 27661 | 95 |
 | valid shipped policy plus 88 capped tools, source and legacy log | 6 | 33148 | 178 |
 
-Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
-The permitted non-review preamble measures 2479 bytes.
-Its open-change record-writing system measures 3763 bytes.
-The short reviewer writing form remains 543 bytes, with a 4016-byte permitted review preamble.
+Complete worker writing guidance measures 1534 UTF-8 bytes, including the design-scope exception.
+The permitted non-review preamble measures 2852 bytes.
+Its open-change record-writing system measures 4136 bytes.
+The permitted review preamble measures 5007 bytes and includes the full worker writing form.
 
 The capped worker baseline has two units and four tools. Each unit label has 128
 characters. Each tool name has 64 characters. Each description has 140
@@ -1538,7 +1538,7 @@ Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 93,588 bytes in phase 1, 129,697 in phases 2–4 and 153,861 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 228,458 bytes in phases 2–4 and 280,505 in phases 5–6.
-Publishing-off ordinary research measures 93,431 required and 180,655 maximum bytes.
+Publishing-off ordinary research measures 93,431 required and 180,494 maximum bytes.
 The separate child research reservation limits are 93,588 required and 180,837 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -1909,23 +1909,20 @@ answer after the follow-up.
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
 | Tools only | 415 | 468 | 494 | 584 |
-| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
-| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
+| Tools with full writing guidance | 1,951 | 2,023 | 2,049 | 2,139 |
 
 Use pi 1.11.0 to reproduce these UTF-8 byte counts with the Slate step tool active.
 The step sentence adds 85 bytes in every representation.
 The normal cases put a step before the reads in one response and after a read in another.
 They require the step results in the worker history and exclude them from the compressor request and episode.
 The normal runs measure full and tools-only provider objects with timestamps
-and the saved lines with line feeds. The real worker role tests also measure
-the short form at both points.
+and the saved lines with line feeds. The real worker role tests check the
+full form for each permitted role.
 The context-budget test uses Pi's conversion and a fixed record fixture for
-all three rows. The standalone full
-and short writing forms use 1,180 and 562 bytes including the header. The
-1,180-byte cap limits standalone writing and separately limits the writing
-increment. It does not limit the combined serialized object. The combined
-forms add 1,163 and 545 content bytes, or 1,180 and 547 serialized bytes per
-retained appearance. These are not wire or billing sizes. The worker-action
+both rows. The standalone writing form uses 1,553 bytes including the header.
+The 1,553-byte cap limits standalone writing and separately limits the writing
+increment. It does not limit the combined serialized object. Writing guidance
+adds 1,536 content bytes, or 1,555 serialized bytes per retained appearance. These are not wire or billing sizes. The worker-action
 section in the context budget gives the repetition assumptions.
 
 GNU `timeout` sends TERM after 60 seconds and KILL five seconds later if needed.

@@ -1,3 +1,4 @@
+import { Check, Errors } from "typebox/value";
 const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
@@ -894,7 +895,7 @@ test("removed fields are absent from the schema and rejected before creation", {
     [{ freshContext: [] }, 'The "freshContext" field was removed. Pass earlier episode ids through "context".'],
     [{ effort: "low" }, 'The "effort" field was removed. Select a logical model. Its policy fixes the effort.'],
   ] as const) {
-    const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", ...extra }, undefined, undefined, ctx);
+    const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", longDescription: "Run the fixture to verify the result.", ...extra }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
     assert.deepEqual(result.content, [{ type: "text", text }]);
   }
@@ -1815,7 +1816,7 @@ test("successful folder retention warnings appear only in developer-mode collaps
   manager.dispatch = async () => result;
   registerSlateTools(pi, store, () => manager);
   assert.ok(threadTool);
-  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence", description: "Keep evidence." },
+  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence", description: "Keep evidence.", longDescription: "Run the fixture to verify the result." },
     undefined, undefined, { cwd: process.cwd() } as ExtensionToolContext);
   assert.ok(toolResult.content.some((block) => block.type === "text" && block.text.includes(retention)));
   const before = JSON.stringify(toolResult);
@@ -2546,7 +2547,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   let contract!: WorkerRequestContract;
   let reportCleanup: Parameters<typeof hooks.closing>[0];
   let workerReport!: (message: string) => void;
-  let workerStep: ((label: string) => void) | undefined;
+  let workerStep: ((label: string, longDescription: string) => void) | undefined;
   let ownsStep = false;
   let includedOperationFailure: string | undefined;
   let entries = 0;
@@ -2600,7 +2601,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }
     return { session };
   };
-  const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
+  const opts = { ...TEST_ROUTE, model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -2635,7 +2636,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
     joinOnCleanup, countStartPublications, entries: () => entries, report: (message: string) => workerReport(message),
-    ownStep: () => { ownsStep = true; }, step: (label: string) => workerStep?.(label),
+    ownStep: () => { ownsStep = true; }, step: (label: string, longDescription = "") => workerStep?.(label, longDescription),
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
 
@@ -3828,7 +3829,8 @@ for (const [ending, status, cost, quote, failedCount] of [
     const checkRow = (expanded: boolean) => {
       row.setExpanded(expanded);
       const view = lines();
-      assert.deepEqual(view.slice(0, refused ? 2 : 3), [title,
+      const caption = expanded ? [f.opts.longDescription] : [];
+      assert.deepEqual(view.slice(0, (refused ? 2 : 3) + caption.length), [title, ...caption,
         ...(!refused ? [["fixture/off", cost, context, ...times].filter(Boolean).join(", ")] : []), resultStatus]);
       assert.deepEqual(view.filter(line => line.includes("Run the task.")), [title]);
       assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
@@ -4429,16 +4431,18 @@ test("live steps record acceptance time, including repeats, and ignore blank lab
     row.updateResult({ ...updates[1]!, isError: false }, true);
     const lines = row.render(300).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
     assert.equal(lines[0], "t1 Run the task.");
-    assert.equal(lines[1], `Step: ${first}`);
-    assert.equal(lines[2], "fixture/off, started at: 09:20, last step at: 09:20");
-    assert.equal(lines[3], "⏳ running");
+    const start = expanded ? 2 : 1;
+    if (expanded) assert.equal(lines[1], f.opts.longDescription);
+    assert.equal(lines[start], `Step: ${first}`);
+    assert.equal(lines[start + 1], "fixture/off, started at: 09:20, last step at: 09:20");
+    assert.equal(lines[start + 2], "⏳ running");
   }
-  f.step("Read\nfiles");
+  f.step("Read\nfiles", "First explanation");
   const firstRead = Date.now();
-  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLastStepAt: firstRead });
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLongStep: "First explanation", displayLastStepAt: firstRead });
   now += 200;
   t.mock.timers.tick(200);
-  f.step("Read files");
+  f.step("Read files", "🧪".repeat(1001));
   const repeatedRead = Date.now();
   assert.equal(repeatedRead, firstRead + 200);
   f.step("\u200b".repeat(100_000) + "not scanned");
@@ -4446,7 +4450,11 @@ test("live steps record acceptance time, including repeats, and ignore blank lab
   now += 800;
   t.mock.timers.tick(800);
   assert.equal(updates.length, 4);
-  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLastStepAt: repeatedRead });
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLongStep: "🧪".repeat(1000), displayLastStepAt: repeatedRead });
+  f.step("Read files", " \t\n");
+  now += 1000;
+  t.mock.timers.tick(1000);
+  assert.equal((updates.at(-1)?.details as { displayLongStep?: string }).displayLongStep, undefined);
   f.step("a pending step");
   held.release();
   const finished = await run;
@@ -4454,7 +4462,7 @@ test("live steps record acceptance time, including repeats, and ignore blank lab
     assert.equal(Object.hasOwn(details as object, "displayStep"), false);
     assert.equal(Object.hasOwn(details as object, "displayLastStepAt"), false);
   }
-  assert.equal(updates.length, 5);
+  assert.equal(updates.length, 6);
 });
 
 for (const outcome of ["stop", "empty success", "provider error", "extension"] as const) {
@@ -5199,4 +5207,28 @@ test("independent retirement while worker availability is checked keeps the canc
   await assert.rejects(action.terminal, /session teardown/);
   assert.equal(f.store.threads.get(action.id)?.status, "cancelled");
   assert.equal(openings, 0);
+});
+
+
+test("thread descriptions are required and checked before dispatch", async () => {
+  let tool!: ToolDefinition;
+  const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+    store, () => { throw new Error("Invalid descriptions must not reach dispatch"); });
+  const valid = { type: "general", task: "Work", model: "fixture", reason: "test",
+    description: "🧪".repeat(200), longDescription: "🧪".repeat(1000) };
+  assert.ok(Check(tool.parameters, valid));
+  for (const [field, limit] of [["description", 200], ["longDescription", 1000]] as const) {
+    const missing: Record<string, unknown> = { ...valid };
+    delete missing[field];
+    for (const input of [missing, ...["", " \t\n\u200b", "🧪".repeat(limit + 1), 123, null].map(value => ({ ...valid, [field]: value }))]) {
+      assert.equal(Check(tool.parameters, input), false);
+      assert.ok(Errors(tool.parameters, input).some(error => error.instancePath === `/${field}` || error.message?.includes(field)), field);
+      const result = await tool.execute("invalid", input, undefined, undefined, {} as ExtensionToolContext);
+      assert.equal(result.isError, true);
+      assert.match(JSON.stringify(result.content), new RegExp(field + " must be visible text"));
+    }
+    for (const invalid of [123, null]) assert.throws(() => tool.prepareArguments?.({ ...valid, [field]: invalid }), new RegExp(field));
+  }
+  assert.equal(store.threads.size, 0);
 });

@@ -52,7 +52,7 @@ import type { LogicalModelEffort } from "./logical-model-definitions.ts";
 import type { RecoveryCandidate } from "./logical-model-recovery.ts";
 import { createWorkerReminderRuntime } from "./worker-reminder.ts";
 import { createWorkerStep, WORKER_STEP_COMPONENT, WORKER_STEP_SOURCE, WORKER_STEP_TOOL } from "./worker-step.ts";
-import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
+import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-reminder.ts";
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
@@ -96,7 +96,7 @@ export function isJudgementThreadType(type: unknown): type is (typeof JUDGEMENT_
 export const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64;
 
 // Configuration permission gates writing guidance in both role forms.
-// Judgement thread types receive the short form and reviewer charter.
+// These thread types receive the reviewer evidence charter.
 export const WORKER_PREAMBLE = [
 	"You are a worker thread executing ONE bounded action for an orchestrator.",
 	"Do the action fully, then stop.",
@@ -111,7 +111,7 @@ export const WORKER_PREAMBLE = [
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
 
-export { REVIEWER_WRITING_GUIDANCE, WORKER_DESIGN_SCOPE_EXCEPTION, WORKER_WRITING_GUIDANCE } from "./writing-reminder.ts";
+export { WORKER_DESIGN_SCOPE_EXCEPTION, WORKER_WRITING_GUIDANCE } from "./writing-reminder.ts";
 
 export const REVIEWER_CHARTER = `- Trace, don't guess: cite evidence from code actually read (file:line
   or diff hunk) for every claim about behavior. Read third-party /
@@ -152,8 +152,7 @@ export const REVIEWER_CHARTER = `- Trace, don't guess: cite evidence from code a
 `;
 
 export function workerPreamble(trusted: boolean, reviewerCharter: boolean): string {
-	const guidance = reviewerCharter ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE;
-	const prose = trusted ? `${WORKER_PREAMBLE} ${guidance}` : WORKER_PREAMBLE;
+	const prose = trusted ? `${WORKER_PREAMBLE} ${WORKER_WRITING_GUIDANCE}` : WORKER_PREAMBLE;
 	return reviewerCharter === true ? `${prose}\n${REVIEWER_CHARTER}` : prose;
 }
 
@@ -462,7 +461,7 @@ export async function openWorkerSession(opts: {
 	requestContract?: WorkerRequestContract; // action-local expected pair and accepted attribution
 	/** Internal test seam for the fixed nested-settlement diagnostic interval. */
 	testOnlyNestedWarningMs?: number;
-	onStep?: (label: string) => void;
+	onStep?: (label: string, longDescription: string) => void;
 	report?: (message: string) => void; // lifecycle failures visible to the dispatch and host
 	reportCleanup?: WorkerCleanupReport;
 	onCreated?: (session: OpenedWorkerSession) => void; // publish ownership and install capture before session_start begins
@@ -528,7 +527,7 @@ export async function openWorkerSession(opts: {
 	let stepAvailable = () => false;
 	const workerReminder = createWorkerReminderRuntime(configPermitted ? {
 		interval: opts.config?.writing?.remindTurns,
-		standalone: `${WRITING_REMINDER_HEADER}\n\n${opts.reviewerCharter === true ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE}`,
+		standalone: `${WRITING_REMINDER_HEADER}\n\n${WORKER_WRITING_GUIDANCE}`,
 	} : undefined, { isCall: step.isCall, available: () => stepAvailable() });
 	const warn = (msg: string, notifyHost = false) => {
 		let retained = false;

@@ -241,12 +241,28 @@ After a thread ends, the row shows its duration as `total time:` if the thread h
 A waiting row shows no cost or times.
 The running panel keeps the elapsed time until the thread leaves the panel.
 
-A worker calls `slate_step` with a required string named `label`.
+The `thread` tool requires two descriptions for the user: `description` and `longDescription`.
+Slate rejects blank descriptions.
+The short description holds up to 200 characters.
+The long description holds up to 1,000 characters.
+Both forms show the short description in the title.
+The long form also shows the long description below the title.
+In fullscreen mode, click a row outside `[transcript]` to switch forms.
+In either display mode, use the tool output key to switch all rows.
+The default is Ctrl+O, which means Control and O together.
+The panel includes a hint when the separator has at least 67 columns.
+
+A worker calls `slate_step` with two required strings: `label` and `longDescription`.
 The label names the next group of actions.
-Slate cuts the label to 120 characters instead of refusing it.
+Slate cuts the label to 120 characters and the long description to 1,000 characters.
 A blank label leaves the current step and its time in place.
-A repeated label updates the step time.
-Both forms of a running `thread` row show the step after the title.
+Each accepted step replaces both descriptions and the step time, even when the label repeats.
+A blank long description leaves only the label visible.
+Both forms of a running row show the label in the `Step:` line.
+The long form shows the long step description below that line.
+The `[transcript]` link has its own line below the descriptions and step.
+In the transcript dialog, click a step to show its long description below the divider.
+The `o` key and the tool output key also switch forms in the dialog.
 The compact form shows the latest activity until the worker sends a step.
 Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.

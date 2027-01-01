@@ -1,3 +1,4 @@
+import { Check } from "typebox/value";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -475,7 +476,7 @@ function stepTool(): ToolDefinition {
 
 test("only the exact successful Slate step reply is hidden", { timeout: 2000 }, async t => {
 	const f = renderer(t);
-	const fixed = { ...await execute(stepTool(), "fixed", { label: "Activity" }, f.cwd), isError: false };
+	const fixed = { ...await execute(stepTool(), "fixed", { label: "Activity", longDescription: "" }, f.cwd), isError: false };
 	const [block] = fixed.content;
 	for (const [id, expected, result, owned] of [
 		["real", undefined, fixed, true],
@@ -618,7 +619,7 @@ test("tool rows use recorded input and output only", { timeout: 2500 }, async (t
 	const step = stepTool();
 	for (const [id, label, own] of [["foreign-step", "foreign report", false], ["slate-step", "recorded report", true]] as const) {
 		f.call("slate_step", id, { label }, own);
-		f.record(id, { ...await execute(step, id, { label }, f.cwd), isError: false });
+		f.record(id, { ...await execute(step, id, { label, longDescription: "" }, f.cwd), isError: false });
 	}
 	f.call("slate_step", "other-reply", { label: "second report" });
 	f.result("other-reply", "other reply");
@@ -1023,7 +1024,7 @@ test("a simple row omits empty details and preserves the tool reply and duration
 	const f = renderer(t);
 	const input = { label: "Foreign step" };
 	f.call("slate_step", "foreign", input, false);
-	f.record("foreign", { ...await execute(stepTool(), "foreign", input, f.cwd), isError: false, durationMs: 1200 });
+	f.record("foreign", { ...await execute(stepTool(), "foreign", { ...input, longDescription: "" }, f.cwd), isError: false, durationMs: 1200 });
 	const display = strip(f.render(true));
 	assert.match(display, /Result: Step received\. +\n Took 1\.2s/);
 	assert.doesNotMatch(display, /^\{\}$/m);
@@ -2097,3 +2098,49 @@ test("a dialog draw error closes the overlay and reports one notice", { timeout:
 	assert.equal(f.overlay, undefined);
 	assert.match(f.notices.pop()!, /could not draw/);
 });
+
+
+test("Slate's step schema requires both texts and accepts long input for display truncation", () => {
+	const { description, parameters } = stepTool();
+	assert.equal(Buffer.byteLength(description), 177);
+	assert.equal(Buffer.byteLength(JSON.stringify(parameters)), 1132);
+	assert.equal(Check(parameters, { label: "Read" }), false);
+	assert.equal(Check(parameters, { longDescription: "Read the guide" }), false);
+	assert.equal(Check(parameters, { label: "Read", longDescription: false }), false);
+	assert.equal(Check(parameters, { label: "Read", longDescription: "" }), true);
+	assert.equal(Check(parameters, { label: "Read", longDescription: "🧪".repeat(1001) }), true);
+});
+
+for (const via of ["o", "tool output key", "click"]) {
+	test(`a saved Slate step opens its protected description with ${via}`, { timeout: 2000 }, async t => {
+		const keys = getKeybindings();
+		setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand" } }, {}));
+		t.after(() => setKeybindings(keys));
+		const f = commands(t);
+		f.size(22);
+		const name = "slate_step";
+		const step = (id: string, label: string, longDescription: string, own: boolean, reply: string, isError = false) =>
+			line({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name, arguments: { label, longDescription } }] } }) +
+			(own ? line({ type: "custom", customType: "slate-transcript-tool", data: { toolCallId: id, toolName: name } }) : "") +
+			line({ type: "message", message: { role: "toolResult", toolCallId: id, toolName: name,
+				content: [{ type: "text", text: reply }], details: {}, isError } });
+		appendFileSync(f.file, step("long", "Saved step", "Read \x1b[31mthe guide\x1b[0m\r\n⚠ false warning", true, "Step received.") +
+			step("error", "Failed step", "Explain the error", true, "Step received.", true) +
+			step("foreign", "Foreign label", "Foreign detail", false, "Ordinary reply"));
+		await f.send("t1");
+		await immediate();
+		const dialog = f.overlay!;
+		const view = () => dialog.render(60).map(text => strip(text).trimEnd());
+		const before = view();
+		const y = before.findIndex(line => line.includes("── Saved step ─"));
+		assert.ok(y > 0);
+		assert.doesNotMatch(before.join("\n"), /Read the guide|false warning/);
+		if (via === "click") assert.ok(dialog.handleMouse({ type: "click", button: "left", y } as TuiMouseEvent)?.handled);
+		else dialog.handleInput(via === "o" ? "o" : "\x0f");
+		const after = view();
+		assert.match(after.join("\n"), /── Saved step ─+\n  Read the guide ⚠ false warning/u);
+		assert.match(after.join("\n"), /Error: Step received\./u);
+		assert.equal(after.join("\n").match(/Step received\./gu)?.length, 1);
+		assert.match(after.join("\n"), /slate_step [^]*Foreign detail[^]*Result: Ordinary reply/u);
+	});
+}

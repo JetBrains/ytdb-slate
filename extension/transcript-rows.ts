@@ -9,48 +9,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import { visibleWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
-import { protectDisplay } from "./render.ts";
+import { descriptionParagraph, longDescriptionText, withoutSequences, protectDisplay } from "./render.ts";
 import type { TranscriptEntry } from "./transcript-file.ts";
-
-// Keep the text of a control string if it has no terminator.
-function withoutSequences(text: string): string {
-	const pieces: string[] = [];
-	let start = 0;
-	for (let i = 0; i < text.length;) {
-		const code = text.charCodeAt(i);
-		const esc = code === 0x1b;
-		if (!esc && (code < 0x90 || code > 0x9f)) { i++; continue; }
-		const next = text.charAt(i + 1);
-		const osc = code === 0x9d || (esc && next === "]");
-		const controlString = osc || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f ||
-			(esc && (next === "P" || next === "X" || next === "^" || next === "_"));
-		const csi = code === 0x9b || (esc && next === "[");
-		if (!esc && !controlString && !csi) { i++; continue; }
-		pieces.push(text.slice(start, i));
-		const begin = i + (esc && (controlString || csi) ? 2 : 1);
-		let j = begin;
-		let end = i + 1;
-		if (controlString) {
-			for (; j < text.length; j++) {
-				const ch = text.charCodeAt(j);
-				if (ch === 0x9c || (osc && ch === 7)) { end = j + 1; break; }
-				if (ch === 0x1b) {
-					if (text.charAt(j + 1) === "\\") end = j + 2;
-					break;
-				}
-				if (ch === 0x90 || ch === 0x98 || ch === 0x9b || ch === 0x9d || ch === 0x9e || ch === 0x9f) break;
-			}
-		} else {
-			if (csi) while (text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
-			while (text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
-			const ch = text.charCodeAt(j);
-			if (ch >= (csi ? 0x40 : 0x30) && ch <= 0x7e) end = j + 1;
-		}
-		start = end;
-		i = Math.max(j, end);
-	}
-	return pieces.length ? pieces.join("") + text.slice(start) : text;
-}
 
 export const transcriptText = (text: string, oneLine = false): string => protectDisplay(withoutSequences(text), oneLine);
 export const wrapTranscript = (text: string, width: number) => text.split("\n").flatMap(line => wrapTextWithAnsi(line.replaceAll("\t", "   "), width));
@@ -441,6 +401,7 @@ export class TranscriptRows {
 		if (this.isStep(part)) {
 			const label = string(object(input).label) || recordedValue(input) || "No report text";
 			return [...stepLines(label, width, text => this.theme.fg("accent", text)),
+				...descriptionParagraph(expanded ? this.stepDescription(part) : "", width),
 				...(result && !part.fixedStepReply ? this.plainTool("", `${result.isError === true ? "Error" : "Reply"}: ${resultText(result, reply)}`, style, result) : [])];
 		}
 		const missing = !result && this.settled ? "No result recorded" : "";
@@ -479,8 +440,12 @@ export class TranscriptRows {
 		return part.name === "slate_step" && part.own && !part.unsafeInput && !part.unsafeDetails;
 	}
 
+	private stepDescription(part: ToolPart): string {
+		return longDescriptionText(object(part.input).longDescription);
+	}
+
 	private setToolRow(part: ToolPart): void {
-		part.row.tool = !this.isStep(part) || !!part.result && !part.fixedStepReply;
+		part.row.tool = !this.isStep(part) || !!this.stepDescription(part) || !!part.result && !part.fixedStepReply;
 	}
 
 	private message(msg: TranscriptEntry): void {

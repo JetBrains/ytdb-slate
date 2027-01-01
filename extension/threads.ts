@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { isMissingTranscript, openTranscript, transcriptReference } from "./transcript-file.ts";
 import { closeSync } from "node:fs";
-import { ActionDisplayProgress, type DisplayDetails } from "./render.ts";
+import { ActionDisplayProgress, longDescriptionText, type DisplayDetails } from "./render.ts";
 import { WORKER_STEP_TOOL } from "./worker-step.ts";
 import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
@@ -792,7 +792,7 @@ export class ThreadManager {
 		 * failed result can still read the startup work of its own session.
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
-		onStep?: (label: string) => void;
+		onStep?: (label: string, longDescription: string) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
@@ -1516,10 +1516,11 @@ export class ThreadManager {
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
 					},
-					onStep: (value) => {
+					onStep: (value, longDescription) => {
 						const label = displayLabel(value, MAX_STEP_CHARACTERS);
 						if (!label) return;
 						display.step = label;
+						display.longStep = longDescriptionText(longDescription) || undefined;
 						display.lastStepAt = Date.now();
 						emit(false);
 					},

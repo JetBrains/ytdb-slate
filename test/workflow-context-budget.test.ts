@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { WORKER_REMINDER_TEXT, WORKER_REMINDER_CUSTOM_TYPE } from "../extension/worker-reminder.ts";
-import { WORKER_WRITING_GUIDANCE, REVIEWER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "../extension/writing-reminder.ts";
+import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "../extension/writing-reminder.ts";
 import { registerSlateMode } from "../extension/mode.ts";
 import { SlateStore } from "../extension/state.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
@@ -503,10 +503,11 @@ const fixedReadReduction = (key: string) => [
   key.endsWith(" nested") ? 223 : 215,
   key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
 ];
+const descriptionGuidanceMaximumDelta = -161;
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta)]));
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
 const atApproval = (key: string, pair: readonly number[]) =>
-  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta);
+  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -1020,8 +1021,7 @@ test("both worker reminder publications match the measured representations", () 
   const timestamp = 1730000000000;
   const rows = [
     ["Tools only", "", 0, 0, 415, 468, 494, 584],
-    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1180, 1163, 1578, 1648, 1674, 1764],
-    ["Tools with short writing guidance", REVIEWER_WRITING_GUIDANCE, 562, 545, 960, 1015, 1041, 1131],
+    ["Tools with full writing guidance", WORKER_WRITING_GUIDANCE, 1553, 1536, 1951, 2023, 2049, 2139],
   ] as const;
   const docs = [paths.CONTEXT_BUDGET_DOC, join(directory, "../verification/README.md")].map((file) => readFileSync(file, "utf8"));
   for (const [form, body, standaloneBytes, addedBytes, ...expected] of rows) {
@@ -1161,7 +1161,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93431, maximumBytes: 180655, withFivePercentReserve: [98103, 189688] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 93431, maximumBytes: 180494, withFivePercentReserve: [98103, 189519] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1205,7 +1205,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   for (const [id, label, size] of [
     ["TRACK_WORKFLOW_DOC", "The whole workflow rules measure", 62305],
     ["CHANGE_RECORDS_DOC", "The whole common record rules measure", 17370],
-    ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 39009],
+    ["DESIGN_PRINCIPLES_DOC", "The whole rationale measures", 38860],
     ["RECORD_WRITE_RECOVERY_DOC", "The whole recovery rules measure", 7777],
   ] as const) {
     assert.equal(bytes(source(id)), size, id);

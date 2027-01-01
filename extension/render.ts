@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
 import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
-import { displayLabel, isThreadType, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
+import { displayLabel, isThreadType, MAX_LONG_DESCRIPTION_CHARACTERS, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -35,6 +35,7 @@ export interface DisplayDetails {
 	warnings?: readonly string[];
 	displayActivity?: string;
 	displayStep?: string;
+	displayLongStep?: string;
 	displayFailure?: string;
 	displayFailureReason?: string;
 	displayWarning?: boolean;
@@ -66,6 +67,46 @@ function validDetails(value: unknown): boolean {
 		&& (d.lines === undefined || Array.isArray(d.lines))
 		&& (d.warnings === undefined || (Array.isArray(d.warnings) && d.warnings.every((item) => typeof item === "string")))
 		&& ["count", "failedCount"].every((key) => d[key] === undefined || (typeof d[key] === "number" && Number.isSafeInteger(d[key]) && d[key] >= 0));
+}
+
+// Keep the text of a control string if it has no terminator.
+export function withoutSequences(text: string): string {
+	const pieces: string[] = [];
+	let start = 0;
+	for (let i = 0; i < text.length;) {
+		const code = text.charCodeAt(i);
+		const esc = code === 0x1b;
+		if (!esc && (code < 0x90 || code > 0x9f)) { i++; continue; }
+		const next = text.charAt(i + 1);
+		const osc = code === 0x9d || (esc && next === "]");
+		const controlString = osc || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f ||
+			(esc && (next === "P" || next === "X" || next === "^" || next === "_"));
+		const csi = code === 0x9b || (esc && next === "[");
+		if (!esc && !controlString && !csi) { i++; continue; }
+		pieces.push(text.slice(start, i));
+		const begin = i + (esc && (controlString || csi) ? 2 : 1);
+		let j = begin;
+		let end = i + 1;
+		if (controlString) {
+			for (; j < text.length; j++) {
+				const ch = text.charCodeAt(j);
+				if (ch === 0x9c || (osc && ch === 7)) { end = j + 1; break; }
+				if (ch === 0x1b) {
+					if (text.charAt(j + 1) === "\\") end = j + 2;
+					break;
+				}
+				if (ch === 0x90 || ch === 0x98 || ch === 0x9b || ch === 0x9d || ch === 0x9e || ch === 0x9f) break;
+			}
+		} else {
+			if (csi) while (text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
+			while (text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
+			const ch = text.charCodeAt(j);
+			if (ch >= (csi ? 0x40 : 0x30) && ch <= 0x7e) end = j + 1;
+		}
+		start = end;
+		i = Math.max(j, end);
+	}
+	return pieces.length ? pieces.join("") + text.slice(start) : text;
 }
 
 /** Remove control characters individually so removal cannot assemble an escape. */
@@ -244,6 +285,18 @@ class RowText extends Text {
 	}
 }
 
+export function longDescriptionText(value: unknown): string {
+	return typeof value === "string"
+		? displayLabel(protectDisplay(withoutSequences(value).replace(/\r\n|[\v\f\u0085]/gu, " "), true), MAX_LONG_DESCRIPTION_CHARACTERS)
+		: "";
+}
+
+export function descriptionParagraph(text: string, width: number): string[] {
+	if (!text || width < 1) return [];
+	if (width <= 2) return [" ".repeat(width)];
+	return new Text(text, 0, 0).render(width - 2).flatMap(line => fitRowLine(line, width, "  "));
+}
+
 function failedDisplay(tool: string, theme: ThemeLike): Text {
 	return new RowText(theme.fg("error", `✗ ${tool}: invalid display data`));
 }
@@ -313,7 +366,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 	return new ThreadRow(title, reasons.join("\n"), marked, summary, warnings);
 }
 
-function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
+function readLabelField(data: Record<string, unknown>, key: "description" | "longDescription" | "name"): unknown {
 	try { return data[key]; } catch { return undefined; }
 }
 
@@ -434,14 +487,17 @@ export function renderCompactResult(
 			const finished = !waiting && (failed || status === "successful" || details.done === true);
 			const total = titleId && finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
 				? `total time: ${formatThreadTime(elapsed)}` : "";
+			const threadText = expanded ? longDescriptionText(readLabelField(object(context?.args), "longDescription")) : "";
+			const stepText = expanded && step ? longDescriptionText(details.displayLongStep) : "";
+			const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 			const buildRow = (today: string) => {
 				const facts = [...items, clockTime("started at", start, today),
 					clockTime("last step at", lastStep, today) || total].filter(Boolean).join(", ");
-				return build([step && `Step: ${step}`, facts && theme.fg("muted", facts), text].filter(Boolean).join("\n"));
+				return build([facts && theme.fg("muted", facts), text].filter(Boolean).join("\n"));
 			};
 			const row = start || lastStep ? datedRow(buildRow) : buildRow("");
-			return transcript && context?.state && typeof id === "string" && titleId
-				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
+			return transcriptRow(row, threadText, stepRow, stepText,
+				typeof id === "string" && titleId ? { id, owner: context?.state } : undefined, transcript, theme);
 		};
 		if (expanded && tool === "thread") {
 			return threadRow(body => longThreadRow(details as DisplayDetails, status, body, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
@@ -615,34 +671,34 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 		visible && click && paintedLine ? { visible, click, paintedLine } : undefined);
 }
 
-function transcriptRow(row: Component, step: string, id: string, owner: object,
-	{ visible, click, paintedLine }: TranscriptRowInput, theme: ThemeLike): Component {
-	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
-	let cached: { source: readonly string[]; lines: string[] } | undefined;
-	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
+function transcriptRow(row: Component, threadText: string, stepRow: RowText | undefined, stepText: string,
+	link: { id: string; owner?: object } | undefined, transcript: TranscriptRowInput | undefined, theme: ThemeLike): Component {
+	let cached: { width: number; source: readonly string[]; linked: boolean; lines: string[] } | undefined;
+	const fits = (width: number) => !!link?.owner && !!transcript?.visible() && width >= TRANSCRIPT_LABEL.length;
 	return {
-		invalidate() { row.invalidate(); cached = undefined; },
+		invalidate() { row.invalidate(); stepRow?.invalidate(); cached = undefined; },
 		render(width: number) {
 			const source = row.render(width);
-			if (!fits(width)) return source;
-			if (cached?.source !== source) {
-				const labelRow = stepRow?.render(width).length ?? 0;
-				const label = theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`);
-				cached = { source, lines: [...source.slice(0, labelRow), label, ...source.slice(labelRow)] };
+			const linked = fits(width);
+			if (!cached || cached.width !== width || cached.source !== source || cached.linked !== linked) {
+				const label = linked ? [theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`)] : [];
+				cached = { width, source, linked, lines: [...descriptionParagraph(threadText, width),
+					...(stepRow?.render(width) ?? []), ...descriptionParagraph(stepText, width), ...label, ...source] };
 			}
 			return cached.lines;
 		},
 		handleMouse(event: TuiMouseEvent) {
+			if (!transcript || !link?.owner) return;
 			let hit = false;
 			if ((event.type === "press" || event.type === "click") && fits(event.width) &&
 				event.x >= 0 && event.x < TRANSCRIPT_LABEL.length) {
-				const line = paintedLine(event.screenY);
+				const line = transcript.paintedLine(event.screenY);
 				if (line !== undefined) {
 					const start = event.screenX - event.x;
 					hit = stripTerminalSequences(sliceByColumn(line, start, TRANSCRIPT_LABEL.length, true)) === TRANSCRIPT_LABEL;
 				}
 			}
-			return click(event, owner, hit ? id : undefined);
+			return transcript.click(event, link.owner, hit ? link.id : undefined);
 		},
 	};
 }
@@ -652,6 +708,7 @@ export class ActionDisplayProgress {
 	status?: RowStatus;
 	statusReason?: string;
 	step?: string;
+	longStep?: string;
 	activity = "";
 	failure = "";
 	warning = false;
@@ -718,7 +775,7 @@ export class ActionDisplayProgress {
 		}
 	}
 	details(live = false): DisplayDetails {
-		return { ...(live && this.step ? { displayStep: this.step, displayLastStepAt: this.lastStepAt } : {}),
+		return { ...(live && this.step ? { displayStep: this.step, displayLongStep: this.longStep, displayLastStepAt: this.lastStepAt } : {}),
 			...(this.status === undefined ? {} : { displayStatus: this.status }),
 			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
 			...(this.reason === undefined ? {} : { displayReason: this.reason }),

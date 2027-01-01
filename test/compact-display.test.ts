@@ -1122,7 +1122,7 @@ test("registered thread forwards failed terminal progress and final display meta
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
-  const result = await tool.execute("call", { type: "reviewer", task: "inspect", description: "Inspect work.", model: "fixture", reason: "test" }, undefined, (update) => {
+  const result = await tool.execute("call", { type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", reason: "test" }, undefined, (update) => {
     updates++;
     assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));
@@ -1159,4 +1159,36 @@ test("episode retrieval and thread-list evidence remain byte-identical after ren
     } as ExtensionToolContext);
     assert.deepEqual(list.content, [{ type: "text", text: "No threads yet. Use the thread tool to create one." }]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test("long descriptions are plain indented paragraphs in each thread row state", () => {
+  for (const [status, partial, started] of [
+    ["waiting", true, false], ["running", true, false], ["running", true, true],
+    ["successful", false, true], ["failed", false, false], ["cancelled", false, true],
+  ] as const) {
+    const args = { description: "Read the guide", longDescription: "Thread\x1b[31m\u009d8;;unsafe\u009c purpose\r\n⚠ warning" };
+    const details = { threadId: "t1", displayStatus: status,
+      ...(started ? { displayStartedAt: 100 } : {}),
+      ...(started || status !== "running" ? { displayStep: "Read", displayLongStep: "Step purpose\n✓ successful" } : {}) };
+    const render = (expanded: boolean, width: number) => renderCompactResult("thread", { details },
+      { expanded, isPartial: partial }, theme, { args }).render(width).map(line => line.trimEnd());
+    assert.doesNotMatch(render(false, 80).join("\n"), /purpose|⚠ warning/);
+    assert.equal(render(true, 80)[0], "  Thread purpose ⚠ warning");
+    const narrow = render(true, 13);
+    const threadEnd = narrow.findIndex(line => !line.startsWith("  "));
+    assert.ok(threadEnd > 1);
+    assert.equal(narrow.slice(0, threadEnd).map(line => line.trim()).join(" "), "Thread purpose ⚠ warning");
+    const lines = render(true, 80);
+    if (status === "running" && started) assert.deepEqual(lines.slice(1, 3), ["Step: Read", "  Step purpose ✓ successful"]);
+    else assert.doesNotMatch(lines.join("\n"), /Step purpose/);
+  }
+  const { registered } = registeredTools();
+  initTheme(undefined, false);
+  const exporter = createToolHtmlRenderer({ getToolRenderers: name => registered.get(name), theme: piTheme, cwd: "/tmp", width: 80 });
+  const longDescription = "Use <plain text> to describe the result.";
+  assert.doesNotMatch(exporter.renderCall("long", "thread", { description: "Read", longDescription }) ?? "", /plain text/u);
+  const result = exporter.renderResult("long", "thread", [], { threadId: "t1", done: true, status: "ok" }, false);
+  assert.doesNotMatch(result?.collapsed ?? "", /plain text/u);
+  assert.match(result?.expanded ?? "", /Use &lt;plain text&gt; to describe the result\.[\s\S]*successful/u);
 });

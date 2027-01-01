@@ -106,9 +106,8 @@ The fourth surface needs `writing.showStatus: true`:
    The next numbered rule requires the simplest-solution requirement, outcome-focused user-approved scope, and self-contained design updates.
    In the full prompt, the interaction rule follows the design rule.
 3. **The worker preamble guidance.**
-   With permitted settings, researcher, implementer, general and untyped workers receive the ten requirements.
-   Reviewers and adversaries receive short writing guidance.
-   Both forms include the scope exclusion and current-state rule.
+   With permitted settings, every worker receives the full writing guidance in its preamble and writing reminders.
+   The guidance includes the ten requirements, scope exclusion, current-state rule and rules for thread and step descriptions.
    Maps, designs and package drafts are governed prose.
    A high-level design stays governed inside a research log.
 4. **The turn status line.**
@@ -244,14 +243,14 @@ They are the `writingTitle`, `styleLines`, and `exactWritingOpening` values in `
 This guide holds the document copy.
 
 The scope exclusion has manual copies in this guide, resolver fixtures, `test/doctrine-contract.test.ts`, and the integration canary.
-`extension/writing-reminder.ts` defines both worker forms with this exclusion.
+`extension/writing-reminder.ts` defines the worker form with this exclusion.
 `AGENTS.md` carries equivalent scope prose.
 Update applicable copies together.
 
 The check counts literal occurrences and cannot detect a generated copy, while issue SLA-317 tracks the general solution.
 
 `extension/mode.ts` renders the shared exports directly.
-`extension/worker.ts` imports the full and short guidance forms.
+`extension/worker.ts` imports the worker guidance.
 Neither holds a manual roster.
 The shell harness uses canary evidence.
 

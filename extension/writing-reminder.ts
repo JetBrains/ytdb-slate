@@ -55,8 +55,22 @@ export const WRITING_SCOPE_EXCLUSION =
 
 const WORKER_CURRENT_STATE_GUIDANCE = "Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior.";
 
-export const REVIEWER_WRITING_GUIDANCE =
-	`Use short, active sentences. Write sentences a non-native reader understands on one reading. Do not use semicolons or contractions. Apply these rules to your prose. ${WRITING_SCOPE_EXCLUSION} ${WORKER_CURRENT_STATE_GUIDANCE}`;
+export const DESCRIPTION_RULES = [
+	"Name the work and its purpose in plain words.",
+	"Put what matters to the user before any identifier.",
+	"Explain each identifier or workflow term before naming it.",
+	"Do not describe work through internal record names, file locations or hashes.",
+	"Explain what happens and why it matters in the long description.",
+	"Do not just repeat the short description.",
+].join(" ");
+
+export function descriptionParameter(subject: string): string {
+	return [subject,
+		"Use plain text for the user, not Markdown.",
+		"Follow the writing guidance for workflow details.",
+		DESCRIPTION_RULES,
+	].join(" ");
+}
 
 export const WORKER_DESIGN_SCOPE_EXCEPTION = "A high-level design remains governed even inside a research log.";
 
@@ -68,6 +82,8 @@ export const WORKER_WRITING_GUIDANCE = [
 	WRITING_SCOPE_EXCLUSION,
 	WORKER_DESIGN_SCOPE_EXCEPTION,
 	WORKER_CURRENT_STATE_GUIDANCE,
+	"",
+	`Thread and step descriptions: ${DESCRIPTION_RULES}`,
 ].join("\n");
 
 export const WRITING_REMINDER_CUSTOM_TYPE = "slate-writing-reminder";

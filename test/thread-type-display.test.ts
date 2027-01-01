@@ -507,7 +507,7 @@ test("thread tool populates type details for progress and completion", { timeout
 
   const result = await threadTool.execute(
     "call",
-    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect", description: "Inspect the result." },
+    { ...TEST_ROUTE, name: reviewer.name, type: "reviewer", task: "Inspect", description: "Inspect the result.", longDescription: "Check the result for defects." },
     undefined,
     (update: {
       content?: Array<{ type: string; text?: string }>;
