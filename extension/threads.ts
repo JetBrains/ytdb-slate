@@ -2140,6 +2140,11 @@ export class ThreadManager {
 			if (reached()) {
 				status = "failed";
 				diagnostics = stopRecord?.failure ?? limitFailure;
+				if (stopRecord?.kind === "normal") {
+					for (const cause of [settlementRefusal, includedFailure, stopped ? undefined : settledScriptFailure]) {
+						if (cause !== undefined && !diagnostics.includes(cause)) diagnostics += ` ${cause}`;
+					}
+				}
 				display.status = "failed";
 				display.statusReason = diagnostics;
 			}

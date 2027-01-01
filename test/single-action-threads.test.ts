@@ -5863,6 +5863,62 @@ for (const elapsed of [59_999, 60_000, 60_001]) {
   });
 }
 
+for (const scenario of ["operation", "script", "refusal", "two causes", "same cause", "no cause",
+  "caller stop", "spare time ends", "below the limit", "result readers"] as const) {
+  test(`settlement at the time limit: ${scenario}`, { timeout: 3000 }, async t => {
+    const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+    const caller = new AbortController();
+    const limit = "The action reached its time limit of 1 minute.";
+    const operation = "included operation failed in settlement";
+    const script = "script failed in settlement";
+    let scriptFailure: string | undefined;
+    let refusal: string | undefined;
+    f.opts.timeLimitMinutes = 1;
+    Object.assign(f.session, { workerScripts: { ...createWorkerScripts(() => {}), failure: () => scriptFailure } });
+    const terminalStop = scenario === "caller stop" || scenario === "spare time ends";
+    const elapsed = scenario === "below the limit" ? 59_999 : scenario === "spare time ends" ? 360_000 : 60_000;
+    f.prompt.run = async () => {
+      f.answer("complete report");
+      clock.set(elapsed);
+      if (scenario === "caller stop") caller.abort();
+      else if (scenario === "spare time ends") clock.fire();
+      else f.timing().normalEnd();
+    };
+    f.session.settleManagedOperations = async () => {
+      clock.set(500_000);
+      if (["operation", "two causes", "same cause", "result readers", "below the limit"].includes(scenario) || terminalStop) {
+        f.includedFailure(operation);
+      }
+      if (scenario === "script" || scenario === "two causes") scriptFailure = script;
+      if (scenario === "same cause") scriptFailure = operation;
+      if (scenario === "refusal") {
+        assert.throws(f.refuse, error => {
+          assert.ok(error instanceof Error);
+          refusal = error.message;
+          assert.match(refusal, /route contract violation/);
+          return true;
+        });
+      }
+    };
+    const result = await f.start(caller.signal).terminal;
+    const expected = scenario === "script" ? `${limit} ${script}`
+      : scenario === "refusal" ? `${limit} ${refusal}`
+      : scenario === "two causes" ? `${limit} ${operation} ${script}`
+      : scenario === "caller stop" ? `${limit} cancelled by the caller`
+      : scenario === "spare time ends" || scenario === "no cause" ? limit
+      : scenario === "below the limit" ? operation
+      : `${limit} ${operation}`;
+    assert.equal(result.thread.actionUsedMs, elapsed);
+    assert.equal(result.thread.actionLimitReached, scenario === "below the limit" ? undefined : true);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.thread.outcomeReason, expected);
+    if (scenario === "result readers") {
+      assert.ok(result.episodeText.split("\n").some(line => line === `> failure: ${expected}`));
+      assert.ok((await lookupDispatch(f).result()).content.some(block => block.text.includes(expected)));
+    }
+  });
+}
+
 for (const stop of ["caller", "teardown", "independent", "main run"] as const) {
   for (const order of ["stop first", "limit first", "together"] as const) {
     test(`${stop}: ${order} preserves the action stop claim`, { timeout: 3000 }, async t => {
