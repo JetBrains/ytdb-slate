@@ -26,6 +26,7 @@ import {
 	type SlateStore,
 	type ThreadRecord,
 } from "./state.ts";
+import { checkWorkerChoice } from "./logical-model-runtime.ts";
 import { MAX_CONTEXT_EPISODES, type DispatchProgress, type ThreadManager } from "./threads.ts";
 import { threadModeWarning } from "./thread-progress.ts";
 import { JUDGEMENT_THREAD_TYPES } from "./worker.ts";
@@ -421,6 +422,8 @@ function requireThreadDescription(field: "description" | "longDescription", valu
 	return description;
 }
 
+const WORKER_CHOICE_GUIDANCE = "Every `thread` call supplies either `category`, or one concrete `model` with its `effort` and an optional `provider`, and a short `reason`. Slate selects the model of a category. auxiliary: no judgment is needed. routine: judgment is needed and no signal applies. demanding: one signal applies. critical: at least two signals apply, or the harm cannot be undone. Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in `reason`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant.";
+
 export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager,
 	transcript?: TranscriptRowInput): void {
 	const parameters = Type.Object({
@@ -439,8 +442,11 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		context: Type.Optional(
 			Type.Array(Type.String(), { description: "Earlier episode ids to load in caller order", maxItems: MAX_CONTEXT_EPISODES }),
 		),
-		model: Type.String({ description: "Required logical model name from the active Slate policy." }),
-		reason: Type.String({ description: "Required short reason for this logical model choice.", maxLength: 200 }),
+		category: Type.Optional(Type.String({ description: "Choose auxiliary, routine, demanding, or critical. Do not supply model, effort, or provider with a category." })),
+		model: Type.Optional(Type.String({ description: "Concrete logical model from the active pool. Supply effort and optionally provider, not category." })),
+		effort: Type.Optional(Type.String({ description: "Rated thinking level of the concrete model." })),
+		provider: Type.Optional(Type.String({ description: "One permitted provider for the concrete model." })),
+		reason: Type.String({ description: "Required short reason. State the evidence for the category, or why you need a concrete model.", maxLength: 200 }),
 		tools: Type.Optional(Type.Array(Type.String(), { description: "Worker tool allowlist (new threads only)" })),
 		reviewPerspectives: Type.Optional(Type.Array(
 			Type.String({ description: `Names: ${REVIEW_PERSPECTIVES.map((role) => role.name).join(", ")}` }),
@@ -481,10 +487,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		"Every new thread requires a type.",
 		"Use `context` to inject episodes by id from any thread.",
 		"Independent calls can run in parallel within the global concurrency limit.",
-		"Every call must name a logical `model` and a short `reason` for that selection.",
-		"The active logical policy fixes effort and the permitted physical routes for this action.",
+		WORKER_CHOICE_GUIDANCE,
 		"`tools` sets the new thread's worker tool allowlist.",
-		"Slate validates each permitted physical route, its credentials, and the fixed effort before execution.",
 		"A failed action produces one failed episode. Slate compresses any worker response and uses a fixed episode when no response exists.",
 		"File-changing tasks require the track workflow's pre-implementation gates first.",
 	].join(" ");
@@ -508,9 +512,14 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
 				requireActionTimeLimit(original.timeLimitMinutes);
+				checkWorkerChoice(original);
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
 				for (const field of ["description", "longDescription"] as const) {
 					if (Object.hasOwn(original, field)) requireThreadDescription(field, original[field]);
+				}
+				if (original.model !== undefined && (typeof original.model !== "string" || typeof original.effort !== "string" ||
+					(original.provider !== undefined && typeof original.provider !== "string"))) {
+					getManager().validateWorkerArguments(original);
 				}
 			}
 			return args as Static<typeof parameters>;
@@ -525,9 +534,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (Object.prototype.hasOwnProperty.call(raw, "freshContext")) {
 				throw new Error('The "freshContext" field was removed. Pass earlier episode ids through "context".');
 			}
-			if (Object.prototype.hasOwnProperty.call(raw, "effort")) {
-				throw new Error('The "effort" field was removed. Select a logical model. Its policy fixes the effort.');
-			}
+			checkWorkerChoice(raw);
 			if (Object.prototype.hasOwnProperty.call(raw, "trackNumber")) trackIdentifier(raw.trackNumber);
 			const type = parseThreadType(params.type, true);
 			if (type === "implementer" && store.currentChange && params.trackNumber === undefined) {
@@ -592,7 +599,10 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					task: reportTask,
 					timeLimitMinutes: params.timeLimitMinutes,
 					contextEpisodeIds: params.context,
+					category: params.category,
 					model: params.model,
+					effort: params.effort,
+					provider: params.provider,
 					reason: params.reason,
 					tools: params.tools,
 					reviewPerspectives: raw.reviewPerspectives,
@@ -602,23 +612,17 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 				onProgress,
 			);
 
-			// What the action RAN ON is reported ONCE, by the episode header itself
-			// (episodes.ts's `ran:` field, two lines below this headline in the same result).
-			// This headline used to repeat it, which was worse than redundant: the two were
-			// built from different code, sanitized differently, and could disagree — and a
-			// reader had no way to tell which one to believe. The episode header wins because
-			// it is the DURABLE copy: it is written into the episode file, comes back through
-			// the `episode` tool, and travels into every later prompt that cites the episode,
-			// while this line is framing that exists only for this one tool result.
 			const threadId = renderThreadId(result.thread.id) ?? "(unknown)";
 			const resultStatus = result.episode.status === "failed" ? "FAILED" : "OK";
 			const headline = `[episode ${result.episode.id} | thread ${threadId} "${result.thread.name}" | STATUS: ${resultStatus}]`;
 			// Routing notices reach the orchestrator in the tool result.
 			const notices = result.warnings.length > 0 ? `${result.warnings.map((w) => `⚠ ${w}`).join("\n")}\n\n` : "";
+			const selection = result.workerSelection ? `${result.workerSelection}\n` : "";
+			const routingFailure = result.routingFailure ? `${result.routingFailure}\n` : "";
 			const cost = dispatchCost(result.episode);
 			const notice = result.thread.actionLimitReached === true ? `${LONG_WORK_NOTICE}\n` : "";
 			return {
-				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notice}${notices}${result.episodeText}` }],
+				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n${selection}${routingFailure}\n${notice}${notices}${result.episodeText}` }],
 				details: {
 					threadId: result.thread.id,
 					threadName: result.thread.name,

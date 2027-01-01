@@ -1,4 +1,5 @@
 import type { LogicalModelDefinition, LogicalModelEffort } from "./logical-model-definitions.ts";
+import type { ModelCategory, ModelVariant } from "./logical-model-categories.ts";
 import type { LogicalModelPolicy } from "./logical-model-resolver.ts";
 
 export interface PhysicalRoute {
@@ -150,6 +151,7 @@ export class RecoveryOperation {
 export class RecoveryPreferences {
 	readonly #policy: Readonly<LogicalModelPolicy>;
 	readonly #providers = new Map<string, ProviderPreference>();
+	readonly #categories = new Map<ModelCategory, { variant: ModelVariant; sequence: number }>();
 	#compressor: CompressorPreference | undefined;
 	#nextSequence = 0;
 	#resetEpoch = 0;
@@ -187,6 +189,18 @@ export class RecoveryPreferences {
 		return true;
 	}
 
+	rememberedVariant(category: ModelCategory): ModelVariant | undefined {
+		return this.#categories.get(category)?.variant;
+	}
+
+	publishVariant(admission: RecoveryAdmission, category: ModelCategory, variant: ModelVariant): boolean {
+		if (admission.snapshot.resetEpoch !== this.#resetEpoch) return false;
+		const current = this.#categories.get(category);
+		if (current && current.sequence > admission.sequence) return false;
+		this.#categories.set(category, { variant: Object.freeze({ ...variant }), sequence: admission.sequence });
+		return true;
+	}
+
 	publishCompressor(admission: RecoveryAdmission, index: number): boolean {
 		if (admission.snapshot.resetEpoch !== this.#resetEpoch || !Number.isInteger(index) || index < 0 || index >= this.#policy.compressor.length) return false;
 		if (this.#compressor && index < this.#compressor.index) return false;
@@ -198,6 +212,7 @@ export class RecoveryPreferences {
 	reset(): void {
 		this.#resetEpoch++;
 		this.#providers.clear();
+		this.#categories.clear();
 		this.#compressor = undefined;
 	}
 }

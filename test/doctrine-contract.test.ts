@@ -108,17 +108,8 @@ async function renderDoctrine(runtime: Readonly<LogicalRuntime> | null = createL
 test("logical doctrine uses the cached static runtime policy without physical routes", { timeout: 5000 }, async () => {
   const runtime = createLogicalRuntime({ trusted: true });
   const doctrine = await renderDoctrine(runtime);
-  assert.match(doctrine, /Every `thread` call must name logical `model` and a short `reason`/);
-  assert.match(doctrine, /Effort is fixed by policy/);
-  assert.match(doctrine, /Model routing policy:/);
-  assert.match(doctrine, /\| luna-6 \| 35 \| 2 \| auxiliary tasks only,[^|]+routine text management[^|]+\|[^|]+Do not use Luna to handle complex texts\.[^|]+ \|/);
-  assert.match(doctrine, /\| sol-6\.2 \| 73 \| 9 \| default thread choice \|/);
-  assert.match(doctrine, /Apply a more specific active guideline when it states an exception to a general preference\./);
-  assert.match(doctrine, /\| astra-6\.3 \| 84 \| 17 \| Do not select Astra 6\.3 as the default implementer\. \|/);
-  assert.match(doctrine, /\| opus-5-6 \| 84 \| 15 \| Reviewer for each proved DESIGN-TRIGGERING focus area, in adversarial design review and in implementation area review\./);
-  assert.doesNotMatch(doctrine, /\| (sol-6\.1|gpt-6-astra|astra-6\.2|claude-opus-5\.5|fable-5-2) \|/);
-  assert.doesNotMatch(doctrine, /preferredProvider|permission openai\/|registry prices|context window|`effort`/);
-  assert.match(doctrine, /orchestrator selects the model for a no-area track under the same ordinary guidance/);
+  assert.ok(doctrine.includes("Every `thread` call supplies either `category`, or one concrete `model` with its `effort` and an optional `provider`, and a short `reason`. Slate selects the model of a category.\n   auxiliary: no judgment is needed.\n   routine: judgment is needed and no signal applies.\n   demanding: one signal applies.\n   critical: at least two signals apply, or the harm cannot be undone.\n   Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in `reason`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant."));
+  assert.doesNotMatch(doctrine, /Model routing policy:|preferredProvider|permission openai\/|registry prices|context window/);
 });
 
 test("rule 9 directs built-in implementation reviews without growing doctrine", { timeout: 5000 }, async () => {
@@ -139,12 +130,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 14464, lines: 86, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 7830, lines: 82, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 16004, lines: 99, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 9370, lines: 95, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 16432, lines: 102, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 9798, lines: 98, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 28624);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -262,23 +253,21 @@ test("every declared doctrine composition fits the original production hook", { 
   assert.deepEqual(comparison(before, atAllowance, true), [true, true, true, true]);
   assert.equal(comparison(before, `${atAllowance}x`, true)[0], false);
   assert.equal(comparison(before, `${normalized}${prefix}`, true)[1], false);
-  const shipped = newRuntimes[0]!;
-  assert.deepEqual(comparison(before, await renderDoctrine(shipped), true), [true, true, true, true]);
-  for (const [name, transform] of [
-    ["caution-row renderer growth", (text: string) => text.split("\n").map((line) => /^\| [a-z0-9._-]+ \| \d+ \|/.test(line) && !line.endsWith("| none |") ? line + "x".repeat(40) : line).join("\n")],
-    ["several-row renderer growth", (text: string) => text.split("\n").filter((line) => line.startsWith("| ")).length > 3 ? text + "x".repeat(168) : text],
-  ] as const) {
-    const changed = { ...shipped, promptText: () => transform(shipped.promptText()!) };
-    assert.equal(comparison(before, await renderDoctrine(changed), true)[0], false, name);
+  const excess = (base: string, candidate: string) => "x".repeat(base.split(basePrefix).join("").length - candidate.split(prefix).join("").length + fullPromptAllowance + 1);
+  const shipped = await renderDoctrine(newRuntimes[0]!);
+  assert.deepEqual(comparison(before, shipped, true), [true, true, true, true]);
+  for (const line of ["   routine:", "   Signals:"]) {
+    const changed = shipped.replace(line, line + excess(before, shipped));
+    assert.equal(comparison(before, changed, true)[0], false, `category rule growth at ${line.trim()}`);
   }
-  const fixed = newRuntimes[4]!;
-  const grown = { ...fixed, promptText: () => `${fixed.promptText()}${"x".repeat(128)}` };
   const fixedBefore = await renderDoctrine(oldRuntimes[4], {}, true, false, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
-  assert.deepEqual(comparison(fixedBefore, await renderDoctrine(fixed), true), [true, true, true, true]);
-  assert.equal(comparison(fixedBefore, await renderDoctrine(grown), true)[0], false, "fixed project input exposes logical prompt growth");
+  const fixed = await renderDoctrine(newRuntimes[4]!);
+  assert.deepEqual(comparison(fixedBefore, fixed, true), [true, true, true, true]);
+  assert.equal(comparison(fixedBefore, fixed.replace("   critical:", "   critical:" + excess(fixedBefore, fixed)), true)[0], false, "fixed project input exposes category rule growth");
   for (const paused of domains.paused) {
     const pausedBefore = await renderDoctrine(oldRuntimes[0], {}, true, paused, undefined, EMPTY_WORKER_EXTENSION_SET, undefined, reference.register);
-    const changed = `${await renderDoctrine(newRuntimes[0], {}, true, paused)}${paused ? "x".repeat(128) : ""}`;
+    const current = await renderDoctrine(newRuntimes[0], {}, true, paused);
+    const changed = current + (paused ? excess(pausedBefore, current) : "");
     assert.equal(comparison(pausedBefore, changed, true)[0], !paused, "paused-only growth is visible");
   }
   for (const ref of ["HEAD", `${original}^`]) assert.throws(() => verifyIdentity(ref), /original commit identity/);
@@ -1108,7 +1097,7 @@ test("session startup accepts mapped and ambiguous physical routes without a fal
     const ctx = extensionContext(cwd, warnings);
     ctx.model = { provider: "openai", id: "gpt-6-luna" } as never;
     await api.emit("session_start", {}, ctx);
-    assert.deepEqual(warnings, [], `startup route ambiguous=${ambiguous} must not invent a failure`);
+    assert.deepEqual(warnings, ambiguous ? ['Converted ratings for "alias": capability 35, cost $23.81.'] : [], `startup route ambiguous=${ambiguous} must not invent a failure`);
   }
 });
 

@@ -6,7 +6,7 @@ This repo is a [pi package](https://pi.dev/docs/latest/packages). It provides th
 
 The shipped doctrine uses eleven risk-defined focus areas as workflow triggers. Orchestrator-judged proofs select gates and routine implementation reviewers. A track with at least one proved area gets one general Reviewer I plus its required specialists. An implementer's approximate size above 100 counted lines also adds Reviewer I, except on documentation-only tracks. Before implementation, an orchestrator estimate above 100 counted lines requires a high-level design even for documentation-only tracks. Counted lines exclude lockfiles, migration files and generated output. With neither review trigger, a track gets no routine implementation reviewer. Each change uses one branch and one optional draft pull request. Levels group planning only. Root final acceptance follows every required whole-subtree acceptance and precedes merge handoff. Record the accepted final head before handoff and verify the host merged that head before root closure.
 
-Dispatch uses **logical-model routing and common recovery**. `router.models` defines provider-free action choices, fixed effort, ratings, guidance, cautions, and exact physical permissions. `router.compressor.models` is an independent ordered list. Slate resolves one immutable trusted parent-session policy. Dispatch, compression, main recovery, handoff, doctrine, and effective output share it. Reference: `docs/model-routing.md`.
+Worker dispatch uses category routing or an explicit logical model and rated effort. Category routing selects a permitted provider, physical model and thinking level from the trusted parent-session policy. Worker recovery stays in the requested category and keeps separate category preferences. Main recovery, handoff, `/slate effective` and compression use the fixed-effort logical model policy. `router.compressor.models` is an independent ordered list. An error from either policy reader blocks worker dispatch and main recovery. Reference: `docs/model-routing.md`.
 
 - Extension entry point: `extension/index.ts`
 - Shipped doctrine docs: `docs/` — `track-workflow.md`, `review-rules.md`, `design-principles.md`, `pr-publishing.md` and (since routing shipped) `model-routing.md` are cited by ABSOLUTE path resolved inside the installed package (`extension/paths.ts`)
@@ -449,11 +449,7 @@ doctrine source, workflow contract, import edge, or published budget figure.
 `verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed
-`docs/` directory prefix and keeps each filename. Canonical measured baselines
-must retain five-percent reserve. The separate runtime controls accept exactly
-19,400 characters and 105 lines, reject 19,401 and 106, and use the measured
-28,624 whole-doctrine ceiling. A valid logical policy with an enlarged supported
-worker-tool roster supplies the over-cap counterfactual.
+`docs/` directory prefix and keeps each filename. Canonical measured baselines must retain five-percent reserve. The legacy renderer accepts exactly 19,400 characters and 105 lines and rejects 19,401 and 106 without blocking routing. The category rule uses fixed text. A valid policy with an enlarged worker-tool roster exercises the separate 28,624 whole-doctrine ceiling.
 
 The suite loads the seven `logical-model-*` modules, `mode.ts`, `paths.ts`,
 `worker-extensions.ts`, `state.ts`, `base-model.ts`, `episodes.ts`, writing and

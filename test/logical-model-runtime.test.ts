@@ -73,16 +73,16 @@ test("untrusted configuration cannot alter policy or inject warnings", () => {
 	assert.deepEqual(runtime.warnings, []);
 });
 
-test("prompt overflow blocks every operational policy surface without truncation", () => {
+test("the former renderer refuses overflow without blocking dispatch or inspection", () => {
 	const runtime = createLogicalRuntime({
 		trusted: true,
 		projectConfig: { router: { models: { replace: [{ model: "luna-6", cautions: ["x".repeat(20_000)] }] } } },
 	});
-	assert.equal(runtime.policy, undefined);
+	assert.ok(runtime.policy);
 	assert.equal(runtime.promptText(), undefined);
-	assert.equal(runtime.admit(), undefined);
-	assert.match(runtime.criticalErrors.join("\n"), /Nothing was truncated/);
-	assert.match(runtime.effectiveText(), /Status: blocked/);
+	assert.ok(runtime.admit());
+	assert.deepEqual(runtime.criticalErrors, []);
+	assert.doesNotMatch(runtime.effectiveText(), /Status: blocked/);
 });
 
 test("routes use remembered, preferred, then declared providers and publish only admitted values", () => {

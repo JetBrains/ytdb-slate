@@ -6,7 +6,7 @@ f1f879656cf527560adece52a9253dcb79ffd8afcedee15869c065d85812e933  .pi/review-per
 
 7fff05656f9d615e8d06d7647587202cbac6ac836f0cf62b147567c5195b9095  .pi/worker-mcp-guidance.md
 
-b13e5081f055168511d7e30a480230c5fd71854ef6301b383d531a3c455abe46  AGENTS.md
+d4ca1041d11d470e6e5d5fa0dacad2d317a8b066eb35dcc66844d9a1c66e1b54  AGENTS.md
 
 b9ab9577e9a66cea9a4b6c25f85e2ca177d62fd3d0ec9527e567f65e7b5c2f82  CHANGELOG.md
 
@@ -22,7 +22,7 @@ dfbb268577c363207dbe3e914f9c02d73435fdae9da5a9e203d104e4fb7dc4db  README.md
 
 02a81bcebb89eca8c32898802a5481db38fb659cfb8e92cf3712f7d9a6a46596  docs/configuration.md
 
-e6f64876d1d4589459013f121491493a53a93892573bcbeb66c2e87ba757fe84  docs/context-budget.md
+06a4edd8ef57adfddae11b9f69794b121f60a99b2f68c4b9e3d3c7f6f65a3acf  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-0b3fb8bfc9778a782bb1d69b7e446c65a94164e7d0572c295b67a60b873cb794  verification/README.md
+f9126083ce2ea7bf04428940d9a2e3953d1086faf277405e06a43bdca05cc968  verification/README.md

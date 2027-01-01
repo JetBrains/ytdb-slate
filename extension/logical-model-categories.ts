@@ -25,7 +25,7 @@ export function categoryForCapability(minimums: CategoryModelPolicy["minimumRati
 export function selectCategoryVariant(
 	policy: CategoryModelPolicy,
 	category: ModelCategory,
-	usable: (provider: string, modelId: string, effort: LogicalModelEffort) => boolean,
+	usable: (provider: string, modelId: string, effort: LogicalModelEffort, logicalModel: string) => boolean,
 	remembered?: Pick<ModelVariant, "model" | "provider" | "modelId" | "effort">,
 ): ModelVariant | undefined {
 	const candidates: { variant: ModelVariant; preferred: boolean; providerOrder: number }[] = [];
@@ -35,7 +35,7 @@ export function selectCategoryVariant(
 		for (const rating of model.ratings) {
 			if (categoryForCapability(policy.minimumRatings, rating.capability) !== category) continue;
 			for (const [providerOrder, [provider, modelId]] of routes.entries()) {
-				if (!usable(provider, modelId, rating.effort)) continue;
+				if (!usable(provider, modelId, rating.effort, model.model)) continue;
 				const variant = { model: model.model, provider, modelId, ...rating };
 				if (remembered?.model === variant.model && remembered.provider === provider && remembered.modelId === modelId && remembered.effort === rating.effort) return variant;
 				candidates.push({ variant, preferred: provider === model.preferredProvider, providerOrder });

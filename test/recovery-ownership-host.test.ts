@@ -241,7 +241,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "30e57476821fb98807d423dba63eeb40e751ea5e4d7dfad63edcfbecb88cf78e";
+	const digest = "f3208fa62021932598c29cb9689eda2839c67fb29b98d791ade52b9d5e861171";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -1087,6 +1087,8 @@ export default function (pi: ExtensionAPI) {
 	try {
 		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-primary", "primary"));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => ["matrix-primary"].every((provider) => modelRuntime.hasConfiguredAuth(provider)), "registered worker credentials");
 		const ctx = {
 			sessionManager: { getSessionId: () => "recovery-ownership-host" },
 			cwd: project,
@@ -1115,7 +1117,7 @@ export default function (pi: ExtensionAPI) {
 			runtime,
 			{ enabled: true, maxRetries: 0, baseDelayMs: 0 },
 		);
-		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
+		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", effort: "max", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
 		const dispatchOutcome = dispatch.then(
 			() => undefined,
 			(error: unknown) => error,
@@ -1522,6 +1524,8 @@ export default function (pi: ExtensionAPI) {
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-primary", "primary"));
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-fallback", "fallback"));
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-other", "other"));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => ["matrix-primary","matrix-fallback","matrix-other"].every((provider) => modelRuntime.hasConfiguredAuth(provider)), "registered worker credentials");
 		const modelRegistry = new ModelRegistry(modelRuntime);
 		const ctx = {
 			sessionManager: { getSessionId: () => "recovery-ownership-host" },
@@ -1595,7 +1599,7 @@ export default function (pi: ExtensionAPI) {
 		const dispatch = manager.dispatch(
 			{
 				timeLimitMinutes: 30,
-				model: "matrix",
+				category: "auxiliary",
 				reason: `real Pi ${scenario}`,
 				type: role,
 				task: task ?? (scenario === "startup-assistant-then-command-error" || scenario === "startup-unawaited-then-command-error" || scenario === "ordinary-reply-then-command-error"
@@ -2133,6 +2137,8 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
 		} } }));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => modelRuntime.hasConfiguredAuth(model.provider), "registered worker credentials");
 		const ctx = {
 			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
 			sessionManager: { getSessionId: () => "stop-row" },
@@ -2166,7 +2172,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
 		const args = {
 			timeLimitMinutes: 30,
-			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", reason: "fixture",
+			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", effort: "off", reason: "fixture",
 		};
 		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
 		try { await within(entered.promise, phase); }
@@ -2248,6 +2254,8 @@ export default pi => {
 			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
 		} } }));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => modelRuntime.hasConfiguredAuth(model.provider), "registered worker credentials");
 		const ctx = {
 			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
 			sessionManager: { getSessionId: () => "worker-boundary" },
@@ -2308,7 +2316,7 @@ export default pi => {
 				}
 			} });
 		};
-		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
+		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", effort: "off", reason: "fixture" }, ctx, stop.signal);
 		if (scenario === "caller stop" || scenario === "session end") {
 			await within(entered.promise, "prompt preparation");
 			const teardown = scenario === "session end" ? manager.disposeAll() : undefined;
@@ -3196,7 +3204,7 @@ export default (pi: any) => {
         } else if (activeQuit) {
           output.stopReason = "toolUse";
           output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
-            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", reason: "Check quit", type: "general" } }];
+            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", effort: "off", reason: "Check quit", type: "general" } }];
           events.push({ type: "done", reason: "toolUse", message: output });
           events.end();
         } else {
@@ -3281,7 +3289,7 @@ export default (pi: any) => {
 };`);
         Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
       }
-      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", effort: "off", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
       if (scenario === "double persistence failure") {
         mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
@@ -3448,6 +3456,7 @@ export default (pi: any) => {
         assert.equal(notices.length, 0);
         assert.match(warnings.join("\n"), /thread t1: save terminal state failed: quit terminal save fault.*Unsaved state: failed.*failure episode persistence failed/);
         assert.deepEqual(warnings, [
+          'Converted ratings for "fixture": capability 41, cost $32.16.\n',
           "slate: thread t1: save terminal state failed: quit terminal save fault. Unsaved state: failed. failure episode persistence failed: slate refused an artifact file because that path is not a regular file.\n",
         ]);
         return;
@@ -3466,7 +3475,7 @@ export default (pi: any) => {
         assert.deepEqual(result.warnings.filter((text) => text.includes("PROVIDER_MARK")), [
           `slate: completed tool calls failed: ${failedTool} (1).`,
         ]);
-        assert.deepEqual(warnings, []);
+        assert.deepEqual(warnings, transition === "quit" ? ['Converted ratings for "fixture": capability 41, cost $32.16.\n'] : ['Converted ratings for "fixture": capability 41, cost $32.16.\n', 'Converted ratings for "fixture": capability 41, cost $32.16.\n']);
         assert.deepEqual(notices, []);
         return;
       }
@@ -3486,6 +3495,7 @@ export default (pi: any) => {
         assert.equal(warnings.filter((text) => text === "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n").length, 1);
         assert.equal(warnings.filter((text) => text === "slate: thread t1: worker session disposal failed: worker disposal fault.\n").length, 1);
         assert.deepEqual(warnings, [
+          'Converted ratings for "fixture": capability 41, cost $32.16.\n',
           "slate: thread t1: save cancelled state failed: quit fixture save. Unsaved state: cancelled.\n",
           "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n",
           "slate: thread t1: worker session disposal failed: worker disposal fault.\n",
@@ -3494,7 +3504,7 @@ export default (pi: any) => {
       } else {
         if (handlerFailure) {
           assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01" + "x".repeat(186) + "…."]);
-          assert.deepEqual(warnings, []);
+          assert.deepEqual(warnings, ['Converted ratings for "fixture": capability 41, cost $32.16.\n', 'Converted ratings for "fixture": capability 41, cost $32.16.\n']);
         }
         assert.notEqual(state.manager, owner);
         const successor = state.manager as unknown as typeof records;
@@ -4790,10 +4800,10 @@ export default (pi: any) => {
 			const { manager, ctx } = countedState;
 			assert.ok(manager && ctx);
 			for (let index = 0; index < (executing ? 1 : 2); index++) {
-				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
+				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", effort: "off", reason: "Check the live count", type: "general" }, ctx));
 				await within(workerEntered[index]!.promise, "independent worker starts");
 			}
-			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
+			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", effort: "off", reason: "Check the live count", type: "general" }, ctx);
 			assert.equal(manager.occupancy().waiting, 1);
 			if (executing) {
 				stoppedWaiter = waiter;

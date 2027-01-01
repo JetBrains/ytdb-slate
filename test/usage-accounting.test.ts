@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -1697,14 +1697,14 @@ test("included work settles before one final outcome and provider preference sav
         return settlementPromise;
       };
       const base = fixtureRuntime();
-      const runtime = { ...base, publishProvider(...args: Parameters<typeof base.publishProvider>) {
-        if (args[1] === "fixture") published++;
-        return base.publishProvider(...args);
+      const runtime = { ...base, publishWorker(...args: Parameters<typeof base.publishWorker>) {
+        if (args[2].logicalModel === "fixture") published++;
+        return base.publishWorker(...args);
       } };
       compressorStub.complete = async () => completeResponse({ input: 1, output: 1, cost: { total: 0 } });
       const sharedStore = store();
       const manager = managerWithSessions([session], {}, runtime, sharedStore);
-      const dispatch = manager.dispatch({ ...TEST_ROUTE, task: name, type: "general" }, context(cwd, [ran, compressor]), undefined);
+      const dispatch = manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture", task: name, type: "general" }, context(cwd, [ran, compressor]), undefined);
       await settling;
       assert.equal(sharedStore.episodes.size, 0, "settlement must precede the episode");
       release();
@@ -1784,12 +1784,12 @@ test("Pi retries supersede only their own failed attempt before final classifica
     }, ran);
     let published = 0;
     const base = fixtureRuntime();
-    const runtime = { ...base, publishProvider(...args: Parameters<typeof base.publishProvider>) {
+    const runtime = { ...base, publishWorker(...args: Parameters<typeof base.publishWorker>) {
       published++;
-      return base.publishProvider(...args);
+      return base.publishWorker(...args);
     } };
     const result = await managerWithSessions([session], {}, runtime).dispatch(
-      { ...TEST_ROUTE, task: "recovered attempt", type: "general" }, context(cwd, [ran]), undefined,
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture", task: "recovered attempt", type: "general" }, context(cwd, [ran]), undefined,
     );
     assert.equal(result.episode.status, "ok");
     assert.equal(published, 1, "a recovered worker route publishes only after final success");
@@ -2744,9 +2744,9 @@ test("multi-hop recovery clears its exhausted chain but keeps unrelated included
       model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "primary",
       providers: { primary: "one", middle: "two", last: "three" }, guidelines: [], cautions: [],
     }] } } } });
-    const basePublish = runtime.publishProvider.bind(runtime);
+    const basePublish = runtime.publishWorker.bind(runtime);
     let published = 0;
-    const tracked = { ...runtime, publishProvider(...args: Parameters<typeof runtime.publishProvider>) {
+    const tracked = { ...runtime, publishWorker(...args: Parameters<typeof runtime.publishWorker>) {
       published++;
       return basePublish(...args);
     } };
@@ -2779,7 +2779,7 @@ test("multi-hop recovery clears its exhausted chain but keeps unrelated included
       }
     }, routes[0]);
     const result = await managerWithSessions([session], {}, tracked).dispatch(
-      { ...TEST_ROUTE, task: "three route recovery", type: "general" }, context(cwd, routes), undefined,
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture", task: "three route recovery", type: "general" }, context(cwd, routes), undefined,
     );
     assert.equal(prompts, 3, `both exhausted routes run before the successful route: ${result.thread.outcomeReason ?? "no failure"}`);
     assert.equal(result.episode.model, "last/three");
@@ -2824,7 +2824,7 @@ test("caller cancellation stops logical recovery after retry exhaustion", { time
   const manager = managerWithSessions([session], {}, runtime);
 
   await assert.rejects(
-    manager.dispatch({ ...TEST_ROUTE, task: "cancel recovery", type: "general" }, context(cwd, [primary, fallback, compressor]), controller.signal),
+    manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "test fixture", task: "cancel recovery", type: "general" }, context(cwd, [primary, fallback, compressor]), controller.signal),
     /cancelled by the caller.*No episode was recorded/,
   );
   assert.equal(prompts, 1);
@@ -3033,7 +3033,7 @@ test("worker failover preserves requested metadata when the fallback succeeds or
     const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "primary", anthropic: "claude-sonnet-5-5" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "test", providers: { test: "compressor" } }] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } } } });
     const manager = managerWithSessions([session], {}, runtime);
     const result = await manager.dispatch(
-      { timeLimitMinutes: 30, model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
+      { timeLimitMinutes: 30, category: "auxiliary", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
       context(cwd, [primary, fallback, compressor]),
       undefined,
     );
@@ -3074,7 +3074,7 @@ test("request metadata stays out of first, reused-context, and compressor prompt
     fakeSession((current, prompt) => {
       workerPrompts.push(prompt);
       return successfulPrompt([{ input: 1, output: 1 }])(current, prompt);
-    }, requested),
+    }, actual),
   ];
   compressorStub.complete = async (...args: unknown[]) => {
     compressorPrompts.push(JSON.stringify(args[1]));
@@ -3084,12 +3084,12 @@ test("request metadata stays out of first, reused-context, and compressor prompt
   const manager = managerWithSessions(sessions, {}, runtime);
   const ctx = context(cwd, [requested, actual, compressor]);
   const first = await manager.dispatch(
-    { timeLimitMinutes: 30, model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
+    { timeLimitMinutes: 30, category: "auxiliary", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
     ctx,
     undefined,
   );
   await manager.dispatch(
-    { timeLimitMinutes: 30, model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
+    { timeLimitMinutes: 30, category: "auxiliary", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
     ctx,
     undefined,
   );

@@ -504,10 +504,11 @@ const fixedReadReduction = (key: string) => [
   key.endsWith(" nested") || /^[7-9] /.test(key) ? 248 : 240,
 ];
 const descriptionGuidanceMaximumDelta = -124;
+const categoryRuleDelta = -6634;
 const phaseTotals = Object.fromEntries(Object.entries(approvedPhaseTotals)
-  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + 959 + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
+  .map(([key, pair]) => [key, pair.map((bytes, side) => bytes - fixedReadReduction(key)[side]! + recoverySummaryGrowth + commonRecordReadDelta + 959 + categoryRuleDelta + (side === 1 ? descriptionGuidanceMaximumDelta : 0))]));
 const atApproval = (key: string, pair: readonly number[]) =>
-  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0));
+  pair.map((bytes, side) => bytes + fixedReadReduction(key)[side]! - recoverySummaryGrowth - commonRecordReadDelta - categoryRuleDelta - (side === 1 ? descriptionGuidanceMaximumDelta : 0));
 
 test("placement keeps exception membership, phase shares and literal worker ceilings", async () => {
   const has = (set: Read[]) => set.some(([id]) => id === "RECORD_WRITE_RECOVERY_DOC");
@@ -1081,7 +1082,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     sources[documentName(exported[id]!)] = union(entries.flatMap((r) => sections(source(id), r[4]))).map(([a, b]) => source(id).slice(a, b)).join("");
   }
   const doctrines = await Promise.all([render(false), render(true)]);
-  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [14663, 14733]);
+  assert.deepEqual(doctrines.map((text) => bytes(text.split(directory).join(""))), [8029, 8099]);
   doctrines.forEach((text, i) => { sources[`doctrine-${i}`] = text; });
   sources["review-write-scope.md"] = source("REVIEW_WRITE_SCOPE_DOC");
   sources["maps.md"] = source("MAPS_DOC").split("\n").find((line) => line.includes("for shared forms."))!;
@@ -1192,7 +1193,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
     checkLimit(maximum, pair[1], `design-track maximum ${scenario}`);
     return `| ${publishing} | ${required} | ${tokens(required)} | ${maximum} | ${tokens(maximum)} | ${pair[1]} | ${tokens(pair[1])} |`;
   });
-  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 94390, maximumBytes: 181490, withFivePercentReserve: [99110, 190565] });
+  assert.deepEqual(measured[0], { key: "1 off ordinary", requiredBytes: 87756, maximumBytes: 174856, withFivePercentReserve: [92144, 183599] });
   checkChildCeiling(measured[0].requiredBytes, measured[0].maximumBytes);
   checkLimit(bytes(source("REVIEW_RULES_DOC")), 24203, "review rules child ceiling");
   assert.throws(() => checkLimit(24204, 24203, "review rules child ceiling"), /excess 1/);
@@ -1215,7 +1216,7 @@ test("workflow phase budgets, reference coverage, and exact publication", { time
   assert.throws(() => checkChildCeiling(94391, 181614), /child required reservation/);
   assert.throws(() => checkChildCeiling(94390, 181615), /child maximum reservation/);
   const publication = table(rows, costs, entries, ordinaryMeasures, ordinaryLimits);
-  assert.equal(bytes(publication), 21280, "measured publication bytes");
+  assert.equal(bytes(publication), 21279, "measured publication bytes");
   if (process.env.SLATE_PHASE_INSPECT === "1") console.log(JSON.stringify({ measured, references: scan(sources), publication, excluded, costs }));
   assert.equal(Object.keys(limits).length, 36);
   assert.equal(rows.length, 36);

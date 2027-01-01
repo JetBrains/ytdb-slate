@@ -466,15 +466,15 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   f.put(f.home, {});
   const homeEnabled = await render(false);
   assert.equal(homeEnabled, trusted);
-  assert.match(homeEnabled, /Every `thread` call must name logical/);
+  assert.match(homeEnabled, /Every `thread` call supplies either `category`/);
   assert.match(homeEnabled, /Check user-facing prose before delivery/);
   assert.match(homeEnabled, /Follow these interaction requirements:/);
-  assert.doesNotMatch(withoutHome, /Every `thread` call must name logical|Check user-facing prose before delivery|Follow these interaction requirements:/);
+  assert.doesNotMatch(withoutHome, /Every `thread` call supplies either `category`|Check user-facing prose before delivery|Follow these interaction requirements:/);
   const docsDirectory = TRACK_WORKFLOW_DOC.slice(0, -"track-workflow.md".length);
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 14464, paths: 5, lines: 86 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 7830, paths: 5, lines: 82 });
 });
 
 for (const [label, home, project, trusted, expected, warnings] of [
@@ -565,7 +565,7 @@ test("real entry shares home routing, doctrine, writing cadence and startup sett
   await api.emit("session_start", {}, ctx);
   const projectDoctrine = JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
   assert.match(projectDoctrine, /PROJECT ROLE CONTENT/);
-  assert.match(projectDoctrine, /\| luna-6 \|/);
+  assert.match(projectDoctrine, /Every `thread` call supplies either `category`/);
   assert.doesNotMatch(projectDoctrine, /\| sol-6\.1 \|/);
   api.messages.length = 0;
   for (let turn = 1; turn <= 2; turn++) {

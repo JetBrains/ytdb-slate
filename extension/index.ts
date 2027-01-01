@@ -210,10 +210,15 @@ export default function (pi: ExtensionAPI) {
 		// when there is one.
 		baseModel = createBaseModelTracker({ warn });
 		baseModel.seed(ctx.model, ctx.model ? readLiveEffort(pi) : undefined);
-		// One policy and preference owner for this parent session. Later Track 9
-		// consumers must receive this same object rather than resolving again.
-		logicalRuntime = createLogicalRuntime({ trusted: permitsSlateConfig(config, trusted), projectConfig: config, warn, ownership: lifecycleRecoveryOwnership });
-		for (const error of logicalRuntime.criticalErrors) warn(`slate: logical model policy blocked — ${error}`);
+		// Resolve both policies once. Consumers share the parent session's preference owner.
+		const warnPolicy = (message: string) => {
+			try { warn(message); }
+			catch {
+				if (ctx.hasUI) { try { console.warn(message); } catch { /* Keep session startup running. */ } }
+			}
+		};
+		logicalRuntime = createLogicalRuntime({ trusted: permitsSlateConfig(config, trusted), projectConfig: config, warn: warnPolicy, ownership: lifecycleRecoveryOwnership });
+		for (const error of logicalRuntime.criticalErrors) warnPolicy(`slate: logical model policy blocked — ${error}`);
 		const selected = ctx.model
 			? logicalRuntime.reverseMap({ provider: ctx.model.provider, model: ctx.model.id })
 			: { kind: "none" as const };

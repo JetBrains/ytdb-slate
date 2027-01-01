@@ -162,6 +162,10 @@ async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 	};
 }
 
+const initialRating = 'Converted ratings for "initial-model": capability 35, cost $23.81.';
+const storedRating = 'Converted ratings for "stored-model": capability 35, cost $23.81.';
+const ratingNotices = [[initialRating, "warning"], [storedRating, "warning"]];
+
 function tracked() {
 	const tracker = trackers.at(-1)!;
 	return [tracker.current(), tracker.currentEffort(), tracker.currentLogicalIdentity()];
@@ -186,7 +190,7 @@ for (const enabled of [false, true]) {
 		assert.equal(effortWrites.mock.callCount(), 0);
 		baselineReads.mock.restore();
 		assert.deepEqual(f.notices, [[notice("high"), "info"],
-			["slate: Requested thinking level max differs from the effective thinking level high.", "warning"]]);
+			["slate: Requested thinking level max differs from the effective thinking level high.", "warning"], ...ratingNotices]);
 		const applied = tracked();
 		assert.deepEqual(applied, [stored, "high", "stored-model"]);
 		assert.equal(f.runtime.session.getActiveToolNames().includes("slate_change"), enabled);
@@ -196,7 +200,7 @@ for (const enabled of [false, true]) {
 		await f.runtime.newSession();
 		assert.deepEqual(tracked(), applied);
 		assert.deepEqual(f.events, ["stored"]);
-		assert.deepEqual(f.notices, []);
+		assert.deepEqual(f.notices, [...ratingNotices]);
 		assert.deepEqual(f.errors, []);
 	});
 }
@@ -208,12 +212,12 @@ test("Pi starts an empty command-line fork without applying the preference but a
 	assert.deepEqual(f.reasons, ["startup"]);
 	assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, []);
+	assert.deepEqual(f.notices, [...ratingNotices]);
 	assert.equal((await f.runtime.newSession()).cancelled, false);
 	assert.deepEqual(f.reasons, ["startup", "new"]);
 	assert.deepEqual(tracked(), [stored, "medium", "stored-model"]);
 	assert.deepEqual(f.events, ["stored"]);
-	assert.deepEqual(f.notices, [[notice("medium"), "info"]]);
+	assert.deepEqual(f.notices, [...ratingNotices, [notice("medium"), "info"], ...ratingNotices]);
 	assert.deepEqual(f.errors, []);
 });
 
@@ -224,7 +228,7 @@ test("reopening an empty fork child keeps the Pi selection", timeout, async (t) 
 	assert.deepEqual(f.reasons, ["startup"]);
 	assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, []);
+	assert.deepEqual(f.notices, [...ratingNotices]);
 	assert.deepEqual(f.errors, []);
 });
 
@@ -235,7 +239,7 @@ test("a null message on an inactive branch excludes application without aborting
 	assert.deepEqual(f.errors, []);
 	assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, []);
+	assert.deepEqual(f.notices, [...ratingNotices]);
 });
 
 const unexpectedWarning = "slate: Slate could not complete private project model application. The session keeps its live model and thinking level.";
@@ -248,7 +252,7 @@ test("an unexpected error before switching warns once and still seeds the live m
 	assert.deepEqual(f.errors, []);
 	assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, [[unexpectedWarning, "warning"]]);
+	assert.deepEqual(f.notices, [[unexpectedWarning, "warning"], ...ratingNotices]);
 });
 
 test("a failed startup notice falls back to the console with the same text and keeps the switched model", timeout, async (t) => {
@@ -260,9 +264,9 @@ test("a failed startup notice falls back to the console with the same text and k
 	await f.bind();
 	assert.deepEqual(f.errors, []);
 	assert.deepEqual(tracked(), [stored, "medium", "stored-model"]);
-	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[notice("medium"), "info"]]);
+	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[notice("medium"), "info"], ...ratingNotices]);
 	assert.deepEqual(info.mock.calls.map(({ arguments: args }) => args), [[notice("medium")]]);
-	assert.equal(warn.mock.callCount(), 0);
+	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[initialRating], [storedRating]]);
 });
 
 test("both reporting channels can fail on the unexpected warning without stopping startup", timeout, async (t) => {
@@ -282,8 +286,8 @@ test("both reporting channels can fail on the unexpected warning without stoppin
 	assert.deepEqual(seed, [initial, "low", "initial-model"]);
 	assert.equal(restore.mock.callCount(), 1);
 	assert.deepEqual(f.errors, []);
-	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[unexpectedWarning, "warning"]]);
-	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[unexpectedWarning]]);
+	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[unexpectedWarning, "warning"], ...ratingNotices]);
+	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[unexpectedWarning], [initialRating], [storedRating]]);
 });
 
 test("both reporting channels can fail on the success notice without losing the switched model", timeout, async (t) => {
@@ -296,9 +300,9 @@ test("both reporting channels can fail on the success notice without losing the 
 	assert.deepEqual(f.events, ["stored"]);
 	assert.deepEqual(tracked(), [stored, "medium", "stored-model"]);
 	assert.deepEqual(f.errors, []);
-	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[notice("medium"), "info"]]);
+	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[notice("medium"), "info"], ...ratingNotices]);
 	assert.deepEqual(info.mock.calls.map(({ arguments: args }) => args), [[notice("medium")]]);
-	assert.equal(warn.mock.callCount(), 0);
+	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[initialRating], [storedRating]]);
 });
 
 test("a queued redirect warning is not sent twice when the notice interface throws", timeout, async (t) => {
@@ -313,8 +317,8 @@ test("a queued redirect warning is not sent twice when the notice interface thro
 	const warn = t.mock.method(console, "warn", () => {});
 	await f.bind();
 	const message = `slate: Private project model switch failed. The session now uses ${initial} with thinking level minimal. The requested thinking level was medium.`;
-	assert.deepEqual(f.notices, [[message, "warning"]]);
-	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[message]]);
+	assert.deepEqual(f.notices, [[message, "warning"], ...ratingNotices]);
+	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[message], [initialRating], [storedRating]]);
 	assert.deepEqual(tracked(), [initial, "minimal", "initial-model"]);
 	assert.deepEqual(f.errors, []);
 });
@@ -328,8 +332,8 @@ test("a failed warning about an append failure falls back to the console with th
 	const warn = t.mock.method(console, "warn", () => {});
 	await f.runtime.newSession();
 	const message = `slate: Private project model switch failed. The session now uses ${stored} with thinking level low. The requested thinking level was medium.`;
-	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[message]]);
-	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[message, "warning"]]);
+	assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [[message], [initialRating], [storedRating]]);
+	assert.deepEqual(notify.mock.calls.map(({ arguments: args }) => args), [[message, "warning"], ...ratingNotices]);
 	assert.equal(f.appendAttempts(), 1);
 	assert.deepEqual(tracked(), [stored, "low", "stored-model"]);
 	assert.deepEqual(f.errors, []);
@@ -343,7 +347,7 @@ test("a real Pi model redirect warns without setting effort on the replacement m
 	assert.deepEqual(f.events, ["stored", "initial"]);
 	assert.equal(f.runtime.session.thinkingLevel, "minimal");
 	assert.deepEqual(tracked(), [initial, "minimal", "initial-model"]);
-	assert.deepEqual(f.notices, [[`slate: Private project model switch failed. The session now uses ${initial} with thinking level minimal. The requested thinking level was medium.`, "warning"]]);
+	assert.deepEqual(f.notices, [[`slate: Private project model switch failed. The session now uses ${initial} with thinking level minimal. The requested thinking level was medium.`, "warning"], ...ratingNotices]);
 	assert.deepEqual(f.errors, []);
 });
 
@@ -360,7 +364,7 @@ test("a real Pi append failure after model assignment warns and seeds the live s
 	assert.equal(f.runtime.session.thinkingLevel, "low");
 	assert.deepEqual(tracked(), [stored, "low", "stored-model"]);
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, [[`slate: Private project model switch failed. The session now uses ${stored} with thinking level low. The requested thinking level was medium.`, "warning"]]);
+	assert.deepEqual(f.notices, [[`slate: Private project model switch failed. The session now uses ${stored} with thinking level low. The requested thinking level was medium.`, "warning"], ...ratingNotices]);
 	assert.deepEqual(f.errors, []);
 });
 
@@ -405,6 +409,6 @@ test("non-interactive sessions still seed the base model, thinking level, and lo
 		assert.deepEqual(tracked(), [initial, "low", "initial-model"]);
 	}
 	assert.deepEqual(f.events, []);
-	assert.deepEqual(f.notices, []);
+	assert.deepEqual(f.notices, [...ratingNotices, ...ratingNotices, ...ratingNotices]);
 	assert.deepEqual(f.errors, []);
 });

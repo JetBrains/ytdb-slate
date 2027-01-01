@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "luna-6", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "luna-6", effort: "max", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -190,6 +190,7 @@ test("public dispatch enforces maxConcurrent across different threads", { timeou
 
     const ctx = { sessionManager: { getSessionId: () => "thread-manager" }, cwd: root, modelRegistry: {
       find: (provider: string, id: string) => provider === "test" && id === "worker" ? { provider, id, reasoning: true, thinkingLevelMap: { max: "max" } } : undefined,
+      hasConfiguredAuth: () => true,
       getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test-only" }),
     } } as unknown as ExtensionContext;
     const first = manager.dispatch({ ...TEST_ROUTE, name: "first", task: "first", type: "researcher" }, ctx, undefined);

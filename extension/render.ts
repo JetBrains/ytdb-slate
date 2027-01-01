@@ -719,8 +719,8 @@ export class ActionDisplayProgress {
 	private preview = "";
 	private answer?: string;
 	private reason?: string;
-	private readonly model?: string;
-	private readonly effort?: string;
+	private model?: string;
+	private effort?: string;
 	started?: number;
 	startedAt?: number;
 	lastStepAt?: number;
@@ -729,6 +729,9 @@ export class ActionDisplayProgress {
 	contextTokens?: number;
 	summary?: string;
 	constructor(model?: string, effort?: string) {
+		this.selectVariant(model, effort);
+	}
+	selectVariant(model?: string, effort?: string): void {
 		this.model = model;
 		this.effort = effort;
 	}

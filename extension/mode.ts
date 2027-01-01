@@ -31,6 +31,7 @@ import { createChangeDirectory } from "./slate-files.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SlateHandoffHooks } from "./handoff.ts";
 import type { LogicalRuntime } from "./logical-model-runtime.ts";
+import { sanitizeForNotify } from "./notify.ts";
 import {
 	BLAST_RADIUS_DOC,
 	DESIGN_PRINCIPLES_DOC,
@@ -228,12 +229,16 @@ function buildWorkerExtensionsRule(extensions: WorkerExtensionSet, n: number): s
 // ----------------------------------------------- the logical-model rule --
 
 function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n: number): string {
-	const prompt = runtime?.promptText();
-	if (prompt === undefined) {
+	if (!runtime?.policy || runtime.criticalErrors.length > 0) {
 		const reason = runtime?.criticalErrors.join(" ") || "The logical model policy is unavailable.";
-		return `\n${n}. Logical model work is blocked: ${sanitizeForDoctrine(reason, 600)}`;
+		return `\n${n}. Logical model work is blocked: ${sanitizeForNotify(sanitizeForDoctrine(reason, 600), 600)}`;
 	}
-	return `\n${n}. Every \`thread\` call must name logical \`model\` and a short \`reason\`. Effort is fixed by policy. The orchestrator selects the model for a no-area track under the same ordinary guidance.\n${prompt}`;
+	return `\n${n}. Every \`thread\` call supplies either \`category\`, or one concrete \`model\` with its \`effort\` and an optional \`provider\`, and a short \`reason\`. Slate selects the model of a category.
+   auxiliary: no judgment is needed.
+   routine: judgment is needed and no signal applies.
+   demanding: one signal applies.
+   critical: at least two signals apply, or the harm cannot be undone.
+   Signals: an unclear task, several interacting constraints, a result that is hard to verify, possible harm to security, data, production or people outside the project. If two categories are plausible, choose the higher one. State the evidence for the category in \`reason\`. Use the concrete form only when the user names a model, or after a permanent refusal that names the next variant.`;
 }
 
 /**

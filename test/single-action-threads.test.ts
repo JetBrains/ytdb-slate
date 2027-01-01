@@ -2,7 +2,7 @@ import { Check, Errors } from "typebox/value";
 const limitLine = "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\n";
 const notStartedTime = " Time limit: 30 minutes. The action clock did not start.";
 const zeroTime = " Used time: 0 minutes 0 seconds. Time limit: 30 minutes.";
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -55,7 +55,7 @@ function deferred<T = void>() {
 
 function fixtureRuntime() {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+  return Object.freeze({ ...runtime, validateWorker: async () => ({ ok: true } as const) });
 }
 
 function recoveryRuntime(crossLogical = false) {
@@ -200,7 +200,7 @@ test("display progress retains failures outside the evidence tail", { timeout: 5
     };
     let last: import("../extension/threads.ts").DispatchProgress | undefined;
     let callbackFailed = false;
-    const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "display progress" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined, (progress) => {
+    const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "display progress" }, recoveryContext(root, { registry: true, auth: true }), undefined, (progress) => {
       last = { ...progress };
       if (!callbackFailed) { callbackFailed = true; throw new Error("callback test failure"); }
     });
@@ -346,7 +346,7 @@ test("action folders join shutdown and completion across terminal outcomes", { t
     try {
       if (mode === "cancel") controller.abort();
       let settled = false;
-      const dispatch = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      const dispatch = manager.dispatch({ ...TEST_ROUTE, type: mode === "ok" ? "reviewer" : THREAD_TYPES[opens + ["ok", "failed", "throw", "tool-error", "nonempty"].indexOf(mode)] ?? "general", task: "lifetime" }, recoveryContext(root, { registry: true, auth: true }), controller.signal);
       const action = dispatch.then((result) => { settled = true; return result; }, (error: Error) => { settled = true; return error; });
       if (mode !== "cancel") {
         await entered.promise;
@@ -358,7 +358,7 @@ test("action folders join shutdown and completion across terminal outcomes", { t
       }
       if (mode === "completion") {
         await removal.promise;
-        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined);
+        const queued = manager.dispatch({ ...TEST_ROUTE, type: "general", task: "queued" }, recoveryContext(root, { registry: true, auth: true }), undefined);
         await waitForAdmission(() => store.actionTemporaryOwners.size >= 2, "the queued action temporary folder", () => {
           finishRemoval.resolve();
           release.resolve();
@@ -505,7 +505,7 @@ test("captured guidance is shared while hidden action messages stay private in b
           args.observeSession(session);
           bindFakeWorkerRequest(session, args.requestContract); internal.live.set(args.thread.id, session); return { session };
         };
-        const result = await manager.dispatch({ ...TEST_ROUTE, type, task: "task", contextEpisodeIds: context }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, undefined);
+        const result = await manager.dispatch({ ...TEST_ROUTE, type, task: "task", contextEpisodeIds: context }, recoveryContext(root, { registry: true, auth: true }), undefined);
         assert.equal(result.episode.status, "ok"); assert.equal(result.episode.task, "task"); assert.doesNotMatch(readFileSync(result.episode.file, "utf8"), /Action temporary folder:|\/tmp\/action\./);
         assert.equal(store.actionTemporaryOwners.size, 0);
       }
@@ -552,7 +552,7 @@ test("review dispatch without perspectives names both permitted writes", { timeo
       };
       const result = await manager.dispatch(
         { ...TEST_ROUTE, type, task: "task" },
-        { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext,
+        recoveryContext(root, { registry: true, auth: true }),
         undefined,
       );
       assert.equal(result.episode.status, "ok", label);
@@ -650,7 +650,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
         return { session };
       };
       controller = new AbortController();
-      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", description: "DISPLAY ONLY", contextEpisodeIds }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root, hasUI: false } as ExtensionContext, controller.signal);
+      const result = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "compress action", description: "DISPLAY ONLY", contextEpisodeIds }, recoveryContext(root, { registry: true, auth: true }), controller.signal);
       assert.equal(result.display?.displayStatus, "successful");
       assert.equal(result.thread.status, "successful");
       assert.equal(result.thread.description, "DISPLAY ONLY");
@@ -677,7 +677,7 @@ test("thread-save failure retains and names its folder before enrollment", { tim
     store.currentChange = createChangeFolder();
     mkdirSync(join(root, "slate-changes", store.currentChange), { recursive: true });
     const manager = new ThreadManager(store, {}, undefined, fixtureRuntime());
-    await assert.rejects(manager.dispatch({ ...TEST_ROUTE, type: "general", task: "save" }, { sessionManager: { getSessionId: () => "single-action" }, cwd: root } as ExtensionContext, undefined), (error: Error) => {
+    await assert.rejects(manager.dispatch({ ...TEST_ROUTE, type: "general", task: "save" }, recoveryContext(root, { registry: true, auth: true }), undefined), (error: Error) => {
       const path = join(root, "slate-changes", store.currentChange!, "tmp", readdirSync(join(root, "slate-changes", store.currentChange!, "tmp"))[0]!);
       assert.ok(error.message.includes(path)); assert.match(error.message, /thread save failed/); return true;
     });
@@ -774,7 +774,7 @@ test("an unusable requested model is rejected before thread creation", async () 
     } as unknown as ExtensionContext;
     await assert.rejects(
       manager.dispatch({ ...TEST_ROUTE, type: "general", task: "must not persist", model: "missing/model" }, ctx, undefined),
-      /not available|credentials/,
+      /Choose a model in the active pool: fixture/,
     );
     assert.equal(store.threads.size, 0);
     assert.equal(store.episodes.size, 0);
@@ -858,12 +858,12 @@ test("explicit dispatch fields reject before thread allocation", async () => {
       { timeLimitMinutes: 30, task: "x", type: "general", model: 7, reason: "why" },
       { timeLimitMinutes: 30, task: "x", type: "general", model: "   ", reason: "why" },
       { task: "x", type: "general", model: "fixture" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "   " },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u0000\u001f" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "\u200b\u2060" },
-      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", reason: "x".repeat(201) },
-    ]) await assert.rejects(manager.dispatch({ timeLimitMinutes: 30, ...opts } as DispatchOptions, ctx, undefined), /model must|reason must/);
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "   " },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "\u0000\u001f" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "\u200b\u2060" },
+      { timeLimitMinutes: 30, task: "x", type: "general", model: "fixture", effort: "off", reason: "x".repeat(201) },
+    ]) await assert.rejects(manager.dispatch({ timeLimitMinutes: 30, ...opts } as DispatchOptions, ctx, undefined), /Supply either category|Choose a model in the active pool|reason must/);
     assert.equal(store.threads.size, 0);
 
     const boundary = await manager.dispatch({ ...TEST_ROUTE, type: "general", task: "boundary", reason: "x".repeat(200) }, ctx, undefined);
@@ -892,12 +892,12 @@ test("removed fields are absent from the schema and rejected before creation", {
   assert.ok(threadTool);
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "thread"), false);
   assert.equal(Object.hasOwn(threadTool.parameters.properties, "freshContext"), false);
-  assert.equal(Object.hasOwn(threadTool.parameters.properties, "effort"), false);
+  assert.equal(Object.hasOwn(threadTool.parameters.properties, "effort"), true);
   const ctx = { cwd: process.cwd() } as ExtensionContext;
   for (const [extra, text] of [
     [{ thread: "t1" }, 'The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".'],
     [{ freshContext: [] }, 'The "freshContext" field was removed. Pass earlier episode ids through "context".'],
-    [{ effort: "low" }, 'The "effort" field was removed. Select a logical model. Its policy fixes the effort.'],
+    [{ category: "auxiliary", model: undefined }, 'Remove effort and provider from the category call.'],
   ] as const) {
     const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", longDescription: "Run the fixture to verify the result.", ...extra }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
@@ -978,7 +978,7 @@ test("logical worker recovery retains tool results and records logical and physi
         hasConfiguredAuth() { return true; }, async getAvailable() { return []; },
       },
     } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "contract work", type: "general", task: "perform once" }, ctx, undefined);
     assert.equal(prompts[0], limitLine + "perform once");
     assert.equal(session.messages.filter((message) => (message as { customType?: string }).customType === ACTION_TEMPORARY_MESSAGE_TYPE).length, 1);
     assert.doesNotMatch(prompts[1] ?? "", /Action temporary folder:/);
@@ -993,7 +993,8 @@ test("logical worker recovery retains tool results and records logical and physi
     assert.equal(result.episode.effort, "max");
     const remembered = runtime.admit();
     assert.ok(remembered);
-    assert.equal(runtime.startRoute("luna-6", remembered.snapshot)?.provider, "backup");
+    assert.equal(runtime.selectCategory(ctx, "auxiliary")?.provider, "backup");
+    assert.equal(runtime.startRoute("luna-6", remembered.snapshot)?.provider, "test");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1028,9 +1029,9 @@ test("queued initial routes revalidate registry and credentials before opening a
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { opens++; bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       const ctx = recoveryContext(root, state);
-      const first = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
+      const first = manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "hold slot", type: "general", task: "first" }, ctx, undefined);
       await firstPrompt;
-      const second = manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
+      const second = manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "wait in queue", type: "general", task: "second" }, ctx, undefined);
       await waitForAdmission(() => store.threads.size >= 2, "the queued thread record", firstGate.resolve, first, second);
       assert.equal(opens, 1, `${drift} drift occurs after queue admission`);
       state[drift] = false;
@@ -1124,7 +1125,7 @@ test("initial route application rejects physical and effort mismatches without w
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
       await assert.rejects(
-        manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+        manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "validate application", type: "general", task: "must not run" }, recoveryContext(root, { registry: true, auth: true }), undefined),
         /startup stopped before billed work/,
       );
       assert.equal(prompts, 0, mismatch);
@@ -1164,7 +1165,7 @@ test("async initial effort drift after credential validation cannot reach prompt
       return { ok: true, apiKey: "test" };
     };
     await assert.rejects(
-      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
+      manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "detect async effort drift", type: "general", task: "must not run" }, ctx, undefined),
       /startup stopped before billed work.*effort low/i,
     );
     assert.equal(authCalls, 3);
@@ -1212,7 +1213,7 @@ test("recovery route mismatches do not prompt or publish and keep initial execut
       };
       const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
       internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-      const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "reject bad recovery", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined);
       assert.equal(prompts, 1, mismatch);
       assert.equal(result.episode.status, "failed", mismatch);
       assert.equal(result.episode.model, "test/worker", mismatch);
@@ -1264,7 +1265,7 @@ test("async recovery model drift after credential validation cannot reach prompt
       }));
       return { ok: true, apiKey: "test" };
     };
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "detect async recovery drift", type: "general", task: "run once" }, ctx, undefined);
     assert.equal(authCalls, 5);
     assert.equal(prompts, 1);
     assert.equal(result.episode.status, "failed");
@@ -1286,13 +1287,13 @@ test("post-open validation failure waits at a deterministic barrier and starts n
     let validations = 0;
     const runtime = Object.freeze({
       ...original,
-      async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+      async validateWorker(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
         validations++;
         if (validations === 3) {
           entered.resolve();
           await release.promise;
         }
-        return original.validateRoute(ctx, candidate);
+        return original.validateWorker(ctx, candidate);
       },
     });
     const state = { registry: true, auth: true };
@@ -1313,7 +1314,7 @@ test("post-open validation failure waits at a deterministic barrier and starts n
       return { session };
     };
     const dispatch = manager.dispatch(
-      { timeLimitMinutes: 30, model: "luna-6", reason: "barrier validation", type: "general", task: "must not run" },
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "barrier validation", type: "general", task: "must not run" },
       recoveryContext(root, state),
       undefined,
     );
@@ -1337,14 +1338,19 @@ test("recovery validation failure, caller cancellation, and session replacement 
       const entered = deferred();
       const release = deferred();
       let validations = 0;
+      let compressorValidations = 0;
       const runtime = Object.freeze({
         ...original,
-        async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+        async validateWorker(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
           validations++;
           if (validations === 5) {
             entered.resolve();
             await release.promise;
           }
+          return original.validateWorker(ctx, candidate);
+        },
+        async validateRoute(ctx: Pick<ExtensionContext, "modelRegistry">, candidate: any) {
+          compressorValidations++;
           return original.validateRoute(ctx, candidate);
         },
       });
@@ -1380,7 +1386,7 @@ test("recovery validation failure, caller cancellation, and session replacement 
         return { session };
       };
       const dispatch = manager.dispatch(
-        { timeLimitMinutes: 30, model: "luna-6", reason: `recovery ${mode}`, type: "general", task: "run once" },
+        { timeLimitMinutes: 30, category: "auxiliary", reason: `recovery ${mode}`, type: "general", task: "run once" },
         recoveryContext(root, state),
         controller.signal,
       );
@@ -1393,7 +1399,8 @@ test("recovery validation failure, caller cancellation, and session replacement 
       } finally { release.resolve(); }
       const result = await dispatch;
       await teardown;
-      assert.equal(validations, 6, "five worker-route validations plus one compressor candidate validation");
+      assert.equal(validations, 5, "five worker-route validations");
+      assert.equal(compressorValidations, 1, "one compressor candidate validation");
       assert.equal(prompts, 1);
       assert.equal(result.episode.status, "failed");
       assert.equal(result.episode.model, "test/worker");
@@ -1433,7 +1440,7 @@ test("a transient worker retry followed by billing stops before another provider
     };
     const internals = manager as unknown as { live: Map<string, typeof session>; openWorkerFor(args: { thread: ThreadRecord }): Promise<{ session: typeof session }> };
     internals.openWorkerFor = async (args: any) => { bindFakeWorkerRequest(session, args.requestContract); internals.live.set(args.thread.id, session); return { session }; };
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "stop on billing", type: "general", task: "run" }, recoveryContext(root, { registry: true, auth: true }), undefined);
     assert.equal(prompts, 1);
     assert.equal(switches, 0);
     assert.equal(result.episode.status, "failed");
@@ -1481,7 +1488,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "preserve completion", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED TOOL BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1568,7 +1575,7 @@ test("cancellation after a completed tool result retains durable bytes and every
       return { ...result, thread: nextThread };
     };
     await later.dispatch(
-      { timeLimitMinutes: 30, model: "luna-6", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
+      { timeLimitMinutes: 30, category: "auxiliary", reason: "durable consumer", type: "general", task: "continue", contextEpisodeIds: [result.episode.id] },
       ctx,
       undefined,
     );
@@ -1611,7 +1618,7 @@ test("cancellation after finalized assistant text then an empty abort retains a 
       find(provider: string, id: string) { return provider === "test" && id === "worker" ? worker : undefined; },
       async getApiKeyAndHeaders() { return { ok: true, apiKey: "test" }; }, async getAvailable() { return [worker]; }, hasConfiguredAuth() { return true; },
     } } as unknown as ExtensionContext;
-    const result = await manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
+    const result = await manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "preserve finalized assistant", type: "general", task: "finish once" }, ctx, controller.signal);
     assert.match(result.episodeText, /COMPLETED ASSISTANT BEFORE CANCEL/);
     assert.match(result.episodeText, /bounded completed result was retained/i);
     assert.match(result.episodeText, /worker action was cancelled/);
@@ -1917,7 +1924,7 @@ test("dispatch refuses a missing or invalid session ID before it saves or claims
     undefined, {}, { getSessionId: () => "" }, { getSessionId: () => 7 },
     { getSessionId: () => { throw new Error("session ID unavailable"); } },
   ]) {
-    const ctx = { cwd: process.cwd(), sessionManager } as unknown as ExtensionContext;
+    const ctx = { ...recoveryContext(process.cwd(), { registry: true, auth: true }), sessionManager } as unknown as ExtensionContext;
     await assert.rejects(
       manager.dispatch({ ...TEST_ROUTE, task: "must not start", type: "general" }, ctx, undefined),
       { message: "Cannot create a thread without a nonempty session ID." },
@@ -2308,7 +2315,7 @@ test("a refused compaction inside a recovery prompt is not overwritten by the re
       return { session };
     };
     const result = await settlesWithin(
-      manager.dispatch({ timeLimitMinutes: 30, model: "luna-6", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
+      manager.dispatch({ timeLimitMinutes: 30, category: "auxiliary", reason: "recovery compaction refusal", type: "general", task: "run once" }, recoveryContext(root, { registry: true, auth: true }), undefined),
       "the dispatch after a refused recovery compaction",
       3_000,
     );
@@ -2534,13 +2541,13 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
       const route = hooks.compress ? base.startRoute(recovery ? "luna-6" : "fixture", snapshot) : undefined;
       return route ? [route] : base.planCompressor(snapshot);
     },
-    async validateRoute(ctx, candidate) {
+    async validateWorker(ctx, candidate) {
       if (++validations === 3) {
         const rejection = await hooks.validation();
         if (rejection) return rejection;
       }
       await hooks.route(candidate);
-      return base.validateRoute(ctx, candidate);
+      return base.validateWorker(ctx, candidate);
     },
   }, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, (file) => hooks.readReviewFile(file), clock ?? { now: () => 0, schedule: () => () => {} });
   const listeners = new Set<(event: Record<string, unknown>) => void>();
@@ -2608,7 +2615,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }
     return { session };
   };
-  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
+  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? undefined : TEST_ROUTE.model, effort: recovery ? undefined : TEST_ROUTE.effort, category: recovery ? "auxiliary" : undefined, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -3203,7 +3210,7 @@ for (const mode of ["invalid input", "running save", "startup failure", "route m
           "invalid input": /task must be a non-empty string/,
           "running save": /running save failed.*Nothing ran/,
           "route mismatch": /did not apply physical route/,
-          "validator rejection": /startup stopped before billed work: final validation refused the configured route/,
+          "validator rejection": /startup stopped before billed work: final validation refused the configured route.*Variant refused: fixture/,
         }[mode]);
         return true;
       });
@@ -3991,7 +3998,7 @@ for (const [ending, status, cost, quote, failedCount] of [
       assert.ok(episode.endsWith("\n\nStored summary.\n"));
       assert.deepEqual(saved.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n" +
+        "Cost: $0.1852 across all calls and models | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nStarted concrete variant: fixture | test | worker | off\n\n" +
         episode }]);
     } else if (storageFailure) assert.match(content,
       fixed ? /^Thread t1 failed: worker fixture\. Slate could not store episode t1\.e1:/u : /^Slate could not store episode t1\.e1:/u);
@@ -4012,7 +4019,7 @@ for (const [ending, status, cost, quote, failedCount] of [
       const reopened = transcriptCommands(t, restored);
       await reopened.open("t1");
       await immediate();
-      checkHeader(reopened.dialog, ending === "save failure" ? "Slate thread t1 | Failed | fixture/off" :
+      checkHeader(reopened.dialog, ending === "save failure" ? "Slate thread t1 | Failed" :
         expectedHeader(state, finalTime, cost));
     } else assert.equal(restored.store.threads.has("t1"), false);
   });
@@ -4251,7 +4258,7 @@ for (const finish of ["success", "stop", "teardown"] as const) {
       const episode = readFileSync(f.store.episodes.get("t1.e1")!.file, "utf8");
       assert.deepEqual(output.content, [{ type: "text", text:
         '[episode t1.e1 | thread t1 "t1" | STATUS: OK]\n' +
-        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\n\n' + episode }]);
+        'Cost: ≥$0.0000 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended test/worker @off\nStarted concrete variant: fixture | test | worker | off\n\n' + episode }]);
     } else {
       assert.deepEqual(output.content, [{ type: "text", text: "Thread t1 was cancelled before the action started. No thread or episode was recorded." + notStartedTime }]);
     }
@@ -6896,7 +6903,7 @@ test("thread descriptions are required and checked before dispatch", async () =>
   const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
   registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
     store, () => { throw new Error("Invalid descriptions must not reach dispatch"); });
-  const valid = { timeLimitMinutes: 30, type: "general", task: "Work", model: "fixture", reason: "test",
+  const valid = { timeLimitMinutes: 30, type: "general", task: "Work", model: "fixture", effort: "off", reason: "test",
     description: "🧪".repeat(200), longDescription: "🧪".repeat(1000) };
   assert.ok(Check(tool.parameters, valid));
   for (const [field, limit] of [["description", 200], ["longDescription", 1000]] as const) {
