@@ -232,6 +232,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
       "dp-rule-markers", "dp-rule-references", "dp-rule-concern", "dp-sentence-lines",
       "dp-workflow-tests", "dp-exact-tests", "dp-workflow-consistency",
       "dp-separation-scope", "dp-worker-instructions", "dp-rare-procedures", "dp-separation-safeguards",
+      "dp-need-scope", "dp-line-need", "dp-line-content", "dp-line-once", "dp-rule-steps", "dp-failure-note",
     ]],
     [".pi/review-perspectives/workflow-structure.md", [
       "ws-review-trigger", "ws-review-evidence", "ws-review-compose", "ws-review-scope",
@@ -254,7 +255,7 @@ test("the checkout has the expected compact rules and no paired candidates", () 
     ["docs/writing-guidance.md", ["writing-internal-scope"]],
   ] as const;
   const owners = roster.flatMap(([path, ids]) => ids.map(id => `${path}::${id}`)).sort();
-  assert.equal(owners.length, 64);
+  assert.equal(owners.length, 70);
   const compactOwners = expected.flatMap(path => {
     const lines = readFileSync(join(root, path), "latin1").split(/\r?\n/);
     assert.ok(lines.every(line => !/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]*)?<!--[ \t]*slate-rule(?![a-zA-Z0-9_-])/.test(line)), path);
@@ -275,9 +276,9 @@ test("the separation principle and changed review rules match their exact text",
     "dp-rare-procedures": "17bd7ec80ffc97d3e9a853b153d732795a5dd9d8507d6880e3c2b31ddc42f4c5",
     "dp-separation-safeguards": "a506039f16f3a5dcbb949305b48ee0b9acadfc03a5855e99a4e8af96552f4d8f",
     "tw-worker-read": "13b54331aa540e444f080a8244ea1f8cdd1cb6d1cf510c8f9efe0c8f196fdf3e",
-    "ws-review-trigger": "939292c5b46f05ce27795086f207b902433bfffc69dcadb89e1f57f4d0f2d880",
-    "ws-review-scope": "92287a0809e8c7d0b220fbd7d1fb03e56fd023418cdbb73b2e4cf472d981e87e",
-    "ws-review-criteria": "5ea79a7440469c0d866bc29838be0811ebe0cea2441ee5aa73567d2f5940e0d1",
+    "ws-review-trigger": "154a7824a8d13868893d90a6bc6f077d5a99af6dacd18db65d72e84fadc4fe35",
+    "ws-review-scope": "b1760d85d80bbd4c67360244c179f59fc3e0fe263ea9ba347e0b2eb98a6e3ee4",
+    "ws-review-criteria": "cd52846627be6587c96f3ee43d471aa9e2d4a5dba1fabd1e6fac7c4f22660a9c",
   };
   for (const [id, digest] of Object.entries(expected)) {
     const rule = rules.get(id);
