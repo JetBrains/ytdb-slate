@@ -3,8 +3,8 @@ unset PI_CODEMODE_MAX_WORKERS
 # =============================================================================
 # slate — verification ladder for the global model-default restore
 # =============================================================================
-# Exercises extension/model-default.ts and its two switch sites
-# (extension/failover.ts, extension/handoff.ts). Prints one
+# Exercises the saved-default guard in extension/model-default.ts through
+# extension/failover.ts and the setter probe. Prints one
 #   RUNG <id> <PASS|FAIL|NOT RUN> — <detail>
 # line per rung, plus a summary. See verification/README.md.
 #
@@ -52,7 +52,7 @@ die() { echo "verification: $*" >&8; exit 2; }
 
 # Every rung id the script knows. --only is validated against this, so a typo
 # cannot silently run nothing (WH7).
-ALL_RUNGS="R1 R2 R3a R3b R4a R4b R5a R5b R5c R6 R7 R8 G1 G2 G4a G4b P5a P5b P6 P7 P8 P9a P9b P10 P11 WK1 LAT"
+ALL_RUNGS="R1 R2 R3a R3b R5a R5b R5c R6 R7 R8 G1 G2 G4a G4b P5a P5b P6 P7 P8 P9b P10 P11 WK1 LAT"
 
 # WH6: an option whose value is missing used to leave `shift 2` failing, which
 # does not shift at all — an infinite busy loop. Now it is a hard error.
@@ -417,18 +417,6 @@ logicalcfg() { # target provider, target model, fixed effort, optional extra roo
   "router": { "models": { "include": [], "add": [{
     "model": "ladder", "capabilityRating": 50, "effort": "$effort", "costRating": 50,
     "preferredProvider": "probe-a", "providers": { "probe-a": "alpha-1", "$provider": "$model" },
-    "guidelines": [], "cautions": []
-  }] } }$extra
-}
-JSON
-}
-handoffcfg() { # provider, model, fixed effort, optional extra root fields
-	local provider="$1" model="$2" effort="$3" extra="${4:-}"
-	cat > "$WORK/.pi/slate.json" <<JSON
-{
-  "router": { "models": { "include": [], "add": [{
-    "model": "ladder", "capabilityRating": 50, "effort": "$effort", "costRating": 50,
-    "preferredProvider": "$provider", "providers": { "$provider": "$model" },
     "guidelines": [], "cautions": []
   }] } }$extra
 }
@@ -838,33 +826,6 @@ run_gamma_recovery() {
 	return 1
 }
 
-# ------------------------------------------------------- handoff-adoption prep
-SUCCESSOR_FILE=""
-seed_successor() { # $1 provider, $2 id, $3 thinkingLevel or "-"
-	SUCCESSOR_FILE=$(python3 - "$OUT" "$WORK" "$1" "$2" "$3" <<'PY'
-import json,sys,uuid,datetime,os
-out,cwd,prov,mid,think = sys.argv[1:6]
-sid=str(uuid.uuid4()); path=os.path.join(out,"successor-"+sid+".jsonl")
-now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-p={"sessionId":sid,"model":{"provider":prov,"id":mid},"logicalModel":"ladder",
-   "snapshot":{"format":"single-action-v1","threads":[],"episodes":[],"orchestratorMode":True,"paused":True,"workerCostUsd":0,"carriedCostUsd":0}}
-if think != "-": p["thinkingLevel"]=think
-header={"type":"session","version":3,"id":sid,"timestamp":now,"cwd":cwd}
-entry={"type":"custom","customType":"slate-handoff","data":p,"id":uuid.uuid4().hex[:8],"parentId":None,"timestamp":now}
-with open(path,"x") as f:
- for item in (header,entry): f.write(json.dumps(item)+"\n")
-print(path)
-PY
-) || die "cannot seed the successor session"
-}
-runadopt() { # $1 label, rest = extra pi args
-	local label="$1"; shift
-	snapshot "$label-before.json"
-	piexec timeout 180 pi --no-extensions -e "$REPO" -a --session "$SUCCESSOR_FILE" "$@" -p "adopt" \
-		> "$OUT/$label.out" 2> "$OUT/$label.err"
-	snapshot "$label-after.json"
-}
-
 cd "$WORK" || die "cannot enter the project work dir '$WORK'"
 echo "lab   = $LAB"
 echo "repo  = $REPO ($(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo 'not a git checkout'))"
@@ -954,37 +915,6 @@ if want R3b; then
 	elif [ "$OFF" != "probe-c/gamma-1:high" ]; then fail R3b "persist:true control did not produce a thinking-only leak (got $OFF)"
 	elif cmp -s "$OUT/R3b-before.json" "$OUT/R3b-after.json"; then pass R3b "production switch wrote zero bytes; explicit thinking-only leak $OFF restored byte-identically"
 	else fail R3b "explicit persisted thinking level was not restored: $(triple)"; fi
-fi
-
-# R4a handoff adoption, thinking-level key written ALONE (equality guard skips setModel)
-if want R4a; then
-	handoffcfg probe-a alpha-1 low
-	seed "$CANON"; seed_successor probe-a alpha-1 low; runadopt R4a-site
-	SITE=$(triple); SITE_THINK=no; thinking_change_seen low "$SUCCESSOR_FILE" && SITE_THINK=yes
-	seed "$CANON"; PROBE_SKIP_MODEL=1 PROBE_THINKING=low PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe R4a-off "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
-	OFF=$(triple)
-	seed "$CANON"; PROBE_SKIP_MODEL=1 PROBE_THINKING=low runprobe R4a "$REPO/extension/model-default.ts" probe-a/alpha-1 0 none --provider probe-a --model alpha-1
-	if [ "$SITE_THINK" != yes ]; then fail R4a "the handoff adoption site did not set the thinking level"
-	elif [ "$SITE" != "probe-a/alpha-1:medium" ]; then fail R4a "the handoff thinking setter persisted unexpectedly: $SITE"
-	elif [ "$OFF" != "probe-a/alpha-1:low" ]; then fail R4a "persist:true control did not leak the thinking key alone (got $OFF)"
-	elif ! grep -q '"customType":"slate-state"' "$SUCCESSOR_FILE"; then fail R4a "successor has no adopted slate-state entry"
-	elif cmp -s "$OUT/R4a-before.json" "$OUT/R4a-after.json"; then pass R4a "handoff setter wrote zero bytes; explicit thinking-only leak $OFF restored byte-identically"
-	else fail R4a "explicit persisted thinking level was not restored: $(triple)"; fi
-fi
-
-# R4b handoff adoption, model + thinking
-if want R4b; then
-	handoffcfg probe-c gamma-1 high
-	seed "$CANON_XHIGH"; seed_successor probe-c gamma-1 high; runadopt R4b-site
-	SITE=$(triple); SITE_SW=no; switch_seen probe-c gamma-1 "$SUCCESSOR_FILE" && SITE_SW=yes
-	seed "$CANON_XHIGH"; PROBE_CONFIG='{"preserveGlobalModelDefault":false}' runprobe R4b-off "$REPO/extension/model-default.ts" probe-c/gamma-1 0 none --provider probe-a --model alpha-1
-	OFF=$(triple)
-	seed "$CANON_XHIGH"; runprobe R4b "$REPO/extension/model-default.ts" probe-c/gamma-1 0 none --provider probe-a --model alpha-1
-	if [ "$SITE_SW" != yes ]; then fail R4b "the handoff adoption site did not switch"
-	elif [ "$SITE" != "probe-a/alpha-1:xhigh" ]; then fail R4b "the handoff setters persisted unexpectedly: $SITE"
-	elif [ "$OFF" != "probe-c/gamma-1:high" ]; then fail R4b "persist:true control did not leak model plus thinking (got $OFF)"
-	elif cmp -s "$OUT/R4b-before.json" "$OUT/R4b-after.json"; then pass R4b "handoff setters wrote zero bytes; explicit model-plus-thinking leak $OFF restored byte-identically"
-	else fail R4b "explicit persisted switch was not restored: $(triple)"; fi
 fi
 
 # R5a/b/c untrustworthy reads: stand down, warn, never delete
@@ -1320,21 +1250,7 @@ print("yes" if any((b"\x1b" in l or b"\x07" in l) for l in others) else "no")' "
 	else fail P8 "raw escape bytes reached stderr inside slate's own line"; fi
 fi
 
-# P9 no false claims when nothing was switched / when divergence is unknown
-if want P9a; then
-	handoffcfg probe-a alpha-1 xhigh
-	seed "$CANON_XHIGH"; seed_successor probe-a alpha-1 -     # route and fixed effort already live => no setter call
-	assert_agent_dir "$AGENT" "hold the settings lock"
-	rm -rf "$SETTINGS.lock"; node "$LAB/holdlock.mjs" "$SETTINGS" 40000 2>/dev/null & LP=$!
-	sleep 0.4; runadopt P9a --provider probe-a --model alpha-1 --thinking xhigh; kill $LP 2>/dev/null; wait $LP 2>/dev/null; rm -rf "$SETTINGS.lock"
-	# The no-op assertion targets the compatibility wrapper. The prompt sent by
-	# runadopt can independently fail on the dead provider and main recovery must
-	# remain free to report that real outcome.
-	if ! grep -q '"customType":"slate-state"' "$SUCCESSOR_FILE"; then fail P9a "successor has no adopted slate-state entry — no-op assertion would be vacuous"
-	elif said "$OUT/P9a.err" "$RX_STOOD_DOWN|$RX_TRIED_RESTORE|$RX_ONLY_CHECKED"; then fail P9a "the compatibility wrapper spoke even though no Pi setter ran: $(slate_lines "$OUT/P9a.err" | grep -E "$RX_STOOD_DOWN|$RX_TRIED_RESTORE|$RX_ONLY_CHECKED" | head -1)"
-	elif ! cmp -s "$OUT/P9a-before.json" "$OUT/P9a-after.json"; then fail P9a "settings changed"
-	else pass P9a "the successor saved adopted state; the exact route and fixed effort no-op called no setter, skipped compatibility post-reads under the held lock, and left settings untouched"; fi
-fi
+# P9b no false claim when divergence is unknown
 if want P9b; then
 	# Mutual exclusion of the two report verbs is the assertion; the surrounding
 	# prose is deliberately not matched.

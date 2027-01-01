@@ -187,7 +187,7 @@ The following failures leave the exit code at 0. Their diagnostic channels diffe
 
 `verification/run-ladder.sh` is the deepest regression net in this repo. It is not the only net. § CI names the five checks on Linux and macOS and the two narrow jobs that run on every pull request. The sections below add the package-content check, the writing checker's two nets and the writing-reminder integration check. The ladder is the only net that touches the global model-default machinery. It covers:
 
-- `extension/model-default.ts` and its protected main-session switch sites (`extension/failover.ts` failover, `extension/handoff.ts` handoff adoption): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
+- `extension/model-default.ts` and its protected main-session switch site (`extension/failover.ts`): pi 1.11.0 production setters must write zero global-settings bytes. A test-only `persist:true` fixture keeps the compatibility restore, per-key rule, untrustworthy-read stand-downs, retry budget and reporting channels under test.
 - `extension/worker.ts`'s worker-session settings isolation, in rung `WK1`: a **worker-side per-dispatch model AND effort switch** — what every routed action performs — writes zero bytes to the global settings file and does not survive into a reopened session as a sticky default. A file-backed control uses explicit persistence to prove the read-only worker settings boundary has teeth. It is the only automated net for that guarantee, and the only rung that opens a worker session at all.
 
 The third main-session switch site is `extension/project-model-startup.ts`. It applies the private project model without the global-settings guard. Unit tests cover the plain setters and startup order. A recorded interactive run covers the switch and the global settings file. No ladder rung exercises this site.
@@ -219,7 +219,7 @@ The harness takes `pi` from the search path. The search path can provide a diffe
 Record `pi --version` with the run. The ladder requires pi on `PATH` and has no version-drift guard (`verification/README.md` § Requirements and hard constraints). Compare that version with the exact `@earendil-works/pi-coding-agent` devDependency pin in `package.json`. If the isolated run fails, run the same ladder on branch `main` with the same isolated-home setup, command shape and pi version. Treat a failure as a current-branch regression only after that comparison. The final safety verdict is based on the before-and-after watched-file fingerprint (`verification/run-ladder.sh`, Guard 4 and its second half).
 
 - Run it with `bash verification/run-ladder.sh --repo .` (~3 min; `--only <ids>` for a subset). Not as root, and needs GNU coreutils. Exit 0 means nothing failed and the real settings file is unchanged — rungs can still report NOT RUN, so read the lines; automation should pass `--strict`, which makes any NOT RUN fatal.
-- **Re-run it after any change to `extension/model-default.ts` or to a main-session switch site** (failover, handoff adoption, or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
+- **Re-run it after any change to `extension/model-default.ts` or to a main-session switch site** (failover or private project model application), and **after any change to how a worker session is opened or switched** — `extension/worker.ts`'s settings manager, the model/`thinkingLevel` options it passes to `createAgentSession`, or the per-dispatch switch in `threads.ts`'s `applyRoute` (`WK1`). A switch can succeed while it changes the user's global Pi settings. A smoke test that only observes the switch does not check those settings. Also repeat the [private project model interactive check](verification/README.md#private-project-model-interactive-check) after a change to private project model application or its startup order. Details, rung table and the timing-sensitive rungs: `verification/README.md`.
 
 ### Pure-resolver checks
 
@@ -257,8 +257,8 @@ results for every check it reaches, including `NOT RUN` results. A startup
 import failure stops the run before the check bodies. The run then reports
 the driver failure and the roster result. Exit 2 means the wrapper refused
 to start. Full runs report each expected name once. A clean full run reports
-243 expected checks plus the `roster` audit for 244 result lines. Excluding both
-original-base checks reports 242 passes and two exclusions in the same 244 lines.
+241 expected checks plus the `roster` audit for 242 result lines. Excluding both
+original-base checks reports 240 passes and two exclusions in the same 242 lines.
 With `--exclude`,
 `doctrine-original-base` and `doctrine-original-controls` may report `EXCLUDED`
 instead. The summary counts exclusions separately. The final `roster` result

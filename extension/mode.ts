@@ -1012,7 +1012,6 @@ export function registerSlateMode(
 		pendingErrorTurn = false;
 		previousTurnHadTools = false;
 		Object.assign(store.writingReminder, resetWritingReminderSession(store.writingReminder));
-		//
 		// Config-driven default: seed orchestrator mode ON for a genuinely FRESH
 		// interactive session. Restore runs first.
 		// "Fresh" = no message entries and no recorded slate state on the

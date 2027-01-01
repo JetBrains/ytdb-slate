@@ -168,8 +168,7 @@ function budgetModeActive(config: SlateConfig): boolean {
 /**
  * Resolve the budget for one "provider/id" spec. Use the first matching
  * override, then the configured token count, then the built-in default.
- * Runs against the LIVE model on EVERY check — failover, /model, and handoff
- * restore can all swap models mid-session, so the result is never cached.
+ * Read the current model on each check because failover and /model can change it.
  */
 function resolveBudgetTokens(budget: ContextBudgetObject | undefined, modelSpec: string): number {
 	for (const o of budget?.overrides ?? []) {

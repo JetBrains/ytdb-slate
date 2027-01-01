@@ -1048,7 +1048,7 @@ export class SlateStore {
 			catch { continue; }
 			thread.transcript = link.ref;
 		}
-		// Keep the session-wide floor even if startup adopts a handoff snapshot.
+		// Reserve thread numbers from all branches so a new thread cannot reuse one.
 		this.reservedThreadSeq = 0;
 		for (const entry of ctx.sessionManager.getEntries()) {
 			if (entry.type !== "custom" || entry.customType !== "slate-state") continue;

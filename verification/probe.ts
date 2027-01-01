@@ -6,9 +6,8 @@
  * rungs that need a deterministic window (write failure, lock contention,
  * third-party writes, write-queue depth) can have one. It calls the REAL
  * withGlobalModelDefaultRestored with the REAL pi and ctx around a REAL
- * pi.setModel: only the CALLER differs from the two shipped switch sites
- * (extension/failover.ts and extension/handoff.ts), which is what lets the
- * injections be placed exactly.
+ * pi.setModel. The probe calls the guard instead of extension/failover.ts.
+ * The probe can place each injection at a known point.
  *
  * NOT part of the shipped package: package.json's `files` whitelist excludes
  * verification/, and nothing in extension/ imports this.

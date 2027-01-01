@@ -1,26 +1,25 @@
 # Verification ladder — global model-default restore
 
 A manual regression net for the mechanism in `extension/model-default.ts` and its
-two callers, `extension/failover.ts` (orchestrator failover) and
-`extension/handoff.ts` (handoff adoption) — plus one rung (`WK1`) for the other
+caller, `extension/failover.ts` (orchestrator failover) — plus one rung (`WK1`) for the other
 half of the same hazard: the guarantee in `extension/worker.ts` that a
 **worker-side per-dispatch** model/effort switch never reaches the user's global
 defaults at all. Same failure class (a slate-initiated switch leaving the user's
 pi configuration changed), different mechanism. Pi 1.10.0 makes ordinary
-extension setters session-scoped, so the production switch sites write zero
+extension setters session-scoped, so the production failover switch writes zero
 global-settings bytes. The probe also drives the real `AgentSession` setters
 with `persist:true`. That explicit fixture keeps the compatibility restore under
 test. Worker sessions use a read-only settings snapshot, so even the explicit
 persisted control cannot reach the global file.
 
-The third main-session switch site is `extension/project-model-startup.ts`.
+The other main-session switch site is `extension/project-model-startup.ts`.
 It applies the private project model at session start without the global-settings
 guard. Unit tests cover the plain setters and startup order. A recorded
 interactive run covers this switch and the global settings file. The ladder
 does not exercise this site.
 
 Re-run the ladder after changes to the guard or any main-session switch site:
-failover, handoff adoption, or private project model application. Also re-run
+failover or private project model application. Also re-run
 the ladder after changes to worker session opening or switching. Repeat the
 interactive check below after changes to private project model application
 or its startup order.
@@ -418,14 +417,14 @@ bash verification/run-ladder.sh --help
 ```
 
 The harness prints one line for each rung, then the safety verdict, then a
-summary. A machine without `strace` prints the `P6` line below. The summary comes
-from a complete run on a machine with `strace`:
+summary. A machine without `strace` reports `P6` as `NOT RUN`. This example
+shows selected lines from a complete run with `strace`:
 
 ```
 RUNG R1     PASS    — failover probe-a/alpha-1⇒probe-b/beta-1 fired (model_change in session), settings byte-identical …
-RUNG P6     NOT RUN — strace not available
+RUNG P6     PASS    — 40 failed settings-write syscalls in 510 ms …
 SAFE          PASS    — real /home/you/.pi/agent/settings.json unchanged (57b3e320… 289:1785133943)
-== summary: 26 pass, 0 fail, 0 not run ==
+== summary: 23 pass, 0 fail, 0 not run ==
 ```
 
 Exit status: **0** all good; **1** a rung failed, **no rung ran**, the real
@@ -463,7 +462,6 @@ prerequisite makes them report NOT RUN rather than guess:
 | --- | --- |
 | `P9b` | `R7` **and** `R8` in the same run (it compares their two report verbs) |
 | `P10` | `R5a` in the same run (to confirm failure reports still reach stderr) |
-| `R4a`, `R4b`, `P9a` | nothing: each seeds and opens its own successor session file |
 | `R5a`, `R5b`, `R5c`, `G4b`, `P8` | nothing: each starts its own main recovery session |
 | `WK1` | nothing: it launches its own two pi processes and opens its own worker sessions — no cross-rung dependency |
 
@@ -536,24 +534,20 @@ Main recovery uses zero Pi retries so a refused connection can trigger a model s
 `R5a`, `R5b`, `R5c`, `G4b`, and `P8` set the retry policy in the disposable project settings file.
 Pi reads that policy even when it cannot read the global settings file.
 
-Four drive modes, chosen per rung:
+Three drive modes, chosen per rung:
 
 1. **End-to-end logical recovery** — a complete `router.models.add` definition
    in `<lab>/work/.pi/slate.json` plus `pi -e <repo> -p "say ok"`. The definition
    permits the active fake route and the target route. The switch is proven from
    the session record (`model_change` entry), never from a log line. The success
    notice is deliberately UI-only.
-2. **End-to-end handoff adoption** — a seeded successor session JSONL with a
-   `slate-handoff` custom entry bound to its header session ID. The harness
-   resumes it with `--session` and checks the saved `slate-state` entry and
-   model switch. The entry needs no shared project file or parent match.
-3. **`probe.ts`** — imports the module under test by absolute path and calls the
+2. **`probe.ts`** — imports the module under test by absolute path and calls the
    real `withGlobalModelDefaultRestored` with the real `pi` and `ctx` around real
    session setters. The driver temporarily wraps `AgentSession.setModel` and
    `AgentSession.setThinkingLevel` so each call uses `persist:true`. It restores
    both methods in `finally`. This test-only fixture makes the failure-injection
    windows deterministic without changing production code.
-4. **The worker probe** (`<lab>/worker-probe.ts`, generated) — opens a REAL
+3. **The worker probe** (`<lab>/worker-probe.ts`, generated) — opens a REAL
    worker session through `openWorkerSession` in the module under test and
    performs the per-dispatch model **and** effort switch exactly as
    `threads.ts`'s `applyRoute` does (`session.setModel` then
@@ -570,8 +564,6 @@ Four drive modes, chosen per rung:
 | `R2` | current production setters write zero bytes; the `persist:true` fixture leaks with the knob off and restores with it on |
 | `R3a` | production stays session-scoped; an explicit persisted clamp (`xhigh`→`high`) restores to the user's preference |
 | `R3b` | production stays session-scoped; an explicit persisted thinking-only divergence restores with the pair untouched |
-| `R4a` | handoff adoption sets thinking without a global write; the explicit thinking-only fixture restores |
-| `R4b` | handoff adoption sets model and thinking without a global write; the explicit persisted fixture restores both |
 | `R5a` | Main recovery switches with the guard on and off. The guard names the empty settings file and cause. The file stays present and byte-identical. |
 | `R5b` | Main recovery switches with the guard on and off. The guard names the malformed settings file and cause. The file stays present and byte-identical. |
 | `R5c` | Main recovery switches with the guard on and off while another process holds the settings lock. The guard names the lock and settings file. The file stays byte-identical. |
@@ -587,7 +579,6 @@ Four drive modes, chosen per rung:
 | `P6` | retry pacing bounds real write attempts to tens, not hundreds |
 | `P7` | the budget uses a monotonic clock — established by code inspection; the system clock is deliberately **not** manipulated |
 | `P8` | Main recovery switches and the guard warns. The guard excludes raw escape and bell bytes from its report about the malformed settings file. |
-| `P9a` | when no pi setter ran, the wrapper does no post-switch work, burns no budget and says nothing |
 | `P9b` | when divergence could not be established, the report says "could not check", never an unfounded leak claim |
 | `P10` | success notices stay off stderr (they would scribble pi-tui's frame) while failure reports remain visible in print mode |
 | `P11` | a report that hits the length cap is cut **on a word boundary**, carries an explicit truncation marker, and keeps the headline, affected keys, settings path and cause while losing only the advisory tail |
@@ -985,9 +976,9 @@ import reports its cause without adding a `CHECK` line. The run reports results
 for every check it reaches, including `NOT RUN` results. A startup import failure
 stops the run before the check bodies. The run then reports the driver failure
 and the roster result. Exit 2 means the wrapper refused to start.
-A clean full run reports 243 expected checks plus the `roster` audit for 244
-result lines. Excluding both original-base checks reports 242 passes and two
-exclusions in the same 244 lines.
+A clean full run reports 241 expected checks plus the `roster` audit for 242
+result lines. Excluding both original-base checks reports 240 passes and two
+exclusions in the same 242 lines.
 
 `test/safe-record-write.test.ts` checks current proof, precedence, delegation,
 occupant protection, creation hash, interrupted edit, retention history, and

@@ -124,9 +124,7 @@ function isJunk(path) {
 // that adding a reference automatically extends the guard. Two passes: find the
 // identifiers bound to the package's own docs directory (paths.ts resolves it
 // from import.meta.url), then collect every *.md literal joined onto one of
-// them. Deliberately narrow: doc names in prose comments, project-local
-// templates (handoff's slate-handoff.md) and runtime-computed episode names are
-// NOT package-resolved doctrine docs and must not leak into the derived set.
+// them. Document names in comments and computed episode names do not count.
 function deriveDoctrineDocs(repo) {
 	const dir = join(repo, "extension");
 	const sources = readdirSync(dir)

@@ -87,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 	let resolveWorkerExtensionSet: () => WorkerExtensionSet = () => EMPTY_WORKER_EXTENSION_SET;
 
 	// Each session gets a new base-model tracker with its own seed and warnings.
-	// Failover and handoff read the current tracker when they switch models.
+	// Failover reads the current tracker when it switches models.
 	// The initial tracker receives selections before session_start.
 	// It reports through the console because no extension context exists yet.
 	let baseModel: BaseModelTracker = createBaseModelTracker({ warn: (msg) => console.warn(msg) });

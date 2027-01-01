@@ -76,7 +76,7 @@
  *     user switch (the CN1 defect).
  *   · A declaration whose settle callback is never invoked stays in flight and
  *     keeps absorbing events for its target. `ownSwitch` makes that unreachable
- *     at the shipped sites (its `finally` always runs); a direct
+ *     in failover because its `finally` block always runs. A direct
  *     expectOwnSwitch() caller that ignores the returned callback is a defect,
  *     bounded only by MAX_PENDING, which evicts settled entries first and reports
  *     once when it has to evict a live one.
@@ -251,9 +251,8 @@ export function modelSpecOf(value: unknown): string | undefined {
 
 /**
  * Canonical spec of the session's CURRENT model, read FRESH and guarded: ctx.model
- * is a getter that THROWS on a stale extension context. Both switch sites declare
- * their `from` through this, so the declared previous model is the live one at the
- * setter rather than one captured several awaits earlier.
+ * is a getter that throws on a stale extension context. Failover reads the live
+ * model just before it declares the switch.
  */
 export function currentModelSpec(ctx: Pick<ExtensionContext, "model">): string | undefined {
 	try {
