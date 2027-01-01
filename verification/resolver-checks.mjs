@@ -518,7 +518,7 @@ try {
 		const withUnits = { units: [{ path: "/x", source: "npm:demo", isDirectory: true, tools: [{ name: "d", description: "d" }] }], paths: [], toolNames: [] };
 		const dEmpty = await doctrine(we.EMPTY_WORKER_EXTENSION_SET);
 		const dWith = await doctrine(withUnits);
-		check("off-doctrine", !dEmpty.includes("11.") && dWith.startsWith(dEmpty) && dWith.length > dEmpty.length, "feature-off doctrine carries no rule 11 and is the exact prefix of the with-units doctrine (byte-identical baseline)", { emptyLen: dEmpty.length, withLen: dWith.length });
+		check("off-doctrine", !/^11\. /m.test(dEmpty) && dWith.startsWith(dEmpty) && dWith.length > dEmpty.length, "feature-off doctrine carries no rule 11 and is the exact prefix of the with-units doctrine (byte-identical baseline)", { emptyLen: dEmpty.length, withLen: dWith.length });
 	});
 
 	await section("we-candidates", async () => {
