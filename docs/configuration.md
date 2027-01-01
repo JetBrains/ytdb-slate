@@ -221,12 +221,17 @@ The project must be trusted before Slate reads this file. Start a new session af
 
 A running `thread` row updates at most once per second after its first update.
 The final update appears at once.
+
 The fact line lists details about the work.
 It starts with the thread type, such as reviewer, only when `threadDevMode` is on.
 Next it lists the model and its thinking level as one item.
-Then it lists the cost and the context size, which counts units of model input.
+Then it lists the cost and the context size.
 The times come last.
 Slate separates items with commas and leaves out missing items.
+
+A token is a unit of text, such as a word or part of a word.
+For context size, Slate shows the number of tokens the provider reports for the latest model response with a positive count.
+The count can include input, output and cached text.
 
 Slate records `started at:` when a thread gets a running place.
 The row shows `last step at:` beside the other facts only when it shows a `Step:` line.
