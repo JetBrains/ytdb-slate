@@ -23,6 +23,8 @@ import { SLATE_TOOL_NAMES } from "../extension/worker-extensions.ts";
 import { createWorkerScripts, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 import { bashScriptGuidance, createWorkerCodemodeComponent, WORKER_CODEMODE_COMPONENT_NAME } from "../extension/worker-codemode.ts";
 import { SHELL_STOP_WARNING } from "../extension/worker-tree-stop.ts";
+const EXPECTED_SCRIPT_WAIT_RULE = 'If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive.';
+
 type TestWorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & { shutdownWorker(): Promise<void> };
 type Arguments = Extract<AssistantMessage["content"][number], { type: "toolCall" }>["arguments"];
 
@@ -354,7 +356,8 @@ test('heartbeat rechecks runner return, drops failed sends, and samples current 
   await scripts.deliverHeartbeats(parts => { sample = heartbeatText(parts); });
   assert.ok(Buffer.byteLength(sample) <= 4096 && Buffer.byteLength(sample) > 4000);
   assert.match(sample, /Last output 1 s ago. Last line unchanged for 1 s.\nchanged/);
-  assert.match(sample, /\[\d+ bytes omitted\]\nEnd Script data ([\w-]+)\.\nReport only after/);
+  const footer = /\[\d+ bytes omitted\]\nEnd Script data [\w-]+\.\n([\s\S]*)$/.exec(sample)?.[1];
+  assert.equal(footer, EXPECTED_SCRIPT_WAIT_RULE);
   assert.equal(Buffer.from(sample).toString("utf8"), sample);
   assert.equal([...sample.matchAll(/Script data ([\w-]+)/g)].map(match => match[1]).every(value => value === sample.match(/Script data ([\w-]+)/)?.[1]), true);
   for (const call of more) { call.closed(); call.end(); }
@@ -1557,7 +1560,9 @@ for (const id of ['duplicate', '']) {
           return { action: 'end' };
         };
         await session.prompt('Return two numbers');
-        assert.deepEqual(results.map(text => /Script ([0-9]) is still running\. Pending reply\./.exec(text)?.[1]), ['1', '2']);
+        assert.deepEqual(results.map(text => JSON.parse(text).content), [1, 2].map(number => [
+          { type: 'text', text: `Script ${number} is still running. ${EXPECTED_SCRIPT_WAIT_RULE} Pending reply.` },
+        ]));
         assert.deepEqual(outcomes, [false, false]);
         assert.equal(scripts.waiting(), false);
       } finally { listener(); }
@@ -2562,7 +2567,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
             const messages = opened!.messages;
             const pending = messages.find(message => message.role === 'toolResult' && message.toolName === 'codemode');
             assert.ok(pending?.role === 'toolResult');
-            assert.deepEqual(pending.content, [{ type: 'text', text: 'Script 1 is still running.' }]);
+            assert.deepEqual(pending.content, [{ type: 'text', text: `Script 1 is still running. ${EXPECTED_SCRIPT_WAIT_RULE}` }]);
             const cancelled = messages.find(message => message.role === 'toolResult' && message.toolCallId === 'cancel-after-retry');
             assert.ok(cancelled?.role === 'toolResult' && cancelled.toolName === 'codemode_cancel' && !cancelled.isError);
             assert.equal(stopped, true, 'the cancel tool signalled the original script');
@@ -2592,7 +2597,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               status,
               { type: 'text', text: 'RAW-OUTPUT' },
               { type: 'text', text: `\nEnd ${boundary}.` },
-              { type: 'text', text: 'Report only after all scripts finish and their results arrive.' },
+              { type: 'text', text: EXPECTED_SCRIPT_WAIT_RULE },
             ]);
             const delivered = sent[0]!.messages.find(message => message.role === 'user' && JSON.stringify(message).includes(boundary));
             assert.ok(delivered?.role === 'user');

@@ -1273,9 +1273,9 @@ exact current production renders are:
 | valid shipped policy plus 88 capped tools, source and legacy log | 6 | 34107 | 185 |
 
 Complete worker writing guidance measures 1640 UTF-8 bytes, including the design-scope exception.
-The permitted non-review preamble measures 3583 bytes.
-Its open-change record-writing system measures 4867 bytes.
-The permitted review preamble measures 5738 bytes and includes the full worker writing form.
+The permitted non-review preamble measures 3599 bytes.
+Its open-change record-writing system measures 4883 bytes.
+The permitted review preamble measures 5754 bytes and includes the full worker writing form.
 
 The capped worker baseline has two units and four tools. Each unit label has 128
 characters. Each tool name has 64 characters. Each description has 140

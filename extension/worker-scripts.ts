@@ -5,7 +5,7 @@ import { WORKER_SCRIPT_SLOTS } from "./concurrency.ts";
 import { heartbeatCall, heartbeatClock, limitHeartbeatData, scheduleHeartbeat, type HeartbeatClock, type Schedule } from "./worker-heartbeat.ts";
 export const SCRIPT_RESULT_TYPE = "slate-worker-script-result";
 const BLOCKING_MS = 10_000;
-const REPORT_RULE = "Report only after all scripts finish and their results arrive.";
+const REPORT_RULE = "If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive.";
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "limit" | "stop";
 const SCRIPT_REPLY = Symbol("worker script reply");
@@ -200,7 +200,7 @@ export function createWorkerScripts(
 						checkDeadline?.();
 						if (script.result || script.cause || stopped) return;
 						script.channel = "background";
-						resolve(scriptReply(`Script ${number} is still running.`));
+						resolve(scriptReply(`Script ${number} is still running. ${REPORT_RULE}`));
 					}, BLOCKING_MS);
 				});
 				try { atReturn?.(owner); }

@@ -59,7 +59,7 @@ test("a ready result beats the interval, and a late failure has one hidden chann
 	const second = start();
 	await second.scope;
 	expire();
-	assert.deepEqual(await second.reply, scriptReply("Script 2 is still running."));
+	assert.deepEqual(await second.reply, scriptReply("Script 2 is still running. If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive."));
 	const wait = scripts.wait();
 	second.runner.reject(new Error("start failure"));
 	await wait;
@@ -198,7 +198,7 @@ test("the production timer returns a number at 10,000 ms, not at 9,999 ms", { ti
 	await new Promise<void>(resolve => setImmediate(resolve));
 	assert.equal(replied, false);
 	t.mock.timers.tick(1);
-	assert.deepEqual(await reply, scriptReply("Script 1 is still running."));
+	assert.deepEqual(await reply, scriptReply("Script 1 is still running. If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive."));
 	runner.resolve(scriptReply("done"));
 	await scripts.join();
 });

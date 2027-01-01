@@ -62,10 +62,10 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 } as const satisfies Record<ThreadType, boolean>;
 
 const PREAMBLE_HASHES = [
-  "31e9e195ce5f276a858deedb2ad97a4086d97624d41f17b2bb6663a50ecf0cfe",
-  "2235f0d3d3b1c5541cffd836a0d4681dd8ed3bc1bac108c0321c0e586d4cfbd9",
-  "307e50c09d24f5fc53bbab9628186bf13d998c8720aca9cef3ee333e103a90ec",
-  "c5d88efe5fff04e3b914518bd1ce1cc30592ed7e10bb3cea660e362a997c56f5",
+  "b556d65f6f919b3b7ed14bf27c233f586ede5218e71f0010c09eb273f302ccee",
+  "53dd9b44c2fbe7454e11e5c5ad6ea1827036ebf5160884c222d4454bc558dc31",
+  "8ca82fc16ba67a6859fd1df49d7ffcc07040ebfa4bad180667363578b0def500",
+  "824cbc7dd94e6d2603d9c4771b4a2c4a57e2e3eb4370b6af03bc9599e1731bfb",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -83,6 +83,7 @@ test("workerPreamble includes the reviewer charter whether settings allow writin
   const trustedReviewer = workerPreamble(true, true);
 
   assert.equal(untrusted, WORKER_PREAMBLE);
+  assert.equal(untrusted.split("Send your final report in a text response without tool calls after scripts stop running and results arrive.").length - 1, 1);
   assert.equal(trusted, `${WORKER_PREAMBLE} ${WORKER_WRITING_GUIDANCE}`);
   assert.ok(WORKER_WRITING_GUIDANCE.includes("Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior."));
   assert.equal(untrustedReviewer, `${WORKER_PREAMBLE}\n${REVIEWER_CHARTER}`);
@@ -93,7 +94,7 @@ test("workerPreamble includes the reviewer charter whether settings allow writin
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1942, 3583, 4097, 5738],
+    [1958, 3599, 4113, 5754],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
   assert.equal(digest(WORKER_WRITING_GUIDANCE), "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b");
