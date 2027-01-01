@@ -759,14 +759,14 @@ test("manager retains compact nested outcomes and counts only outer failures", {
           return { session };
         };
         setNext([{ type: 'toolCall', id: parent, name: 'codemode', arguments: { code: `
-          await tools.good({secret: 'RAW-NESTED-ARGS'});
+          await tools.good({secret: ['RAW', 'NESTED', 'ARGS'].join('-')});
           await tools.good({});
           try { await tools.bad({}); } catch {}
           text('OUTER-PRINTED-SENTINEL');
           ${failOuter ? "throw new Error('outer failure');" : ''}` } }]);
         try {
           const result = await manager.dispatch({ model: 'fixture', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
-          const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('Transcript:')));
+          const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('<transcript>')));
           assert.match(compressorInput, /nested tool: good.*succeeded/);
           assert.match(compressorInput, /nested tool: bad.*failed/);
           const saved = readFileSync(result.episode.file, 'utf8');

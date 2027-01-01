@@ -1083,6 +1083,17 @@ test("failure reasons prefer diagnostics then tool failure then meaningful episo
   assert.equal(state.failureReason, "Provider unavailable");
 });
 
+test("a failed row shows the first issue from a new-format episode", () => {
+  const state = new ActionDisplayProgress();
+  state.failed(undefined, [
+    "## Outcome", "The assigned task failed.", "", "## Objective", "Check the build.",
+    "", "## Failed Attempts", "npm test returned exit 1.", "", "## Open Issues",
+    "The check could not start.", "A second issue.", "", "## Continuation", "Start the service.",
+  ].join("\n"));
+  assert.equal(output(renderCompactResult("thread", { details: { ...state.details(), status: "failed" } }, { expanded: false }, theme)),
+    "✗ failed\n  The check could not start.");
+});
+
 test("expanded rows do not read undisplayed progress lines", () => {
   for (const bad of [42, null, {}, undefined]) {
     const lines = [...Array<string>(100).fill("progress"), bad];

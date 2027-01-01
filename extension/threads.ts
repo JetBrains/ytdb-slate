@@ -1366,6 +1366,9 @@ export class ThreadManager {
 			if (event.type === "message_update") {
 				// Streaming deltas are deliberately not completed facts.
 			} else if (event.type === "tool_execution_start") {
+				if (typeof event.parentToolCallId !== "string" && typeof event.toolCallId === "string") {
+					completedFacts.startTool(event.toolCallId, event.args);
+				}
 				display.toolStarted(event.toolName);
 				display.previewTool(event.toolName, event.args);
 				lines.push(`→ ${(event as unknown as { toolName: string }).toolName}`);
@@ -1382,7 +1385,8 @@ export class ThreadManager {
 					nestedToolCounts.set(tool.toolName, counts);
 					completedFacts.addNestedTool(tool.toolName, tool.isError);
 				} else {
-					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
+					completedFacts.addTool(tool.toolName, tool.result, tool.isError,
+						typeof event.toolCallId === "string" ? event.toolCallId : undefined);
 					if (tool.isError) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				}
 			} else if (event.type === "turn_end") {
@@ -2032,6 +2036,7 @@ export class ThreadManager {
 				task: opts.task,
 				status,
 				diagnostics,
+				contextEpisodeIds: normalizeContextEpisodeIds(opts.contextEpisodeIds),
 				messages: compressionMessages as unknown[],
 				observations: durableObservations,
 				workerModel: ranModel,

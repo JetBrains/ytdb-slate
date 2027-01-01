@@ -159,7 +159,10 @@ Flash uses this caution: `Do not use as a reviewer. It relies too much on passin
 
 The independent shipped compressor list contains one entry: `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-Compression sends completed worker content to provider `openai` by default.
+The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
+The default provider is `openai`.
+Arguments can contain secrets typed into a command. Slate does not redact these arguments.
+The stored episode can contain these arguments when compression fails.
 Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
 keeps the bounded uncompressed result with the existing compression-failure notice.
 
@@ -172,8 +175,9 @@ Above 272,000 input tokens, the provider bills long-context rates for the full r
 The provider accepts at most 922,000 input tokens.
 It rejects larger input, which produces the existing compression-failure notice.
 
-The 300,000-character transcript limit and 4,096-token output limit still apply.
-The task and diagnostics add input beyond the transcript limit.
+The transcript limit is 300,000 characters. The output limit is 4,096 tokens.
+The instructions, task, status and failure reason, prior episode identifiers, and stored answer reference add input outside the transcript limit.
+The request labels and final instruction also add input outside that limit.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.
@@ -541,9 +545,10 @@ when Slate accepted a request. Slate sets no new timeout. A startup handler,
 tool, provider, or included extension message call that ignores abort can keep
 settlement pending. Independent background tasks remain outside this guarantee.
 
-Completed tool and assistant content can reach the configured compressor and
-current local worker and episode artifacts. Existing process umask and ancestor
-directory permissions still govern local access. Slate adds no redaction,
-confidentiality, permission, migration, replay, queue, attempt ledger, or
-accepted-pair ledger. A real durable-write failure can still prevent an episode
-and remains visible.
+Worker messages, requested tool arguments, and tool results can appear in local worker and episode files.
+The process umask and parent directory permissions govern access to these files.
+The umask limits the permissions of newly created files.
+Slate adds no separate access control for this content.
+Slate does not migrate or replay this content.
+Slate keeps no queue, attempt ledger, or accepted-pair ledger for this content.
+A file write failure can prevent episode storage. Slate reports that failure.

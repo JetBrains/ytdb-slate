@@ -9,12 +9,13 @@ import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
+import { WRITING_REQUIREMENTS, WRITING_STYLE_RULES } from "../extension/writing-reminder.ts";
 
 register("../verification/test-resolve-hooks.mjs", import.meta.url);
 
 const load = <T>(specifier: string): Promise<T> => import(specifier) as Promise<T>;
 const { ThreadManager, messagesForCompression } = await load<typeof import("../extension/threads.ts")>("../extension/threads.ts");
-const { compressEpisode, createCompletedFactRecorder, writeFailedEpisode } = await load<typeof import("../extension/episodes.ts")>("../extension/episodes.ts");
+const { buildCompressionRequest, compressEpisode, createCompletedFactRecorder, writeFailedEpisode } = await load<typeof import("../extension/episodes.ts")>("../extension/episodes.ts");
 const { SlateStore, sanitizeEpisodeRecord } = await load<typeof import("../extension/state.ts")>("../extension/state.ts");
 const { registerSlateTools } = await load<typeof import("../extension/tools.ts")>("../extension/tools.ts");
 const { NO_SESSION_BASELINE } = await load<typeof import("../extension/logical-model-runtime.ts")>("../extension/logical-model-runtime.ts");
@@ -238,10 +239,11 @@ function promptTextOf(request: unknown): string {
 
 /** The transcript region of one compression prompt, without the fixed instructions. */
 function transcriptOf(prompt: string): string {
-  const marker = "Transcript:\n";
+  const marker = "\n\n<transcript>\n";
+  const end = "\n</transcript>\n\nWrite the episode now.";
   const start = prompt.indexOf(marker);
-  assert.ok(start >= 0, "the compression prompt carries one transcript section");
-  return prompt.slice(start + marker.length);
+  assert.ok(start >= 0 && prompt.endsWith(end), "the compression prompt carries one transcript section");
+  return prompt.slice(start + marker.length, -end.length);
 }
 
 interface DurableExpectation {
@@ -763,6 +765,7 @@ test("partial streaming text does not become a completed fact after history rewr
     };
     current.messages.push(message);
     current.emit({ type: "message_update", message, assistantMessageEvent: { type: "text_delta", delta: "partial" } });
+    current.emit({ type: "tool_execution_start", toolCallId: "unfinished", toolName: "read", args: { path: "unfinished.txt" } });
     current.messages.length = 0;
     throw new Error("host rewrote the transcript");
   }, ran);
@@ -826,14 +829,10 @@ async function assertPartialStreamCompression(t: TestContext, compressorStop: "s
   assert.equal(result.episode.compactionCostUsd, 0.4);
   assert.deepEqual(result.episode.compactionUsage, { input: 7, output: 3 });
   assert.doesNotMatch(result.episodeText, /failed before the worker produced a response/);
-  // The unfinished delta is no completed fact, so the compression input carries
-  // only the terminal diagnostics.
-  assert.equal(
-    transcriptOf(compressorPrompt),
-    "\n\n[dispatch diagnostics: The worker prompt threw without cancellation evidence.]",
-    "a partial stream contributes no completed fact to the compression input",
-  );
-  assert.ok(compressorPrompt.includes("The action's task was:\nbill without a completed fact\n\nTranscript:"));
+  // The unfinished delta is no completed fact. The status carries the failure.
+  assert.equal(transcriptOf(compressorPrompt), "", "a partial stream contributes no completed fact to the compression input");
+  assert.ok(compressorPrompt.startsWith("<action_assignment>\nbill without a completed fact\n</action_assignment>"));
+  assert.match(compressorPrompt, /<action_status>\nfailed\nThe worker prompt threw without cancellation evidence\.\n<\/action_status>/);
   assert.doesNotMatch(compressorPrompt, /UNFINISHED BILLED DELTA|SUMMARY-EMPTY|WRITING-EMPTY/);
   if (compressorStop === "aborted") {
     const durable = readFileSync(result.episode.file, "utf8");
@@ -851,7 +850,7 @@ async function assertPartialStreamCompression(t: TestContext, compressorStop: "s
   }
   assert.doesNotMatch(result.episodeText, /UNFINISHED BILLED DELTA|SUMMARY-EMPTY|WRITING-EMPTY/);
   assert.doesNotMatch(result.episodeText, /\[final assistant text/);
-  assert.doesNotMatch(result.episodeText, /\[completed tool result/);
+  assert.doesNotMatch(result.episodeText, /\[completed tool call/);
   await assertDurableConsumers({
     snapshot: snapshots.at(-1),
     cwd,
@@ -905,9 +904,10 @@ test("finalized response evidence survives a rewritten worker message list", { t
   );
   assert.equal(compressionCalls, 1);
   assert.equal(result.episode.status, "failed");
-  assert.ok(request.includes("The action's task was:\npreserve finalized rewritten response\n\nTranscript:"));
-  const facts = "[completed tool result: read]\nFINAL TOOL quotes SHARED PROSE\n\n[final assistant text, stop reason=error]\nFINALIZED WORK BEFORE REWRITE quotes SHARED PROSE";
-  assert.equal(transcriptOf(request), facts + "\n\n[dispatch diagnostics: The worker prompt threw without cancellation evidence.]");
+  assert.ok(request.startsWith("<action_assignment>\npreserve finalized rewritten response\n</action_assignment>"));
+  const facts = "[completed tool call: read]\nrequested input: [input unknown]\nresult:\nFINAL TOOL quotes SHARED PROSE\n\n[final assistant text, stop reason=error]\nFINALIZED WORK BEFORE REWRITE quotes SHARED PROSE";
+  assert.equal(transcriptOf(request), facts);
+  assert.match(request, /<action_status>\nfailed\nThe worker prompt threw without cancellation evidence\.\n<\/action_status>/);
   assert.doesNotMatch(request, /SUMMARY-NONEMPTY|WRITING-NONEMPTY/);
   assert.ok(result.episodeText.includes("compressor: (uncompressed fallback)"));
   assert.ok(result.episodeText.includes(facts));
@@ -935,6 +935,131 @@ test("finalized length text remains a completed fact without changing successful
   assert.equal(result.thread.status, "successful");
   assert.match(result.episodeText, /stop reason=length/);
   assert.match(result.episodeText, /FINAL LENGTH-LIMITED TEXT/);
+});
+
+test("top-level starts bind requested input to their own completed results", { timeout: 1000 }, async (t) => {
+  const ran = model("test", "worker");
+  const compressor = model("test", "compressor");
+  const resultText = "z".repeat(8_100) + "-SECOND-END";
+  const answer = "first line\n" + "a".repeat(65_525);
+  const session = fakeSession(current => {
+    const start = (id: string, args: unknown) =>
+      current.emit({ type: "tool_execution_start", toolCallId: id, toolName: "read", args });
+    const end = (id: string, result: string, isError = false) =>
+      current.emit({ type: "tool_execution_end", toolCallId: id, toolName: "read", result, isError });
+    const first = { path: "first.txt" };
+    start("first", first);
+    start("second", { path: "second.txt" });
+    first.path = "changed.txt";
+    start("unfinished", { path: "unfinished.txt" });
+    end("second", resultText, true);
+    end("first", "FIRST RESULT");
+    current.emit({ type: "turn_end", message: { role: "assistant", stopReason: "toolUse" } });
+    // A missing start must not recover arguments from the preceding turn.
+    end("first", "UNKNOWN RESULT");
+    start("first", { path: "reused.txt" });
+    end("first", "REUSED RESULT");
+    const final = assistant({}, answer);
+    current.messages.push(final);
+    current.emit({ type: "message_end", message: final });
+  }, ran);
+  let request: unknown;
+  compressorStub.complete = async (...args: unknown[]) => {
+    request = args[1];
+    return completeResponse({}, "error");
+  };
+  const cwd = temporaryProject(t);
+  const store = capturingStore([]);
+  for (const threadId of ["t8", "t9"]) {
+    const id = `${threadId}.e1`;
+    const task = `prior task ${id}`;
+    const { file } = writeFailedEpisode({ ctx: { cwd }, episodeId: id, threadId, threadName: threadId,
+      task, diagnostics: "prior failure", workerCostUsd: 0, runtimeFolder: store.runtimeFolder });
+    store.episodes.set(id, { id, threadId, task, status: "failed", file, createdAt: 1 });
+  }
+  const result = await managerWithSessions([session], {}, fixtureRuntime(), store).dispatch(
+    { ...TEST_ROUTE, task: "read in parallel", type: "general", contextEpisodeIds: ["t8.e1", "t9.e1"] },
+    context(cwd, [ran, compressor]), undefined,
+  );
+  const evidence = promptTextOf(request);
+  const toolRoom = 8_000 - "[completed tool result: read (error)]\n".length;
+  const expected = [
+    "[older completed facts omitted or truncated, or completed fact content omitted]",
+    '[completed tool call: read (error)]\nrequested input: {"path":"second.txt"}\nresult:\n' + resultText.slice(-toolRoom),
+    '[completed tool call: read]\nrequested input: {"path":"first.txt"}\nresult:\nFIRST RESULT',
+    "[completed tool call: read]\nrequested input: [input unknown]\nresult:\nUNKNOWN RESULT",
+    '[completed tool call: read]\nrequested input: {"path":"reused.txt"}\nresult:\nREUSED RESULT',
+    "[final assistant text, stop reason=stop]\n" + answer,
+  ].join("\n\n");
+  assert.equal(transcriptOf(evidence), expected);
+  assert.ok(result.episodeText.endsWith(expected + "\n"));
+  const observation = result.episode.observations;
+  assert.ok(observation?.stored);
+  assert.equal(observation.truncated, false);
+  assert.match(evidence, /<prior_episodes>\nt8\.e1\nt9\.e1\n<\/prior_episodes>/);
+  assert.doesNotMatch(evidence, /prior task|prior failure/);
+  assert.ok(evidence.includes(`<stored_final_answer>\n${observation.path}\ncomplete\n</stored_final_answer>`));
+  const contextSent = request as { systemPrompt: string; messages: Array<{ role: string; content: unknown[] }> };
+  assert.deepEqual(contextSent.messages.map(({ role, content }) => [role, content.length]), [["user", 1]]);
+  const sharedWriting = [
+    WRITING_STYLE_RULES.map(({ text }) => text).join(" "),
+    ...WRITING_REQUIREMENTS.map(({ text }) => `- ${text}`),
+  ].join("\n");
+  assert.ok(contextSent.systemPrompt.includes(sharedWriting));
+  assert.doesNotMatch(evidence, /## Writing|Use short, active language/);
+  assert.doesNotMatch(contextSent.systemPrompt, /FIRST RESULT|read in parallel/);
+});
+
+test("the argument allowance adds to the result allowance and counts toward the record limit", () => {
+  const recorder = createCompletedFactRecorder();
+  const long = { command: "A".repeat(4_100) };
+  const unreadable: { self?: unknown } = {};
+  unreadable.self = unreadable;
+  recorder.startTool("orphan", { command: "not completed" });
+  for (let i = 0; i < 29; i++) {
+    recorder.startTool("bulk", long);
+    recorder.addTool("bash", `REMOVE-${i}-${"x".repeat(7_900)}-END-${i}`, false, "bulk");
+  }
+  recorder.startTool("cycle", unreadable);
+  recorder.addTool("bash", "cycle result", true, "cycle");
+  recorder.startTool("bigint", { n: 1n });
+  recorder.addTool("bash", "bigint result", true, "bigint");
+  const record = recorder.freeze();
+  assert.ok(record.text.length <= 300_000);
+  assert.ok(record.text.startsWith("[older completed facts omitted or truncated, or completed fact content omitted]"));
+  assert.equal(record.text.match(/older completed facts omitted or truncated/g)?.length, 1);
+  assert.doesNotMatch(record.text, /not completed|REMOVE-0-/);
+  assert.match(record.text, /REMOVE-28-/);
+  assert.ok(record.text.includes(`requested input: ${JSON.stringify(long).slice(0, 4_000)} [input shortened]\nresult:\n`));
+  for (const result of ["cycle result", "bigint result"]) {
+    assert.ok(record.text.includes(`[completed tool call: bash (error)]\nrequested input: [input could not be read]\nresult:\n${result}`));
+  }
+  const orphan = createCompletedFactRecorder();
+  orphan.startTool("orphan", {});
+  assert.deepEqual(orphan.freeze(), { facts: [], text: "", hasFacts: false, omitted: false });
+});
+
+test("request text reports failure and stored answer status without changing the evidence", () => {
+  const task = "save results";
+  const absent = { stored: false, reason: "no-final-message", grammar: "absent" } as const;
+  const unknown = buildCompressionRequest({ task, status: "failed", observations: absent }, "evidence");
+  assert.equal(unknown.evidence, [
+    "<action_assignment>\nsave results\n</action_assignment>",
+    "<action_status>\nfailed\nThe failure reason is unknown.\n</action_status>",
+    "<prior_episodes>\nnone\n</prior_episodes>",
+    "<stored_final_answer>\nnone\n</stored_final_answer>",
+    "<transcript>\nevidence\n</transcript>",
+    "Write the episode now.",
+  ].join("\n\n"));
+  const shortened = buildCompressionRequest({
+    task, status: "ok",
+    observations: { stored: true, path: "answer.md", bytes: 1, truncated: true, grammar: "absent" },
+  }, "evidence");
+  assert.match(shortened.evidence, /<action_status>\nok\n<\/action_status>/);
+  assert.match(shortened.evidence, /<stored_final_answer>\nanswer\.md\nshortened\n<\/stored_final_answer>/);
+  assert.equal(transcriptOf(shortened.evidence), "evidence");
+  assert.match(shortened.systemPrompt, /Never present a shortened file as complete\./);
+  assert.match(shortened.systemPrompt, /Its first line gives the failure reason or says that the reason is unknown\./);
 });
 
 test("completed fact recording keeps a bounded newest suffix and one omission marker", () => {
@@ -993,13 +1118,15 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
     assert.doesNotThrow(() => tool.addTool("bulk", { content: blocks }, false));
     const toolFacts = tool.freeze();
     assert.equal(toolFacts.facts.length, 1);
-    assert.ok(toolFacts.facts[0]!.text.length <= 8_000);
+    const toolFact = toolFacts.facts[0]!;
+    const result = toolFact.text.split("\nresult:\n")[1]!;
+    assert.equal(result.length, 8_000 - "[completed tool result: bulk]\n".length);
     assert.match(toolFacts.text, /NEWEST-MULTI-BLOCK/);
     assert.doesNotMatch(toolFacts.text, /^x{100000}/);
 
     const assistantFacts = createCompletedFactRecorder();
     assert.doesNotThrow(() => assistantFacts.addAssistant(blocks, "stop"));
-    assert.ok(assistantFacts.freeze().facts[0]!.text.length <= 8_000);
+    assert.equal(assistantFacts.freeze().facts[0]!.text.length, 65_536 + "[final assistant text, stop reason=stop]\n".length);
     assert.match(assistantFacts.freeze().text, /NEWEST-MULTI-BLOCK/);
   } finally {
     Object.defineProperty(Array.prototype, "join", {
@@ -1016,7 +1143,7 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
     const frozen = zeroRoom.freeze();
     assert.equal(frozen.facts.length, 1);
     assert.ok(frozen.facts[0]!.label.length <= 7_997);
-    assert.ok(frozen.facts[0]!.text.length <= 8_000);
+    assert.equal(frozen.facts[0]!.text, `[${frozen.facts[0]!.label}]\nrequested input: [input unknown]\nresult:\n`);
     assert.doesNotMatch(frozen.facts[0]!.text, /RAW-BODY-MUST-NOT-ESCAPE/);
     assert.equal(frozen.omitted, true);
   }
@@ -1027,9 +1154,9 @@ test("completed facts bound multi-block traversal, oversized labels, and all too
   kinds.addTool("mixed", { content: [{ type: "image", data: "SECRET", mimeType: "image/png" }, { type: "text", text: "VISIBLE" }] }, false);
   const frozenKinds = kinds.freeze();
   assert.equal(frozenKinds.facts.length, 3, "empty and non-text results each record completion");
-  assert.match(frozenKinds.text, /completed tool result: empty/);
-  assert.match(frozenKinds.text, /completed tool result: image/);
-  assert.match(frozenKinds.text, /completed tool result: mixed/);
+  assert.match(frozenKinds.text, /completed tool call: empty/);
+  assert.match(frozenKinds.text, /completed tool call: image/);
+  assert.match(frozenKinds.text, /completed tool call: mixed/);
   assert.match(frozenKinds.text, /VISIBLE/);
   assert.doesNotMatch(frozenKinds.text, /AA==|SECRET/);
   assert.equal(frozenKinds.omitted, true);
@@ -1091,7 +1218,7 @@ test("ThreadManager bounds multi-block assistant event and observation capture b
     const result = await pending;
 
     const factPrefix = "[final assistant text, stop reason=stop]\n";
-    const expectedFact = `${factPrefix}${newest.slice(-(8_000 - factPrefix.length))}`;
+    const expectedFact = `${factPrefix}${newest.slice(-65_536)}`;
     assert.equal(attemptedOversizedJoin, false, "neither production assistant entry path joins the full block array");
     assert.equal(result.episode.status, "ok");
     assert.ok(result.episodeText.includes(expectedFact), "event capture persists the exact bounded newest suffix");
@@ -1168,7 +1295,7 @@ test("empty and image-only completed tools remain durable after caller cancellat
     );
     assert.equal(result.episode.status, "failed");
     assert.equal(result.thread.status, "failed");
-    assert.match(result.episodeText, new RegExp(`completed tool result: ${scenario}`));
+    assert.match(result.episodeText, new RegExp(`completed tool call: ${scenario}`));
     assert.match(result.episodeText, /worker action was cancelled/);
     if (scenario === "empty") {
       assert.doesNotMatch(result.episodeText, /completed fact content omitted/);
@@ -1191,7 +1318,7 @@ test("empty and image-only completed tools remain durable after caller cancellat
         outcomeReason: /worker action was cancelled/,
       },
       laterTask: `later ${scenario} consumer`,
-      laterContains: [new RegExp(`completed tool result: ${scenario}`), /worker action was cancelled/],
+      laterContains: [new RegExp(`completed tool call: ${scenario}`), /worker action was cancelled/],
     });
   });
 });
@@ -2432,7 +2559,8 @@ test("startup failure and cancellation order keeps the observed primary cause", 
 test("caller abort and manager disposal record cancellation without an episode", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const controller = new AbortController();
-  const aborted = fakeSession(async () => {
+  const aborted = fakeSession(async (current) => {
+    current.emit({ type: "tool_execution_start", toolCallId: "unfinished", toolName: "read", args: { path: "unfinished.txt" } });
     controller.abort();
     throw new Error("prompt stopped after abort");
   });
@@ -2875,13 +3003,8 @@ test("logical compressor retains bounded completed output for disabled, cancelle
     logicalRuntime: runtime, admission: stableAdmission, retryPolicy: { enabled: true, maxRetries: 0, baseDelayMs: 0 },
   });
   assert.equal(retainedValueReads, 1, "freeze and compression never reconvert retained raw values");
-  // The compression input equals the frozen bounded record plus the action's own
-  // diagnostics, compared by equality and not by pattern.
-  assert.equal(
-    transcriptOf(exactCompressorInput),
-    `${stableFrozen.text}\n\n[dispatch diagnostics: cancelled]`,
-    "the compressor receives exactly the frozen bounded record",
-  );
+  assert.equal(transcriptOf(exactCompressorInput), stableFrozen.text, "the compressor receives exactly the frozen bounded record");
+  assert.equal(stable.text.slice(stable.text.indexOf(stableFrozen.text)), `${stableFrozen.text}\n\n## Open Issues\ncancelled\n`);
   assert.match(exactCompressorInput, /STABLE TOOL FACT/);
   assert.match(exactCompressorInput, /-BULK-49/);
   assert.doesNotMatch(exactCompressorInput, /-BULK-0/);

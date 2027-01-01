@@ -2591,7 +2591,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T12: the retained tool fact and the accepted pair reach the durable bytes,
 		// the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained tool fact once",
 		);
@@ -2675,7 +2675,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// The pre-rewrite tool fact survives in the stable record, and the terminal
 		// cause is the cancellation.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the pre-rewrite fact is retained once after the history rewrite",
 		);
@@ -2935,7 +2935,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T12: the retained tool fact and the accepted recovery pair reach the durable
 		// bytes, the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained tool fact once",
 		);
@@ -2989,7 +2989,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		assert.equal(restoredEpisode?.effort, "max");
 		assert.match(restored.threads.get(result.thread.id)?.outcomeReason ?? "", /cancelled during session teardown/);
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);
@@ -3019,7 +3019,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T10: the completed startup fact, the refusal and the accepted pair reach the
 		// durable bytes, the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);
@@ -3063,7 +3063,7 @@ test("production ThreadManager and real Pi workers guard preflight, later-turn, 
 		// T11: both independent causes and the accepted pair reach the durable bytes,
 		// the restored snapshot and one later action's prompt.
 		assert.equal(
-			episodeBytes.match(/\[completed tool result: host_probe\]/g)?.length,
+			episodeBytes.match(/\[completed tool call: host_probe\]/g)?.length,
 			1,
 			"the stable record supplies the retained startup fact once",
 		);

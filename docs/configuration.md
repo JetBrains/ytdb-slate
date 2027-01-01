@@ -860,7 +860,10 @@ The guide also explains what happens when a route is missing or matches more tha
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-Compression sends completed worker content to provider `openai` by default.
+The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
+The default provider is `openai`.
+Arguments can contain secrets typed into a command. Slate does not redact these arguments.
+The stored episode can contain these arguments when compression fails.
 Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
 keeps the bounded uncompressed result with the existing compression-failure notice.
 Compression requests on OpenAI GPT-6-or-later routes use a context window of at least 1,050,000 tokens.
@@ -871,8 +874,9 @@ Above 272,000 input tokens, the provider bills long-context rates for the full r
 The provider accepts at most 922,000 input tokens.
 It rejects larger input, which produces the existing compression-failure notice.
 
-The 300,000-character transcript limit and 4,096-token output limit still apply.
-The task and diagnostics add input beyond the transcript limit.
+The transcript limit is 300,000 characters. The output limit is 4,096 tokens.
+The instructions, task, status and failure reason, prior episode identifiers, and stored answer reference add input outside the transcript limit.
+The request labels and final instruction also add input outside that limit.
 
 `claude-sonnet-5.5` is unused by default.
 It can be named in `router.models.include` or `router.compressor.models`.
