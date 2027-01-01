@@ -124,7 +124,7 @@ Repair proves no entry. Approval confirms no prior decision or check.
 Changed text is unproved recovery material. A hash entry there gives no identity until a new hash call agrees.
 Line and hash guarantees exclude the changed part.
 
-Do not transfer sessions, close the change or fork while the task runs.
+Do not hand off, switch sessions, close the change or fork while the task runs.
 Start the brief with the recovery stop and pending repair steps, even after a failed save. Include any inspection and first log entry still due.
 
 Slate does not enforce these rules. Task text and approval set limits. Common rules give no fixed steps. Kept-byte and complete-version guarantees cover tool writes.

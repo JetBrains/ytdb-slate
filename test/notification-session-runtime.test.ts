@@ -67,6 +67,7 @@ async function live(t: TestContext, before: ExtensionFactory, after: ExtensionFa
 			const logical = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", effort: "off", capabilityRating: 40, costRating: 40, preferredProvider: "notification-offline", providers: { "notification-offline": "main" } }] } } } });
 			const hooks = registerSlateHandoff(pi, store, () => config, () => createBaseModelTracker({ warn: assert.fail }), () => logical, events.ownReplacement);
 			registerSlateMode(pi, store, hooks, () => config, () => EMPTY_WORKER_EXTENSION_SET);
+			pi.registerCommand("fixture-replacement", { handler: async (_args, ctx) => hooks.startHandoff(ctx) });
 		}
 	};
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
@@ -155,7 +156,7 @@ test("real newSession abort wait retires an open dialog before shutdown", { time
 // Pi exposes no final cancellation event for replacements Slate did not start.
 // Idle interactive input can restore policy while a later before-handler awaits a decision.
 // This approved limit is documented, not asserted as a suppression guarantee.
-test("real cancelled /slate handoff restores dialog notifications without a submission", { timeout: 5000 }, async (t) => {
+test("real cancelled /fixture-replacement restores dialog notifications without a submission", { timeout: 5000 }, async (t) => {
 	let decisions = 0, inputs = 0;
 	const f = await live(t, () => {}, (pi) => {
 		pi.on("session_before_switch", () => { decisions++; return { cancel: true }; });
@@ -163,7 +164,7 @@ test("real cancelled /slate handoff restores dialog notifications without a subm
 	}, { handoff: true });
 	const session = f.runtime.session;
 	await session.extensionRunner.emit({ type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm", title: "old dialog" });
-	await within(session.prompt("/slate handoff"));
+	await within(session.prompt("/fixture-replacement"));
 	assert.equal(decisions, 1); assert.equal(inputs, 0); assert.equal(f.runtime.session, session);
 	await f.flush(); assert.equal(f.delivered.length, 0, "old dialog cannot return");
 	await session.extensionRunner.emit({ type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm", title: "new dialog" });
@@ -300,7 +301,7 @@ test("a second Slate handoff owns its real idle wait before any replacement even
 			return { cancel: true };
 		});
 	}, { handoff: true });
-	const session = f.runtime.session, first = session.prompt("/slate handoff");
+	const session = f.runtime.session, first = session.prompt("/fixture-replacement");
 	let running: Promise<void> | undefined, second: Promise<void> | undefined;
 	try {
 		await within(firstEntered.promise);
@@ -308,7 +309,7 @@ test("a second Slate handoff owns its real idle wait before any replacement even
 		assert.equal(session.isStreaming, true);
 		const realWait = session.waitForIdle;
 		t.mock.method(session, "waitForIdle", function (this: typeof session) { waitEntered.resolve(); return realWait.call(this); });
-		second = session.prompt("/slate handoff"); await within(waitEntered.promise);
+		second = session.prompt("/fixture-replacement"); await within(waitEntered.promise);
 		assert.equal(decisions, 1, "the second request has not emitted session_before_switch");
 		firstGate.resolve(); await within(first);
 		assert.equal(session.isStreaming, true, "the second request still awaits the real agent run");
@@ -342,7 +343,7 @@ test("streaming Slate handoff stays suspended across idle input until its result
 	let handoff: Promise<void> | undefined;
 	try {
 		await within(runEntered.promise); assert.equal(session.isStreaming, true);
-		handoff = editor.onSubmit("/slate handoff");
+		handoff = editor.onSubmit("/fixture-replacement");
 		blockRun = false; runGate.resolve(); await within(entered.promise);
 		await editor.onSubmit("next human prompt"); await within(mainLoop); await f.flush();
 		assert.equal(resolved, false); assert.equal(f.delivered.length, 0);
@@ -367,7 +368,7 @@ test("cancelled Slate handoff cannot restore while editor /new remains pending",
 	const mainLoop = (async () => { await session.prompt(await ui.getUserInput()); })();
 	const pending = editor.onSubmit("/new");
 	try {
-		await within(entered.promise); await editor.onSubmit("/slate handoff"); await within(mainLoop);
+		await within(entered.promise); await editor.onSubmit("/fixture-replacement"); await within(mainLoop);
 		assert.equal(decisions, 2); assert.equal(inputs, 0); assert.equal(firstResolved, false);
 		await dialog(session, "pending /new"); await f.flush(); assert.equal(f.delivered.length, 0);
 		await dialogEnd(session, "pending /new");
@@ -389,7 +390,7 @@ test("reverse overlap retains foreign suspension after the Slate request cancels
 	}, { handoff: true });
 	const session = f.runtime.session, { editor, ui } = editorHost(f);
 	const mainLoop = (async () => { await session.prompt(await ui.getUserInput()); })();
-	await editor.onSubmit("/slate handoff");
+	await editor.onSubmit("/fixture-replacement");
 	try {
 		await within(entered.promise); await within(editor.onSubmit("/new")); assert.equal(decisions, 2);
 		gate.resolve(); await within(mainLoop);
@@ -409,7 +410,7 @@ for (const earlier of ["delay", "cancel"] as const) {
 				return earlier === "cancel" ? { cancel: true } : undefined;
 			});
 		}, (pi) => { pi.on("session_before_switch", () => ({ cancel: true })); }, { handoff: true });
-		const session = f.runtime.session, pending = session.prompt("/slate handoff");
+		const session = f.runtime.session, pending = session.prompt("/fixture-replacement");
 		try {
 			await within(entered.promise); gate.resolve(); await within(pending);
 			assert.equal(f.runtime.session, session);
@@ -421,7 +422,7 @@ for (const earlier of ["delay", "cancel"] as const) {
 test("proceeding Slate handoff retires old waits and starts successor policy", { timeout: 5000 }, async (t) => {
 	const f = await live(t, () => {}, () => {}, { handoff: true }), outgoing = f.runtime.session;
 	await dialog(outgoing, "old dialog");
-	await within(outgoing.prompt("/slate handoff")); assert.notEqual(f.runtime.session, outgoing);
+	await within(outgoing.prompt("/fixture-replacement")); assert.notEqual(f.runtime.session, outgoing);
 	await f.flush(); assert.equal(f.delivered.length, 1, "only the successor's completed kickoff run notifies");
 	assert.match(f.delivered[0]!.body, /provider original/);
 	f.delivered.length = 0;
@@ -439,7 +440,7 @@ test("foreign proceed fences a late cancelled Slate handoff", { timeout: 5000 },
 	}, { handoff: true });
 	const outgoing = f.runtime.session, { editor, ui } = editorHost(f);
 	const mainLoop = (async () => { await outgoing.prompt(await ui.getUserInput()); })();
-	await editor.onSubmit("/slate handoff");
+	await editor.onSubmit("/fixture-replacement");
 	try {
 		await within(entered.promise); await within(editor.onSubmit("/new"));
 		assert.equal(shutdowns, 1); assert.notEqual(f.runtime.session, outgoing);
@@ -490,7 +491,7 @@ for (const origin of ["inside", "outside"] as const) {
 			});
 		}, { handoff: true });
 		const session = f.runtime.session; await within(session.prompt("/capture"));
-		const handoff = session.prompt("/slate handoff");
+		const handoff = session.prompt("/fixture-replacement");
 		try {
 			await within(entered.promise); if (origin === "outside") schedule();
 			await within(foreignEntered.promise); assert.equal(decisions, 2);
@@ -545,7 +546,7 @@ test("Slate handoff restores after an exception before teardown", { timeout: 500
 		throw new Error("fixture before teardown");
 	});
 	await dialog(session, "old dialog");
-	await within(session.prompt("/slate handoff"));
+	await within(session.prompt("/fixture-replacement"));
 	assert.equal(teardown.mock.callCount(), 1); assert.equal(f.runtime.session, session);
 	await f.flush(); assert.equal(f.delivered.length, 0);
 	await dialog(session, "after exception"); await f.flush(); assert.equal(f.delivered.length, 1);
@@ -557,7 +558,7 @@ for (const operation of ["shutdown", "reload"] as const) {
 		const f = await live(t, () => {}, (pi) => {
 			pi.on("session_before_switch", async () => { entered.resolve(); await gate.promise; return { cancel: true }; });
 		}, { handoff: true });
-		const session = f.runtime.session, pending = session.prompt("/slate handoff");
+		const session = f.runtime.session, pending = session.prompt("/fixture-replacement");
 		try {
 			await within(entered.promise);
 			if (operation === "shutdown") await f.runtime.dispose();

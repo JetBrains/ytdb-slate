@@ -182,7 +182,7 @@ test("real factory observes input before paused refusal and bash before later ha
 	const before = activity.mock.callCount();
 	await f.emit("input", { source: "interactive", text: "private prompt" });
 	assert.equal(activity.mock.callCount(), before + 1);
-	assert.match(f.notices.at(-1)!, /input rejected/);
+	assert.match(f.notices.at(-1)!, /Input rejected/);
 	f.pi.on("user_bash", () => { assert.equal(activity.mock.callCount(), before + 2); return { result: {} } as any; });
 	await f.emit("user_bash", { command: "private shell command", excludeFromContext: true });
 	await f.emit("session_shutdown");

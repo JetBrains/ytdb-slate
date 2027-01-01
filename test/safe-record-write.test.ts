@@ -275,7 +275,7 @@ function checkWorkerReference(reference: string, common: string, recovery: strin
 	for (const [source, rule] of [
 		[common, "Creation uses any available logged/approval source hash as expected."],
 		[common, "Before edits or evidence use, check and log the agreed full hash with `slate_log hash` for files directly in the current change folder."],
-		[common, "For permitted sources outside it, a record-only worker checks the reported hash."],
+		[common, "For allowed external sources, a record-only worker checks the reported hash."],
 		[recovery, "A logged interrupted edit stays an edit even when the destination vanishes."],
 	]) {
 		requireRules(source!, [rule!]);

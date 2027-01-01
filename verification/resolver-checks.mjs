@@ -1495,8 +1495,6 @@ try {
 		const openChange = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}` };
 		const linkedChange = { ...openChange, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
 		const dogText = await doctrine(dogExtensions, () => dogRuntime, true, dogConfig);
-		const resetOnly = { workflow: { inSessionHandoff: true } };
-		const allWithReset = { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true, inSessionHandoff: true } };
 		const rendered = {
 			prompt: metrics(activeRuntime.promptText()),
 			trusted: metrics(await doctrineFor()),
@@ -1513,24 +1511,16 @@ try {
 			maximalOpen: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, openChange)),
 			maximalLinked: metrics(await doctrine(capped, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, linkedChange)),
 			dogfood: metrics(dogText),
-			reset: metrics(await doctrine(EMPTY_EXT, () => activeRuntime, true, resetOnly)),
-			untrustedReset: metrics(await doctrine(EMPTY_EXT, () => activeRuntime, false, resetOnly)),
-			maximalReset: metrics(await doctrine(capped, () => activeRuntime, true, allWithReset)),
-			linkedReset: metrics(await doctrine(capped, () => activeRuntime, true, allWithReset, linkedChange)),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13473, lines: 79, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13543, lines: 80, paths: 6 },
-			extensions: { portable: 14820, lines: 89, paths: 5 }, allTails: { portable: 14890, lines: 90, paths: 6 },
-			followUp: { portable: 14894, lines: 90, paths: 5 }, routing: { portable: 14873, lines: 90, paths: 5 },
-			draftFollowUp: { portable: 14964, lines: 91, paths: 6 }, draftRouting: { portable: 14939, lines: 91, paths: 6 },
-			followUpRouting: { portable: 14947, lines: 91, paths: 5 }, maximal: { portable: 15013, lines: 92, paths: 6 },
-			maximalOpen: { portable: 15211, lines: 93, paths: 6 }, maximalLinked: { portable: 15441, lines: 95, paths: 6 },
-			dogfood: { portable: 15629, lines: 117, paths: 6 },
-			reset: { portable: 13506, lines: 79, paths: 5 },
-			untrustedReset: { portable: 2707, lines: 33, paths: 4 },
-			maximalReset: { portable: 15046, lines: 92, paths: 6 },
-			linkedReset: { portable: 15474, lines: 95, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13506, lines: 79, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13576, lines: 80, paths: 6 },
+			extensions: { portable: 14853, lines: 89, paths: 5 }, allTails: { portable: 14923, lines: 90, paths: 6 },
+			followUp: { portable: 14927, lines: 90, paths: 5 }, routing: { portable: 14906, lines: 90, paths: 5 },
+			draftFollowUp: { portable: 14997, lines: 91, paths: 6 }, draftRouting: { portable: 14972, lines: 91, paths: 6 },
+			followUpRouting: { portable: 14980, lines: 91, paths: 5 }, maximal: { portable: 15046, lines: 92, paths: 6 },
+			maximalOpen: { portable: 15244, lines: 93, paths: 6 }, maximalLinked: { portable: 15474, lines: 95, paths: 6 },
+			dogfood: { portable: 15662, lines: 117, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1549,9 +1539,7 @@ try {
  "draft plus deferred issues and capped workers", "draft plus routing recommendations and capped workers",
  "deferred issues plus routing recommendations and capped workers", "canonical maximal baseline with all workflow options",
  "maximal baseline with an open change", "maximal baseline with source and legacy root log",
- "dogfood `.pi/slate.json` with three extension units, the issue rule and project review",
- "trusted shipped-default doctrine with same-session reset", "untrusted doctrine without a home configuration file",
- "canonical maximal baseline with same-session reset", "maximal baseline with source, legacy root log and same-session reset"];
+ "dogfood `.pi/slate.json` with three extension units, the issue rule and project review"];
  const budget = readFileSync(join(REPO, "docs", "context-budget.md"), "utf8");
  return Object.values(rendered).every(({ paths, portable, lines }, index) =>
  budget.includes(`| ${labels[index]} | ${paths} | ${portable.toLocaleString("en-US")} | ${lines} |`));
@@ -1590,15 +1578,14 @@ try {
 		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workflow: { followUpIssues: true, routingRecommendations: true } }, change);
 		const routing = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, routingRecommendations: true } }, change);
 		const deferred = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
-		const reset = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true, inSessionHandoff: true } }, change);
 		const overExtensions = { units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: 88 }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] };
 		const over = await doctrine(overExtensions, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
-		const publishedResetSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
-			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition with same-session reset \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
+		const publishedMaximalSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
+			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
 			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
 		});
-		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units, { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units.map((unit, index) => index ? unit : { ...unit, tools: unit.tools.map((tool, i) => i ? tool : { ...tool, description: tool.description.slice(16) }) }), { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
 		const wholeAt = await whole(labelAt);
@@ -1608,13 +1595,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 13 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27505 && portable(featureOffTight) === 27579 && portable(routingWithoutDrafts) === 27488 && portable(routingWithFollowUp) === 27562 && portable(routing) === 27554 && portable(deferred) === 27628 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27538 && portable(featureOffTight) === 27612 && portable(routingWithoutDrafts) === 27521 && portable(routingWithFollowUp) === 27595 && portable(routing) === 27587 && portable(deferred) === 27661 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["verified reset composition fits the whole-doctrine ceiling", portable(reset) === 27661 && reset.split("\n").length === 95 && portable(reset) <= DOCTRINE_LIMITS.maximalChars, portable(reset)],
-			["published reset sizes match the live render", publishedResetSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(reset)), publishedResetSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33115 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 27661 && deferred.split("\n").length === 95 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33148 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1687,7 +1674,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 1397;
+		const fullPromptAllowance = 1430;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -1710,12 +1697,8 @@ try {
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
 				const after = await doctrine(extensions, () => newRuntimes[index], trusted, config, { ...change, paused });
-				const resetConfig = { ...config, workflow: { ...config.workflow, inSessionHandoff: true } };
-				const reset = await doctrine(extensions, () => newRuntimes[index], trusted, resetConfig, { ...change, paused });
-				for (const [inSessionHandoff, text, allowance] of [[false, after, fullPromptAllowance], [true, reset, 1430]]) {
-					if (!compare(before, text, trusted, allowance).every(Boolean)) failures.push({ inSessionHandoff, options, trusted, runtime: index, change, paused, perspective, optional });
-				}
-				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, 1396)[0];
+				if (!compare(before, after, trusted).every(Boolean)) failures.push({ options, trusted, runtime: index, change, paused, perspective, optional });
+				rejectsSmallerAllowance ||= trusted && !compare(before, after, true, fullPromptAllowance - 1)[0];
 				if (index === 4) fixedCount++;
 				else count++;
 			}
@@ -1766,7 +1749,7 @@ try {
 	await section("doctrine-original-base", async () => {
 		// Either active check needs the shared reference. Both exclusions avoid its work.
 		const result = EXCLUDABLE.every((id) => EXCLUDED.has(id)) ? undefined : await originalDoctrineResults();
-		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs per flag state fit the portable allowance and preserve prefix counts and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
+		check("doctrine-original-base", result?.count === 7680 && result.fixedCount === 1920 && result.failures.length === 0, "7,680 original-base pairs and 1,920 fixed-project pairs fit the portable allowance and preserve prefix counts and raw reductions at two install lengths", result && { count: result.count, fixedCount: result.fixedCount, failures: result.failures });
 		checkAll("doctrine-original-controls", "independent reference, matrix, and growth controls reject their counterexamples", result?.controls ?? []);
 	});
 	await section("doctrine-p14", async () => {
@@ -2974,7 +2957,7 @@ Repair bypasses no halt, user note, check, gate or acceptance.`);
 			const acceptsPhaseHandoff = ({ count, endCount, text }, expected) =>
 				count === 1 && endCount === 1 && text === expected;
 			const phaseHandoff = resolvePhaseHandoff(workflow);
-			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track and before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Worker dispatch and \`slate_log\` stay enabled. Save and verify typed \`handoff\` entries in order: active subtree log if present, then root log. For a review-fix subtree, use the affected code track's existing records. Name any required subtree entry in the root entry. Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. After the boundary, the orchestrator performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. ::tw-boundary-route At a mandatory boundary, the handoff purpose is \`track-boundary\`, or \`post-check\` after a post-check change. With \`workflow.inSessionHandoff\` on, the orchestrator calls \`handoff\` with that purpose. With the setting off, the orchestrator requests \`/slate handoff\` with the matching purpose option from the user. See [Fresh-session entry](safety-and-trust.md#fresh-session-entry). ::tw-boundary-gate At a mandatory boundary, the orchestrator pauses dispatch until transfer. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. If pi refuses the reset because the history is short, the orchestrator proceeds. ::tw-boundary-record The orchestrator records each purpose and outcome separately, including failure, cancellation and short-history refusal. On resume, it reuses recorded transfers and refusals. ::tw-boundary-proof With \`workflow.inSessionHandoff\` on, a verified reset in the same session completes the transfer, including a hard handoff. The orchestrator reads the reset message and its \`handoff\` entry saved before the reset. It records the transfer for the boundary that this entry names. A purpose label, a saved entry or a tool acceptance alone proves no transfer. With the setting off, only a replacement session completes the transfer. A handoff grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
+			const expectedPhaseHandoff = normalizeText(`For a multi-track change, handoff is mandatory at the start of each design track and before each code track's implementation. A design track plans a nested change before implementation. The design-track boundary precedes research, expansion, and design work. The code-track boundary follows all required planning and pre-implementation gates. These include confirmation, scope-exception decisions, applicable design gates, and enabled draft creation. Worker dispatch and \`slate_log\` stay enabled. Save and verify typed \`handoff\` entries in order: active subtree log if present, then root log. For a review-fix subtree, use the affected code track's existing records. Name any required subtree entry in the root entry. Brief after verified saves. On failed or unverified save, give a failure brief and write no further handoff entry. Complete the prior ordinary track package and required acceptance before the next ordinary track boundary, except for a recorded permitted dependency pause. A subtree under that pause does not block the named unfinished sibling dependency's boundary until the recorded resume condition holds. Use [recursive-workflow.md](recursive-workflow.md) § Dependency order and pauses for the pause conditions. The paused subtree's package and acceptance stay pending and still block its own completion. Complete requested fixes and blocking acceptance before the marker, state save, and handoff. Save the prior package's assessment of effects on upcoming tracks. Single-track changes are exempt. If one later splits, accept its initial package and fixes before the marker, save, and first handoff, before the next track. After the boundary, the orchestrator performs Resume reconciliation, then a short pre-track check of the design or intention. Use reconciled records and the prior package's assessment, or completed planning records for the first track. Settle facts and applicable answers before asking unresolved questions. Record the track, design or intention version, source state, decisions, and gates. Reuse the check while those inputs apply, even after another handoff. New evidence reopens only the affected part. A meaningful design or intention change requires its decisions and gates, revised records, then a second handoff before implementation. Finishing a required gate, confirming an answer, or rewording unchanged meaning adds no handoff. Further substantive changes follow the same rule. ::tw-boundary-route At a mandatory boundary, the handoff purpose is \`track-boundary\`, or \`post-check\` after a post-check change. The orchestrator calls \`handoff\` with that purpose. See [Handoff](safety-and-trust.md#handoff). ::tw-boundary-gate At a mandatory boundary, the orchestrator pauses dispatch until transfer. Cancellation, failure, and \`/slate resume\` do not satisfy the boundary. If pi refuses the reset because the history is short, the orchestrator proceeds. ::tw-boundary-record The orchestrator records each purpose and outcome separately, including failure, cancellation and short-history refusal. On resume, it reuses recorded transfers and refusals. ::tw-boundary-proof A verified reset completes the transfer, including a hard handoff. The orchestrator reads the reset message and its \`handoff\` entry saved before the reset. It records the transfer for the boundary that this entry names. A purpose label, a saved entry or a tool acceptance alone proves no transfer. A handoff grants no acceptance. Same-track fix rounds and review-fix children add no boundary or acceptance. Budget and user-requested handoffs keep their purposes. This workflow rule has no automated runtime enforcement.`);
 			const handoffBegin = "<!-- multi-track-handoff:begin -->";
 			const handoffEnd = "<!-- multi-track-handoff:end -->";
 			const sampleHandoff = (body) => `${handoffBegin}\n${body}\n${handoffEnd}`;
@@ -3588,12 +3571,12 @@ Use its § Session handoff and the research log for ownership.`);
 			const resumeOrderExpected = normalizeText(`Resume in this fixed order: 1. Read the initial request and latest state summary. Before relying on a summary, check that its named subtree entry exists. An older summary without a subtree reference still resumes under its recorded workflow. 2. Read later decisions and the active subtree's records. When the summary names an existing current implementer report, read it there. Use [recursive-workflow.md](recursive-workflow.md) § Resume and folder forks for tree reconciliation and read-only source boundaries. Before resuming a paused subtree, read its typed \`decision\` entry in the owning parent research log. Check that its unfinished sibling dependency has completed and its recorded resume condition holds. Confirm the decision records a boundary between code-track ranges, with no open range. A status entry alone authorizes neither pause nor resume. 3. Inspect marker commits and the current branch state. 4. Reconcile the declared file list, track table, coverage register, proved focus areas, risk record, and live diff. 5. Re-run any stale precondition check. 6. Apply the user-decision reuse rule before asking any question. 7. Continue only after answering: **What changed since the last state summary, and does it change focus, scope, or required gates?** A mismatch pauses work. Reconcile it in the log. Use marker commits and Git history as boundary authority. The track table is display-only.`);
 			const recursiveRecordUnits = [
 				{ id: "identifiers-ranges", source: commonRecords, start: "## Identifiers, code ranges, and design markers", extract: headingUnit("## Identifiers, code ranges, and design markers"), expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "0b60db228057e84aa5069f444e3c254569c5aea24abd0f48e91348fd3f33b0c5" },
-				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "953d25a6c6cf11abdf8fc12aeea4db0223480331fb6c199e507c9e87ac0e5fc7" },
+				{ id: "tool-records-and-recovery", source: commonRecords, start: "## Manual records and safe writes", extract: headingUnit("## Manual records and safe writes"), expected: "53f95a23ceb7f81ab37ba2278eabbef714614744fc45d09dbf7529af50cdc38c" },
+				{ id: "resume-forks", source: recursive, start: "## Resume and folder forks", extract: headingUnit("## Resume and folder forks"), expected: "578d4012396ca5d3c57ff1005f885777aace5c94955250e7afedc4d07ffbf695" },
 				{ id: "handoff-pointer", source: recursive, start: "## Handoff boundaries", extract: headingUnit("## Handoff boundaries"), expected: "225c24f843fa607d5ebfd489e574e16641953dab064546450ea0082463bf48d0" },
 				{ id: "marker-identity", source: workflow, extract: markedUnit("marker-identity-policy"), expected: "ae24e23298695b323c803f31515c87ee8de5777cd0b0a13dba90d747c9df4308" },
 				{ id: "resume-order", source: workflow, start: "## Resume order and reconciliation", extract: headingUnit("## Resume order and reconciliation"), expected: recordDigest(resumeOrderExpected) },
-				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "009e4c19e18a4efeb54bf62f2daadb8cf16ff539deaac27acace9c83d7be7ebd" },
+				{ id: "general-handoff", source: workflow, start: "### Handoff summary", extract: headingUnit("### Handoff summary"), expected: "058efa133e1b163abd5e6ce82cf15a14eb4818799be1410797c9177152f7f680" },
 				{ id: "closed-range-feedback", source: workflow, start: "### Closed-range corrections", extract: headingUnit("### Closed-range corrections"), expected: "f9939b6a7844c8653525c3a50dd043adee26ebbf4b99d322b95ef3e2a3ec65fd" },
 			];
 			const acceptsRecordUnit = (unit, source) => {
@@ -3604,7 +3587,7 @@ Use its § Session handoff and the research log for ownership.`);
 			// Independent digests protect both common record regions.
 			commonUnits = [
 				{ id: "identifiers", start: "## Identifiers, code ranges, and design markers", expected: "0d995abc7711561bde6f3b397106a7c4957559453f5d45320352cfd1bfc52ffb" },
-				{ id: "records", start: "## Manual records and safe writes", expected: "0b60db228057e84aa5069f444e3c254569c5aea24abd0f48e91348fd3f33b0c5" },
+				{ id: "records", start: "## Manual records and safe writes", expected: "53f95a23ceb7f81ab37ba2278eabbef714614744fc45d09dbf7529af50cdc38c" },
 			];
 			const matchesRecordRegions = (units, resolve, fingerprint) => units.every(({ start, expected }) => {
 				const region = resolve(start);
@@ -3652,7 +3635,7 @@ Use its § Session handoff and the research log for ownership.`);
 			};
 			privacyHeading = "### Design authority and privacy";
 			const commonHeadings = [...commonUnits.map(({ start }) => start), privacyHeading];
-			const completeCommonDigest = "118f2203bad1ea80ac48b7ef3d28bd48b9d854c11a5cd33a933deb5a78254c51";
+			const completeCommonDigest = "7e7200b4c449732d85347c8d1c3f9c822920f62f5e93afecc06722a194eef85a";
 			const completeDigest = (source) => createHash("sha256").update(source).digest("hex");
 			const acceptsCompleteDocument = (source, expected) => completeDigest(source) === expected;
 			const sampleCommon = `# Palette\n\n${sampleRegionSource(-1)}\n`;
@@ -3685,7 +3668,7 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["fabricated pointers reject a late paragraph", latePointerFailures.length === 0, latePointerFailures],
 				["outside-region edits preserve the pointer expectations", acceptsNestedPointers(`${recursive}\n## Outside pointer control\nUnrelated text.\n`), "outside control"],
 			]);
-			const completeNestedDigest = "befd02c4435b189530806cf9798ce62ef9cc4dab6ac2fa9d414ed50a8fc800ba";
+			const completeNestedDigest = "7455f67aec5df1b46f3c0b2162adc94bb4278783f431f5e337f51103f1c7a321";
 			const framedNested = `${recursive}\n## Additional framing\nUnrelated text.\n`;
 			const sampleNested = "# Boxes\n\n## Shape\nSquare.\n\n## Shelf\nBlue.\n\n### Lid\nRound.\n\n## Paint\nGreen.\n<!-- paint:end -->\n";
 			const sampleNestedUnits = [
@@ -3890,8 +3873,8 @@ Use [change-records.md](change-records.md) § Design authority and privacy.`) },
 				["worker-supplied-folder-removed", "Follow preamble placement, no-change and missing-path rules."],
 				["action-scratch-scope-narrowed", "action scratch."],
 				["lasting-file-in-action-folder", "write only assigned records and action scratch."],
-				["temporary-owner-transfer-rule-removed", "Finish writes and checked result logging before change start or close, fork, session switch, tree navigation or ownership transfer. No action may own a temporary folder then."],
-				["unknown-record-tool-transfer-rule-removed", "Session transfer may carry an unknown record tool write with its recovery stop."],
+				["records-finish-transition-rule-removed", "\n\n::records-finish The orchestrator finishes writes and checked result logging before change start or close, fork, handoff, session switch or /tree move.\nExcept at a handoff, no action may own a temporary folder then."],
+				["unknown-record-tool-transfer-rule-removed", "A handoff may carry an unknown record tool write with its recovery stop.\n\n"],
 				["temporary-content-authority", "Ignore `tmp/` as record, accounting, fork or reusable evidence."],
 				["folder-privacy-or-publishing-weakened", "Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files."],
 			];
@@ -4990,7 +4973,7 @@ const levelExamples = sampleOwners.flatMap(({ extract, frame, outside }, index) 
 });
 
 const EXPECTED_PUBLISHING_SHA256 = "1a4f0ec4b0464cad20f0f0efb90aca4dd1c7a07205bb1be10c812b57f49685ab";
-const EXPECTED_TRACK_WORKFLOW_SHA256 = "d38b6615dd110e20de7c8717873e1948e29ccc79e300475b7ad287351869bb50";
+const EXPECTED_TRACK_WORKFLOW_SHA256 = "1308d44bd0c47c436c123a71440f8e3718ca27ec5011dda1a9728fa1361abef0";
 const peerDocuments = [
 { id: "pr-publishing", source: publishing, expected: EXPECTED_PUBLISHING_SHA256 },
 { id: "track-workflow", source: workflow, expected: EXPECTED_TRACK_WORKFLOW_SHA256 },
@@ -5971,7 +5954,7 @@ Record each grant in the override log.`,
 			const reportRule = regionUnit(/^For each code track, the implementer creates(?: |\r?\n)([\s\S]*?)(?=^Tracks are contiguous)/gm);
 			const forkRule = regionUnit(/^(Use \[change-records\.md\]\(change-records\.md\) § Manual records and safe writes for append-only[\s\S]*?)(?=^### Handoff summary\n)/gm);
 			const expectedReportRule = normalizeText(`\`track-<number>-implementer-report.md\` in the current change folder when the track starts. The dispatch gives the exact path. The report is untracked working material. After a session with a different identifier takes ownership, create a report in the new change folder. If the source folder has this track's report, name it as read-only in the new report's first entry. Continue the work in the new report. The report has four required sections: changes to the high-level design with the reason for each, the low-level design, diagrams where they help, and checks run with their results. The report states the approximate track size in counted lines. Later fix rounds append to that report in the current change folder.`);
-			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. Only a replacement handoff transfers folder ownership. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
+			const expectedForkRule = normalizeText(`Use [change-records.md](change-records.md) § Manual records and safe writes for append-only logs, reports, corrections and checks. The orchestrator uses [record-write-recovery.md](record-write-recovery.md) for retry inspection. Slate checks the folder chain when it creates the change. Keep all manual records and leftover temporary files untracked and visible in repository status. Do not add them to an ignore file or a pull request. Reviewer access follows [review-rules.md](review-rules.md) § Reviewer input contract. Use the common record rules for supplied action folders and temporary-reader exclusions. Never overwrite a record from a stale in-memory copy. When a session adopts a change owned by a different Pi session identifier, Slate starts a new folder. Its log first names the direct source folder as a read-only earlier log. Each source log's first entry links to its own source. Follow those links to read the full history. The source remains in place without copying. A resume or reload with the same identifier continues the current folder. A /tree move to parent history with a different owner creates a new folder on reload. A handoff reset keeps the session and the folder owner. Only adoption of an older saved replacement handoff transfers folder ownership. If folder allocation fails, Slate saves no open change and reports the failure. If that save fails, Slate reports it too. A legacy root \`research-log.md\` remains read-only. Only the user deletes a delivered or abandoned change folder.`);
 			const matchesLateRules = (report, fork, expectedReport, expectedFork) =>
 				report.count === 1 && fork.count === 1 && normalizeText(report.text) === expectedReport && normalizeText(fork.text) === expectedFork;
 			const acceptsLateRules = (source, expectedReport = expectedReportRule, expectedFork = expectedForkRule, readReport = reportRule, readFork = forkRule) =>
