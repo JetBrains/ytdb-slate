@@ -863,9 +863,8 @@ Ordinary Sol 6.2 keeps effort `high`.
 The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
-The stored episode can contain these arguments when compression fails.
-Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
-keeps the bounded uncompressed result with the existing compression-failure notice.
+An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
+With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
 Compression requests on OpenAI GPT-6-or-later routes use a context window of at least 1,050,000 tokens.
 A larger registered window is kept. Only the compression request model changes.
 Worker sessions, the main session, registry entries, prices, cost tiers and route identity stay unchanged.

@@ -1972,7 +1972,9 @@ test("worker observations retain a completed review after cancellation of an inc
 			} else {
 				assert.equal(result.thread.outcomeReason, "worker action was cancelled");
 				assert.ok(header.includes("> failure: worker action was cancelled"));
-				assert.match(episodeBytes, /\[final assistant text, stop reason=stop\]\nNo findings\.\n\n## Open Issues\nworker action was cancelled\n$/);
+				assert.match(episodeBytes, /\n\n## Open Issues\nworker action was cancelled\n\n## Intent\n/);
+				assert.match(episodeBytes, /\[final assistant text, stop reason=stop\]\nNo findings\.\n$/);
+				assert.equal(episodeBytes.match(/^## Open Issues$/gm)?.length, 1);
 				assert.doesNotMatch(episodeBytes, /Connection error\.|summarize the completed review/);
 				assert.deepEqual(observationBytes, Buffer.from("No findings."));
 				assert.equal(hasZeroFindings(observationBytes.toString("utf8")), true);

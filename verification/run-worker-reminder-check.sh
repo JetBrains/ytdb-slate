@@ -502,7 +502,15 @@ const expectedStops = ["toolUse", "toolUse",
 const ordinaryMarkers = [overflowFailed ? overflowDiagnostic : answerMarker, "ALPHA_CANARY_RESULT", "BETA_CANARY_RESULT"];
 const episodeFindings = episodeText.match(/^## Key Findings\n([\s\S]*?)\n\n## Steps$/m)?.[1];
 const compressorContext = compressorCalls[0]?.context;
+const compressorSystemMessages = compressorContext?.messages.filter(message => message.role === "system") ?? [];
 const compressorEvidence = compressorContext?.messages.filter(message => message.role !== "system");
+let sharedWritingSeen = false;
+const systemMessagesClean = compressorSystemMessages.every(message => {
+  const hasSharedWriting = !sharedWritingSeen && message.content.includes(expectedWriting);
+  sharedWritingSeen ||= hasSharedWriting;
+  const text = hasSharedWriting ? message.content.replace(expectedWriting, "") : message.content;
+  return !containsReminder(text) && !containsReminder(message.customType ?? "");
+});
 const compressorMessage = compressorEvidence?.length === 1 && compressorEvidence[0].role === "user" ? compressorEvidence[0] : undefined;
 const result={
   extraChecks,
@@ -564,7 +572,8 @@ const result={
     !compressorMessage.content.includes("WORKER_HISTORY_SUMMARY_51c824") &&
     !/LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(compressorMessage.content) &&
     ordinaryMarkers.every(marker => compressorMessage.content.includes(marker)) &&
-    compressorContext.systemPrompt?.includes(expectedWriting),
+    compressorContext.systemPrompt?.includes(expectedWriting) &&
+    !containsReminder(compressorContext.systemPrompt.replace(expectedWriting, "")) && systemMessagesClean,
   episodeClean:typeof episodeFile==="string"&&/^runtime-\d{8}T\d{6}Z-[0-9a-f]{32}\/episodes\/t\d+\.e1\.md$/.test(episodeFile.slice((project+"/.pi/slate/").length))&&episodeFile.startsWith(project+"/.pi/slate/")&&episodeText.length>0&&
     !containsReminder(episodeText) && !/LONG_THREAD_CANARY|STEP_CANARY_|Step received\.|slate_step/.test(episodeText) && episodeFindings === ordinaryMarkers.map(marker => "- " + marker).join("\n"),
   configBoundary:JSON.stringify(config.workerExtensions)===(profile === "normal" || profile === "model" || defaultCadence ? '[]' : '["reminder-startup-probe[.]mjs$"]')&&config.cacheKeyEnabled===false&&
@@ -648,7 +657,7 @@ if [ "$OBSERVATION" = 1 ]; then
   else report observation-bytes FAIL "the stored observation or its recorded byte count differs"; fi
 fi
 if truev silentLossClean;then report silent-loss PASS "the delivered reminder produces no false reminder-miss warning";else report silent-loss FAIL "the delivered reminder or returned warnings are inconsistent";fi
-if truev compressorClean;then report compressor-input PASS "the compressor received shared writing rules and clean evidence";else report compressor-input FAIL "the compressor request lacks shared rules or ordinary markers, or the evidence includes a reminder, summary or step";fi
+if truev compressorClean;then report compressor-input PASS "the compressor received shared writing rules and a request without reminders";else report compressor-input FAIL "the compressor request lacks shared rules or ordinary markers, or includes a reminder, summary or step";fi
 if truev episodeClean;then report durable-episode PASS "the saved episode body contains the expected compressor findings and no automatic reminder";else report durable-episode FAIL "the saved episode is missing, lacks the expected findings, or includes a reminder";fi
 if truev configBoundary;then report config-boundary PASS "the expected extension allowlist and cacheKeyEnabled:false did not prevent delivery";else report config-boundary FAIL "the required scratch config boundary or delivery proof is missing";fi
 if truev hostSuccess;then report host-completion PASS "the orchestrator received the thread result and returned its fixed marker";else report host-completion FAIL "the orchestrator completion marker is missing";fi

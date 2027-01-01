@@ -524,6 +524,7 @@ Re-run it after these changes:
 - Configuration source merging or permission checks for worker writing in `extension/config.ts`.
 - Completed-turn input, observation capture, action-slice detection, warning delivery or compression filtering in `extension/threads.ts`.
 - Shared writing forms or cadence validation in `extension/writing-reminder.ts` or `extension/writing.ts`.
+- Compressor instructions or request layout in `extension/episodes.ts`.
 - Custom-message or steer semantics.
 - `verification/run-worker-reminder-check.sh` or `verification/worker-reminder-canary.ts`.
 - The pi pin, RPC shape, provider-evidence shape or JSON Lines shape.

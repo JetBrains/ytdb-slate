@@ -162,9 +162,8 @@ Ordinary Sol 6.2 keeps effort `high`.
 The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
-The stored episode can contain these arguments when compression fails.
-Without the `openai/gpt-6.2-sol` route or OpenAI credentials, every episode
-keeps the bounded uncompressed result with the existing compression-failure notice.
+An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
+With the default compressor list, every episode keeps the bounded uncompressed result and the existing compression-failure notice when the `openai/gpt-6.2-sol` route or OpenAI credentials are missing.
 
 Compression requests on OpenAI GPT-6-or-later routes use a context window
 of at least 1,050,000 tokens. A larger registered window is kept.
@@ -489,13 +488,19 @@ at `message_end`. Finalized text counts for every stop reason, including
 `error`, `aborted`, and `length`. Streaming deltas, blank finalized text, and a
 tool-call-only assistant message are not completed facts. Empty and non-text
 tool results still record their completion. Slate need not retain image or
-binary bytes. The omission marker reports content that the record does not keep.
+binary bytes. A completed top-level tool call also holds the arguments that
+the worker requested. A top-level call comes from the worker, not from another
+tool. Slate keeps the first 4,000 characters of the argument text. The
+`[input shortened]` mark shows when Slate cuts that text. This mark is
+separate from the record's omission marker.
 
 Completed-fact capture starts before `session_start`. It continues through
-ordinary turns, retry, compaction, recovery, cancellation, and teardown. The
-capture keeps a bounded suffix of the newest facts in completion order. It
-bounds each fact while it traverses the input and before aggregate serialization.
-One marker states when older facts or fact content were omitted or truncated.
+ordinary turns, retry, compaction, recovery, cancellation, and teardown.
+Slate bounds each fact as it reads the input. The record holds up to 300,000
+characters. When space runs out, Slate removes the oldest tool fact first.
+Slate removes the oldest worker message only when no tool fact is left.
+Kept facts stay in completion order. One omission marker shows when Slate
+drops facts or cuts fact content.
 Mutable Pi message history is not the retention authority. Managed-operation
 bookkeeping tracks active operations and keeps the first failure signal for the
 action. A settled operation leaves the active set. Pi command errors reported

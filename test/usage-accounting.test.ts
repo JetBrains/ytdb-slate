@@ -837,13 +837,14 @@ async function assertPartialStreamCompression(t: TestContext, compressorStop: "s
   if (compressorStop === "aborted") {
     const durable = readFileSync(result.episode.file, "utf8");
     assert.equal(durable, result.episodeText);
-    const bodyStart = durable.indexOf("## Intent\n");
+    const bodyStart = durable.indexOf("## Open Issues\n");
     assert.ok(bodyStart >= 0);
     assert.match(durable.slice(0, bodyStart), /^> date: [^|\n]+ \| compressor: \(uncompressed fallback\)$/m);
     assert.equal(durable.slice(bodyStart), [
+      "## Open Issues", "The worker prompt threw without cancellation evidence.", "",
       "## Intent", "bill without a completed fact", "", "## Key Findings",
       "(Compression was cancelled. The bounded completed result was retained. Raw final worker output follows.)",
-      "", "", "", "## Open Issues", "The worker prompt threw without cancellation evidence.", "",
+      "", "", "",
     ].join("\n"));
   } else {
     assert.match(result.episodeText, /## Intent\ncompressed/);
@@ -1037,6 +1038,84 @@ test("the argument allowance adds to the result allowance and counts toward the 
   const orphan = createCompletedFactRecorder();
   orphan.startTool("orphan", {});
   assert.deepEqual(orphan.freeze(), { facts: [], text: "", hasFacts: false, omitted: false });
+});
+
+test("record overflow removes older tool facts before a worker message", () => {
+  const recorder = createCompletedFactRecorder();
+  recorder.addAssistant("KEEP EARLY ANSWER", "stop");
+  for (let i = 0; i < 30; i++) {
+    recorder.startTool(String(i), { command: "a".repeat(3_950) });
+    recorder.addTool("bash", `TOOL-${i}:${"x".repeat(7_900)}`, false, String(i));
+  }
+  const { text } = recorder.freeze();
+  assert.ok(text.includes("KEEP EARLY ANSWER"), "record overflow must retain the worker message");
+  assert.doesNotMatch(text, /TOOL-0:/);
+  assert.match(text, /TOOL-29:/);
+  assert.equal(text.match(/older completed facts omitted or truncated/g)?.length, 1);
+});
+
+test("space for the omission marker removes a tool fact before a worker message", () => {
+  const record = (fill: number) => {
+    const recorder = createCompletedFactRecorder();
+    recorder.addAssistant("KEEP MARKER ANSWER", "stop");
+    recorder.addNestedTool(`oldest-nested-${"n".repeat(100)}`, false);
+    for (let i = 0; i < 30; i++) {
+      recorder.addTool("read", `${"x".repeat(8_000)}-LAST-${i}`, false);
+    }
+    recorder.addAssistant(`FILL:${"y".repeat(fill)}`, "stop");
+    return recorder.freeze();
+  };
+  const reference = record(0);
+  const unmarkedLength = reference.facts.map(fact => fact.text).join("\n\n").length;
+  assert.equal(reference.facts.length, 33);
+  assert.equal(reference.omitted, true, "the tool results already require the marker");
+  const full = record(300_000 - unmarkedLength);
+  assert.ok(full.text.includes("KEEP MARKER ANSWER"), "the marker must not displace the worker message");
+  assert.doesNotMatch(full.text, /oldest-nested/);
+  assert.match(full.text, /-LAST-29/);
+  assert.equal(full.facts.length, 32);
+  assert.equal(full.text.match(/older completed facts omitted or truncated/g)?.length, 1);
+  assert.ok(full.text.length <= 300_000);
+});
+
+test("record overflow without tools removes the oldest worker message", () => {
+  const recorder = createCompletedFactRecorder();
+  for (let i = 0; i < 5; i++) {
+    recorder.addAssistant(`WORKER-${i}: ${"x".repeat(65_500)}`, "stop");
+  }
+  const { facts, text, omitted } = recorder.freeze();
+  assert.equal(omitted, true);
+  assert.equal(facts.length, 4);
+  assert.deepEqual(text.match(/WORKER-\d:/g), ["WORKER-1:", "WORKER-2:", "WORKER-3:", "WORKER-4:"]);
+});
+
+function compressorInstructions() {
+  return buildCompressionRequest({
+    task: "check results", status: "ok",
+    observations: { stored: false, reason: "no-final-message", grammar: "absent" },
+  }, "evidence").systemPrompt;
+}
+
+test("compressor instructions retain failures even after a successful retry", () => {
+  const prompt = compressorInstructions();
+  const rule = prompt.split("\n").find(line => line.startsWith("2. "));
+  assert.ok(rule && rule.includes("Keep a failed attempt even when the same command later succeeds."),
+    "rule 2 must retain failed attempts after a successful retry");
+  assert.doesNotMatch(rule, /Leave out a failed attempt/);
+});
+
+test("compressor instructions report missing content without a false reference", () => {
+  const rule = compressorInstructions().split("\n").find(line => line.startsWith("5. "));
+  assert.ok(rule && rule.includes("It says `none` when no file exists."), "rule 5 must explain the absent file");
+  assert.ok(rule.includes("give no reference"), "rule 5 must forbid a reference for missing content");
+});
+
+test("compressor instructions specify the nine episode headings in order", () => {
+  const headings = [...compressorInstructions().matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  assert.deepEqual(headings.slice(headings.indexOf("Output") + 1, headings.indexOf("Length")), [
+    "Outcome", "Objective", "Key Findings", "Steps", "Artifacts", "Decisions",
+    "Failed Attempts", "Open Issues", "Continuation",
+  ]);
 });
 
 test("request text reports failure and stored answer status without changing the evidence", () => {
@@ -1356,9 +1435,11 @@ test("an omitted bounded fallback persists exact bytes and reaches every durable
   const frozen = expected.freeze();
   assert.equal(frozen.omitted, true, "the fixture must exceed the bounded record");
   const diagnostics = "The worker prompt threw without cancellation evidence.";
-  const expectedTail = `${["", frozen.text, "", "## Open Issues", diagnostics].join("\n")}\n`;
+  const expectedTail = `\n${frozen.text}\n`;
   const persisted = readFileSync(result.episode.file, "utf8");
   assert.equal(persisted, result.episodeText, "D1 exact episode bytes");
+  assert.ok(persisted.includes(`\n\n## Open Issues\n${diagnostics}\n\n## Intent\n`));
+  assert.equal(persisted.match(/^## Open Issues$/gm)?.length, 1);
   assert.equal(
     persisted.slice(persisted.length - expectedTail.length),
     expectedTail,
@@ -3004,7 +3085,9 @@ test("logical compressor retains bounded completed output for disabled, cancelle
   });
   assert.equal(retainedValueReads, 1, "freeze and compression never reconvert retained raw values");
   assert.equal(transcriptOf(exactCompressorInput), stableFrozen.text, "the compressor receives exactly the frozen bounded record");
-  assert.equal(stable.text.slice(stable.text.indexOf(stableFrozen.text)), `${stableFrozen.text}\n\n## Open Issues\ncancelled\n`);
+  assert.equal(stable.text.slice(stable.text.indexOf(stableFrozen.text)), `${stableFrozen.text}\n`);
+  assert.match(stable.text, /\n\n## Open Issues\ncancelled\n\n## Intent\n/);
+  assert.equal(stable.text.match(/^## Open Issues$/gm)?.length, 1);
   assert.match(exactCompressorInput, /STABLE TOOL FACT/);
   assert.match(exactCompressorInput, /-BULK-49/);
   assert.doesNotMatch(exactCompressorInput, /-BULK-0/);
@@ -3031,12 +3114,9 @@ test("logical compressor retains bounded completed output for disabled, cancelle
   assert.equal(prepFailure.costUsd, undefined, "a failed input preparation reports no compression spend");
   assert.match(prepFailure.text, /STATUS: FAILED/);
   assert.match(prepFailure.text, /> failure: worker failed/);
-  assert.match(prepFailure.text, /## Open Issues\nworker failed/);
-  assert.equal(
-    prepFailure.text.slice(prepFailure.text.length - "\n## Open Issues\nworker failed\n".length),
-    "\n## Open Issues\nworker failed\n",
-    "the bounded fallback keeps the original worker cause as its last section",
-  );
+  assert.match(prepFailure.text, /\n\n## Open Issues\nworker failed\n\n## Intent\n/,
+    "the bounded fallback keeps the original worker cause as its first section");
+  assert.equal(prepFailure.text.match(/^## Open Issues$/gm)?.length, 1);
 });
 
 test("snapshot sanitizer repairs malformed usage without destroying valid record data", () => {
