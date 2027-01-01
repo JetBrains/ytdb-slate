@@ -115,8 +115,8 @@ function fixture(t: TestContext, occupancy?: () => { running: unknown[]; waiting
 		assert.ok(compaction);
 		return { options: compaction, done: () => pending };
 	}
-	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary) {
-		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id: "fresh", tokensBefore: 70 });
+	async function finish(result: Awaited<ReturnType<typeof compact>>, kept = "fresh", summary = result.compaction.summary, id = "fresh") {
+		entries.push({ type: "compaction", summary, firstKeptEntryId: kept, id, tokensBefore: 70 });
 		await event("session_compact", { reason: "manual", compactionEntry: { id: "old" } });
 		compaction!.onComplete!({ summary, firstKeptEntryId: kept, tokensBefore: 70 });
 	}
@@ -267,7 +267,9 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 		for (const command of ["handoff", "handoff --hard", "resume", "off"]) await f.command(command);
 		assert.ok(f.notices.slice(-4).every(message => /normal handoff reset is in progress/.test(message)));
 		if (scenario === "user") await f.event("message_start", { message: { role: "user" } });
-		await f.event("message_start", { message: { role: "custom" } });
+		for (const customType of ["slate-kickoff", "slate-kickoff-claimed"]) {
+			await f.event("message_start", { message: { role: "custom", customType, display: false } });
+		}
 		if (scenario === "defer failure") f.broken("defer");
 		await f.event("agent_settled", { aborted: scenario === "abort" });
 		if (scenario === "abort" || scenario === "user") {
@@ -868,6 +870,24 @@ for (const scenario of ["verified", "both saves fail", "send fails", "kept", "ot
 		assert.equal(f.store.orchestratorMode, false);
 	});
 }
+
+test("a second reset starts after the first reset retires and keeps the brief in order", { timeout: 2000 }, async t => {
+  const f = fixture(t);
+  const stop = "Pause affected work. Inspect after stop confirmation. Log the result first.";
+  const brief = stop + "\n" + "Thread details. ".repeat(450) + "END OF BRIEF";
+  f.entries.push({ type: "message", id: "brief", message: { role: "assistant", content: [{ type: "text", text: brief }] } });
+  for (let i = 0; i < 2; i++) {
+    const reset = await f.start();
+    const result = await f.compact("manual", reset.options.customInstructions);
+    const summary: string = result.compaction.summary;
+    assert.ok(summary.includes("Handoff brief:\n" + stop), "the recovery stop must be first in the brief");
+    assert.match(summary, /\[\.\.\. brief truncated\]/);
+    assert.doesNotMatch(summary, /END OF BRIEF/);
+    await f.finish(result, `fresh-${i}`, summary, `fresh-${i}`);
+    await reset.done();
+    assert.equal(f.operations.filter(op => op === "send:slate-hard-handoff").length, i + 1);
+  }
+});
 
 test("hard handoff reports a status failure separately from the saved state", { timeout: 2000 }, async t => {
 	const f = fixture(t);

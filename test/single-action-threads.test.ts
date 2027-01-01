@@ -5160,6 +5160,55 @@ test("handoff takes its snapshot after blocking worker cleanup", { timeout: 3_00
   assert.partialDeepStrictEqual(entry.data, { snapshot: { threads: [{ id: "t1", status: "successful" }] } });
 });
 
+test("hard reset saves the finished worker after blocking cleanup", { timeout: 3000 }, async t => {
+  let session!: SessionManager;
+  const f = startFixture(t, false, undefined, 1, (name, data) => session.appendCustomEntry(name, data));
+  const closing = f.gate();
+  f.hooks.closing = closing.hold;
+  session = SessionManager.inMemory(f.ctx.cwd);
+  const events = new Map<string, (...args: any[]) => any>();
+  let tool!: ToolDefinition;
+  const pi = {
+    on(name: string, fn: (...args: any[]) => any) { events.set(name, fn); },
+    appendEntry(name: string, data: unknown) { session.appendCustomEntry(name, data); },
+    sendMessage() {},
+    registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; },
+  } as unknown as ExtensionAPI;
+  registerSlateTools(pi, f.store, () => f.manager);
+  const handoff = registerSlateHandoff(pi, f.store, () => f.manager.getConfig(), () => createBaseModelTracker({ warn() {} }));
+  t.after(() => handoff.endReset());
+  const worker = f.joinOnCleanup(Promise.resolve(tool.execute("blocking", f.opts, undefined, undefined, f.ctx as ExtensionToolContext)));
+  await closing.entered;
+  let compacted = false;
+  const ctx = {
+    ...f.ctx, sessionManager: session, hasUI: false, waitForIdle: () => worker,
+    compact(options: NonNullable<Parameters<NonNullable<ExtensionCommandContext["compact"]>>[0]>) {
+      compacted = true;
+      void (async () => {
+        const { compaction } = await events.get("session_before_compact")!({
+          reason: "manual", customInstructions: options.customInstructions, preparation: { tokensBefore: 70 },
+        }, ctx);
+        session.appendCompaction(compaction.summary, compaction.firstKeptEntryId, compaction.tokensBefore);
+        await events.get("session_compact")!({ reason: "manual" }, ctx);
+        options.onComplete?.(compaction);
+      })().catch(error => options.onError?.(error));
+    },
+  } as unknown as ExtensionCommandContext;
+  assert.ok(handoff.startHardHandoff);
+  const reset = f.joinOnCleanup(handoff.startHardHandoff(ctx));
+  try {
+    await nextTurn();
+    assert.equal(compacted, false, "the reset must wait for blocking worker cleanup");
+  } finally {
+    closing.release();
+    await reset;
+  }
+  const compaction = session.getBranch().findLastIndex(e => e.type === "compaction");
+  const saved = session.getBranch().slice(compaction + 1).find(e => e.type === "custom" && e.customType === "slate-state");
+  assert.ok(compaction >= 0 && saved?.type === "custom", "the reset must save a snapshot after compaction");
+  assert.partialDeepStrictEqual(saved.data, { threads: [{ id: "t1", status: "successful" }] });
+});
+
 test("independent retirement while worker availability is checked keeps the cancelled record", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t, false, true), lookup = f.gate();
   let checks = 0, openings = 0;

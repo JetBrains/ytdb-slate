@@ -572,6 +572,35 @@ test("budget and unpaused resume accept unmapped models without a runtime", { ti
   assert.equal(await parent.hooks.resume!(parent.ctx), true);
 });
 
+test("resume keeps a saved ordinary pause until its clear is saved", { timeout: 2000 }, async () => {
+  for (const reason of ["context-budget", undefined] as const) {
+    const saved = fixture(undefined, false);
+    saved.store.paused = true;
+    saved.store.pauseReason = reason;
+    saved.store.save();
+    const reopened = fixture(saved.manager, false);
+    reopened.ctx.model = { provider: "custom", id: "custom" };
+    reopened.store.restore(reopened.ctx);
+    assert.equal(reopened.store.paused, true);
+    assert.equal(reopened.store.pauseReason, reason);
+    const save = reopened.store.save.bind(reopened.store);
+    reopened.store.save = () => { throw new Error("resume save refused"); };
+    assert.equal(await reopened.hooks.resume!(reopened.ctx), false);
+    assert.equal(reopened.store.paused, true, "failed save must keep the live pause");
+    assert.equal(reopened.store.pauseReason, reason);
+    assert.match(reopened.warnings.join("\n"), /could not save.*resume save refused.*\/slate resume to retry/);
+    assert.deepEqual(reopened.messages, []);
+    reopened.store.restore(reopened.ctx);
+    assert.equal(reopened.store.paused, true, "failed save must keep the saved pause");
+    reopened.store.save = save;
+    assert.equal(await reopened.hooks.resume!(reopened.ctx), true);
+    reopened.store.restore(reopened.ctx);
+    assert.equal(reopened.store.paused, false);
+    assert.equal(reopened.store.pauseReason, undefined);
+    assert.deepEqual(reopened.messages, []);
+  }
+});
+
 test("resume save failure restores the durable adoption pause and sends nothing", { timeout: 2000 }, async () => {
   const { child } = await transfer(fixture(), { allowed: false });
   const resumed = fixture(child.manager);

@@ -539,6 +539,18 @@ test("copied and already restored handoff entries do not change automatic displa
 	assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), STYLED_PANEL, "saved slate state prevents readoption");
 });
 
+test("saved state and panel preference control the summary of a completed session", { timeout: 10000 }, async t => {
+	const f = harness(t);
+	for (const visible of [true, false]) {
+		saveStartupSummary(visible);
+		f.resetUI();
+		f.handoff({ sessionId: "successor", summaryVisible: !visible, snapshot: snapshot(undefined, undefined, false) }, snapshot());
+		await f.start("reload");
+		assert.deepEqual(f.widgets.get(SUMMARY_WIDGET_KEY), visible ? STYLED_PANEL : undefined);
+		assert.ok(f.active().includes("thread"), "saved mode must keep the thread tool active");
+	}
+});
+
 test("a failed carried panel update warns through the summary channel", { timeout: 10000 }, async (t) => {
 	const f = harness(t);
 	f.handoff({ sessionId: "successor", summaryVisible: true, snapshot: snapshot() });

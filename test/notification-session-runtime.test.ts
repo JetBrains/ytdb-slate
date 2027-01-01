@@ -474,6 +474,43 @@ for (const cancel of [true, false]) {
 	});
 }
 
+test("a foreign replacement retires notifications while another foreign result is pending", { timeout: 5000 }, async t => {
+	const entered = deferred(), gate = deferred();
+	let decisions = 0, shutdowns = 0, captured!: ExtensionCommandContext;
+	const f = await live(t, pi => {
+		pi.registerCommand("capture", { handler: async (_args, ctx) => { captured = ctx; } });
+	}, pi => {
+		pi.on("session_before_switch", async () => {
+			if (++decisions !== 1) return;
+			entered.resolve();
+			await gate.promise;
+			return { cancel: true };
+		});
+		pi.on("session_shutdown", () => { shutdowns++; });
+	});
+	const old = f.runtime.session;
+	await within(old.prompt("/capture"));
+	await dialog(old, "old dialog");
+	const late = captured.newSession();
+	try {
+		await within(entered.promise);
+		await f.flush();
+		assert.equal(f.delivered.length, 0, "the first foreign request must retire the old dialog");
+		assert.equal((await within(f.runtime.newSession())).cancelled, false);
+		assert.equal(decisions, 2);
+		assert.equal(shutdowns, 1);
+		assert.notEqual(f.runtime.session, old);
+		await dialog(f.runtime.session, "current dialog");
+		gate.resolve();
+		assert.equal((await within(late)).cancelled, true);
+		await f.flush();
+		assert.equal(f.delivered.length, 1, "only the current dialog may notify");
+	} finally {
+		gate.resolve();
+		await within(late);
+	}
+});
+
 for (const origin of ["inside", "outside"] as const) {
 	test(`a foreign timer ${origin} the Slate handoff context keeps replacement policy suspended`, { timeout: 5000 }, async (t) => {
 		const entered = deferred(), gate = deferred(), foreignEntered = deferred(), foreignGate = deferred();

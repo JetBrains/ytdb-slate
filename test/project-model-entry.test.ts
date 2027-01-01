@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,8 @@ import {
 	type ExtensionContext, type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import { createBaseModelTracker, type BaseModelTracker } from "../extension/base-model.ts";
-import { SlateStore } from "../extension/state.ts";
+import { SlateStore, type SlateSnapshot } from "../extension/state.ts";
+import { createChangeDirectory } from "../extension/slate-files.ts";
 import { writeProjectModel } from "../extension/startup-summary.ts";
 
 const trackers: BaseModelTracker[] = [];
@@ -45,7 +46,8 @@ const notice = (level: ThinkingLevel) => `slate: Applied private project model $
 const timeout = { timeout: 10000 };
 
 async function fixture(t: TestContext, orchestratorModeDefault: boolean,
-	sessionCase: boolean | "reopened-fork" | "damaged-message" = false) {
+	sessionCase: boolean | "reopened-fork" | "damaged-message" = false,
+	prepare?: (cwd: string) => SessionManager) {
 	const slate = await loadSlate();
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "slate-project-model-entry-")));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -87,7 +89,9 @@ async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 	let appendAttempts = 0;
 	let redirect = false;
 	const reasons: string[] = [];
-	let manager = SessionManager.inMemory(cwd);
+	let turns = 0;
+	const statuses: string[] = [];
+	let manager = prepare?.(cwd) ?? SessionManager.inMemory(cwd);
 	if (sessionCase) {
 		const source = join(cwd, "source.jsonl");
 		const sessions = join(cwd, "sessions");
@@ -127,6 +131,7 @@ async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 			resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
 				extensionFactories: [slate, (pi) => {
 					pi.on("session_start", (event) => { reasons.push(event.reason); });
+					pi.on("agent_start", () => { turns++; });
 					pi.on("model_select", async (event) => {
 						events.push(event.model.id);
 						if (redirect && event.model.id === "stored") {
@@ -150,10 +155,11 @@ async function fixture(t: TestContext, orchestratorModeDefault: boolean,
 	const bind = (session: AgentSession) => session.bindExtensions({ mode,
 		onError: (error) => errors.push(error),
 		uiContext: { notify: ui.notify,
-			setWidget() {}, setStatus() {}, onTerminalInput: () => () => {} } as unknown as ExtensionUIContext,
+			setWidget() {}, setStatus(key: string, value?: string) { if (key === "slate") statuses.push(value ?? ""); },
+			onTerminalInput: () => () => {} } as unknown as ExtensionUIContext,
 	});
 	runtime.setRebindSession(bind);
-	return { runtime, bind: () => bind(runtime.session), notices, events, errors, reasons, save, ui,
+	return { runtime, bind: () => bind(runtime.session), notices, events, errors, reasons, save, ui, statuses, turns: () => turns,
 		redirect() { redirect = true; },
 		setInitial(model: string, level: ThinkingLevel) { startModel = model; startLevel = level; },
 		setMode(value: typeof mode) { mode = value; },
@@ -390,6 +396,106 @@ test("the preference excludes successor records, not a plain new session after e
 		assert.deepEqual(f.events, ["stored"]);
 		assert.ok(f.notices.some(([message, severity]) => message === notice("medium") && severity === "info"));
 	}
+	assert.deepEqual(f.errors, []);
+});
+
+test("completed session keeps its records, cost and Pi model across open, reload and copies", timeout, async (t) => {
+	const folder = `change-20261008T000000Z-${"1".repeat(32)}`;
+	const source = `change-20261008T000000Z-${"2".repeat(32)}`;
+	let expected!: SlateSnapshot, early!: string, later!: string, file!: string;
+	const f = await fixture(t, true, false, cwd => {
+		const sessions = join(cwd, "sessions");
+		mkdirSync(sessions);
+		const parent = join(cwd, "parent.jsonl");
+		writeFileSync(parent, JSON.stringify({ type: "session", version: CURRENT_SESSION_VERSION, id: "parent",
+			cwd, timestamp: new Date().toISOString() }) + "\n");
+		const session = SessionManager.forkFrom(parent, cwd, sessions);
+		const owner = session.getSessionId();
+		createChangeDirectory(cwd, source);
+		createChangeDirectory(cwd, folder, source);
+		const reports = join(cwd, ".pi", "slate", "episodes");
+		mkdirSync(reports, { recursive: true });
+		const episodes = [1, 2].map(n => {
+			const id = `t${n}.e1`, file = join(reports, `${id}.md`);
+			writeFileSync(file, `Report ${n}\n`);
+			return { id, threadId: `t${n}`, file, task: `Task ${n}`, status: "ok" as const, createdAt: n };
+		});
+		expected = { format: "single-action-v1", orchestratorMode: true, paused: false,
+			carriedCostUsd: 4, workerCostUsd: 2, currentChange: folder, sourceChange: source,
+			changeOwnerSessionId: owner, episodes, threads: episodes.map(e => ({ id: e.threadId, sessionId: owner,
+				name: e.task, type: "general", status: "successful", createdAt: e.createdAt, updatedAt: e.createdAt, episodeId: e.id })) };
+		session.appendModelChange(provider, "initial");
+		session.appendThinkingLevelChange("low");
+		early = session.appendCustomEntry("slate-handoff", { sessionId: owner, model: { provider, id: "initial" },
+			thinkingLevel: "low", logicalModel: "initial-model", kickoff: "Continue the work", summaryVisible: false, snapshot: { ...expected, threads: [], episodes: [],
+				currentChange: undefined, changeOwnerSessionId: undefined, sourceChange: undefined } });
+		session.appendCustomEntry("slate-state", { ...expected, paused: true, pauseReason: "adoption" });
+		session.appendCustomEntry("slate-state", expected);
+		session.appendCustomMessageEntry("slate-kickoff-claimed", "", false, { sessionId: owner });
+		session.appendCustomMessageEntry("slate-kickoff", "Continue the work", false);
+		later = session.appendMessage({ role: "assistant", content: [{ type: "text", text: "Work continued" }],
+			provider, model: "initial", api: "project-model-fixture-api", stopReason: "stop", timestamp: Date.now(),
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 } } });
+		file = session.getSessionFile()!;
+		return SessionManager.open(file, sessions);
+	});
+	const originalRestore = SlateStore.prototype.restore;
+	let store!: SlateStore, carriedAtRestore = 0;
+	t.mock.method(SlateStore.prototype, "restore", function (this: SlateStore, ctx: ExtensionContext) {
+		originalRestore.call(this, ctx);
+		store = this;
+		carriedAtRestore = this.carriedCostUsd;
+	});
+	const check = () => {
+		assert.equal(f.runtime.session.model?.id, "initial");
+		assert.equal(f.runtime.session.thinkingLevel, "low");
+		assert.equal(f.turns(), 0, "opening saved history must not start a turn");
+		assert.equal(f.runtime.session.sessionManager.getBranch().filter(e =>
+			e.type === "custom_message" && e.customType === "slate-kickoff").length, 1);
+		assert.deepEqual(f.errors, []);
+	};
+	const records = () => {
+		assert.partialDeepStrictEqual(store.snapshot(), { threads: expected.threads, episodes: expected.episodes, paused: false });
+		assert.match(f.statuses.at(-1) ?? "", /total \$6\.5000/);
+		check();
+	};
+	const sameOwner = () => assert.partialDeepStrictEqual(store.snapshot(), { currentChange: folder,
+		sourceChange: source, changeOwnerSessionId: expected.changeOwnerSessionId });
+	f.save("medium");
+	await f.bind();
+	records(); sameOwner();
+	await f.runtime.session.prompt("/slate resume");
+	records(); sameOwner();
+	await f.runtime.session.reload();
+	records(); sameOwner();
+	assert.equal((await f.runtime.fork(later, { position: "at" })).cancelled, false);
+	records();
+	assert.notEqual(store.currentChange, folder);
+	assert.equal(store.changeOwnerSessionId, f.runtime.session.sessionManager.getSessionId());
+	assert.equal(store.sourceChange, folder);
+	assert.match(readFileSync(join(f.runtime.session.sessionManager.getHeader()!.cwd, "slate-changes", store.currentChange!, "research-log.md"), "utf8"),
+		new RegExp(`^Read-only earlier log: slate-changes/${folder}/research-log.md`));
+	const cwd = f.runtime.session.sessionManager.getHeader()!.cwd;
+	const copy = SessionManager.forkFrom(file, cwd, join(cwd, "sessions"));
+	assert.equal((await f.runtime.switchSession(copy.getSessionFile()!)).cancelled, false);
+	records();
+	assert.equal(store.changeOwnerSessionId, copy.getSessionId());
+	assert.equal(store.sourceChange, folder);
+	assert.equal((await f.runtime.switchSession(file)).cancelled, false);
+	records(); sameOwner();
+	const session = f.runtime.session;
+	session.sessionManager.branch(early);
+	await session.reload();
+	assert.equal(carriedAtRestore, 4, "ordinary restore must keep the carried cost before the first saved state");
+	assert.equal(store.carriedCostUsd, 4);
+	assert.match(f.statuses.at(-1) ?? "", /total \$6\.5000/);
+	session.sessionManager.branch(later);
+	await session.reload();
+	records(); sameOwner();
+	assert.equal((await f.runtime.newSession()).cancelled, false);
+	assert.deepEqual(tracked(), [stored, "medium", "stored-model"]);
+	assert.ok(f.notices.some(([message]) => message === notice("medium")));
 	assert.deepEqual(f.errors, []);
 });
 

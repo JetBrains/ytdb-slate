@@ -476,6 +476,30 @@ test("branch save and replacement keep reset parts without transferring the rese
   assert.deepEqual((await fresh.page()).lines.map(line => line.split(" ")[0]), ["t3"]);
 });
 
+test("a fork lists saved parent threads and assigns the next thread number", { timeout: 5000 }, async t => {
+  const { cwd } = project(t);
+  const parent = SessionManager.create(cwd, join(cwd, "sessions"));
+  const f = fixture(undefined, cwd, parent);
+  f.add(1, { status: "failed", episodeId: undefined });
+  f.store.recordResetBoundary(f.sessionId);
+  f.add(2, { status: "failed", episodeId: undefined });
+  f.store.save();
+  const at = parent.appendMessage({ role: "user", content: "Before fork", timestamp: Date.now() });
+  f.add(4, { status: "failed", episodeId: undefined });
+  f.store.save();
+  const fork = SessionManager.open(parent.getSessionFile()!);
+  fork.createBranchedSession(at);
+  const fresh = fixture(undefined, cwd, fork);
+  fresh.store.restore(fresh.ctx);
+  assert.equal((await fresh.page()).mode, "Listing: current session, 0 threads.");
+  const earlier = await fresh.page({ parentSession: true });
+  assert.equal(earlier.mode, "Listing: part of the parent session, 1 thread.");
+  assert.deepEqual(earlier.lines.map(line => line.split(" ")[0]), ["t2"]);
+  assert.equal(fresh.store.claimNextThreadId(), "t3");
+  fresh.add(3);
+  assert.deepEqual((await fresh.page()).lines.map(line => line.split(" ")[0]), ["t3"]);
+});
+
 type RoutingFields = Omit<Partial<EpisodeRecord>, "effort"> & { effort?: string };
 
 function restoredFixture(t: TestContext, failover?: (id: string) => string | undefined) {
