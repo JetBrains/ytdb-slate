@@ -260,7 +260,7 @@ A 32-character label reaches 28,625, the first value beyond the ceiling.
 The over-cap counterfactual uses a valid shipped logical policy and one supported
 worker-extension unit with 88 capped tools. It also includes an open change,
 its source, and the legacy root log. Its 34,107 portable characters exceed
-the whole-doctrine ceiling by 5,484. The check measures the whole doctrine
+the whole-doctrine ceiling by 5,483. The check measures the whole doctrine
 directly.
 Worker-extension doctrine has no runtime size cap, so the fixture reaches the
 whole-doctrine guard rather than failing logical-policy validation first.

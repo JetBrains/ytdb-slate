@@ -4579,7 +4579,7 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
     const expected = cancelled ? "cancelled" : "failed";
     assert.partialDeepStrictEqual(output.details, { displayStatus: expected });
     assert.equal(output.isError === true, ending === "startup" || ending === "storage" || ending === "separate failure");
-    if (ending === "storage") assert.deepEqual(output.content, [{ type: "text", text: "Slate stored episode t1.e1, but could not save its thread record: store fixture." }]);
+    if (ending === "storage") assert.deepEqual(output.content, [{ type: "text", text: "Slate stored episode t1.e1, but could not save its thread record: store fixture. Used time: 0 minutes 0 seconds. Time limit: 30 minutes." }]);
     if (ending === "partial" || ending === "storage") assert.partialDeepStrictEqual(output.details, { displayAnswer: "Completed work." });
     if (ending === "partial") assert.equal(f.store.threads.get("t1")?.status, "failed");
     for (const saved of [output, JSON.parse(JSON.stringify(output))]) for (const expanded of [false, true]) {
@@ -5113,7 +5113,7 @@ for (const scheduling of [undefined, false, true]) {
       if (f.store.threads.get("t2")?.status === "successful") throw new Error("save failed");
     };
     await assert.rejects(f.joinOnCleanup(f.manager.dispatch(f.opts, f.ctx, undefined)), {
-      message: `Slate stored episode t2.e1, but could not save its thread record: save failed. Lifecycle failures: ${retainedCleanup.join(" ")}`,
+      message: `Slate stored episode t2.e1, but could not save its thread record: save failed. Lifecycle failures: ${retainedCleanup.join(" ")} Used time: 0 minutes 0 seconds. Time limit: 30 minutes.`,
     });
     assert.deepEqual(notices, []);
     assert.deepEqual(stderr, []);

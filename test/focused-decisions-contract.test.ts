@@ -250,7 +250,7 @@ const duties: Record<string, string[]> = {
     "Keep a no-advice result only in the research log. Do not invent a recommendation.",
   ],
   "context-budget.md": [
-    "Its 34,108 portable characters exceed the whole-doctrine ceiling by 5,484.",
+    "Its 34,107 portable characters exceed the whole-doctrine ceiling by 5,483.",
   ],
   "change-records.md": [
     "Keep that endpoint in the owning research log.",
