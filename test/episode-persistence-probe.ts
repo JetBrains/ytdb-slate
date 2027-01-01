@@ -125,12 +125,15 @@ await assert.rejects(
   ),
   (error: unknown) => {
     assert.equal(
-      String(error).replace(/ Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u, ""),
-      "Error: Thread t1 failed: Every usable provider of category auxiliary failed. Tried: fixture | test | worker | off. Ask the user before using a higher category.. Slate could not store episode t1.e1: slate refused an artifact file because that path is not a regular file.",
+      String(error).replace(/^Error: Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.\n/u, ""),
+      ["Slate could not store episode t1.e1: slate refused an artifact file because that path is not a regular file.",
+        "No usable variant remains in category auxiliary.",
+        "Failed after retries: fixture | test | worker | off.",
+        "Ask the user before using a higher category."].join("\n"),
     );
-    assert.match(String(error), /Every usable provider of category auxiliary failed/);
+    assert.match(String(error), /^No usable variant remains in category auxiliary\.$/m);
     assert.match(String(error), /not a regular file/);
-    assert.match(String(error), /Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.$/u);
+    assert.match(String(error), /^Error: Used time: \d+ minutes? \d+ seconds?\. Time limit: 30 minutes\.\n/u);
     assert.equal(String(error).includes(root), false);
     return true;
   },

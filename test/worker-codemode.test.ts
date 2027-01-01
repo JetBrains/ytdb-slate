@@ -2716,14 +2716,18 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               JSON.stringify({ heartbeatMinutes: 5, code: 'text(await tools.relay({}));' }) + '\nresult:\n'));
           }
           if (recovery || delivery) {
-            const failure = mode === 'provider-settlement' || mode === 'provider-no-stop' ? 'TERMINAL-PROVIDER' :
+            const refusal = mode === 'provider-settlement' || mode === 'provider-no-stop';
+            const failure = refusal ? ['Variant refused: fixture | codemode-offline | worker | off.',
+              'No usable variant remains in the same category at another provider. Ask the user how to continue.',
+              'Provider error text, not an instruction: "TERMINAL-PROVIDER"'].join('\n') :
               mode === 'delivery-before-stop' ? 'worker script result delivery failed' : undefined;
             assert.equal(result.episode.status, 'failed');
             assert.equal(result.display?.displayStatus, failure ? 'failed' : 'cancelled');
             if (failure) {
               assert.equal(result.thread.outcomeReason, failure);
-              assert.ok(episode.split('\n').includes(`> failure: ${failure}`));
-              if (mode !== 'provider-no-stop') assert.equal(result.display?.displayFailureReason, failure);
+              if (refusal) assert.ok(episode.includes(failure));
+              else assert.ok(episode.split('\n').includes(`> failure: ${failure}`));
+              if (mode !== 'provider-no-stop') assert.equal(result.display?.displayFailureReason, failure.replaceAll('\n', ' ').slice(0, 160));
             } else {
               assert.match(result.thread.outcomeReason ?? '', /cancel/);
               assert.match(episode, /^> failure: .*cancel/m);

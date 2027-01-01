@@ -101,7 +101,7 @@ test("both policies check minimum order only after validating the supplied value
 		assert.deepEqual(invalid.errors, ["router.minimumRatings.routine must be an integer from 1 through 100."]);
 		const wrongOrder = resolveRouter({ minimumRatings: { auxiliary: 60, routine: 59, demanding: 80, critical: 90 } });
 		assert.equal(wrongOrder.policy, undefined);
-		assert.deepEqual(wrongOrder.errors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical."]);
+		assert.deepEqual(wrongOrder.errors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical. The effective values are auxiliary 60, routine 59, demanding 80, critical 90. Missing values come from the defaults."]);
 	}
 });
 
