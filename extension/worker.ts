@@ -115,7 +115,7 @@ export const WORKER_PREAMBLE = [
 	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
 	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script and the action limit. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
 	"At 80 percent of the action limit, a warning asks you to finish or report. At the limit, a notice asks you to check and clean up the work. Report what is done, what remains and how much more time you need.",
-	"Send your final report in a text response without tool calls after scripts stop running and results arrive.",
+	"Report in a text response without tool calls after scripts stop running and results arrive.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
 

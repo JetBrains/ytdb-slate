@@ -20,6 +20,8 @@ function noDelivery(scripts: ReturnType<typeof createWorkerScripts>) {
 
 import { createWorkerScripts, frameScriptText, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 
+const CANNOT_CANCEL = "Cannot cancel that script. Use a number returned for a script that is still running.";
+
 function deferred<T>() {
 	let resolve!: (value: T) => void;
 	let reject!: (error: unknown) => void;
@@ -59,7 +61,7 @@ test("a ready result beats the interval, and a late failure has one hidden chann
 	const second = start();
 	await second.scope;
 	expire();
-	assert.deepEqual(await second.reply, scriptReply("Script 2 is still running. If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive."));
+	assert.deepEqual(await second.reply, scriptReply("Script 2 is still running. If a script still runs and you have no other work, end your turn now with a short final answer, for example \"Waiting for the script.\" This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive."));
 	const wait = scripts.wait();
 	second.runner.reject(new Error("start failure"));
 	await wait;
@@ -86,9 +88,10 @@ test("worker cancellation closes admission and releases the slot only at settlem
 	assert.equal(first.aborted(), true);
 	assert.equal(nested.signal.aborted, true);
 	assert.equal(scripts.admit(`${owner}/1`), undefined);
-	assert.equal((await scripts.cancel(1)).isError, true);
+	assert.deepEqual(await scripts.cancel(1), scriptReply(CANNOT_CANCEL, true));
 	first.runner.resolve(scriptReply("partial result", true));
 	assert.deepEqual(await cancel, scriptReply("partial result"));
+	assert.deepEqual(await scripts.cancel(1), scriptReply(CANNOT_CANCEL, true));
 	assert.match(JSON.stringify(await scripts.submit(async () => assert.fail())), /scripts 1, 2, 3, 4/);
 	nested.end();
 	assert.deepEqual(await scripts.submit(async () => scriptReply("next")), scriptReply("next"));
@@ -136,7 +139,15 @@ test("queue wakes and agent abort release a pending wait", { timeout: 2000 }, as
 	job.runner.resolve(scriptReply("done"));
 	await scripts.join();
 	assert.equal(scripts.waiting(), true);
-	assert.equal(await scripts.deliver(() => {}), true);
+	assert.deepEqual(await scripts.cancel(999), scriptReply(CANNOT_CANCEL, true));
+	assert.deepEqual(await scripts.cancel(1), scriptReply("Script 1 already finished. Slate sends you its result next.", true));
+	assert.equal(job.aborted(), false);
+	const delivered: string[] = [];
+	assert.equal(await scripts.deliver(content => { delivered.push(JSON.stringify(content)); }), true);
+	assert.equal(delivered.length, 1);
+	assert.match(delivered[0]!, /Script 1 finished.*done/);
+	noDelivery(scripts);
+	assert.deepEqual(await scripts.cancel(1), scriptReply(CANNOT_CANCEL, true));
 	assert.equal(scripts.waiting(), false);
 });
 
@@ -169,7 +180,7 @@ test("terminal stop closes admission and hides ready output without losing the f
 	await scripts.join();
 	scripts.stop();
 	assert.equal(scripts.admit(owner), undefined);
-	assert.equal((await scripts.cancel(1)).isError, true);
+	assert.deepEqual(await scripts.cancel(1), scriptReply(CANNOT_CANCEL, true));
 	assert.equal(scripts.canReport(), false);
 	noDelivery(scripts);
 	assert.deepEqual(facts.map(fact => fact.result), [scriptReply("late result")]);
@@ -198,7 +209,7 @@ test("the production timer returns a number at 10,000 ms, not at 9,999 ms", { ti
 	await new Promise<void>(resolve => setImmediate(resolve));
 	assert.equal(replied, false);
 	t.mock.timers.tick(1);
-	assert.deepEqual(await reply, scriptReply("Script 1 is still running. If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive."));
+	assert.deepEqual(await reply, scriptReply("Script 1 is still running. If a script still runs and you have no other work, end your turn now with a short final answer, for example \"Waiting for the script.\" This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive."));
 	runner.resolve(scriptReply("done"));
 	await scripts.join();
 });

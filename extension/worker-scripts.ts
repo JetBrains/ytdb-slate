@@ -5,7 +5,9 @@ import { WORKER_SCRIPT_SLOTS } from "./concurrency.ts";
 import { heartbeatCall, heartbeatClock, limitHeartbeatData, scheduleHeartbeat, type HeartbeatClock, type Schedule } from "./worker-heartbeat.ts";
 export const SCRIPT_RESULT_TYPE = "slate-worker-script-result";
 const BLOCKING_MS = 10_000;
-const REPORT_RULE = "If a script still runs and you have no other work, end your response with a short text. Slate then waits and sends you the result. Send your final report only after all scripts finish and their results arrive.";
+// Without this rule, luna-6 keeps reasoning after the running script reply, so Slate cannot deliver its result.
+// Avoid "final report" here. With those words, luna-6 marks its short text as a comment and keeps reasoning.
+const REPORT_RULE = "If a script still runs and you have no other work, end your turn now with a short final answer, for example \"Waiting for the script.\" This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive.";
 type Result = AgentToolResult<unknown>;
 type CancelCause = "worker" | "limit" | "stop";
 const SCRIPT_REPLY = Symbol("worker script reply");
@@ -231,9 +233,10 @@ export function createWorkerScripts(
 			checkDeadline?.();
 			const owner = `${prefix}${number}`;
 			const script = scripts.get(owner);
-			if (stopped || script?.channel !== "background" || !script.exposed || script.result || script.cause) {
+			if (stopped || script?.channel !== "background" || !script.exposed || script.cause) {
 				return scriptReply("Cannot cancel that script. Use a number returned for a script that is still running.", true);
 			}
+			if (script.result) return scriptReply(`Script ${number} already finished. Slate sends you its result next.`, true);
 			script.channel = "cancel";
 			script.cause = "worker";
 			stopThenAbort(new Set([owner]), () => cancel(script, "worker"));

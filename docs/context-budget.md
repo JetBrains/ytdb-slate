@@ -308,10 +308,10 @@ per-turn doctrine.
 
 | Worker preamble form | UTF-8 bytes | Increase from base |
 | --- | ---: | ---: |
-| Base | 1,958 | — |
-| Base + complete writing guidance | 3,599 | 1,641 |
-| Base + reviewer charter | 4,113 | 2,155 |
-| Base + complete writing guidance + reviewer charter | 5,754 | 3,796 |
+| Base | 1,942 | — |
+| Base + complete writing guidance | 3,583 | 1,641 |
+| Base + reviewer charter | 4,097 | 2,155 |
+| Base + complete writing guidance + reviewer charter | 5,738 | 3,796 |
 
 The preamble explains that the harness runs calls issued in one turn at the
 same time. It also explains that cumulative token cost grows with the square of
@@ -346,8 +346,8 @@ Portable review sizes omit the installed documentation directory prefix and keep
 | No-change hidden action message | 0 | 0 | 0 | 0 |
 
 The message includes both final line feeds. System blocks have no final line feed.
-Open-change record-writing system totals are 3,242 or 4,883 bytes without or with writing guidance.
-Open-change review system totals (portable) are 4,810 or 6,451 bytes without or with writing guidance.
+Open-change record-writing system totals are 3,226 or 4,867 bytes without or with writing guidance.
+Open-change review system totals (portable) are 4,794 or 6,435 bytes without or with writing guidance.
 These totals exclude selected review guidance, prompt documents, base Pi text, and provider framing.
 
 The parent-session cache key stays unchanged.
@@ -379,8 +379,8 @@ The count excludes the original task and its separating newlines.
 
 | Writing guidance | System preamble bytes | Task guidance bytes, no source / source | Sum, no source / source |
 | --- | ---: | ---: | ---: |
-| Off | 1,958 | 1,926 / 2,480 | 3,884 / 4,438 |
-| On | 3,599 | 1,926 / 2,480 | 5,525 / 6,079 |
+| Off | 1,942 | 1,926 / 2,480 | 3,868 / 4,422 |
+| On | 3,583 | 1,926 / 2,480 | 5,509 / 6,063 |
 
 The sums exclude message and provider framing.
 They do not join the preamble and task as one system block.
