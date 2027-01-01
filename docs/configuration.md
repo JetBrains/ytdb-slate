@@ -276,6 +276,7 @@ Slate does not save the live preview.
 | `cacheKeyShards` | number | ignored | This removed partitioning key has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `requestThrottle` | any | ignored | This setting has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `maxConcurrent` | number | `8` | Maximum concurrent worker actions per manager. Accepts positive safe integers only. Invalid input warns and selects 8. Excess actions wait for a slot. Every action has its own thread. See the worker-limit guidance below and `docs/design-principles.md` §5. |
+| `workerAskIntervalMinutes` | number | `120` | Set the [interval for asking before long work](#action-time-limit) in whole minutes from 1 to 1,440. An invalid value warns and selects 120. |
 | `contextBudget` | number \| object | `400000` | Sets the orchestrator's pause threshold in tokens. Slate lowers the threshold when the model's context window requires it. See [Orchestrator context budget](context-budget.md) for the handoff and per-model overrides. |
 | `orchestratorPromptDocs` | string[] | `[]` | Markdown files whose paths follow the source rules above and whose **contents** are appended to the orchestrator system prompt. |
 | `workerPromptDocs` | string[] | `[]` | Markdown files whose **contents** are appended to every worker-thread system prompt. |
@@ -318,19 +319,17 @@ The warning and the notice are hidden messages. Identify them by their role `cus
 
 Slate measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
 
+Slate gives the main session the long work instruction only in orchestrator mode, in a trusted project or when it loads home preferences in an untrusted project.
 The main session asks the user before long work.
 It gives notice before it continues work that reached its limit.
 Slate instructs the model. It does not check totals or refuse work under this rule.
 
-Set the top-level `workerAskIntervalMinutes` to a whole number from 1 to 1,440.
-The default is 120 minutes.
-Slate validates the setting after it merges home and permitted project settings.
-An invalid value gives one warning and selects 120.
+Slate validates `workerAskIntervalMinutes` after it merges home and permitted project settings.
 Changes take effect at the next session start.
 
 When Slate records that an action reached its limit, it adds this line to the `thread` result and the complete `thread_result`, including error results that carry the fact:
 
-> Check the rule for long work before a worker continues this work.
+> If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.
 
 The result and episode show used time and the limit. Slate uses the last complete report if scripts ran, the action reached its limit or the action did not end normally. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 

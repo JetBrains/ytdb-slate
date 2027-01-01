@@ -147,7 +147,7 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 	};
 }
 
-const LONG_WORK_NOTICE = "Check the rule for long work before a worker continues this work.";
+const LONG_WORK_NOTICE = "If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.";
 
 export function createHandoffTool(
 	pi: ExtensionAPI,
@@ -450,7 +450,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		catch (error) {
 			const cause = error instanceof Error ? error.message : String(error);
 			const minutes = args[1]?.timeLimitMinutes;
-			const text = errorDisplay.episodeId === undefined && validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
+			const text = validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
 				? `${cause} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}` : cause;
 			const name = args[1]?.name;
 			return { content: [{ type: "text", text: limitReached ? `${text}\n${LONG_WORK_NOTICE}` : text }], isError: true, details: {

@@ -155,7 +155,10 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	persist();
 
 	if (kind === "orchestrator" && prior === 0) {
-		if (!system.includes("Ask before long work:") || !system.includes("the total exceeds 75 minutes")) {
+		if (!system.includes("Ask before long work:") || !system.includes("the total exceeds 75 minutes") ||
+			!system.includes("If an ended worker\x27s used time is not recorded, use its full limit. If its clock did not start, use zero.") ||
+			!system.includes("Start only workers that the user permits.") ||
+			!system.includes("give the user a notice and do not wait. Ask instead if a question is due.")) {
 			throw new Error("The dispatch request is missing the configured long work rule.");
 		}
 		return completedStream(message(model, [{

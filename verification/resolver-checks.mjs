@@ -1514,14 +1514,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 14465, lines: 86, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 14535, lines: 87, paths: 6 },
-			extensions: { portable: 15812, lines: 96, paths: 5 }, allTails: { portable: 15882, lines: 97, paths: 6 },
-			followUp: { portable: 15886, lines: 97, paths: 5 }, routing: { portable: 15865, lines: 97, paths: 5 },
-			draftFollowUp: { portable: 15956, lines: 98, paths: 6 }, draftRouting: { portable: 15931, lines: 98, paths: 6 },
-			followUpRouting: { portable: 15939, lines: 98, paths: 5 }, maximal: { portable: 16005, lines: 99, paths: 6 },
-			maximalOpen: { portable: 16203, lines: 100, paths: 6 }, maximalLinked: { portable: 16433, lines: 102, paths: 6 },
-			dogfood: { portable: 16621, lines: 124, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 14464, lines: 86, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 14534, lines: 87, paths: 6 },
+			extensions: { portable: 15811, lines: 96, paths: 5 }, allTails: { portable: 15881, lines: 97, paths: 6 },
+			followUp: { portable: 15885, lines: 97, paths: 5 }, routing: { portable: 15864, lines: 97, paths: 5 },
+			draftFollowUp: { portable: 15955, lines: 98, paths: 6 }, draftRouting: { portable: 15930, lines: 98, paths: 6 },
+			followUpRouting: { portable: 15938, lines: 98, paths: 5 }, maximal: { portable: 16004, lines: 99, paths: 6 },
+			maximalOpen: { portable: 16202, lines: 100, paths: 6 }, maximalLinked: { portable: 16432, lines: 102, paths: 6 },
+			dogfood: { portable: 16620, lines: 124, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1596,13 +1596,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 31 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
 			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 28498 && portable(featureOffTight) === 28572 && portable(routingWithoutDrafts) === 28481 && portable(routingWithFollowUp) === 28555 && portable(routing) === 28547 && portable(deferred) === 28621 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 28497 && portable(featureOffTight) === 28571 && portable(routingWithoutDrafts) === 28480 && portable(routingWithFollowUp) === 28554 && portable(routing) === 28546 && portable(deferred) === 28620 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
 			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 100 && featureOffTight.split("\n").length === 101 && routingWithoutDrafts.split("\n").length === 100 && routingWithFollowUp.split("\n").length === 101 && routing.split("\n").length === 101 && deferred.split("\n").length === 102, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 28621 && deferred.split("\n").length === 102 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 28620 && deferred.split("\n").length === 102 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
 			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 34108 && over.split("\n").length === 185 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 34107 && over.split("\n").length === 185 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1675,7 +1675,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 2390;
+		const fullPromptAllowance = 2389;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,

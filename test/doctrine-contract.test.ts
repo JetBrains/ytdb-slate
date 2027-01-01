@@ -139,12 +139,12 @@ test("logical doctrine production renders match published portable measurements"
   ], paths: [], toolNames: [] };
   const metric = (text: string) => ({ portable: text.split(docsDirectory).join("").length, lines: text.split("\n").length, paths: text.split(docsDirectory).length - 1 });
   assert.deepEqual(metric(runtime.promptText()!), { portable: 7213, lines: 9, paths: 0 });
-  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 14465, lines: 86, paths: 5 });
+  assert.deepEqual(metric(await renderDoctrine(runtime)), { portable: 14464, lines: 86, paths: 5 });
   assert.deepEqual(metric(await renderDoctrine(runtime, {}, false)), { portable: 2707, lines: 33, paths: 4 });
-  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 16005, lines: 99, paths: 6 });
+  assert.deepEqual(metric(await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped)), { portable: 16004, lines: 99, paths: 6 });
   const change = { current: `change-20260101T000000Z-${"a".repeat(32)}`, source: `change-20260101T000001Z-${"b".repeat(32)}`, legacy: true };
   const linked = await renderDoctrine(runtime, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, true, false, undefined, capped, change);
-  assert.deepEqual(metric(linked), { portable: 16433, lines: 102, paths: 6 });
+  assert.deepEqual(metric(linked), { portable: 16432, lines: 102, paths: 6 });
   assert.ok(metric(linked).portable * 1.05 < 28624);
   assert.match(linked, /Follow each log's first entry to read the full source chain and accounting/);
   assert.match(linked, /Read-only legacy root log: research-log.md/);
@@ -735,20 +735,26 @@ test("untrusted follow-up issue configuration leaves doctrine byte-identical", {
   assert.doesNotMatch(enabled, /After review, ask the user which review suggestions become tracker issues\./);
 });
 
-test("the handoff tool carries no long work rule", () => {
-  const tools: unknown[] = [];
-  const api = { getAllTools: () => tools, registerTool: (definition: unknown) => tools.push(definition) };
-  createHandoffTool(api as unknown as ExtensionAPI, () => {}).setEnabled(true);
+test("an accepted handoff response carries no long work rule", async () => {
+  const tools: Parameters<ExtensionAPI["registerTool"]>[0][] = [];
+  const api = { getAllTools: () => tools, getActiveTools: () => ["handoff"], registerTool: (definition: typeof tools[number]) => tools.push(definition) };
+  let accepted = false;
+  createHandoffTool(api as unknown as ExtensionAPI, () => { accepted = true; }).setEnabled(true);
   assert.equal(tools.length, 1);
+  const result = await tools[0]!.execute("call", { brief: "Keep the plan." }, undefined, undefined,
+    {} as Parameters<typeof tools[number]["execute"]>[4]);
+  assert.equal(accepted, true);
+  assert.equal(result.terminate, true);
   assert.doesNotMatch(JSON.stringify(tools), /Ask before long work:|At a handoff, state the total/);
+  assert.doesNotMatch(JSON.stringify(result.content), /Ask before long work:|At a handoff, state the total/);
 });
 
 test("the long work rule is exact and last in permitted doctrine", async () => {
   const expected = (minutes: number) => `Ask before long work:
    - A piece of work is one task and all its workers. A review, a repair after a review and a new task are separate pieces.
-   - Before you start workers, add the used time of ended workers and the full limits of all others, including new ones. If the used time is not recorded, use the full limit. If the clock did not start, use zero.
-   - Ask the user first if the total exceeds ${minutes} minutes, if you asked before about this work, or if you do not know a limit or whether you asked. Start only the workers that the user permits.
-   - Before a worker continues work that reached its limit, give the user a notice. Do not wait for an answer. Ask instead if a question is due.
+   - Before you start workers, add the used time of ended workers and the full limits of all others, including new ones. If an ended worker's used time is not recorded, use its full limit. If its clock did not start, use zero.
+   - Ask the user first if the total exceeds ${minutes} minutes, if you asked before about this work, or if you do not know a limit or whether you asked. Start only workers that the user permits.
+   - Before a worker continues work that reached its limit, give the user a notice and do not wait. Ask instead if a question is due.
    - Each question or notice names the task, the used time, a reached limit, each new worker with its limit, the work done, the work left and the reason.
    - At a handoff, state the total for each unfinished piece of work, whether you asked and the answer.`;
   for (const minutes of [120, 1440]) {

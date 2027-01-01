@@ -20,9 +20,9 @@ dfbb268577c363207dbe3e914f9c02d73435fdae9da5a9e203d104e4fb7dc4db  README.md
 
 7e7200b4c449732d85347c8d1c3f9c822920f62f5e93afecc06722a194eef85a  docs/change-records.md
 
-420e8ed1fdc1e3357f3a97f768276c15353915dbf92b3b0a312d4f2205eb7e15  docs/configuration.md
+4a4e6513ba4a0c1fbbf5ee0498b3c3a2e611b514c7798bd0875094bdaaee61da  docs/configuration.md
 
-db652dec4fb5fd79c2f0c353e47abcbfb76e8081c87052a97b379539365bcb3c  docs/context-budget.md
+6bf8f3761309465e30dee61aa5367b313c4df09fafc1769b0182fb9e18a19618  docs/context-budget.md
 
 145c0a5da9abac5b00c9950a07c3f9f67c0ed9a85b756b0debdddc69bbb18c92  docs/delivery-packages.md
 
@@ -100,4 +100,4 @@ ff583b7578b55fa21887fde2ca828eb55a6d9efa0851112d830802eae1cc86e4  research/opena
 
 266812b566da8edc5d90936b39bfc7d13e160cd42291aba56b6e00eac3cf5077  research/writing-threshold-provenance.md
 
-085efea05c7308e81875b3e5eebfeef8114a2091ca3df1b65fe59028a97da5e2  verification/README.md
+f1ba92b82e8075ef0fde5b5d9c9fb7b50efa0dbb5d21c3d335963507dba2c10b  verification/README.md

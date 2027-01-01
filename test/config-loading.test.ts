@@ -474,7 +474,7 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 14465, paths: 5, lines: 86 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 14464, paths: 5, lines: 86 });
 });
 
 for (const [label, home, project, trusted, expected, warnings] of [

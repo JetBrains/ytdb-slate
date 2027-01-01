@@ -1151,8 +1151,10 @@ export class ThreadManager {
 				episodeId: thread.episodeId, ...display.details(), displayReason: reason, displayFailureReason: reason,
 				...(display.status === "cancelled" && !failure.stopOnly ? { displayAdditionalError: reason } : {}),
 				warnings: [...warnings, ...cleanupWarnings] }, thread.actionLimitReached);
-			if (thread.episodeId) throw failure.error;
-			const message = `${reason} ${actionTimeText(thread)}`;
+			const time = actionTimeText(thread);
+			const hasTime = thread.timeLimitMinutes !== undefined && reason.includes(`Time limit: ${actionLimitLabel(thread.timeLimitMinutes)}.`);
+			if (thread.episodeId && (hasTime || !time)) throw failure.error;
+			const message = hasTime || !time ? reason : `${reason} ${time}`;
 			throw failure.stopOnly ? new DispatchStop(message) : new Error(message, { cause: failure.error });
 		}
 		return result!;

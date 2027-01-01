@@ -3368,12 +3368,16 @@ function lookupDispatch(f: ReturnType<typeof startFixture>) {
     list: () => invoke("threads", {}), dispatch: (signal?: AbortSignal) => invoke("thread", f.opts, signal) };
 }
 
-for (const scenario of ["limit", "terminal save error", "caller stop", "below limit", "quoted rule", "error below limit"] as const) {
+for (const scenario of ["limit", "terminal save error", "caller stop", "below limit", "quoted rule", "error below limit",
+  "close error at limit", "close error below limit", "close error with time", "running after limit"] as const) {
   test(`saved limit controls the long work result line: ${scenario}`, { timeout: 3000 }, async t => {
-    const notice = "Check the rule for long work before a worker continues this work.";
+    const notice = "If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.";
     const clock = actionClock();
     const error = scenario === "terminal save error" || scenario === "error below limit";
-    const reached = scenario === "limit" || scenario === "terminal save error" || scenario === "caller stop";
+    const closeError = scenario.startsWith("close error");
+    const reached = ["limit", "terminal save error", "caller stop", "close error at limit", "running after limit"].includes(scenario);
+    const time = reached ? "Used time: 1 minute 0 seconds. Time limit: 1 minute. The action reached its time limit."
+      : "Used time: 0 minutes 59 seconds. Time limit: 1 minute.";
     const f = startFixture(t, false, undefined, 1, (_kind, snapshot) => {
       if (error && (snapshot as ReturnType<SlateStore["snapshot"]>).threads.some(thread => thread.episodeId)) {
         throw new Error("terminal state save failed");
@@ -3382,6 +3386,10 @@ for (const scenario of ["limit", "terminal save error", "caller stop", "below li
     f.opts.timeLimitMinutes = 1;
     const caller = new AbortController();
     const lookup = lookupDispatch(f);
+    const held = f.gate();
+    if (closeError) {
+      f.hooks.closing = async () => { throw new Error(scenario === "close error with time" ? `close failed. ${time}` : "close failed"); };
+    }
     const report = scenario === "quoted rule" ? "The action reached its time limit. " + notice : "complete report";
     f.prompt.run = async () => {
       f.answer(report);
@@ -3389,15 +3397,37 @@ for (const scenario of ["limit", "terminal save error", "caller stop", "below li
       if (scenario === "caller stop") {
         clock.fire();
         caller.abort();
-      } else f.timing().normalEnd();
+      } else {
+        if (scenario === "running after limit") {
+          f.timing().checkDeadline();
+          await held.hold();
+        }
+        f.timing().normalEnd();
+      }
     };
     const count = (result: Awaited<ReturnType<typeof lookup.result>>) =>
       result.content.flatMap(block => block.text.split("\n")).filter(line => line === notice).length;
-    const result = await lookup.dispatch(caller.signal);
+    const dispatched = lookup.dispatch(caller.signal);
+    if (scenario === "running after limit") {
+      await held.entered;
+      try {
+        assert.equal(f.store.threads.get("t1")?.actionLimitReached, true);
+        const status = await lookup.status();
+        assert.equal(status.details.status, "running");
+        assert.equal(status.details.complete, false);
+        assert.ok(status.content.every(block => !block.text.includes(notice)));
+      } finally { held.release(); }
+    }
+    const result = await dispatched;
     assert.equal(count(result), reached ? 1 : 0);
-    if (error) {
+    if (error || closeError) {
       assert.equal(result.isError, true);
-      assert.match(result.content[0]!.text, /terminal state save failed/);
+      assert.equal(result.details.episodeId, "t1.e1");
+      const text = result.content[0]!.text;
+      assert.match(text, closeError ? /close failed/ : /terminal state save failed/);
+      assert.ok(text.includes(time), text);
+      assert.equal(text.split("Used time:").length, 2);
+      assert.equal(text.split("Time limit:").length, 2);
     } else {
       assert.equal(count(await lookup.result()), reached ? 1 : 0);
       assert.equal(count(await lookup.status()), 0);
@@ -3412,7 +3442,7 @@ for (const scenario of ["limit", "terminal save error", "caller stop", "below li
 test("the long work result line stays out of the compressor and the next worker prompt", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   const lookup = lookupDispatch(f);
-  const notice = "Check the rule for long work before a worker continues this work.";
+  const notice = "If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.";
   f.opts.timeLimitMinutes = 1;
   f.hooks.compress = true;
   const compressionInputs: unknown[] = [];
@@ -3430,7 +3460,7 @@ test("the long work result line stays out of the compressor and the next worker 
   const first = await lookup.dispatch();
   assert.ok(first.content[0]!.text.split("\n").includes(notice));
   assert.equal(compressionInputs.length, 1);
-  assert.doesNotMatch(JSON.stringify(compressionInputs[0]), /Check the rule for long work/);
+  assert.doesNotMatch(JSON.stringify(compressionInputs[0]), /If no work is left, check the result/);
   let laterPrompt: string | undefined;
   const prompt = f.session.prompt;
   Object.assign(f.session, { async prompt(text: string) {
@@ -3442,7 +3472,7 @@ test("the long work result line stays out of the compressor and the next worker 
   Object.assign(f.opts, { contextEpisodeIds: ["t1.e1"], context: ["t1.e1"] });
   await lookup.dispatch();
   assert.ok(laterPrompt?.includes("Compressed worker report."));
-  assert.doesNotMatch(laterPrompt!, /Check the rule for long work/);
+  assert.doesNotMatch(laterPrompt!, /If no work is left, check the result/);
 });
 
 for (const [label, total] of [["absent", undefined], ["invalid", "1"], ["zero", 0], ["positive", 0.125]] as const) {
@@ -6006,7 +6036,7 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
     assert.equal(result.thread.actionLimitReached, belowLimit ? undefined : true);
     assert.equal(result.episode.status, "failed");
     assert.equal(result.thread.outcomeReason, expected);
-    if (!belowLimit) assert.equal(result.display.displayStatusReason, expected);
+    if (!belowLimit) assert.equal(result.display?.displayStatusReason, expected);
     if (!transcriptOnly) assert.ok(result.episodeText.split("\n").includes(`> failure: ${expected}`));
     if (scenario === "result readers") {
       assert.ok(result.episodeText.split("\n").some(line => line === `> failure: ${expected}`));
