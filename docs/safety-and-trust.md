@@ -79,9 +79,9 @@ After a provider failure, Slate can switch to another model.
 If the pause then stops recovery, the notice names `/slate handoff` and `/slate resume`.
 If recovery cannot use any permitted route, Slate asks you to choose a permitted model.
 
-An abort of the run that accepted the brief cancels a pending normal reset with or without a pause.
-New input to that run cancels the reset only without a pause.
-During a pause, Slate refuses ordinary prompts.
+An abort of the run that accepted the brief cancels a pending normal reset.
+New user input that reaches this run also cancels the reset.
+During a pause, Slate refuses new prompts, but a prompt that was already waiting can still reach the run.
 After cancellation, use the [result table](#read-the-result) to retry or continue without a handoff.
 
 ### Read earlier messages

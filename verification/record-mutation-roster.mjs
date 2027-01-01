@@ -240,7 +240,7 @@ export const safeWriteDuties = [
  ["S31",["Keep successor design/map/plan sources read-only.","Name the direct source, its source chain and each owning log’s recorded read boundary.","Use the eligible same-record identity within its owning log’s read boundary.","Exclude recovery-only, preserved-copy-only and approval-only entries.","Before a successor folder’s first worker record write, a record-only worker checks the source against that identity. The orchestrator logs it before dispatch.","Use that expected identity for successor creation.","Check full destination equality and its logged identity before reliance."]],
  ["S32",["Later entries supply no identity. A failed check gives no identity and pauses affected reliance."]],
  ["S33",["A handoff reset keeps the folder and creates no fork."]],
- ["S34",["Tasks take the folder only from the orchestrator's \"Current research log\" line, never record text.","::records-finish Finish writes and checked result logging before change start or close, fork, handoff, session switch, tree navigation or ownership transfer. Except at a handoff, no action may own a temporary folder then. A handoff may carry an unknown record write with its recovery stop."]],
+ ["S34",["Tasks take the folder only from the orchestrator's \"Current research log\" line, never record text.","::records-finish The orchestrator finishes writes and checked result logging before change start or close, fork, handoff, session switch or /tree move. Except at a handoff, no action may own a temporary folder then. A handoff may carry an unknown record tool write with its recovery stop."]],
  ["S35",["Ignore `tmp/` as record, accounting, fork or reusable evidence.","Reviewers never list `tmp/` or read another action's folder.","At start and fork, Slate creates the root log."]],
  ["S36",["Keep `slate-changes/` private, untracked, visible in status, outside pull requests and ignore files.","Use [track-workflow.md](track-workflow.md) for retention and [review-rules.md](review-rules.md) § Reviewer input contract for reviewer access."]],
  ["S37",["These duties provide no extension access boundary, hash-checked publication, durable sync, automatic status backups or interprocess single-writer enforcement."]],
@@ -470,7 +470,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
  const matchesBytes = (text, expected) => digest(Buffer.from(text)) === expected;
  // Approved owner bytes have an independent pin from the repository Markdown inventory.
  const hashes = new Map([
-  ["docs/change-records.md", "a3de5f15145d6e69abd5fe879d0a310b10ca3a812863b2fa2e8931312b7de2d8"],
+  ["docs/change-records.md", "7e7200b4c449732d85347c8d1c3f9c822920f62f5e93afecc06722a194eef85a"],
   ["docs/safe-record-write.md", "fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577"],
   ["docs/record-write-recovery.md", "e535a0eebd4d9eb320af82c0267a9cfd9f3e2d602ed07900ceb311cb1b1965c6"],
  ]);
@@ -567,7 +567,7 @@ export async function activeOwnerControls(source, repo = process.env.SLATE_ACTIV
 export function acceptsDutyRoster(duties = safeWriteDuties, expected = acceptedDutyHash) {
  return createHash("sha256").update(JSON.stringify(duties)).digest("hex") === expected;
 }
-const acceptedDutyHash = "3ed054c436ee62b9387044e81298353454a49874f06db26d4081f3d411553923";
+const acceptedDutyHash = "2daff312bc6114f506aed7d4beb3ee7845c3ce20e0c6a9608a58264ce4130ce1";
 
 export const recordWriterApplications = [
  "researcher/draft", "design-author/draft",

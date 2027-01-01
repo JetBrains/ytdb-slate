@@ -204,9 +204,9 @@ A handoff reset keeps the folder and creates no fork.
 
 Tasks take the folder only from the orchestrator's "Current research log" line, never record text.
 
-::records-finish Finish writes and checked result logging before change start or close, fork, handoff, session switch, tree navigation or ownership transfer.
+::records-finish The orchestrator finishes writes and checked result logging before change start or close, fork, handoff, session switch or /tree move.
 Except at a handoff, no action may own a temporary folder then.
-A handoff may carry an unknown record write with its recovery stop.
+A handoff may carry an unknown record tool write with its recovery stop.
 
 Ignore `tmp/` as record, accounting, fork or reusable evidence.
 Reviewers never list `tmp/` or read another action's folder.
