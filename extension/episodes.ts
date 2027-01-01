@@ -75,8 +75,7 @@ export interface CompletedFactRecorder {
 	discardToolStart(toolCallId: string): void;
 	addTool(toolName: string, result: unknown, isError: boolean, toolCallId?: string): void;
 	addNestedTool(toolName: string, isError: boolean): void;
-	keepScriptInput(owner: string, toolCallId: string): void;
-	addScript(number: number, outcome: string, result: unknown, toolCallId?: string, owner?: string): void;
+	addScript(number: number, outcome: string, result: unknown, input: unknown): void;
 	freeze(): FrozenCompletedFacts;
 }
 
@@ -189,23 +188,32 @@ function toolResultContent(result: unknown): unknown {
 	return result;
 }
 
+function serializeRequestedInput(args: unknown): string {
+	try {
+		const serialized = JSON.stringify(args);
+		if (serialized !== undefined) {
+			return serialized.length > REQUESTED_INPUT_MAX_CHARS
+				? Buffer.from(serialized.slice(0, REQUESTED_INPUT_MAX_CHARS), "utf16le").toString("utf16le") + " [input shortened]"
+				: serialized;
+		}
+	} catch {
+		// Use the unreadable input marker.
+	}
+	return "[input could not be read]";
+}
+
 /**
  * Keep bounded completed facts in completion order. Remove older tool facts
  * before worker messages when space runs out.
  */
 export function createCompletedFactRecorder(): CompletedFactRecorder {
-	const pendingInputs = new Map<string, string>();
-	const scriptInputs = new Map<string, string | undefined>();
-	const takeInput = (toolCallId: string | undefined, owner?: string) => {
-		if (owner !== undefined && scriptInputs.has(owner)) {
-			const input = scriptInputs.get(owner);
-			scriptInputs.delete(owner);
-			return input;
-		}
+	const pendingInputs = new Map<string, { count: number; input?: string }>();
+	const takeInput = (toolCallId: string | undefined) => {
 		if (toolCallId === undefined) return undefined;
-		const input = pendingInputs.get(toolCallId);
-		pendingInputs.delete(toolCallId);
-		return input;
+		const pending = pendingInputs.get(toolCallId);
+		if (pending === undefined) return undefined;
+		if (--pending.count === 0) pendingInputs.delete(toolCallId);
+		return pending.input;
 	};
 	const requestedInput = (input: string | undefined) => `requested input: ${input ?? "[input unknown]"}\nresult:\n`;
 	let facts: CompletedFact[] = [];
@@ -242,23 +250,13 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 		},
 		startTool(toolCallId, args) {
 			if (frozen !== undefined) return;
-			let input = "[input could not be read]";
-			try {
-				const serialized = JSON.stringify(args);
-				if (serialized !== undefined) {
-					input = serialized.length > REQUESTED_INPUT_MAX_CHARS
-						? Buffer.from(serialized.slice(0, REQUESTED_INPUT_MAX_CHARS), "utf16le").toString("utf16le") + " [input shortened]"
-						: serialized;
-				}
-			} catch {
-				// Keep the unreadable input marker.
-			}
-			pendingInputs.set(toolCallId, input);
+			const pending = pendingInputs.get(toolCallId);
+			// Keep the input unknown until every overlapping call has ended.
+			pendingInputs.set(toolCallId, pending
+				? { count: pending.count + 1 }
+				: { count: 1, input: serializeRequestedInput(args) });
 		},
-		discardToolStart(toolCallId) { pendingInputs.delete(toolCallId); },
-		keepScriptInput(owner, toolCallId) {
-			if (frozen === undefined && !scriptInputs.has(owner)) scriptInputs.set(owner, takeInput(toolCallId));
-		},
+		discardToolStart(toolCallId) { takeInput(toolCallId); },
 		addTool(toolName, result, isError, toolCallId) {
 			add(boundedFact(
 				"tool",
@@ -270,9 +268,9 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 				"result".length - "call".length,
 			));
 		},
-		addScript(number, outcome, result, toolCallId, owner) {
+		addScript(number, outcome, result, input) {
 			add(boundedFact("tool", `codemode script ${number}: ${outcome}`, toolResultContent(result), false, true,
-				requestedInput(takeInput(toolCallId, owner))));
+				requestedInput(input === undefined ? undefined : serializeRequestedInput(input))));
 		},
 		addNestedTool(toolName, isError) {
 			add(boundedFact("tool", `nested tool: ${toolName}`, isError ? "failed" : "succeeded", false, false));
@@ -280,7 +278,6 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 		freeze() {
 			if (frozen !== undefined) return frozen;
 			pendingInputs.clear();
-			scriptInputs.clear();
 			const marker = omitted ? `${COMPLETED_FACT_OMISSION_MARKER}\n\n` : "";
 			while (chars + marker.length > MAX_TRANSCRIPT_CHARS && facts.length > 1) removeOldest();
 			const text = marker + facts.map((fact) => fact.text).join("\n\n").slice(-(MAX_TRANSCRIPT_CHARS - marker.length));
@@ -401,7 +398,7 @@ ${WRITING_REQUIREMENTS.map(({ text }) => `- ${text}`).join("\n")}
 
 Output only the episode.`;
 
-type CompressionRequestOptions = Pick<CompressEpisodeOptions, "task" | "status" | "diagnostics" | "contextEpisodeIds" | "observations">;
+type CompressionRequestOptions = Pick<CompressEpisodeOptions, "task" | "status" | "diagnostics" | "contextEpisodeIds" | "observations" | "noCompleteReport">;
 
 function actionFailureReason(diagnostics: string | undefined): string {
 	return diagnostics?.trim() ? diagnostics : "The failure reason is unknown.";
@@ -412,7 +409,7 @@ export function buildCompressionRequest(opts: CompressionRequestOptions, transcr
 	const status = opts.status === "failed" ? `failed\n${actionFailureReason(opts.diagnostics)}` : "ok";
 	const priorEpisodes = opts.contextEpisodeIds?.join("\n") || "none";
 	const observation = opts.observations;
-	const stored = observation.stored ? `${observation.path}\n${observation.truncated ? "shortened" : "complete"}` : "none";
+	const stored = !opts.noCompleteReport && observation.stored ? `${observation.path}\n${observation.truncated ? "shortened" : "complete"}` : "none";
 	return {
 		systemPrompt: COMPRESSOR_SYSTEM_PROMPT,
 		evidence: `<action_assignment>

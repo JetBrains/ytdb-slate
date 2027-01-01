@@ -29,13 +29,14 @@ export function scriptReplyEvidence(result: unknown): ScriptReplyEvidence | unde
 function ownedReply(result: Result, owner: string, pending: boolean): OwnedReply {
 	return { ...result, [SCRIPT_REPLY]: { owner, pending } };
 }
+type ScriptInput = Readonly<{ code: string; heartbeatMinutes: number }>;
+
 export type ScriptFact = {
 	number: number;
 	result: Result;
 	outcome: "success" | "failure" | "cancelled";
 	cause?: CancelCause;
-	toolCallId?: string;
-	owner?: string;
+	input?: ScriptInput;
 };
 
 export function scriptReply(text: string, isError = false): Result {
@@ -58,6 +59,7 @@ type NestedCall = { id: string; name: string };
 
 type Script = {
 	number: number;
+	input?: ScriptInput;
 	controller: AbortController;
 	channel: "call" | "background" | "cancel" | "closed";
 	cause?: CancelCause;
@@ -155,14 +157,14 @@ export function createWorkerScripts(
 				signal?.addEventListener("abort", done, { once: true });
 			});
 		},
-		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number, toolCallId?: string): Promise<Result> {
+		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number, input?: ScriptInput): Promise<Result> {
 			checkDeadline?.();
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
 			if (held.length >= WORKER_SCRIPT_SLOTS) return scriptReply(`All four script slots are held by scripts ${held.map(s => s.number).join(", ")}.`, true);
 			const number = ++next;
 			const owner = `${prefix}${number}`;
-			const script: Script = { number, controller: new AbortController(), channel: "call", nested: new Set(), running: new Set(), exposed: false,
+			const script: Script = { number, input, controller: new AbortController(), channel: "call", nested: new Set(), running: new Set(), exposed: false,
 				done: Promise.resolve().then(() => run(owner, script.controller.signal, () => script.channel === "call"))
 					.catch(error => scriptReply(`Script failed: ${error instanceof Error ? error.message : String(error)}`, true))
 					.then(result => {
@@ -171,7 +173,7 @@ export function createWorkerScripts(
 						script.heartbeat?.stop();
 						const fact: ScriptFact = {
 							number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success",
-							cause: script.cause, ...(toolCallId === undefined ? {} : { toolCallId, owner }),
+							cause: script.cause, ...(script.input === undefined ? {} : { input: script.input }),
 						};
 						if (fact.outcome !== "cancelled" && script.failedNested !== undefined) toolFailed?.(script.failedNested);
 						if (fact.outcome === "failure") toolFailed?.("codemode", number);

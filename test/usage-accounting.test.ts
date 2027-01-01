@@ -1044,16 +1044,28 @@ test("the argument allowance adds to the result allowance and counts toward the 
   assert.deepEqual(orphan.freeze(), { facts: [], text: "", hasFacts: false, omitted: false });
 });
 
-test("script results keep their original result allowance and take the newest input once", () => {
+test("overlapping starts mark both inputs unknown and permit later reuse", () => {
+  const recorder = createCompletedFactRecorder();
+  recorder.startTool("reused", { code: "old" });
+  recorder.startTool("reused", { code: "new" });
+  recorder.addTool("read", "first result", false, "reused");
+  recorder.addTool("read", "second result", false, "reused");
+  recorder.startTool("reused", { code: "later" });
+  recorder.addTool("read", "later result", false, "reused");
+  assert.deepEqual(recorder.freeze().facts.map(fact => fact.text), [
+    '[completed tool call: read]\nrequested input: [input unknown]\nresult:\nfirst result',
+    '[completed tool call: read]\nrequested input: [input unknown]\nresult:\nsecond result',
+    '[completed tool call: read]\nrequested input: {"code":"later"}\nresult:\nlater result',
+  ]);
+});
+
+test("script results keep their original result allowance beside their own input", () => {
   const recorder = createCompletedFactRecorder();
   const long = { code: "A".repeat(4_100) };
   const result = "start:" + "b".repeat(8_500) + ":end";
-  recorder.startTool("reused", { code: "old" });
-  recorder.startTool("reused", long);
-  recorder.addScript(1, "success", result, "reused");
-  recorder.addScript(2, "failure", "no start", "reused");
-  recorder.startTool("unreadable", { code: 1n });
-  recorder.addScript(3, "failure", "bad input", "unreadable");
+  recorder.addScript(1, "success", result, long);
+  recorder.addScript(2, "failure", "no start", undefined);
+  recorder.addScript(3, "failure", "bad input", { code: 1n });
   const { facts, omitted } = recorder.freeze();
   const label = "[codemode script 1: success]\n";
   assert.equal(omitted, true);

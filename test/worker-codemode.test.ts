@@ -833,12 +833,22 @@ test("one episode keeps each script input through reverse completion, heartbeats
         assert.ok(compressor);
         const evidence = /<transcript>\n([\s\S]+)\n<\/transcript>/.exec(userText(compressor))?.[1];
         assert.ok(evidence);
-        assert.ok(result.episodeText.includes(evidence), "the uncompressed fallback keeps the same evidence");
+        const fallback = /\n## Key Findings\n\([^\n]+ Raw final worker output follows\.\)\n\n([\s\S]*?)\n(?:\n## (?:Worker report|Last worker text)\n\n[\s\S]*)?$/.exec(result.episodeText)?.[1];
+        assert.equal(fallback, evidence, "the uncompressed fallback keeps exactly the request evidence");
         assert.doesNotMatch(evidence, /slate-action-limit|slate-action-timing|slate-worker-script-heartbeat|At the limit, this action fails|Spare time left:|heartbeat\. Elapsed:|is still running\./);
-        const scripts = [...evidence.matchAll(/^\[codemode script (\d+): ([^\n]+)\]\nrequested input: ([^\n]+)\nresult:\n/gm)];
+        const scripts = [...evidence.matchAll(/^\[codemode script (\d+): ([^\n]+)\]\nrequested input: ([^\n]+)\nresult:\n([\s\S]*?)(?=\n\n\[|(?![\s\S]))/gm)];
+        const completed = (text: string) => "Script completed\nWall time <elapsed> seconds\nOutput:\n\n" + text;
+        const failed = "Script failed\nWall time <elapsed> seconds\nOutput:\n\nScript error:\n";
+        const cancelled = (tool: string) => failed + "Script aborted: This operation was aborted\n\n" +
+          `Tool calls made before the failure (they are not undone): ${tool} (cancelled)`;
+        const results = [
+          completed("fast evidence"), failed + "Error: failing evidence\n    at <anonymous> (codemode.js:1:25)\n\nNo tool calls were made.",
+          completed("background 0"), completed("background 1"), cancelled("hold2"), cancelled("hold3"),
+        ];
         const expected = (number: number) => [number, number === 2 ? "failure" : number >= 5 ? "cancelled by limit" : "success",
-          JSON.stringify(inputs[number - 1])];
-        const actual = scripts.map(match => [Number(match[1]), match[2], match[3]]);
+          JSON.stringify(inputs[number - 1]), results[number - 1]];
+        const actual = scripts.map(match => [Number(match[1]), match[2], match[3],
+          match[4]?.replace(/^Wall time [\d.]+ seconds$/m, "Wall time <elapsed> seconds")]);
         assert.deepEqual(actual.slice(0, 4), [1, 2, 4, 3].map(expected));
         assert.deepEqual(actual.slice(4).sort((a, b) => Number(a[0]) - Number(b[0])), [5, 6].map(expected));
         assert.match(evidence, /\[completed tool call: codemode \(error\)\]\nrequested input: [^\n]+\nresult:\nAll four script slots are held/);
@@ -851,6 +861,86 @@ test("one episode keeps each script input through reverse completion, heartbeats
     });
   } finally { delete globals[key]; }
 });
+
+for (const mode of ["duplicate scripts", "empty script identifiers", "duplicate tools", "mixed duplicate", "sequential reuse", "interim answer", "complete answer"] as const) {
+  test(`action evidence keeps its own input and answer: ${mode}`, { timeout: 15000 }, async () => {
+    await worker(`for (const name of ["first", "second"]) register(name, { executionMode: "parallel",
+      execute: async () => ({ content: [{ type: "text", text: name + " result" }], details: undefined }) });`,
+    async (_raw, root, requests, _reports, ctx, path, next) => {
+      const model = (name: string, route: string) => ({ model: name, capabilityRating: 50, costRating: 50,
+        effort: "off" as const, preferredProvider: "codemode-offline", providers: { "codemode-offline": route },
+        guidelines: [], cautions: [] });
+      const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: {
+        models: { include: [], add: [model("fixture", "worker"), model("summary", "compressor")] },
+        compressor: { models: [{ model: "summary", effort: "off" }] },
+      } } });
+      const manager = new ThreadManager(new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI), {}, undefined, runtime);
+      const internal = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+        thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
+        observeSession?: (session: WorkerSession) => void; recordScript: (fact: ScriptFact) => void;
+      }): Promise<{ session: WorkerSession }> };
+      const id = mode === "empty script identifiers" ? "" : "reused";
+      const call = (name: string, args: Arguments): AssistantMessage["content"][number] =>
+        ({ type: "toolCall", id, name, arguments: args });
+      const first = { code: 'text("first result");', heartbeatMinutes: 1 };
+      const second = { code: 'text("second result");', heartbeatMinutes: 2 };
+      const script1 = call("codemode", first), script2 = call("codemode", second);
+      const tool1 = call("first", { value: 1 }), tool2 = call("second", { value: 2 });
+      internal.openWorkerFor = async args => {
+        const session = await openWorkerSession({ ctx, tools: ["read", "first", "second"], extensionPaths: [path],
+          requestContract: args.requestContract, onCreated: args.observeSession, recordScript: args.recordScript });
+        internal.live.set(args.thread.id, session);
+        session.subscribe(event => {
+          if (event.type !== "tool_execution_end") return;
+          if (mode === "sequential reuse" && event.toolName === "first") next([tool2]);
+          if (mode === "interim answer") next([]);
+        });
+        return { session };
+      };
+      const calls = {
+        "duplicate scripts": [script1, script2], "empty script identifiers": [script1, script2],
+        "duplicate tools": [tool1, tool2], "mixed duplicate": [script1, tool2],
+        "sequential reuse": [tool1], "interim answer": [{ type: "text" as const, text: "I will check the file." }, script1],
+        "complete answer": [script1],
+      };
+      next(calls[mode]);
+      try {
+        const result = await manager.dispatch({ timeLimitMinutes: 2, model: "fixture", reason: "check evidence",
+          task: "Check evidence", type: "general" }, ctx, undefined);
+        const request = requests.flatMap(req => req.messages.filter(msg => msg.role === "user")
+          .map(msg => typeof msg.content === "string" ? msg.content : msg.content.map(part => part.type === "text" ? part.text : "").join("")))
+          .find(body => body.startsWith("<action_assignment>"));
+        assert.ok(request);
+        if (mode === "interim answer" || mode === "complete answer") {
+          const observation = result.episode.observations;
+          assert.ok(observation?.stored);
+          const interim = mode === "interim answer";
+          const answer = interim ? "I will check the file." : "complete";
+          assert.equal(readFileSync(join(root, observation.path), "utf8"), answer);
+          assert.equal(result.episodeText.includes("> No complete worker report exists."), interim);
+          assert.ok(result.episodeText.endsWith(`## ${interim ? "Last worker text" : "Worker report"}\n\n${answer}\n`));
+          assert.equal(/<stored_final_answer>\n([\s\S]*?)\n<\/stored_final_answer>/.exec(request)?.[1],
+            interim ? "none" : observation.path + "\ncomplete");
+          return;
+        }
+        const evidence = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(request)?.[1];
+        assert.ok(evidence);
+        const record = (label: string, input: unknown, result: string) =>
+          `[${label}]\nrequested input: ${input === undefined ? "[input unknown]" : JSON.stringify(input)}\nresult:\n${result}`;
+        const completed = (text: string) => "Script completed\nWall time <elapsed> seconds\nOutput:\n\n" + text;
+        const s1 = record("codemode script 1: success", first, completed("first result"));
+        const s2 = record("codemode script 2: success", second, completed("second result"));
+        const unique = mode === "sequential reuse";
+        const t1 = record("completed tool call: first", unique ? { value: 1 } : undefined, "first result");
+        const t2 = record("completed tool call: second", unique ? { value: 2 } : undefined, "second result");
+        const expected = mode === "mixed duplicate" ? [s1, t2] :
+          mode === "duplicate tools" || unique ? [t1, t2] : [s1, s2];
+        const records = evidence.replace(/^Wall time [\d.]+ seconds$/gm, "Wall time <elapsed> seconds").split(/\n\n(?=\[)/);
+        assert.deepEqual(records.filter(part => /^\[(codemode script|completed tool call):? /.test(part)).sort(), expected.sort());
+      } finally { await manager.disposeAll(); }
+    }, false, undefined, false, undefined, ["read", "first", "second"]);
+  });
+}
 
 test("worker helper restores absent, empty and external pool inputs after success and failure", { timeout: 60000 }, async () => {
   const original = process.env.PI_CODEMODE_MAX_WORKERS;
