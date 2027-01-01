@@ -166,6 +166,7 @@ if [ "$CADENCE" != omitted ]; then WRITING="{ \"remindTurns\": $CADENCE }"; fi
 cat > "$PROJECT/.pi/slate.json" <<JSON || die "could not write scratch slate config"
 {
   "orchestratorModeDefault": true,
+  "workerAskIntervalMinutes": 75,
   "router": {
     "models": {
       "include": [],
@@ -217,6 +218,7 @@ printf 'ALPHA_CANARY_RESULT' > "$PROJECT/alpha.txt" || die "could not write alph
 printf 'BETA_CANARY_RESULT' > "$PROJECT/beta.txt" || die "could not write beta fixture"
 printf '%s\n' \
 	'{"id":"commands","type":"get_commands"}' \
+	'{"id":"mode","type":"prompt","message":"/slate on"}' \
 	'{"id":"turn","type":"prompt","message":"Dispatch the deterministic worker reminder canary now."}' > "$RPC_IN" \
 	|| die "could not write rpc input"
 

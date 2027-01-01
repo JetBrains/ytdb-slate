@@ -113,7 +113,7 @@ export interface DispatchOptions {
 	threadId?: unknown;
 	name?: string;
 	description?: string;
-	onErrorDisplay?: (details: DisplayDetails) => void;
+	onErrorDisplay?: (details: DisplayDetails, actionLimitReached?: boolean) => void;
 	type?: ThreadType;
 	task: string;
 	contextEpisodeIds?: unknown;
@@ -1150,7 +1150,7 @@ export class ThreadManager {
 			opts.onErrorDisplay?.({ threadId: thread.id, threadName: thread.name, type: thread.type,
 				episodeId: thread.episodeId, ...display.details(), displayReason: reason, displayFailureReason: reason,
 				...(display.status === "cancelled" && !failure.stopOnly ? { displayAdditionalError: reason } : {}),
-				warnings: [...warnings, ...cleanupWarnings] });
+				warnings: [...warnings, ...cleanupWarnings] }, thread.actionLimitReached);
 			if (thread.episodeId) throw failure.error;
 			const message = `${reason} ${actionTimeText(thread)}`;
 			throw failure.stopOnly ? new DispatchStop(message) : new Error(message, { cause: failure.error });

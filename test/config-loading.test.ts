@@ -474,8 +474,46 @@ test("empty home enables the trusted default doctrine in an untrusted session", 
   const metrics = (text: string) => ({ portable: text.split(docsDirectory).join("").length,
     paths: text.split(docsDirectory).length - 1, lines: text.split("\n").length });
   assert.deepEqual(metrics(withoutHome), { portable: 2707, paths: 4, lines: 33 });
-  assert.deepEqual(metrics(homeEnabled), { portable: 13506, paths: 5, lines: 79 });
+  assert.deepEqual(metrics(homeEnabled), { portable: 14465, paths: 5, lines: 86 });
 });
+
+for (const [label, home, project, trusted, expected, warnings] of [
+  ["default", undefined, undefined, true, 120, 0],
+  ["minimum", 1, undefined, true, 1, 0],
+  ["maximum", 1440, undefined, true, 1440, 0],
+  ...[0, 1441, 1.5, "60", null, true, []].map(value =>
+    [`invalid ${JSON.stringify(value)}`, value, undefined, true, 120, 1] as const),
+  ["trusted project overrides invalid home", 0, 45, true, 45, 0],
+  ["invalid trusted project overrides home", 45, 0, true, 120, 1],
+  ["untrusted project cannot override home", 45, 90, false, 45, 0],
+  ["file edits wait for session start", 45, undefined, true, 45, 0],
+] as const) {
+  test(`long work interval: ${label}`, { timeout: 10000 }, async t => {
+    const f = fixture(t);
+    f.put(f.home, { orchestratorModeDefault: true, workerAskIntervalMinutes: home });
+    if (project !== undefined) f.put(f.project, { workerAskIntervalMinutes: project });
+    const api = new Api();
+    const ctx = { cwd: f.cwd, hasUI: true, mode: "tui", isProjectTrusted: () => trusted,
+      isIdle: () => true,
+      sessionManager: { getBranch: () => [], getEntries: () => [] }, modelRegistry: {}, getContextUsage: () => undefined,
+      ui: { notify: (message: string) => f.warnings.push(message), setWidget() {}, setStatus() {},
+        theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text } },
+    } as unknown as ExtensionContext;
+    slateExtension(api as unknown as ExtensionAPI);
+    const render = async () => JSON.stringify(await api.emit("before_agent_start", { systemPrompt: "BASE" }, ctx));
+    try {
+      await api.emit("session_start", {}, ctx);
+      assert.equal(f.warnings.filter(message => message.includes("workerAskIntervalMinutes")).length, warnings);
+      assert.ok((await render()).includes(`the total exceeds ${expected} minutes`));
+      if (label === "file edits wait for session start") {
+        f.put(f.home, { orchestratorModeDefault: true, workerAskIntervalMinutes: 90 });
+        assert.ok((await render()).includes("the total exceeds 45 minutes"));
+        await api.emit("session_start", {}, ctx);
+        assert.ok((await render()).includes("the total exceeds 90 minutes"));
+      }
+    } finally { await api.emit("session_shutdown", {}, ctx); }
+  });
+}
 
 test("real entry shares home routing, doctrine, writing cadence and startup settings in untrusted sessions", { timeout: 10000 }, async (t) => {
   const f = fixture(t);

@@ -113,6 +113,7 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 						const facts = [`State: ${thread.status}.`];
 						const time = actionTimeText(thread);
 						if (time) facts.push(time);
+						if (thread.actionLimitReached === true) facts.push(LONG_WORK_NOTICE);
 						if (!episodeId || thread.outcomeReason) facts.push(`Outcome reason: ${thread.outcomeReason ?? "not available"}`);
 						if (episodeId) facts.push(...lookupEpisodeFacts(episode));
 						facts.push(warnings === undefined ? "Separate worker warnings were not retained."
@@ -145,6 +146,8 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 		},
 	};
 }
+
+const LONG_WORK_NOTICE = "Check the rule for long work before a worker continues this work.";
 
 export function createHandoffTool(
 	pi: ExtensionAPI,
@@ -420,7 +423,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			description: THREAD_TYPE_PARAMETER_DESCRIPTION,
 		}),
 		task: Type.String({ description: "The single bounded action to execute" }),
-		timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440, description: "Action time limit in whole minutes" }),
+		timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440, description: "Action time limit in whole minutes. Choose a limit that fits the work." }),
 		description: Type.String({ description: "Short task description for the user.", maxLength: 200 }),
 		context: Type.Optional(
 			Type.Array(Type.String(), { description: "Earlier episode ids to load in caller order", maxItems: MAX_CONTEXT_EPISODES }),
@@ -435,18 +438,22 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	});
 	type Execute = ToolDefinition<typeof parameters>["execute"];
 	const preserveThreadErrors = (run: (
-		...args: [...Parameters<Execute>, (details: DisplayDetails) => void]
+		...args: [...Parameters<Execute>, (details: DisplayDetails, actionLimitReached?: boolean) => void]
 	) => ReturnType<Execute>): Execute => async (...args) => {
 		threadModeWarning(pi, args[4]);
 		let errorDisplay: DisplayDetails = {};
-		try { return await run(...args, details => { errorDisplay = details; }); }
+		let limitReached = false;
+		try { return await run(...args, (details, reached) => {
+			errorDisplay = details;
+			limitReached = reached === true;
+		}); }
 		catch (error) {
 			const cause = error instanceof Error ? error.message : String(error);
 			const minutes = args[1]?.timeLimitMinutes;
 			const text = errorDisplay.episodeId === undefined && validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
 				? `${cause} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}` : cause;
 			const name = args[1]?.name;
-			return { content: [{ type: "text", text }], isError: true, details: {
+			return { content: [{ type: "text", text: limitReached ? `${text}\n${LONG_WORK_NOTICE}` : text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
 				displayFailureReason: cause,
 				displayAnswer: "",
@@ -598,8 +605,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Routing notices reach the orchestrator in the tool result.
 			const notices = result.warnings.length > 0 ? `${result.warnings.map((w) => `⚠ ${w}`).join("\n")}\n\n` : "";
 			const cost = dispatchCost(result.episode);
+			const notice = result.thread.actionLimitReached === true ? `${LONG_WORK_NOTICE}\n` : "";
 			return {
-				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notices}${result.episodeText}` }],
+				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notice}${notices}${result.episodeText}` }],
 				details: {
 					threadId: result.thread.id,
 					threadName: result.thread.name,

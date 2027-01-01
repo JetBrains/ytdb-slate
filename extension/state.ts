@@ -959,6 +959,7 @@ export interface SlateConfig {
 	contextWindowCheck?: boolean; // default true
 	cacheKeyShards?: number; // REMOVED partitioning setting: accepted, reported once at session load, and ignored
 	requestThrottle?: unknown; // accepted and ignored
+	workerAskIntervalMinutes?: number;
 	maxConcurrent?: number; // per-manager action cap, validated as a positive safe integer with fallback 8. See docs/design-principles.md §5.
 	pauseThresholdPercent?: number; // DEPRECATED: legacy percent-based auto-pause (default 40); applies only when set AND contextBudget is absent or entirely invalid (invalid sanitizes to absent — a partially invalid object stays budget mode)
 	contextBudget?: number | ContextBudgetObject; // A number sets the token budget. An empty object uses the 400,000-token default.

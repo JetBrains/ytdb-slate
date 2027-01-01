@@ -3359,14 +3359,91 @@ function lookupDispatch(f: ReturnType<typeof startFixture>) {
   } as unknown as ExtensionAPI;
   registerSlateTools(pi, f.store, () => f.manager);
   createThreadLookupTools(pi, f.store, () => f.manager).setEnabled(true);
-  const invoke = async (name: string, params: object) => {
-    const { content, details } = await tools.get(name)!.execute("lookup", params, undefined, undefined, f.ctx as ExtensionToolContext);
-    return { content: content.map(block => { assert.equal(block.type, "text"); return block; }),
+  const invoke = async (name: string, params: object, signal?: AbortSignal) => {
+    const { content, details, isError } = await tools.get(name)!.execute("lookup", params, signal, undefined, f.ctx as ExtensionToolContext);
+    return { isError, content: content.map(block => { assert.equal(block.type, "text"); return block; }),
       details: details as Partial<{ status: string; episodeId: string; complete: boolean }> };
   };
   return { status: (id = "t1") => invoke("thread_status", { id }), result: (id = "t1") => invoke("thread_result", { id }),
-    list: () => invoke("threads", {}), dispatch: () => invoke("thread", f.opts) };
+    list: () => invoke("threads", {}), dispatch: (signal?: AbortSignal) => invoke("thread", f.opts, signal) };
 }
+
+for (const scenario of ["limit", "terminal save error", "caller stop", "below limit", "quoted rule", "error below limit"] as const) {
+  test(`saved limit controls the long work result line: ${scenario}`, { timeout: 3000 }, async t => {
+    const notice = "Check the rule for long work before a worker continues this work.";
+    const clock = actionClock();
+    const error = scenario === "terminal save error" || scenario === "error below limit";
+    const reached = scenario === "limit" || scenario === "terminal save error" || scenario === "caller stop";
+    const f = startFixture(t, false, undefined, 1, (_kind, snapshot) => {
+      if (error && (snapshot as ReturnType<SlateStore["snapshot"]>).threads.some(thread => thread.episodeId)) {
+        throw new Error("terminal state save failed");
+      }
+    }, clock);
+    f.opts.timeLimitMinutes = 1;
+    const caller = new AbortController();
+    const lookup = lookupDispatch(f);
+    const report = scenario === "quoted rule" ? "The action reached its time limit. " + notice : "complete report";
+    f.prompt.run = async () => {
+      f.answer(report);
+      clock.set(reached ? 60_000 : 59_999);
+      if (scenario === "caller stop") {
+        clock.fire();
+        caller.abort();
+      } else f.timing().normalEnd();
+    };
+    const count = (result: Awaited<ReturnType<typeof lookup.result>>) =>
+      result.content.flatMap(block => block.text.split("\n")).filter(line => line === notice).length;
+    const result = await lookup.dispatch(caller.signal);
+    assert.equal(count(result), reached ? 1 : 0);
+    if (error) {
+      assert.equal(result.isError, true);
+      assert.match(result.content[0]!.text, /terminal state save failed/);
+    } else {
+      assert.equal(count(await lookup.result()), reached ? 1 : 0);
+      assert.equal(count(await lookup.status()), 0);
+      const episode = f.store.episodes.get("t1.e1")!;
+      const episodeText = readFileSync(episode.file, "utf8");
+      assert.equal(episodeText.split("\n").includes(notice), false);
+      if (scenario === "quoted rule") assert.ok(episodeText.includes(report));
+    }
+  });
+}
+
+test("the long work result line stays out of the compressor and the next worker prompt", { timeout: 3000 }, async t => {
+  const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+  const lookup = lookupDispatch(f);
+  const notice = "Check the rule for long work before a worker continues this work.";
+  f.opts.timeLimitMinutes = 1;
+  f.hooks.compress = true;
+  const compressionInputs: unknown[] = [];
+  Object.assign(f.ctx.modelRegistry, { streamSimple(_model: unknown, context: unknown) {
+    compressionInputs.push(context);
+    return { async result() {
+      return { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Compressed worker report." }] };
+    } };
+  } });
+  f.prompt.run = async () => {
+    f.answer("First worker report.", undefined, 0.1);
+    clock.set(60_000);
+    f.timing().normalEnd();
+  };
+  const first = await lookup.dispatch();
+  assert.ok(first.content[0]!.text.split("\n").includes(notice));
+  assert.equal(compressionInputs.length, 1);
+  assert.doesNotMatch(JSON.stringify(compressionInputs[0]), /Check the rule for long work/);
+  let laterPrompt: string | undefined;
+  const prompt = f.session.prompt;
+  Object.assign(f.session, { async prompt(text: string) {
+    laterPrompt = text;
+    await prompt();
+  } });
+  f.hooks.compress = false;
+  f.prompt.run = async () => { f.answer("Next worker report."); };
+  Object.assign(f.opts, { contextEpisodeIds: ["t1.e1"], context: ["t1.e1"] });
+  await lookup.dispatch();
+  assert.ok(laterPrompt?.includes("Compressed worker report."));
+  assert.doesNotMatch(laterPrompt!, /Check the rule for long work/);
+});
 
 for (const [label, total] of [["absent", undefined], ["invalid", "1"], ["zero", 0], ["positive", 0.125]] as const) {
   test(`lookup reports optional worker tool cost: ${label}`, { timeout: 3_000 }, async t => {

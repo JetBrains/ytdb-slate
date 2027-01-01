@@ -72,7 +72,7 @@ const DOCTRINE_LIMITS = Object.freeze({
 	writingAndDesignChars: 5600,
 	writingPlusExtensionsChars: 6000,
 	allTailsChars: 24600,
-	maximalChars: 27664,
+	maximalChars: 28624,
 	cappedWorkerRuleChars: 1600,
 	writingRuleChars: 1500,
 	writingRuleLines: 25,
@@ -1514,14 +1514,14 @@ try {
 			dogfood: metrics(dogText),
 		};
 		const exact = {
-			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 13506, lines: 79, paths: 5 },
-			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 13576, lines: 80, paths: 6 },
-			extensions: { portable: 14853, lines: 89, paths: 5 }, allTails: { portable: 14923, lines: 90, paths: 6 },
-			followUp: { portable: 14927, lines: 90, paths: 5 }, routing: { portable: 14906, lines: 90, paths: 5 },
-			draftFollowUp: { portable: 14997, lines: 91, paths: 6 }, draftRouting: { portable: 14972, lines: 91, paths: 6 },
-			followUpRouting: { portable: 14980, lines: 91, paths: 5 }, maximal: { portable: 15046, lines: 92, paths: 6 },
-			maximalOpen: { portable: 15244, lines: 93, paths: 6 }, maximalLinked: { portable: 15474, lines: 95, paths: 6 },
-			dogfood: { portable: 15662, lines: 117, paths: 6 },
+			prompt: { portable: 7213, lines: 9, paths: 0 }, trusted: { portable: 14465, lines: 86, paths: 5 },
+			untrusted: { portable: 2707, lines: 33, paths: 4 }, draft: { portable: 14535, lines: 87, paths: 6 },
+			extensions: { portable: 15812, lines: 96, paths: 5 }, allTails: { portable: 15882, lines: 97, paths: 6 },
+			followUp: { portable: 15886, lines: 97, paths: 5 }, routing: { portable: 15865, lines: 97, paths: 5 },
+			draftFollowUp: { portable: 15956, lines: 98, paths: 6 }, draftRouting: { portable: 15931, lines: 98, paths: 6 },
+			followUpRouting: { portable: 15939, lines: 98, paths: 5 }, maximal: { portable: 16005, lines: 99, paths: 6 },
+			maximalOpen: { portable: 16203, lines: 100, paths: 6 }, maximalLinked: { portable: 16433, lines: 102, paths: 6 },
+			dogfood: { portable: 16621, lines: 124, paths: 6 },
 		};
 		const doctrineBaselines = Object.values(rendered);
 		const shippedLimit = 10000;
@@ -1573,20 +1573,20 @@ try {
 		const atLines = lineRuntime(96);
 		const aboveLines = lineRuntime(97);
 		const change = { currentChange: `change-20260101T000000Z-${"a".repeat(32)}`, sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true };
-		const featureOffDraft = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true } }, change);
-		const featureOffTight = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true } }, change);
-		const routingWithoutDrafts = await doctrine(capped, () => atChars, true, { workflow: { routingRecommendations: true } }, change);
-		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workflow: { followUpIssues: true, routingRecommendations: true } }, change);
-		const routing = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, routingRecommendations: true } }, change);
-		const deferred = await doctrine(capped, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const featureOffDraft = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true } }, change);
+		const featureOffTight = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true } }, change);
+		const routingWithoutDrafts = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { routingRecommendations: true } }, change);
+		const routingWithFollowUp = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { followUpIssues: true, routingRecommendations: true } }, change);
+		const routing = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, routingRecommendations: true } }, change);
+		const deferred = await doctrine(capped, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const overExtensions = { units: [{ path: "/fixture/over", source: "z".repeat(128), isDirectory: true, tools: Array.from({ length: 88 }, (_, i) => ({ name: (`t${i}`).padEnd(64, "x"), description: "q".repeat(140) })) }], paths: [], toolNames: [] };
-		const over = await doctrine(overExtensions, () => activeRuntime, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const over = await doctrine(overExtensions, () => activeRuntime, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const portable = (text) => text.split(docsDirectory).join("").length;
 		const publishedMaximalSizes = ["docs/context-budget.md", "verification/README.md"].map((file) => {
-			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 95 \|\r?$/gm)];
+			const rows = [...readFileSync(join(REPO, file), "utf8").matchAll(/^\| same boundary composition plus deferred issues \| 6 \| ([\d,]+) \| 102 \|\r?$/gm)];
 			return { file, sizes: rows.map((row) => Number(row[1].replaceAll(",", ""))) };
 		});
-		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units.map((unit, index) => index ? unit : { ...unit, tools: unit.tools.map((tool, i) => i ? tool : { ...tool, description: tool.description.slice(16) }) }), { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
+		const whole = (labelSize) => doctrine({ ...capped, units: [...capped.units.map((unit, index) => index ? unit : { ...unit, tools: unit.tools.map((tool, i) => i ? tool : { ...tool, description: tool.description.slice(33) }) }), { path: "/fixture/c", source: "c".repeat(labelSize), isDirectory: true, tools: [] }] }, () => atChars, true, { workerAskIntervalMinutes: 1440, workflow: { draftPRs: true, followUpIssues: true, routingRecommendations: true } }, change);
 		const wholeSeed = await whole(1);
 		const labelAt = DOCTRINE_LIMITS.maximalChars - portable(wholeSeed) + 1;
 		const wholeAt = await whole(labelAt);
@@ -1596,13 +1596,13 @@ try {
 			["19,401 rejected", aboveChars.promptText() === undefined && aboveChars.criticalErrors.some((x) => /19401 portable characters/.test(x)), aboveChars.criticalErrors],
 			["105 lines accepted", atLines.promptText()?.split("\n").length === 105, atLines.criticalErrors],
 			["106 lines rejected", aboveLines.promptText() === undefined && aboveLines.criticalErrors.some((x) => /106 lines/.test(x)), aboveLines.criticalErrors],
-			["whole-doctrine padding stays inside the supported label cap", labelAt === 13 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
-			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 27664 && portable(wholeAbove) === 27665 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
-			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 27538 && portable(featureOffTight) === 27612 && portable(routingWithoutDrafts) === 27521 && portable(routingWithFollowUp) === 27595 && portable(routing) === 27587 && portable(deferred) === 27661 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
-			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 93 && featureOffTight.split("\n").length === 94 && routingWithoutDrafts.split("\n").length === 93 && routingWithFollowUp.split("\n").length === 94 && routing.split("\n").length === 94 && deferred.split("\n").length === 95, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
-			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 27661 && deferred.split("\n").length === 95 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
+			["whole-doctrine padding stays inside the supported label cap", labelAt === 30 && labelAt + 1 <= 128, { at: labelAt, above: labelAt + 1 }],
+			["whole-doctrine equality is accepted and first-over-limit is rejected", portable(wholeAt) === 28624 && portable(wholeAbove) === 28625 && portable(wholeAt) <= DOCTRINE_LIMITS.maximalChars && !(portable(wholeAbove) <= DOCTRINE_LIMITS.maximalChars), { at: portable(wholeAt), above: portable(wholeAbove), ceiling: DOCTRINE_LIMITS.maximalChars }],
+			["boundary compositions stay exact and below whole-doctrine cap", portable(featureOffDraft) === 28498 && portable(featureOffTight) === 28572 && portable(routingWithoutDrafts) === 28481 && portable(routingWithFollowUp) === 28555 && portable(routing) === 28547 && portable(deferred) === 28621 && [featureOffDraft, featureOffTight, routingWithoutDrafts, routingWithFollowUp, routing, deferred].every((text) => portable(text) <= DOCTRINE_LIMITS.maximalChars), { featureOffDraft: portable(featureOffDraft), featureOffTight: portable(featureOffTight), routingWithoutDrafts: portable(routingWithoutDrafts), routingWithFollowUp: portable(routingWithFollowUp), routing: portable(routing), deferred: portable(deferred) }],
+			["boundary composition line counts match the published tables", featureOffDraft.split("\n").length === 100 && featureOffTight.split("\n").length === 101 && routingWithoutDrafts.split("\n").length === 100 && routingWithFollowUp.split("\n").length === 101 && routing.split("\n").length === 101 && deferred.split("\n").length === 102, { featureOffDraft: featureOffDraft.split("\n").length, featureOffTight: featureOffTight.split("\n").length, routingWithoutDrafts: routingWithoutDrafts.split("\n").length, routingWithFollowUp: routingWithFollowUp.split("\n").length, routing: routing.split("\n").length, deferred: deferred.split("\n").length }],
+			["maximal boundary composition fits the whole-doctrine ceiling", portable(deferred) === 28621 && deferred.split("\n").length === 102 && portable(deferred) <= DOCTRINE_LIMITS.maximalChars, portable(deferred)],
 			["published maximal sizes match the live render", publishedMaximalSizes.every(({ sizes }) => sizes.length === 1 && sizes[0] === portable(deferred)), publishedMaximalSizes],
-			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 33148 && over.split("\n").length === 178 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
+			["fresh valid-router over-cap control reaches whole-doctrine guard", portable(over) === 34108 && over.split("\n").length === 185 && portable(over) > DOCTRINE_LIMITS.maximalChars, portable(over)],
 		]);
 	});
 
@@ -1675,7 +1675,7 @@ try {
 		changes.push({ ...changes[1], sourceChange: `change-20260101T000001Z-${"b".repeat(32)}`, legacyLog: true }, { sourceChange: changes[1].currentChange }, { legacyLog: true });
 		const perspectives = file("comparison-perspectives.md", "Project perspective.");
 		const extra = file("comparison-extra.md", "Optional doctrine content.");
-		const fullPromptAllowance = 1430;
+		const fullPromptAllowance = 2390;
 		const compare = (before, after, fullPrompt, allowance = fullPromptAllowance) => {
 			const portableDelta = before.split(basePrefix).join("").length - after.split(prefix).join("").length;
 			return [portableDelta >= -(fullPrompt ? allowance : 0), before.split(basePrefix).length === after.split(prefix).length,
@@ -1693,7 +1693,7 @@ try {
 		for (const extensionIndex of domains.extensions) for (const changeIndex of domains.change) for (const paused of domains.paused)
 		for (const perspective of domains.perspective) for (const optional of domains.optional) {
 			const extensions = [EMPTY_EXT, WITH_EXT, capped][extensionIndex], change = changes[changeIndex];
-			const config = { workflow: { draftPRs: !!(options & 1), followUpIssues: !!(options & 2), routingRecommendations: !!(options & 4) },
+			const config = { workerAskIntervalMinutes: 1440, workflow: { draftPRs: !!(options & 1), followUpIssues: !!(options & 2), routingRecommendations: !!(options & 4) },
 				...(perspective ? { reviewPerspectivesPath: perspectives } : {}), ...(optional ? { doctrineExtraPath: extra, orchestratorPromptDocs: [extra] } : {}) };
 			for (const index of runtime === 3 ? [3, 4] : [runtime]) {
 				const before = await doctrine(extensions, () => oldRuntimes[index], trusted, config, { ...change, paused }, reference.register);
@@ -1707,7 +1707,7 @@ try {
 		const before = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, {}, reference.register);
 		const normalized = before.split(basePrefix).join(prefix);
 		const atAllowance = normalized + "x".repeat(fullPromptAllowance);
-		const unmodified = await doctrine(EMPTY_EXT, () => newRuntimes[0], true);
+		const unmodified = await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 });
 		const rejects = async (action, pattern) => { try { await action(); return false; } catch (error) { return pattern.test(error.message); } };
 		const identityControls = await Promise.all(["HEAD", `${original}^`].map((ref) => rejects(() => verifyIdentity(ref),
 			ref === "HEAD" ? /^Original doctrine reference rejected: commit identity$|^Cannot read original doctrine base d8bca25ef8947e370a92a68a4d98d0e2ec9f1a53: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree\.\n/
@@ -1718,15 +1718,15 @@ try {
 			["several-row renderer growth", (text) => text.split("\n").filter((line) => line.startsWith("| ")).length > 3 ? text + "x".repeat(168) : text],
 		].map(async ([name, transform]) => {
 			const shipped = newRuntimes[0], changed = { ...shipped, promptText: () => transform(shipped.promptText()) };
-			return [name, compare(before, unmodified, true).every(Boolean) && !compare(before, await doctrine(EMPTY_EXT, () => changed, true), true)[0]];
+			return [name, compare(before, unmodified, true).every(Boolean) && !compare(before, await doctrine(EMPTY_EXT, () => changed, true, { workerAskIntervalMinutes: 1440 }), true)[0]];
 		}));
 		const fixed = newRuntimes[4], grown = { ...fixed, promptText: () => `${fixed.promptText()}${"x".repeat(128)}` };
 		const fixedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[4], true, {}, {}, reference.register);
-		const fixedCurrent = await doctrine(EMPTY_EXT, () => fixed, true);
-		const fixedAfter = await doctrine(EMPTY_EXT, () => grown, true);
+		const fixedCurrent = await doctrine(EMPTY_EXT, () => fixed, true, { workerAskIntervalMinutes: 1440 });
+		const fixedAfter = await doctrine(EMPTY_EXT, () => grown, true, { workerAskIntervalMinutes: 1440 });
 		const pausedControls = await Promise.all(domains.paused.map(async (paused) => {
 			const pausedBefore = await doctrine(EMPTY_EXT, () => oldRuntimes[0], true, {}, { paused }, reference.register);
-			const changed = `${await doctrine(EMPTY_EXT, () => newRuntimes[0], true, {}, { paused })}${paused ? "x".repeat(128) : ""}`;
+			const changed = `${await doctrine(EMPTY_EXT, () => newRuntimes[0], true, { workerAskIntervalMinutes: 1440 }, { paused })}${paused ? "x".repeat(128) : ""}`;
 			return compare(pausedBefore, changed, true)[0] === !paused;
 		}));
 		const exportedMode = join(root, "extension", "mode.ts"), savedMode = readFileSync(exportedMode);

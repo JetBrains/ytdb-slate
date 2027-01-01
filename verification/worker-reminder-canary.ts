@@ -146,10 +146,18 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 	const kind = classify(context);
 	const prior = evidence.calls.filter((call) => call.kind === kind).length;
 	const texts = context.messages.map(item => textOf(item.content));
+	const system = getCurrentSystemPrompt(context.messages) ?? "";
+	if ((kind === "worker" || kind === "compressor") &&
+		[system, ...texts].some(text => text.includes("Ask before long work:"))) {
+		throw new Error("The main session rule entered a worker or compressor request.");
+	}
 	evidence.calls.push({ kind, ordinal: prior + 1, provider: model.provider, model: model.id, context: snapshot(context) });
 	persist();
 
 	if (kind === "orchestrator" && prior === 0) {
+		if (!system.includes("Ask before long work:") || !system.includes("the total exceeds 75 minutes")) {
+			throw new Error("The dispatch request is missing the configured long work rule.");
+		}
 		return completedStream(message(model, [{
 			type: "toolCall",
 			id: "worker-reminder-thread-call",

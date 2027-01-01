@@ -104,9 +104,11 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   const descriptionBytes = Buffer.byteLength(tool.description, "utf8");
   const parameterSchemaBytes = Buffer.byteLength(JSON.stringify(tool.parameters), "utf8");
   assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "timeLimitMinutes", "description", "model", "reason"]);
-  const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number }>;
+  const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number; description?: string }>;
   assert.equal(routeProperties.model?.type, "string");
   assert.equal(routeProperties.effort, undefined);
+  assert.equal(routeProperties.timeLimitMinutes?.description,
+    "Action time limit in whole minutes. Choose a limit that fits the work.");
   assert.equal(routeProperties.reason?.type, "string");
   assert.equal(routeProperties.reason?.maxLength, 200);
   assert.match(tool.parameters.properties.reviewPerspectives.description, /implementation review only/);
@@ -117,10 +119,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
   assert.equal(descriptionBytes, 973, "thread description byte budget changed; update docs/context-budget.md in the same commit");
-  assert.equal(parameterSchemaBytes, 2_387, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
+  assert.equal(parameterSchemaBytes, 2_423, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    3_360,
+    3_396,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 

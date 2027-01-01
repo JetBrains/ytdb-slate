@@ -304,7 +304,7 @@ Invalid values produce generic warnings that name the setting and its home or pr
 
 ## Action time limit
 
-Set `timeLimitMinutes` on every `thread` call. Supply a whole number from 1 to 1,440. Slate refuses a missing or invalid limit before it creates a thread.
+Set `timeLimitMinutes` on every `thread` call. Supply a whole number from 1 to 1,440. Choose a limit that fits the work. Slate refuses a missing or invalid limit before it creates a thread.
 
 The clock starts when Slate sends the task. Slot waits and worker startup do not count. Provider waits, retries and history compaction count during the action. For a task that Pi reads as a slash command, Slate keeps the command text intact and gives the limit to the next model turn as hidden context. Compaction after a complete response and settled work does not count unless the worker resumes work.
 
@@ -317,6 +317,20 @@ The limit notice asks the worker to check the work and report what is done, what
 The warning and the notice are hidden messages. Identify them by their role `custom` and their `customType` value `slate-action-timing`. Do not rely on the message text.
 
 Slate measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
+
+The main session asks the user before long work.
+It gives notice before it continues work that reached its limit.
+Slate instructs the model. It does not check totals or refuse work under this rule.
+
+Set the top-level `workerAskIntervalMinutes` to a whole number from 1 to 1,440.
+The default is 120 minutes.
+Slate validates the setting after it merges home and permitted project settings.
+An invalid value gives one warning and selects 120.
+Changes take effect at the next session start.
+
+When Slate records that an action reached its limit, it adds this line to the `thread` result and the complete `thread_result`, including error results that carry the fact:
+
+> Check the rule for long work before a worker continues this work.
 
 The result and episode show used time and the limit. Slate uses the last complete report if scripts ran, the action reached its limit or the action did not end normally. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 
