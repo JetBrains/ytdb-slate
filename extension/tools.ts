@@ -2,6 +2,7 @@
  * Slate tools for dispatch and thread lookup.
  */
 
+import { actionLimitLabel, actionTimeText, requireActionTimeLimit, validActionTimeLimit } from "./state.ts";
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
@@ -20,6 +21,7 @@ import {
 	THREAD_TYPE_GLOSSES,
 	THREAD_TYPES,
 	type EpisodeRecord,
+	actionCost,
 	type EpisodeUsage,
 	type SlateStore,
 	type ThreadRecord,
@@ -100,7 +102,8 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 							const text = `Thread ${id} (${name}). Type: ${type}. State: ${status}. Updated: ${updatedAt} milliseconds since the Unix epoch.` +
 								` Result complete: ${complete ? "yes" : "no"}.` +
 								(episodeId ? ` Episode ID: ${episodeId}.` : "") +
-								(outcomeReason ? ` Outcome reason: ${outcomeReason}` : "");
+								(outcomeReason ? ` Outcome reason: ${outcomeReason}` : "") +
+								` ${actionTimeText(thread, status === "queued" || status === "running")}`.trimEnd();
 							return { content: [{ type: "text", text }], details: { id, name, type, status, updatedAt, episodeId, outcomeReason, complete } };
 						}
 						if (!complete) return {
@@ -111,6 +114,9 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 						const episode = episodeId ? store.episodes.get(episodeId) : undefined;
 						const warnings = manager.resultWarnings(thread);
 						const facts = [`State: ${thread.status}.`];
+						const time = actionTimeText(thread);
+						if (time) facts.push(time);
+						if (thread.actionLimitReached === true) facts.push(LONG_WORK_NOTICE);
 						if (!episodeId || thread.outcomeReason) facts.push(`Outcome reason: ${thread.outcomeReason ?? "not available"}`);
 						if (episodeId) facts.push(...lookupEpisodeFacts(episode));
 						facts.push(warnings === undefined ? "Separate worker warnings were not retained."
@@ -143,6 +149,8 @@ export function createThreadLookupTools(pi: ExtensionAPI, store: SlateStore, get
 		},
 	};
 }
+
+const LONG_WORK_NOTICE = "If no work is left, check the result and do not repeat the work. If work is left, check the rule for long work before a worker continues it.";
 
 export function createHandoffTool(
 	pi: ExtensionAPI,
@@ -207,6 +215,8 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 		...(episode?.effortUnmeasured ? ["The accepted effort has no capability measurement."] : []),
 		"Recorded usage can be partial.",
 		usage("Worker", episode, episode?.workerCostUsd),
+		episode?.toolCostUsd === undefined ? "No worker tool reported a valid cost."
+			: `Worker tools: cost in US dollars ${episode.toolCostUsd}.`,
 		`Final worker context tokens: ${show(episode?.contextTokens)}.`,
 		usage("Episode compression", episode?.compressorUsage, episode?.compressorCostUsd),
 		usage("Context compaction", episode?.compactionUsage, episode?.compactionCostUsd),
@@ -215,10 +225,8 @@ function lookupEpisodeFacts(episode: EpisodeRecord | undefined): string[] {
 
 /** Render recorded costs and usage without turning an unreported quantity into zero. */
 function dispatchCost(episode: EpisodeRecord): { total: string; partial: boolean } {
-	const costs = [episode.workerCostUsd, episode.compressorCostUsd, episode.compactionCostUsd];
-	const partial = costs.some(cost => cost === undefined);
-	const reported = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
-	return { total: `${partial ? "≥" : ""}$${reported.toFixed(4)}`, partial };
+	const { total, partial } = actionCost(episode);
+	return { total: `${partial ? "≥" : ""}$${(total ?? 0).toFixed(4)}`, partial };
 }
 
 function dispatchCostLine(episode: EpisodeRecord, { total, partial }: ReturnType<typeof dispatchCost>): string {
@@ -425,6 +433,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			description: THREAD_TYPE_PARAMETER_DESCRIPTION,
 		}),
 		task: Type.String({ description: "The single bounded action to execute" }),
+		timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440, description: "Action time limit in whole minutes. Choose a limit that fits the work." }),
 		description: Type.String({ description: descriptionParameter("Short thread description."), maxLength: MAX_THREAD_DESCRIPTION_CHARACTERS }),
 		longDescription: Type.String({ description: descriptionParameter("Long thread description."), maxLength: MAX_LONG_DESCRIPTION_CHARACTERS }),
 		context: Type.Optional(
@@ -440,17 +449,24 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 	});
 	type Execute = ToolDefinition<typeof parameters>["execute"];
 	const preserveThreadErrors = (run: (
-		...args: [...Parameters<Execute>, (details: DisplayDetails) => void]
+		...args: [...Parameters<Execute>, (details: DisplayDetails, actionLimitReached?: boolean) => void]
 	) => ReturnType<Execute>): Execute => async (...args) => {
 		threadModeWarning(pi, args[4]);
 		let errorDisplay: DisplayDetails = {};
-		try { return await run(...args, details => { errorDisplay = details; }); }
+		let limitReached = false;
+		try { return await run(...args, (details, reached) => {
+			errorDisplay = details;
+			limitReached = reached === true;
+		}); }
 		catch (error) {
-			const text = error instanceof Error ? error.message : String(error);
+			const cause = error instanceof Error ? error.message : String(error);
+			const minutes = args[1]?.timeLimitMinutes;
+			const text = validActionTimeLimit(minutes) && !cause.includes(`Time limit: ${actionLimitLabel(minutes)}.`)
+				? `${cause} ${actionTimeText({ timeLimitMinutes: minutes, actionUsedMs: null })}` : cause;
 			const name = args[1]?.name;
-			return { content: [{ type: "text", text }], isError: true, details: {
+			return { content: [{ type: "text", text: limitReached ? `${text}\n${LONG_WORK_NOTICE}` : text }], isError: true, details: {
 				threadName: typeof name === "string" ? name : undefined,
-				displayFailureReason: text,
+				displayFailureReason: cause,
 				displayAnswer: "",
 				...errorDisplay,
 				displayStatus: errorDisplay.displayStatus === "cancelled" ? "cancelled" : "failed",
@@ -491,6 +507,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Pi calls this before optional-null normalization and Value.Convert.
 			if (args && typeof args === "object") {
 				const original = args as Record<string, unknown>;
+				requireActionTimeLimit(original.timeLimitMinutes);
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
 				for (const field of ["description", "longDescription"] as const) {
 					if (Object.hasOwn(original, field)) requireThreadDescription(field, original[field]);
@@ -501,6 +518,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 
 		execute: preserveThreadErrors(async (_toolCallId, params, signal, onUpdate, ctx, onErrorDisplay) => {
 			const raw = params as unknown as Record<string, unknown>;
+			requireActionTimeLimit(raw.timeLimitMinutes);
 			if (Object.prototype.hasOwnProperty.call(raw, "thread")) {
 				throw new Error('The "thread" field was removed. Create a new thread and pass earlier episode ids through "context".');
 			}
@@ -572,6 +590,7 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 					onErrorDisplay,
 					type,
 					task: reportTask,
+					timeLimitMinutes: params.timeLimitMinutes,
 					contextEpisodeIds: params.context,
 					model: params.model,
 					reason: params.reason,
@@ -597,8 +616,9 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			// Routing notices reach the orchestrator in the tool result.
 			const notices = result.warnings.length > 0 ? `${result.warnings.map((w) => `⚠ ${w}`).join("\n")}\n\n` : "";
 			const cost = dispatchCost(result.episode);
+			const notice = result.thread.actionLimitReached === true ? `${LONG_WORK_NOTICE}\n` : "";
 			return {
-				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notices}${result.episodeText}` }],
+				content: [{ type: "text", text: `${headline}\n${dispatchCostLine(result.episode, cost)}\n\n${notice}${notices}${result.episodeText}` }],
 				details: {
 					threadId: result.thread.id,
 					threadName: result.thread.name,

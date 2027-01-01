@@ -5,6 +5,8 @@ rules. It is reference documentation, not workflow doctrine.
 
 ## Action contract
 
+Every action requires a [time limit](configuration.md#action-time-limit). The same clock applies across all routes.
+
 Every `thread` call names one logical `model` and one non-empty `reason` of at
 most 200 characters. The caller does not choose effort. Each logical definition
 owns one fixed ordinary effort. A definition also owns capability and cost
@@ -159,7 +161,7 @@ Flash uses this caution: `Do not use as a reviewer. It relies too much on passin
 
 The independent shipped compressor list contains one entry: `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
+The configured compressor provider receives worker messages, requested arguments for ordinary completed top-level tool calls, and tool results. Slate records its own script outcomes separately.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
 An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
@@ -362,7 +364,7 @@ header, formatting, and every ordinary row after sanitation. Slate rejects a
 policy above 19,400 portable characters or 105 lines. Equality is accepted.
 Nothing is truncated. The error identifies a responsible model or field.
 Portable measurement removes each installed documentation-directory prefix and
-keeps each filename. The whole-doctrine verification ceiling of 27,664 portable
+keeps each filename. The whole-doctrine verification ceiling of 28,624 portable
 characters is separate. [context-budget.md](context-budget.md) publishes the
 current measured fixtures.
 
@@ -488,7 +490,7 @@ at `message_end`. Finalized text counts for every stop reason, including
 `error`, `aborted`, and `length`. Streaming deltas, blank finalized text, and a
 tool-call-only assistant message are not completed facts. Empty and non-text
 tool results still record their completion. Slate need not retain image or
-binary bytes. A completed top-level tool call also holds the arguments that
+binary bytes. An ordinary completed top-level tool call also holds the arguments that
 the worker requested. A top-level call comes from the worker, not from another
 tool. Slate keeps the first 4,000 characters of the argument text. The
 `[input shortened]` mark shows when Slate cuts that text. This mark is
@@ -546,9 +548,11 @@ bytes without a proved durable reference.
 
 Cancellation or manager teardown after a completed fact creates a durable failed
 episode. Cancellation before any completed fact can end without an episode even
-when Slate accepted a request. Slate sets no new timeout. A startup handler,
+when Slate accepted a request. The action time limit and spare time govern worker work.
+For settlement after cancellation, Slate sets no new timeout. A startup handler,
 tool, provider, or included extension message call that ignores abort can keep
-settlement pending. Independent background tasks remain outside this guarantee.
+settlement pending. Slate tracks its own background scripts. It does not track
+independent work started outside its managed operations.
 
 Worker messages, requested tool arguments, and tool results can appear in local worker and episode files.
 The process umask and parent directory permissions govern access to these files.

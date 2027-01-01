@@ -72,8 +72,10 @@ export interface CompletedFactRecorder {
 	/** Record bounded finalized assistant content and return its bounded text view. */
 	addAssistant(content: unknown, stopReason: string | undefined): string;
 	startTool(toolCallId: string, args: unknown): void;
+	discardToolStart(toolCallId: string): void;
 	addTool(toolName: string, result: unknown, isError: boolean, toolCallId?: string): void;
 	addNestedTool(toolName: string, isError: boolean): void;
+	addScript(number: number, outcome: string, result: unknown): void;
 	freeze(): FrozenCompletedFacts;
 }
 
@@ -240,6 +242,7 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 			}
 			pendingInputs.set(toolCallId, input);
 		},
+		discardToolStart(toolCallId) { pendingInputs.delete(toolCallId); },
 		addTool(toolName, result, isError, toolCallId) {
 			const input = toolCallId === undefined ? undefined : pendingInputs.get(toolCallId);
 			if (toolCallId !== undefined) pendingInputs.delete(toolCallId);
@@ -251,6 +254,9 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 				true,
 				`requested input: ${input ?? "[input unknown]"}\nresult:\n`,
 			));
+		},
+		addScript(number, outcome, result) {
+			add(boundedFact("tool", `codemode script ${number}: ${outcome}`, toolResultContent(result), false, true));
 		},
 		addNestedTool(toolName, isError) {
 			add(boundedFact("tool", `nested tool: ${toolName}`, isError ? "failed" : "succeeded", false, false));
@@ -523,6 +529,9 @@ export interface CompressEpisodeOptions {
 	status: "ok" | "failed";
 	diagnostics?: string; // failure diagnostics (D6)
 	contextEpisodeIds?: readonly string[];
+	actionTime?: string;
+	report?: string;
+	noCompleteReport?: boolean;
 	/** Tool names and error counts rendered outside the compressed body. */
 	toolErrorWarning?: string;
 	nestedToolCounts?: NestedToolCounts;
@@ -571,6 +580,7 @@ export interface CompressedEpisode {
 	text: string; // full episode markdown (header + body) as returned to the orchestrator
 	file: string;
 	compressor: string; // model used, or "(uncompressed fallback)"
+	requestStarted: boolean;
 	/** Sum of reported compression-call costs. Absent means no attempt reported cost. */
 	costUsd?: number;
 	compressorUsage?: EpisodeUsage;
@@ -624,6 +634,7 @@ async function attemptCompression(
 	policy: CompressorRetryPolicy | undefined,
 	signal: AbortSignal | undefined,
 	onMeasured: (response: unknown) => void,
+	onRequest: () => void,
 	stopWithoutRequest?: boolean,
 ) {
 	const model = findModel(ctx, { provider: candidate.provider, id: candidate.model });
@@ -640,6 +651,7 @@ async function attemptCompression(
 		final = await retryAssistantCall(
 			async () => {
 				if (stopWithoutRequest) signal?.throwIfAborted();
+				onRequest();
 				const response = await ctx.modelRegistry.streamSimple(requestModel, {
 					systemPrompt: request.systemPrompt,
 					messages: [{ role: "user", content: [{ type: "text", text: request.evidence }], timestamp: Date.now() }],
@@ -685,6 +697,8 @@ export interface FailedEpisodeOptions {
 	threadName: string;
 	task: string;
 	diagnostics: string;
+	actionTime?: string;
+	noCompleteReport?: boolean;
 	workerModel?: { provider: string; id: string };
 	workerCostUsd: number;
 	runtimeFolder?: string;
@@ -708,6 +722,8 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 		"",
 		`> task: ${task}`,
 		"> status: FAILED",
+		...(opts.actionTime ? [`> ${opts.actionTime}`] : []),
+		...(opts.noCompleteReport ? ["> No complete worker report exists."] : []),
 		`> error: ${failure}`,
 		`> model: ${model}`,
 		`> cost: USD ${cost}`,
@@ -718,7 +734,7 @@ export function writeFailedEpisode(opts: FailedEpisodeOptions): CompressedEpisod
 	].join("\n");
 	try {
 		const written = writeSlateArtifact({ cwd: opts.ctx.cwd, kind: "episodes", id: opts.episodeId, content: text, folder: opts.runtimeFolder });
-		return { text, file: written.absolutePath, compressor: "(fixed failed-action episode)" };
+		return { text, file: written.absolutePath, compressor: "(fixed failed-action episode)", requestStarted: false };
 	} catch (error) {
 		throw new EpisodePersistenceError(undefined, error);
 	}
@@ -730,6 +746,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 	let body: string | undefined;
 	let compressor = "(uncompressed fallback)";
 	let costUsd: number | undefined;
+	let requestStarted = false;
 	const compressorUsage: EpisodeUsage = {};
 	let boundedCompleted = opts.completedFacts?.text;
 	if (boundedCompleted === undefined) {
@@ -763,7 +780,8 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			validateSwitch: (candidate) => stopped()
 				? { ok: false, kind: "unsupported", reason: "Compression stopped." }
 				: opts.logicalRuntime.validateRoute(ctx, candidate),
-			attempt: ({ candidate }) => attemptCompression(ctx, candidate, request, opts.retryPolicy, opts.signal, measured, opts.stopWithoutRequest),
+			attempt: ({ candidate }) => attemptCompression(ctx, candidate, request, opts.retryPolicy, opts.signal,
+				measured, () => { requestStarted = true; }, opts.stopWithoutRequest),
 		});
 		if (stopped() || recovery.kind === "cancelled") {
 			failureNotice = "Compression was cancelled. The bounded completed result was retained.";
@@ -835,13 +853,16 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 		`> observations: ${observations}`,
 		`> date: ${new Date().toISOString()}${ranOn ? ` | ran: ${headerField(ranOn, 120)}` : ""} | compressor: ${headerField(compressor, 120) ?? "(unknown)"}`,
 		...(failure ? [`> failure: ${failure}`] : []),
+		...(opts.actionTime ? [`> ${opts.actionTime}`] : []),
+		...(opts.noCompleteReport ? ["> No complete worker report exists."] : []),
 		...(opts.toolErrorWarning ? [`> warning: ${opts.toolErrorWarning}`] : []),
 		...nestedToolHeader(opts.nestedToolCounts),
 		"",
 		"",
 	].join("\n");
 
-	const text = `${header}${body}\n`;
+	const report = !opts.report?.trim() ? "" : `\n## ${opts.noCompleteReport ? "Last worker text" : "Worker report"}\n\n${opts.report.slice(0, COMPLETED_FACT_MAX_CHARS)}\n`;
+	const text = `${header}${body}\n${report}`;
 	// The directory is now created HERE rather than before the compression call.
 	// Nothing reads it in between, and the write itself keeps its historical
 	// failure policy: a refusal or an fs error throws out of this function.
@@ -851,6 +872,7 @@ export async function compressEpisode(opts: CompressEpisodeOptions): Promise<Com
 			text,
 			file: written.absolutePath,
 			compressor,
+			requestStarted,
 			...(summary === undefined ? {} : { summary }),
 			...(costUsd !== undefined ? { costUsd } : {}),
 			...(Object.keys(compressorUsage).length > 0 ? { compressorUsage } : {}),

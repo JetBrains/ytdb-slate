@@ -37,7 +37,7 @@ type WorkerStub = ReturnType<typeof workerSessionStub>;
 
 function workerSessionStub(initialModel?: unknown) {
   const listeners = new Set<(event: Record<string, unknown>) => void>();
-  const messages: unknown[] = [];
+  const messages: { role: string; content: unknown }[] = [];
   const requestStarted = deferred<void>();
   const promptRelease = deferred<void>();
   const requestAbort = new AbortController();
@@ -48,6 +48,8 @@ function workerSessionStub(initialModel?: unknown) {
     requestStarted: requestStarted.promise,
     finishPrompt() { promptRelease.resolve(); },
     agent: {
+      hasQueuedMessages: () => false,
+      finishTurn() {}, steer() {}, followUp() {}, async processEvents() {},
       onPayload: async (payload: unknown, _model?: unknown) => payload,
       streamFunction: async (..._args: unknown[]) => {
         delegatedRequests += 1;
@@ -77,7 +79,14 @@ function workerSessionStub(initialModel?: unknown) {
     },
     async abort() { requestAbort.abort(); },
     async bindExtensions() {},
-    extensionRunner: { async emit() {}, onError() { return () => {}; } },
+    getActiveToolNames: () => ["codemode", "codemode_cancel"],
+    getAllTools: () => ["codemode", "codemode_cancel"].map(name => ({ name, sourceInfo: { path: "<inline:slate-worker-codemode>" } })),
+    extensionRunner: { async emit() {}, onError() { return () => {}; }, createToolContext() {} },
+    _findLastAssistantMessage() { return messages.findLast(message => message.role === "assistant"); },
+    _commitBoundaryDrafts() {},
+    _hiddenDeclarations: new Set<string>(),
+    _applyToolLoadout(names: string[]) { return names.map(name => ({ name })); },
+    _executeNestedToolCall() {},
     dispose() {},
     async setModel() {},
     setThinkingLevel() {},
@@ -179,7 +188,7 @@ function harness(): { api: CapturingExtensionApi; opened: WorkerStub[]; workerAt
 async function dispatch(api: CapturingExtensionApi, ctx: ExtensionContext, task: string, signal: AbortSignal) {
   const tool = api.tools.get("thread");
   assert.ok(tool, "the extension must register the thread tool");
-  return tool.execute(`call-${task}`, { model: "fixture", reason: "cache key fixture", type: "general", task, description: "Measure requests.", longDescription: "Run the fixture to verify the result." }, signal, undefined, ctx);
+  return tool.execute(`call-${task}`, { timeLimitMinutes: 30, model: "fixture", reason: "cache key fixture", type: "general", task, description: "Measure requests.", longDescription: "Run the fixture to verify the result." }, signal, undefined, ctx);
 }
 
 async function cacheKeyOf(worker: WorkerStub): Promise<unknown> {

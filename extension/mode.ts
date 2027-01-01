@@ -39,7 +39,7 @@ import {
 	TRACK_WORKFLOW_DOC,
 	WRITING_GUIDANCE_DOC,
 } from "./paths.ts";
-import { permitsSlateConfig } from "./config.ts";
+import { DEFAULT_WORKER_ASK_INTERVAL_MINUTES, permitsSlateConfig } from "./config.ts";
 import { warnLowContextWindows } from "./context-window-check.ts";
 import { classifyRunOutcome } from "./run-outcome.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
@@ -357,6 +357,13 @@ Plan. Workers execute.
 		(n) => (trusted ? buildWritingRule(n) : ""),
 		(n) => (trusted ? buildDesignRule(n) : ""),
 		(n) => (trusted ? `\n${n}. Follow these interaction requirements:\n${renderInteractionRequirements("   ")}` : ""),
+		(n) => (trusted ? `\n${n}. Ask before long work:
+   - A piece of work is one task and all its workers. A review, a repair after a review and a new task are separate pieces.
+   - Before you start workers, add the used time of ended workers and the full limits of all others, including new ones. If an ended worker's used time is not recorded, use its full limit. If its clock did not start, use zero.
+   - Ask the user first if the total exceeds ${config.workerAskIntervalMinutes ?? DEFAULT_WORKER_ASK_INTERVAL_MINUTES} minutes, if you asked before about this work, or if you do not know a limit or whether you asked. Start only workers that the user permits.
+   - Before a worker continues work that reached its limit, give the user a notice and do not wait. Ask instead if a question is due.
+   - Each question or notice names the task, the used time, a reached limit, each new worker with its limit, the work done, the work left and the reason.
+   - At a handoff, state the total for each unfinished piece of work, whether you asked and the answer.` : ""),
 	])}`;
 }
 

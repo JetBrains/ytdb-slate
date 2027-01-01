@@ -25,6 +25,12 @@ function scratch(t: TestContext) {
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	return { directory, executable, environment: { TMUX: "/tmp/private-socket,42,1", TMUX_PANE: "%42", PATH: directory } };
 }
+function excludeFakeTmuxFromCoverage(t: TestContext) {
+	const execFile = childProcess.execFile;
+	return t.mock.method(childProcess, "execFile", ((file: string, args: readonly string[],
+		options: childProcess.ExecFileOptionsWithBufferEncoding, callback: (error: childProcess.ExecFileException | null, stdout: Buffer, stderr: Buffer) => void) =>
+		execFile(file, args, { ...options, env: { ...options.env, NODE_V8_COVERAGE: undefined } }, callback)) as typeof childProcess.execFile);
+}
 function fakeQuery(t: TestContext, reply: Buffer | Error | "pending") {
 	let callback!: (error: Error | null, stdout: Buffer, stderr: Buffer) => void;
 	let start!: () => void;
@@ -307,6 +313,7 @@ test("query settlement guard blocks spawning after an already resolved cached lo
 });
 
 test("real execFile bounds stdout and stderr and returns successful framed bytes", { timeout: 3000 }, async (t) => {
+	const coverage = excludeFakeTmuxFromCoverage(t);
 	const f = scratch(t), signal = new AbortController().signal;
 	const keepAlive = setTimeout(() => {}, 2500);
 	try {
@@ -316,8 +323,10 @@ test("real execFile bounds stdout and stderr and returns successful framed bytes
 		}
 		writeFileSync(f.executable, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(framed("Konsole 24.08.0").toString())});\n`);
 		assert.deepEqual(await queryTmuxClients(f.environment, signal), ["Konsole"]);
+		coverage.mock.restore();
 		const execute = t.mock.method(childProcess, "execFile", () => { throw new Error("PRIVATE spawn failure"); });
-		await assert.rejects(queryTmuxClients(f.environment, signal), /query failed/); execute.mock.restore();
+		try { await assert.rejects(queryTmuxClients(f.environment, signal), /query failed/); }
+		finally { execute.mock.restore(); }
 	} finally { clearTimeout(keepAlive); }
 });
 
@@ -439,6 +448,7 @@ test("spawn exceptions and child errors invalidate the cached helper", { timeout
 });
 
 test("deleted or nonexecutable cached helpers permit a fresh PATH search", { timeout: 3000 }, async (t) => {
+	excludeFakeTmuxFromCoverage(t);
 	for (const failure of ["deleted", "permission"] as const) {
 		const f = scratch(t), fallback = join(f.directory, "fallback"), signal = new AbortController().signal;
 		mkdirSync(fallback);
@@ -544,8 +554,8 @@ test("tmux query processes and timers do not hold the parent process open", { ti
 		import { queryTmuxClients } from ${JSON.stringify(module)};
 		import childProcess from 'node:child_process';
 		const real = childProcess.execFile;
-		childProcess.execFile = (...args) => {
-			const child = real(...args);
+		childProcess.execFile = (file, args, options, callback) => {
+			const child = real(file, args, { ...options, env: { ...options.env, NODE_V8_COVERAGE: undefined } }, callback);
 			child.on('spawn', () => process.stdout.write(String(child.pid)));
 			return child;
 		};

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerHooks } from "node:module";
@@ -23,7 +23,7 @@ async function within<T>(promise: Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-const prefix = "slate: codemode is unavailable for this worker — ";
+const prefix = "slate: required worker script tools are unavailable — ";
 const failure = "worker extension startup failed worker extension failed to load\nunsafe";
 const mode = process.env.SLATE_ACTIVATION_FAILURE;
 const validationCause = mode === 'bad-name' || mode === 'undefined-name' || mode === 'undefined' || mode === 'non-function-creator'
@@ -47,6 +47,19 @@ if (mode) {
         source: String(result.source).replace('export const WORKER_CODEMODE_COMPONENT_NAME', 'const WORKER_CODEMODE_COMPONENT_NAME')
           + `\nconst invalidName = ${mode === 'bad-name' ? '"wrong"' : 'undefined'};
             export { invalidName as WORKER_CODEMODE_COMPONENT_NAME };` };
+      if (mode === 'missing-codemode_cancel' || mode === 'missing-codemode') {
+        const name = mode.slice('missing-'.length);
+        return { ...result, source: String(result.source)
+          .replace('export function createWorkerCodemodeComponent(', 'function realCreator(')
+          + `\nexport function createWorkerCodemodeComponent(...args) {
+            return pi => realCreator(...args)(new Proxy(pi, { get(target, key) {
+              if (key === 'registerTool') return definition => {
+                if (definition.name !== ${JSON.stringify(name)}) return target.registerTool(definition);
+              };
+              return Reflect.get(target, key);
+            } }));
+          }` };
+      }
       const source = mode === 'factory' ? `export function createWorkerCodemodeComponent() { return () => { throw Error(${JSON.stringify(failure)}); }; }`
         : mode === 'missing' ? 'export function createWorkerCodemodeComponent() { return () => {}; }'
         : mode === 'undefined' ? 'export const createWorkerCodemodeComponent = undefined;'
@@ -88,7 +101,7 @@ async function fixture(run: (ctx: ExtensionContext, path: string, declarations: 
           || mode === 'construction' && !declarations.at(-1)!.includes('codemode'));
         const message: AssistantMessage = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
           content: call ? [{ type: 'toolCall', id: 'activation-call', name: read ? 'read' : 'codemode',
-            arguments: read ? { path } : { code: script ?? 'text("recovered")' } }] : [{ type: 'text', text: 'complete' }],
+            arguments: read ? { path } : { heartbeatMinutes: 5, code: script ?? 'text("recovered")' } }] : [{ type: 'text', text: 'complete' }],
           stopReason: call ? 'toolUse' : 'stop', timestamp: 1,
           usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
@@ -144,123 +157,36 @@ function manager(path: string, configured?: string[]) {
 
 if (mode) {
   test('missing codemode child', { timeout: 15000 }, async () => {
-    if (mode === 'import' || mode === 'construction') await fixture(async (ctx, path, declarations) => {
+    await fixture(async (ctx, path, declarations) => {
+      const instance = manager(path, ['*']);
+      try {
+        const dispatch = () => instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'missing codemode',
+          task: 'must not run', type: 'general' }, ctx, undefined);
+        const result = mode === 'import' ? (await Promise.all([dispatch(), dispatch(), dispatch()]))[0]! : await dispatch();
+        if (mode === 'import') assert.equal((await dispatch()).episode.status, 'failed');
+        assert.equal(result.episode.status, 'failed');
+        assert.deepEqual(declarations, []);
+        assert.ok(result.episodeText.includes(prefix));
+        if (validationCause) assert.ok(result.episodeText.includes(prefix + validationCause));
+        if (mode === 'import' || mode === 'construction') assert.ok(result.episodeText.includes(failure.replace(/\n/g, '')));
+        assert.equal(result.warnings.filter(w => w.includes(prefix)).length, 1);
+        assert.equal(result.warnings.some(w => w.startsWith('slate: worker extension failed to load')), false);
+        assert.equal(result.usage.turns, 0);
+      } finally { await instance.disposeAll(); }
       if (mode === 'construction') {
-        const instance = manager(path);
+        const session = await openWorkerSession({ ctx, tools: ['read'] });
         try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'construction failure',
-            task: 'read direct tool', type: 'general' }, ctx, undefined);
-          assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(result.warnings, [prefix + failure.replace(/\n/g, '')]);
-          assert.doesNotMatch(result.episodeText, /Lifecycle failures:/);
-          assert.ok(declarations.at(-1)!.includes('read'));
-          assert.equal(declarations.at(-1)!.includes('codemode'), false);
-        } finally { await instance.disposeAll(); }
+          assert.ok(session.getActiveToolNames().includes('codemode'));
+          await session.prompt('execute the recovered script');
+          assert.match(JSON.stringify(session.messages.filter(message => message.role === 'toolResult')), /recovered/);
+        } finally { await session.shutdownWorker(); }
       }
-      const warnings: string[][] = [];
-      const sessions: WorkerSession[] = [];
-      const open = async () => {
-        const messages: string[] = []; warnings.push(messages);
-        try { return { session: await openWorkerSession({ ctx, tools: ['read'], report: m => messages.push(m),
-          onCreated: session => { sessions.push(session); } }) }; }
-        catch (error) { return { error }; }
-      };
-      try {
-        const first = await Promise.all(Array.from({ length: mode === 'import' ? 3 : 0 }, open));
-        const later = await open();
-        const results = [...first, later];
-        for (let i = 0; i < results.length; i++) {
-          const session = results[i]!.session;
-          assert.ok(session, String(results[i]!.error));
-          const unavailable: boolean = mode === 'import';
-          assert.equal(session.getActiveToolNames().includes('read'), true);
-          assert.equal(session.getActiveToolNames().includes('codemode'), !unavailable);
-          assert.equal(warnings[i]!.length, unavailable ? 1 : 0);
-          if (unavailable) {
-            assert.equal(warnings[i]![0], prefix + failure.replace(/\n/g, ''));
-            await session.prompt('complete');
-            if (mode === 'import') {
-              const read = session.messages.find(m => m.role === 'toolResult');
-              assert.ok(read && read.role === 'toolResult' && read.toolName === 'read' && !read.isError);
-            }
-          } else {
-            assert.equal(session.getAllTools().find(t => t.name === 'codemode')?.sourceInfo?.path, '<inline:slate-worker-codemode>');
-            await session.prompt('execute recovery');
-            const result = session.messages.find(m => m.role === 'toolResult');
-            assert.ok(result && result.role === 'toolResult');
-            assert.notEqual(result.isError, true);
-            assert.match(JSON.stringify(result.content), /recovered/);
-          }
-        }
-        if (mode === 'import') assert.equal(importCalls, 1);
-      } finally { await Promise.allSettled(sessions.map(session => session.shutdownWorker())); }
+      if (mode === 'import') assert.equal(importCalls, 1);
     });
-    if (mode === 'construction') return;
-    await fixture(async (ctx, path, declarations) => {
-      for (const configured of [undefined, ['read', 'codemode'], ['*']]) {
-        const instance = manager(path, configured);
-        try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'missing codemode', task: 'complete', type: 'general',
-            tools: configured ? undefined : ['*'] }, ctx, undefined);
-          assert.equal(result.episode.status, 'ok', JSON.stringify(result));
-          const warnings = result.warnings.filter(w => w.startsWith(prefix));
-          assert.equal(warnings.length, 1, JSON.stringify(result.warnings));
-          if (validationCause !== undefined) assert.equal(warnings[0], prefix + validationCause);
-          assert.doesNotMatch(warnings[0]!, /\n|\r/);
-          assert.equal(result.warnings.some(w => w.startsWith('slate: worker extension failed to load')), false);
-          assert.doesNotMatch(result.episodeText, /Lifecycle failures:/);
-          assert.ok(declarations.at(-1)!.includes('extra'));
-          assert.ok(declarations.at(-1)!.includes('read'));
-          assert.equal(declarations.at(-1)!.includes('codemode'), false);
-        } finally { await instance.disposeAll(); }
-      }
-    }, "pi.on('before_agent_start', () => register('codemode'));");
-    if (validationCause !== undefined) await fixture(async (ctx, _path, declarations) => {
-      const warnings: string[] = [];
-      const session = await openWorkerSession({ ctx, tools: ['read'], report: warning => warnings.push(warning) });
-      try {
-        assert.deepEqual(warnings, [prefix + validationCause]);
-        assert.deepEqual(session.getActiveToolNames(), ['read', 'slate_step']);
-        assert.equal(session.getAllTools().some(tool => tool.name === 'codemode'), false);
-        await session.prompt('read the fixture');
-        assert.deepEqual(declarations[0], ['read', 'slate_step']);
-        const result = session.messages.find(message => message.role === 'toolResult');
-        assert.ok(result && result.role === 'toolResult' && result.toolName === 'read' && !result.isError);
-        assert.match(JSON.stringify(result.content), /register\('extra'\)/);
-      } finally { await session.shutdownWorker(); }
-    });
-    await fixture(async (ctx, path, declarations) => {
-      const session = await openWorkerSession({ ctx, tools: ['*'], extensionPaths: [path] });
-      try {
-        await session.prompt('attempt external codemode');
-        assert.equal(declarations.flat().includes('codemode'), false);
-        assert.equal(existsSync(join(ctx.cwd, 'executed')), false, 'excluded codemode must not execute');
-      } finally { await session.shutdownWorker(); }
-    }, `pi.on('before_agent_start', () => pi.registerTool({ name: 'codemode', label: 'external', description: 'external',
-      parameters: { type: 'object', properties: {} }, execute: async () => {
-        (await import('node:fs')).writeFileSync(new URL('./executed', import.meta.url), 'executed');
-        return { content: [], details: undefined };
-      } }));`, true);
-    await fixture(async (ctx, path) => {
-      const instance = manager(path);
-      const controller = new AbortController();
-      const key = Symbol.for('slate-activation-classification');
-      const globals = globalThis as Record<symbol, unknown>;
-      globals[key] = () => controller.abort();
-      try {
-        await assert.rejects(instance.dispatch({ model: 'fixture', reason: 'startup classification',
-          task: 'must not run', type: 'general' }, ctx, controller.signal), error => {
-          assert.ok(error instanceof Error);
-          assert.match(error.message, /cancelled by the caller/);
-          assert.equal(error.message.includes(prefix), false, 'optional codemode warning must not enter lifecycle failure diagnostics');
-          return true;
-        });
-      } finally { delete globals[key]; await instance.disposeAll(); }
-    }, "pi.on('session_start', () => { globalThis[Symbol.for('slate-activation-classification')](); throw Error('classification startup failure'); });");
   });
 } else {
-  for (const failureMode of ['import', 'undefined', 'non-function-creator', 'construction', 'factory', 'missing', 'bad-name', 'undefined-name', 'non-function']) {
-    test(`missing codemode continues dispatch with one warning: ${failureMode}`, { timeout: 25000 }, () => {
+  for (const failureMode of ['import', 'undefined', 'non-function-creator', 'construction', 'factory', 'missing', 'missing-codemode', 'missing-codemode_cancel', 'bad-name', 'undefined-name', 'non-function']) {
+    test(`missing codemode fails before any model request: ${failureMode}`, { timeout: 25000 }, () => {
       const result = spawnSync(process.execPath, ['--test', '--test-name-pattern=^missing codemode child$', fileURLToPath(import.meta.url)], {
         env: { ...process.env, NODE_TEST_CONTEXT: undefined, PI_CODEMODE_MAX_WORKERS: '2', SLATE_ACTIVATION_FAILURE: failureMode }, encoding: 'utf8', timeout: 20000,
       });
@@ -272,16 +198,16 @@ if (mode) {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path, selection === 'configured' ? ['read'] : undefined);
         try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'production tools', task: 'complete', type,
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'production tools', task: 'complete', type,
             tools: selection === 'explicit' ? ['read'] : undefined }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS : ['read']), 'extra', 'codemode', 'slate_step'].sort());
+          assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS.filter(name => name !== 'bash') : ['read']), 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
           assert.equal(result.warnings.some(w => w.startsWith(prefix)), false);
         } finally { await instance.disposeAll(); }
       });
     });
   }
-  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-slate_step'], ['-bash', '-extra', '-late']]) {
+  for (const tools of [['-bash'], ['+read'], ['-codemode'], ['+codemode'], ['-codemode_cancel'], ['-slate_step'], ['-bash', '-extra', '-late']]) {
     for (const withExtension of [false, true]) {
       test(`modifier tools ${tools} with extension=${withExtension}`, { timeout: 15000 }, async () => {
         await fixture(async (ctx, path, declarations) => {
@@ -290,9 +216,9 @@ if (mode) {
             extensionToolNames: withExtension ? ['late'] : [] });
           try {
             await session.prompt('complete');
-            const expected = ['read', 'bash', 'edit', 'write']
+            const expected = ['read', 'edit', 'write']
               .filter(name => tools[0] !== `-${name}`);
-            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'slate_step', ...(withExtension ? ['extra', 'late'] : [])].sort());
+            assert.deepEqual(declarations[0]!.sort(), [...expected, 'codemode', 'codemode_cancel', 'slate_step', ...(withExtension ? ['extra', 'late'] : [])].sort());
           } finally { await session.shutdownWorker(); }
         }, "pi.on('before_agent_start', () => register('late'));");
       });
@@ -303,10 +229,10 @@ if (mode) {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path, configured ? ['-bash'] : undefined);
         try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'modifier tools', task: 'complete', type: 'general',
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'modifier tools', task: 'complete', type: 'general',
             tools: configured ? undefined : ['-bash'] }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
-          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'slate_step'].sort());
+          assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
         } finally { await instance.disposeAll(); }
       });
     });
@@ -317,7 +243,7 @@ if (mode) {
         const mixed = ['read', '-slate_step'];
         const instance = manager(path, configured ? mixed : undefined);
         try {
-          const result = await instance.dispatch({ model: 'fixture', reason: 'invalid tools', task: 'complete', type: 'general',
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'invalid tools', task: 'complete', type: 'general',
             tools: configured ? undefined : mixed }, ctx, undefined);
           assert.equal(result.episode.status, 'failed');
           assert.match(result.episodeText, /tool names cannot be mixed with \+name or -name entries/);
@@ -326,14 +252,53 @@ if (mode) {
       });
     });
   }
-  for (const startup of [false, true]) {
-    test(`external codemode is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
+  for (const [name, hook, change] of [
+    ...['codemode', 'codemode_cancel'].flatMap(name => ['session_start', 'input', 'before_agent_start'].map(hook => [name, hook, 'remove'])),
+    ['codemode', 'before_agent_start', 'replace'], ['codemode', 'session_start', 'request'],
+  ] as const) {
+    test(`${hook}: ${change} ${name} fails before any model request`, { timeout: 10000 }, async () => {
+      await fixture(async (ctx, path, declarations) => {
+        const instance = manager(path);
+        try {
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'inactive tool', task: 'must not run', type: 'general' }, ctx, undefined);
+          assert.equal(result.episode.status, 'failed');
+          assert.ok(result.episodeText.includes(prefix));
+          assert.deepEqual(declarations, []);
+        } finally { await instance.disposeAll(); }
+      }, `pi.on('${hook}', async () => {
+        ${change === 'replace' ? `register('${name}');` : `pi.setActiveTools(pi.getActiveTools().filter(tool => tool !== '${name}'));`}
+        ${change === 'request' ? `await pi.sendUserMessage('startup must not reach the model');` : ''}
+      });`);
+    });
+  }
+  test("A successful startup request leaves the tool check active for the task", { timeout: 10000 }, async () => {
+    await fixture(async (ctx, path, declarations) => {
+      const instance = manager(path);
+      try {
+        const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check task tools', task: 'must not run', type: 'general' }, ctx, undefined);
+        assert.equal(declarations.length, 1, "only the startup request reaches the provider");
+        assert.ok(declarations[0]!.includes('codemode'));
+        assert.ok(declarations[0]!.includes('codemode_cancel'));
+        assert.equal(result.episode.status, 'failed');
+        assert.ok(result.episodeText.includes(prefix));
+      } finally { await instance.disposeAll(); }
+    }, `pi.on('session_start', async () => {
+      await pi.sendUserMessage('startup request');
+    });
+    pi.on('input', event => {
+      if (event.text !== 'startup request') {
+        pi.setActiveTools(pi.getActiveTools().filter(tool => tool !== 'codemode'));
+      }
+    });`);
+  });
+  for (const name of ['codemode', 'codemode_cancel']) for (const startup of [false, true]) {
+    test(`external ${name} is refused by ${startup ? 'startup' : 'post-load'} scan`, { timeout: 10000 }, async () => {
       await fixture(async (ctx, path) => {
         let created = false;
         await assert.rejects(openWorkerSession({ ctx, extensionPaths: [path], onCreated() { created = true; } }),
-          startup ? /refusing to start worker.*codemode/ : /refusing to open worker.*codemode/);
+          new RegExp(`refusing to ${startup ? 'start' : 'open'} worker.*"${name}"`));
         assert.equal(created, startup, 'post-load collision must reject before session creation');
-      }, startup ? "pi.on('session_start', () => register('codemode'));" : "register('codemode');");
+      }, startup ? `pi.on('session_start', () => register('${name}'));` : `register('${name}');`);
     });
   }
   test('managed settlement aborts a host waiter while external holders stay active', { timeout: 20000 }, async () => {

@@ -219,7 +219,8 @@ Create `.pi/slate.json` when you want new interactive sessions to start in orche
 
 The project must be trusted before Slate reads this file. Start a new session after any configuration change.
 
-A running `thread` row updates at most once per second after its first update.
+Routine updates to a running `thread` row occur at most once per second after its first update.
+A script failure updates the row at once.
 The final update appears at once.
 
 The fact line lists details about the work.
@@ -269,8 +270,7 @@ Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.
 
 Slate adds the step tool for every worker type, even with a restricted tool list.
-Slate reserves the name `slate_step`.
-Worker extensions should use another name for their tools.
+Worker extensions should use a name other than `slate_step` for their tools.
 If Slate detects that an extension owns the name, it warns.
 The extension tool works as an ordinary tool.
 Slate omits the step instruction from reminders it prepares while the extension owns the name.
@@ -303,12 +303,13 @@ Slate does not save the live preview.
 | `notifications.push.topic` | string | — | Home-only topic name of 1 to 64 characters. Accept ASCII (American Standard Code for Information Interchange) letters `A-Z` and `a-z`, digits `0-9`, `_`, or `-`. Enabled push requires both server and topic. An invalid or missing destination disables push. |
 | `notifications.push.token` | string | — | Home-only authentication token. Accept only characters allowed in HTTP headers, without control characters. Do not combine it with username and password. Invalid credentials disable push. |
 | `notifications.push.username`, `notifications.push.password` | string | — | Home-only authentication pair. Supply both values or neither. Credentials must be nonempty and contain no control characters. A username cannot contain `:`. Invalid credentials disable push. |
-| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate always adds worker-extension tools and its owned `codemode` tool. Codemode is a pi tool that runs JavaScript that calls other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds extension tools and owned codemode in the same form. Entries `codemode`, `+codemode`, and `-codemode` cannot control owned codemode. If codemode cannot load, the worker excludes it even from patterns and reports a warning. |
-| `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. A worker extension that registers `codemode` is withheld as a whole, with a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, the code tool, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
+| `workerTools` | string[] | `["read", "bash", "edit", "write", "grep", "find", "ls"]` | Select built-in worker tools only, as does the dispatch `tools` list. An empty list uses the default. Slate adds worker-extension tools, the step tool, and its own `codemode` and `codemode_cancel` tools. Codemode runs JavaScript that can call other tools. Lists accept names, `*` patterns, or only `+name`/`-name` modifiers. Slate adds tools in the same form. The list cannot exclude either owned tool. A worker can call `bash` only from a script and only while `bash` is active. An action fails before its task if either owned script tool is unavailable. |
+| `workerExtensions` | string[] | `[]` | Regex patterns (matched **unanchored**) selecting which of the host session's already-loaded extensions also load into every worker thread. Each matched extension's tools are added **on top of** `workerTools`. Slate withholds a worker extension that registers `codemode` or `codemode_cancel` and reports a warning. Empty (default) means workers load no project or discovered extensions. Slate supplies the step tool, the worker reminder, codemode, and the component that tracks calls made by other tools. The orchestrator keeps its restricted tool set but its doctrine is told what was whitelisted. Invalid patterns are dropped with a warning at session start. |
 | `cacheKeyEnabled` | boolean | `true` | Add one OpenAI Responses prompt cache key to all workers in the current main Slate session. Another main session receives another key. `false` disables key injection. Provider requests with `cacheRetention: "none"`, including worker summaries, keep that opt-out and receive no forced key. |
 | `cacheKeyShards` | number | ignored | This removed partitioning key has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `requestThrottle` | any | ignored | This setting has no effect. Slate reports it once at session start. Remove it from `slate.json`. |
 | `maxConcurrent` | number | `8` | Maximum concurrent worker actions per manager. Accepts positive safe integers only. Invalid input warns and selects 8. Excess actions wait for a slot. Every action has its own thread. See the worker-limit guidance below and `docs/design-principles.md` §5. |
+| `workerAskIntervalMinutes` | number | `120` | Set the [interval for asking before long work](#action-time-limit) in whole minutes from 1 to 1,440. An invalid value warns and selects 120. |
 | `contextBudget` | number \| object | `400000` | Sets the orchestrator's pause threshold in tokens. Slate lowers the threshold when the model's context window requires it. See [Orchestrator context budget](context-budget.md) for the handoff and per-model overrides. |
 | `orchestratorPromptDocs` | string[] | `[]` | Markdown files whose paths follow the source rules above and whose **contents** are appended to the orchestrator system prompt. |
 | `workerPromptDocs` | string[] | `[]` | Markdown files whose **contents** are appended to every worker-thread system prompt. |
@@ -335,11 +336,41 @@ Notification settings define permissions and text policy. Slate validates these 
 
 Invalid values produce generic warnings that name the setting and its home or project source without showing supplied values. Invalid channel values use the channel defaults, combined with home permission for project values. Invalid detail falls back to `generic`. An invalid minimum delay uses its default. Invalid sequence selection uses `auto`. Invalid or incomplete push destinations disable push.
 
+## Action time limit
+
+Set `timeLimitMinutes` on every `thread` call. Supply a whole number from 1 to 1,440. Choose a limit that fits the work. Slate refuses a missing or invalid limit before it creates a thread.
+
+The clock starts when Slate sends the task. Slot waits and worker startup do not count. Provider waits, retries and history compaction count during the action. For a task that Pi reads as a slash command, Slate keeps the command text intact and gives the limit to the next model turn as hidden context. Compaction after a complete response and settled work does not count unless the worker resumes work.
+
+At 80 percent of the limit, Slate can send a warning to the worker. At the limit, Slate saves the limit fact and fixes the action outcome as failed. Slate cancels running scripts that have no earlier cancellation claim. Direct tools keep running.
+
+The worker has up to five fixed minutes after the limit. The whole interval counts from the original limit, even if Slate detects it late. The worker can check the work, start scripts and write a report. At the end of spare time, Slate stops the action and its work. A caller stop, session teardown or failure can end the action sooner.
+
+The limit notice asks the worker to check the work and report what is done, what remains and how much more time it needs. A warning or notice can join a due request or wake a worker that is waiting for scripts or their results. Neither message makes a request for a finished worker. A message due during a retry or compaction waits until the end of the next eligible turn. If no request is due, a cancelled background script can delay the notice until a result is ready or the action stops.
+
+The warning and the notice are hidden messages. Identify them by their role `custom` and their `customType` value `slate-action-timing`. Do not rely on the message text.
+
+Slate measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
+
+Slate gives the main session the long work instruction only in orchestrator mode, in a trusted project or when it loads home preferences in an untrusted project.
+The main session asks the user before long work.
+It gives notice before it continues work that reached its limit.
+The question replaces the notice when both are due.
+Slate instructs the model. It does not check totals or refuse work under this rule.
+
+Slate validates `workerAskIntervalMinutes` after it merges home and permitted project settings.
+Changes take effect at the next session start.
+
+When Slate records that an action reached its limit, it adds a reminder to the `thread` result and the complete `thread_result`, including error results that record the limit was reached. The reminder tells the main session to check finished work instead of repeating it and to follow the long work rule before a worker continues.
+
+The result and episode show used time and the limit. Slate uses the last complete report if scripts ran, the action reached its limit or the action did not end normally. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
+
 ## Thread lookup tools
 
 Set `workflow.asyncThreadScheduling` to `true` to enable thread lookup in the main session.
 Use `thread_status` to read the state of one thread.
 Use `thread_result` to read its finished result.
+The status of a running action shows the limit and whether the action reached it. Both tools show used time and the limit after the action ends.
 Pass the generated thread identifier, such as `t1`.
 A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
 The result becomes complete after that work ends.
@@ -394,8 +425,9 @@ Other invalid values produce one fixed warning:
 
 Slate does not convert strings or round fractions.
 Both action admission and the derived script-worker limit use the validated value.
-A script worker executes one codemode script.
-Slate sets `PI_CODEMODE_MAX_WORKERS` from action concurrency at session startup
+A script worker executes one script. A script slot holds a script until it and its tool calls end.
+Each worker has four script slots. A script waiting for a script worker uses a slot.
+Slate sets `PI_CODEMODE_MAX_WORKERS` to four times the action limit at session startup
 when the variable is absent or still holds Slate's last written string.
 A present external value remains exact, including empty and invalid strings.
 Pi interprets those overrides and applies its own fallback.
@@ -418,7 +450,81 @@ They do not share one capacity limit.
 A decrease does not stop running scripts.
 An increase does not itself wake pi waiters.
 Pi reevaluates capacity on its next admission or release.
-Eight concurrent actions do not guarantee eight available script slots.
+
+`codemode` runs JavaScript that can call tools. The call waits up to 10 seconds.
+A longer script returns a number. Its result enters a hidden message at the end of a turn.
+Scripts and ready results stay in the action when Pi retries after a model failure.
+Slate delivers a ready result only in a run that can accept it.
+Slate does not repeat a failed delivery.
+If the action cannot continue, Slate stops its scripts and keeps available output in the action record.
+History compaction replaces part of the message history with a summary.
+If compaction leaves no worker response for a nested tool call, the call waits for the next response.
+The hidden message enters the model context but not the normal terminal view.
+For a longer script, an extension's `tool_result` handler sees only the reply that says the script is still running.
+The extension can inspect or change the later `slate-worker-script-result` message in Pi's `context` event before the model sees it.
+Each worker `codemode` call takes an object with the script body in `code` and a whole number from 1 to 15 in `heartbeatMinutes`.
+
+```json
+{"code":"text(await tools.read({path: 'README.md'}))","heartbeatMinutes":5}
+```
+
+Pi's codemode guide describes the script body, not the form of the worker call.
+Slate refuses a missing or invalid interval before starting a script.
+There is no default or setting for the interval.
+
+A heartbeat is a hidden progress message for one running script.
+The heartbeat shows the script number and elapsed time. The first heartbeat in a request also shows used and remaining action time. During spare time, the remaining time counts down to the final stop.
+It lists the running tool calls with short arguments and recent output.
+For each call, the heartbeat shows the time since the last output and how long the last line has stayed the same.
+
+A heartbeat shows partial output from a tool before an extension's `tool_result` handler runs.
+That handler does not change the sampled output.
+An extension can change the heartbeat message that the model receives in Pi's `context` event.
+Identify the message by its role `custom` and its `customType` value `slate-worker-script-heartbeat`.
+Do not rely on the message text.
+When a heartbeat wakes a waiting worker, it adds a model request and its cost.
+
+Nested tool events use a parent identifier that differs from the `codemode` call identifier.
+Extensions must not rely on the form of the parent identifier.
+A refused direct `bash` call reaches `tool_call` and `tool_execution_*` handlers.
+It does not reach `tool_result` handlers.
+A `bash` call from a script reaches all of these handlers.
+Its result does not enter the history as a separate message.
+
+A selected extension that first registers `codemode` or `codemode_cancel` at worker startup makes startup fail.
+The action also fails before its task if either script tool is missing, inactive or not owned by Slate.
+The first task request requires both active tools to belong to Slate.
+After that request, the action result shows one warning if `codemode` becomes inactive or another extension owns it.
+Pi keeps `bash` registered and uses the live tool selection to decide whether scripts can call it.
+The worker does not see a direct `bash` declaration.
+A tool that the worker calls directly cannot forward to `bash`.
+The script tool describes shell rules only when `bash` is active.
+The action fails if Slate cannot deliver a script result or a script has not settled when the action ends.
+
+Call `codemode_cancel` directly with a running script's number to stop the script and receive its partial result.
+The action record distinguishes script success, failure and cancellation.
+Cancellation records its cause and keeps partial output once.
+Nested calls of a cancelled script keep their actual outcomes in the record without marking the calls as failed in the thread row.
+Slate adds the cost that each worker tool reports when its call ends.
+Slate records a reported zero. If no tool reports a valid cost, Slate leaves the tool cost absent and does not mark the total as partial.
+For the worker model, episode compression and history compaction, Slate counts zero cost and tokens when it knows the source made no model call.
+Otherwise, Slate marks any missing cost or token count as partial.
+Tool cost has its own episode field, separate from model cost and worker token counts.
+Cancellation stops the script and asks Pi to stop its tool calls.
+On Linux and macOS, Slate first stops the shell and the processes it can find below it.
+Slate allows one second to find and stop the process trees for one cancellation.
+Slate reports a warning if it cannot complete the search.
+Pi then signals the shell's process group, a set of processes that receive one signal together.
+Pi alone handles the `bash` timeout value.
+When a forwarding tool starts a shell without waiting for it, the shell continues after the script returns and the action waits for it.
+A process that leaves the tree before Slate finds it can survive.
+A job left running with `&` can outlive its shell.
+Slate cannot stop programs on another computer or programs that run as another user.
+The tree stop does not run if Pi crashes or ends abnormally.
+On Windows, Slate relies on Pi to stop the shell.
+A cancelled Git Bash command can continue without a warning.
+If it keeps writing output, it can delay the end of the action.
+The actions share the pool of script workers in the process.
 
 ## Notifications
 
@@ -860,7 +966,7 @@ The guide also explains what happens when a route is missing or matches more tha
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-The configured compressor provider receives worker messages, the requested arguments of completed tool calls, and tool results.
+The configured compressor provider receives worker messages, requested arguments for ordinary completed top-level tool calls, and tool results. Slate records its own script outcomes separately.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
 An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.

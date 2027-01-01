@@ -361,7 +361,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 		? [reason, statusReason, statusReason ? fullReason : "", fullLine(details.displayAdditionalError)]
 		: [reason, statusReason, fullReason];
 	const reasons = [...new Set(reported)].filter(Boolean).map(line => `  ${line}`);
-	if (!live && marked) reasons.push("Last message of the worker:");
+	if (!live && marked) reasons.push("Last complete report or last worker text:");
 	if (!summary && !marked && typeof body === "string" && status === "successful") reasons.push("The worker gave no final answer.");
 	return new ThreadRow(title, reasons.join("\n"), marked, summary, warnings);
 }
@@ -750,9 +750,9 @@ export class ActionDisplayProgress {
 		this.appendPreview(arg === undefined ? label :
 			`${label}: ${workerTextTail([{ type: "text", text: arg }], false, DISPLAY_TAIL_LIMIT - label.length - 2)}`);
 	}
-	finalAnswer(message?: { stopReason?: string; content?: readonly { type: string; text?: string }[] }): void {
-		const eligible = message && message.stopReason !== "error" && message.stopReason !== "aborted" &&
-			!message.content?.some(part => part.type === "toolCall");
+	finalAnswer(message?: { stopReason?: string; content?: readonly { type: string; text?: string }[] }, lastWorkerText = false): void {
+		const eligible = message && (lastWorkerText || (message.stopReason !== "error" && message.stopReason !== "aborted" &&
+			!message.content?.some(part => part.type === "toolCall")));
 		this.answer = eligible ? workerTextTail(message.content, true) : "";
 	}
 	toolStarted(name: unknown): void { this.activity = `Tool: ${short(name, 80)}`; }

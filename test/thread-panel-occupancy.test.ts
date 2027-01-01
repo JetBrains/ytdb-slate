@@ -20,7 +20,7 @@ async function within<T>(promise: Promise<T>, message: string): Promise<T> {
 	finally { clearTimeout(timer); }
 }
 
-const opts = { type: "general" as const, model: "luna-6", reason: "Check slot state", task: "Check state", description: "Check the worker" };
+const opts = { timeLimitMinutes: 30, type: "general" as const, model: "luna-6", reason: "Check slot state", task: "Check state", description: "Check the worker" };
 
 function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-panel-state."));

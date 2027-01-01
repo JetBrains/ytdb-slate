@@ -81,7 +81,7 @@ if [ "$PROFILE" != normal ] && [ "$PROFILE" != model ] && [ "$PROFILE" != defaul
 	STARTUP_ARGS=(-e "$STARTUP")
 	WORKER_EXTENSIONS='["reminder-startup-probe[.]mjs$"]'
 	ENABLED=true
-	RESERVE=996174
+	RESERVE=995950
 	KEEP_RECENT=240
 	case "$PROFILE" in
 		overflow-disabled) ENABLED=false ;;
@@ -106,8 +106,9 @@ export default function (pi) {
   pi.on("session_start", async (_, ctx) => {
     if (ctx.mode !== "print" || process.env.SLATE_WORKER_REMINDER_STARTUP !== "1") return;
     if (!ctx.isIdle()) throw new Error("Worker must be idle at startup");
+    // Keep the fixed thresholds while the worker declaration uses more bytes.
     for (let i = 0; i < 12; i++) {
-      await pi.sendMessage({ customType: "canary-startup", content: "Idle startup record " + i, display: false }, { triggerTurn: false });
+      await pi.sendMessage({ customType: "canary-startup", content: "Idle " + i, display: false }, { triggerTurn: false });
     }
     const messages = ctx.sessionManager.buildSessionProjection().messages;
     record({ phase: "startup", idle: ctx.isIdle(), offset: messages.length, count: messages.filter(m => m.customType === "canary-startup").length });
@@ -165,6 +166,7 @@ if [ "$CADENCE" != omitted ]; then WRITING="{ \"remindTurns\": $CADENCE }"; fi
 cat > "$PROJECT/.pi/slate.json" <<JSON || die "could not write scratch slate config"
 {
   "orchestratorModeDefault": true,
+  "workerAskIntervalMinutes": 75,
   "router": {
     "models": {
       "include": [],
@@ -216,6 +218,7 @@ printf 'ALPHA_CANARY_RESULT' > "$PROJECT/alpha.txt" || die "could not write alph
 printf 'BETA_CANARY_RESULT' > "$PROJECT/beta.txt" || die "could not write beta fixture"
 printf '%s\n' \
 	'{"id":"commands","type":"get_commands"}' \
+	'{"id":"mode","type":"prompt","message":"/slate on"}' \
 	'{"id":"turn","type":"prompt","message":"Dispatch the deterministic worker reminder canary now."}' > "$RPC_IN" \
 	|| die "could not write rpc input"
 
@@ -296,9 +299,9 @@ const lengthCadence = profile === "length-cadence";
 const overflowCase = ["overflow", "overflow-disabled", "length"].includes(profile) || lengthCadence;
 const queued = "CANARY_EARLIER_GUIDANCE_51c824";
 const handler = "CANARY_COMPACTION_FOLLOW_UP_51c824";
-const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3628 test tokens";
+const overflowDiagnostic = "context_length_exceeded: canary request exceeds 3885 test tokens";
 const answerMarker = "WORKER_REMINDER_CONTINUATION_OK_51c824";
-const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(36).trimEnd() : "");
+const ordinaryAnswer = answerMarker + (thresholdCase ? "\n" + "Saved final answer. ".repeat(30).trimEnd() : "");
 const REMINDER_TYPE = "slate-worker-reminder";
 const REMINDER_PREFIX = "Reminder: ALL INDEPENDENT TOOL CALLS";
 const REMINDER_TEXT = "Reminder: ALL INDEPENDENT TOOL CALLS MUST be issued SIMULTANEOUSLY in ONE TURN. Use separate turns only when results depend on each other or conflict. When codemode is available, use it to run independent tool calls together, chain dependent calls, or filter large output while keeping large intermediate data in script variables. Send a step before each new group of actions in the same message as its first calls.";
@@ -383,15 +386,15 @@ try {
 } catch {}
 const observationExact = observation?.equals(Buffer.from(expectedAnswer)) === true && Number(obsHeader?.[2]) === observation.length;
 const firstWorkerRequest = workerCalls[0]?.context.messages ?? [];
-const startupRecords = Array.from({length: 12}, (_, i) => `Idle startup record ${i}`);
+const startupRecords = Array.from({length: 12}, (_, i) => `Idle ${i}`);
 const savedStartup = workerEntries.filter(e => e.type === "custom_message" && e.customType === "canary-startup");
 const sameIdleStartup = startup?.phase === "startup" && startup.idle === true && startup.offset === 12 && startup.count === 12 &&
-  JSON.stringify(firstWorkerRequest.filter(m => m.content.startsWith("Idle startup record ")).map(m => m.content)) === JSON.stringify(startupRecords) &&
+  JSON.stringify(firstWorkerRequest.filter(m => m.content.startsWith("Idle ")).map(m => m.content)) === JSON.stringify(startupRecords) &&
   savedStartup.length === startupRecords.length && savedStartup.every((e, i) => e.display === false && e.content === startupRecords[i] && indexOfEntry(e) < assistantIndexes[0]);
 const addition = requestReminders[2]?.at(-1)?.content.slice(REMINDER_TEXT.length) ?? "";
 const additionBytes = Buffer.byteLength(JSON.stringify(addition)) - 2;
 const withoutAddition = usageMatches ? Math.ceil((serializedRequestBytes(workerCalls[2].context.messages) - additionBytes) / 4) + usage[2].output : null;
-const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 3826 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
+const atThreshold = usageMatches && settings?.compaction.enabled === true && threshold === 4050 && usage.slice(0, 2).every(u => u.totalTokens < threshold) &&
   withoutAddition <= threshold && (crossesThreshold ? usage[2].totalTokens > threshold : usage[2].totalTokens === withoutAddition);
 const phases = trace.values.map(e => e.phase).join(",");
 const compactedAfterAnswer = trace.bad.length === 0 && phases ===
@@ -439,7 +442,7 @@ if (defaultCadence) expectedReminders.push(
   Array(3).fill(REMINDER_TEXT), Array(4).fill(REMINDER_TEXT), Array(5).fill(REMINDER_TEXT), [...Array(5).fill(REMINDER_TEXT), combinedText]);
 const serialized = workerCalls.map(call => serializedRequestBytes(call.context.messages));
 const inputTokens = serialized.map(n => Math.ceil(n / 4));
-const cutoff = 3628;
+const cutoff = 3885;
 const badTurn = assistantEntries[2]?.message;
 const lengthAttempt = badTurn?.stopReason === "length" && badTurn.usage.input === inputTokens[2] &&
   badTurn.usage.output === 3 && textOf(badTurn.content) === "CANARY_TRUNCATED_51c824";
@@ -453,7 +456,7 @@ const recoveryChecks = sameIdleStartup && inputTokens.slice(0, 2).every(n => n <
   (overflowRetried ?
     phases === "startup,compact,shutdown" && compact?.reason === "overflow" && compact.willRetry === true &&
       compact.fromExtension === false && savedCompactions.length === 1 &&
-      byKind("summary")[0]?.context.messages.some(m => m.content.includes("Idle startup record 0")) &&
+      byKind("summary")[0]?.context.messages.some(m => m.content.includes("Idle 0")) &&
       (lengthCadence ? byKind("summary").length === 1 && savedCompactions[0].summary === "WORKER_HISTORY_SUMMARY_51c824" :
         byKind("summary").length === 2 && savedCompactions[0].summary.includes("**Turn Context (split turn):**") &&
         byKind("summary")[1].context.messages.some(m => m.content.includes(second))) &&

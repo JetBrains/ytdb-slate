@@ -1,4 +1,4 @@
-const TEST_ROUTE = { model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -8,6 +8,7 @@ import { register } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
+import { skippedNestedReply } from "../extension/worker-scripts.ts";
 import { bindFakeWorkerRequest } from "./worker-request-contract-fixture.ts";
 import { WRITING_REQUIREMENTS, WRITING_STYLE_RULES } from "../extension/writing-reminder.ts";
 
@@ -462,7 +463,7 @@ for (const scenario of [
     assert.doesNotMatch(input, /nested tool:|RAW-NESTED-/);
     assert.ok(saved.endsWith("## Intent\ncompressed\n"));
     assert.ok(scenario.expected.every(line => line.length <= 600));
-    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 4 : 3));
+    assert.ok(saved.split("\n").filter(line => line.startsWith(">")).length === (scenario.calls.length ? 5 : 4));
     const store = (manager as unknown as { store: InstanceType<typeof SlateStore> }).store;
     await assertDurableConsumers({ cwd, result,
       snapshot: (store as unknown as { snapshot(): unknown }).snapshot(),
@@ -684,6 +685,9 @@ test("failed actions without a worker response write one fixed episode without c
   const episode = internalStore.episodes.get("t1.e1");
   assert.equal(compressionCalls, 0);
   assert.equal(result.episode.status, "failed");
+  assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(result.episode.compressorCostUsd, 0);
+  assert.deepEqual(result.episode.compressorUsage, noModelTokens);
   assert.equal(result.episodeText, readFileSync(result.episode.file, "utf8"));
   assert.equal(episode?.status, "failed");
   assert.equal(episode?.reason, TEST_ROUTE.reason);
@@ -2116,6 +2120,99 @@ test("fixed failure reports a thread-record save failure", { timeout: 1000 }, as
   assert.match(readFileSync(join(cwd, ".pi", "slate", internalStore.runtimeFolder, "episodes", "t1.e1.md"), "utf8"), /STATUS: FAILED/, "episode bytes may remain after state-save failure");
 });
 
+for (const ending of ["failure", "cancel", "valid-cost-only cancellation", "storage"] as const) {
+  test(`tool-only cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store();
+    const stop = new AbortController();
+    const cost = (total: number) => ({ input: 999, cost: { total } });
+    const session = fakeSession(current => {
+      current.emit({ type: "tool_execution_update", partialResult: { usage: cost(32) } });
+      current.emit({ type: "message_end", message: { role: "toolResult", usage: cost(32) } });
+      if (ending === "valid-cost-only cancellation") {
+        current.emit({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop" } });
+      }
+    });
+    let settled = false;
+    Object.assign(session, {
+      settleManagedOperations: async () => {
+        if (settled) return;
+        settled = true;
+        assert.equal(session.listenerCount(), 1);
+        const totals = ending === "valid-cost-only cancellation" ? [0.125, 0.25] : [0.125, 0.25, NaN, -1, Infinity];
+        for (const total of totals) {
+          session.emit({ type: "tool_execution_end", toolCallId: "reused", toolName: "leaf", isError: true,
+            parentToolCallId: "root", result: skippedNestedReply({ content: [], details: undefined,
+              usage: { ...cost(total), output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 999,
+                cost: { ...cost(total).cost, input: total, output: 0, cacheRead: 0, cacheWrite: 0 } } }) });
+        }
+        if (ending === "cancel" || ending === "valid-cost-only cancellation") stop.abort();
+      },
+    });
+    if (ending === "storage") mkdirSync(join(cwd, ".pi", "slate", source.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const run = manager.dispatch({ ...TEST_ROUTE, task: "bill tool ends", type: "general" }, context(cwd), stop.signal);
+    if (ending === "storage") {
+      await assert.rejects(run, /could not store episode/i);
+      assert.equal(source.episodes.size, 0);
+    } else {
+      const result = await run;
+      assert.equal(result.episode.status, "failed");
+      assert.equal(result.episode.toolCostUsd, 0.375);
+      assert.equal(result.episode.input, undefined);
+      assert.equal(result.usage.input, 0);
+      assert.doesNotMatch(result.episodeText, /nested tool: leaf|The action failed before the worker produced a response/);
+      assert.equal(result.display?.displayTotalCost, "$0.3750");
+      const invalid = /ignored invalid worker tool cost from leaf/;
+      if (ending === "valid-cost-only cancellation") {
+        assert.equal(result.display?.displayStatus, "cancelled");
+        assert.match(result.thread.outcomeReason ?? "", /cancelled by the caller/);
+        assert.equal(source.episodes.get(result.episode.id)?.toolCostUsd, 0.375);
+        assert.ok(result.warnings.every(warning => !invalid.test(warning)));
+        assert.doesNotMatch(result.episodeText, invalid);
+        assert.doesNotMatch(result.display?.displayWarningSummary ?? "", invalid);
+      } else {
+        assert.equal(result.warnings.filter(warning => invalid.test(warning)).length, 1);
+        assert.match(result.episodeText, invalid);
+        assert.match(result.display?.displayWarningSummary ?? "", invalid);
+      }
+      const { finalCostUsd: _cost, finalTimeMs: _time, finalContextTokens: _tokens, ...thread } = result.thread;
+      assert.equal(manager.inspectionValues(thread).costUsd, 0.375);
+    }
+    assert.equal(session.listenerCount(), 0);
+    assert.equal(source.workerCostUsd, 0.375);
+    assert.equal(manager.inspectionValues(source.threads.get("t1")!).costUsd, 0.375);
+  });
+}
+
+for (const ending of ["throw", "abort"] as const) {
+  test(`startup-only tool cost survives ${ending}`, { timeout: 3000 }, async t => {
+    const cwd = temporaryProject(t), source = store(), stop = new AbortController();
+    const session = fakeSession(() => assert.fail("worker must not receive its task"));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), source);
+    const internal = manager as unknown as {
+      openWorkerFor(args: { observeSession(session: FakeSession): void }): Promise<{ session: FakeSession }>;
+    };
+    const open = internal.openWorkerFor.bind(internal);
+    internal.openWorkerFor = async args => {
+      args.observeSession(session);
+      session.emit({ type: "tool_execution_end", toolName: "leaf", parentToolCallId: "root",
+        result: skippedNestedReply({ content: [], details: undefined, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+          totalTokens: 0, cost: { input: 0.5, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 } } }) });
+      if (ending === "throw") throw new Error("startup failed");
+      const opened = await open(args);
+      stop.abort();
+      return opened;
+    };
+    const result = await manager.dispatch({ ...TEST_ROUTE, task: "retain billed startup", type: "general" },
+      context(cwd), stop.signal);
+    assert.equal(result.episode.status, "failed");
+    assert.equal(result.episode.toolCostUsd, 0.5);
+    assert.equal(result.display?.displayTotalCost, "$0.5000");
+    assert.equal(source.workerCostUsd, 0.5);
+    assert.match(result.episodeText, ending === "throw" ? /startup failed/ : /startup was cancelled/);
+  });
+}
+
 test("worker episode usage preserves all quantities and accumulates several turns", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const session = fakeSession(successfulPrompt([
@@ -2162,7 +2259,28 @@ test("worker episode cost stays absent when no message reports dollars", { timeo
 
   assert.equal(Object.hasOwn(result.episode, "workerCostUsd"), false);
   assert.equal(result.episode.workerCostUsd, undefined);
+  assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), false);
 });
+
+for (const total of [undefined, 0, "1"] as const) {
+  test(`worker tool cost report: ${String(total)} (${typeof total})`, { timeout: 1000 }, async t => {
+    const session = fakeSession((current, text) => {
+      current.emit({ type: "tool_execution_end", toolName: "leaf\nname", isError: false,
+        result: { content: [], usage: total === undefined ? {} : { cost: { total } } } });
+      return successfulPrompt([{ input: 1, output: 1, cost: { total: 0 } }])(current, text);
+    });
+    const result = await managerWithSessions([session]).dispatch({ ...TEST_ROUTE, task: "check tool cost", type: "general" },
+      context(temporaryProject(t)), undefined);
+    assert.equal(Object.hasOwn(result.episode, "toolCostUsd"), total === 0);
+    assert.equal(result.episode.toolCostUsd, total === 0 ? 0 : undefined);
+    const warnings = result.warnings.filter(warning => warning.includes("invalid worker tool cost"));
+    assert.equal(warnings.length, typeof total === "string" ? 1 : 0);
+    if (typeof total === "string") {
+      assert.match(warnings[0]!, /leaf.*name/);
+      assert.doesNotMatch(warnings[0]!, /\n/);
+    }
+  });
+}
 
 test("compressor usage persists all quantities across a Pi-owned same-route retry", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
@@ -2234,6 +2352,120 @@ test("compressor cost stays absent when the call reports usage without dollars",
   assert.equal(result.episode.compressorCostUsd, undefined);
 });
 
+async function runThreadTool(cwd: string, sharedStore: InstanceType<typeof SlateStore>, manager: InstanceType<typeof ThreadManager>, ctx = context(cwd, [model("test", "compressor")])) {
+  let threadTool: import("@earendil-works/pi-coding-agent").ToolDefinition | undefined;
+  registerSlateTools(
+    { registerTool(tool: import("@earendil-works/pi-coding-agent").ToolDefinition) { if (tool.name === "thread") threadTool = tool; } } as ExtensionAPI,
+    sharedStore,
+    () => manager,
+  );
+  assert.ok(threadTool);
+  return await threadTool.execute("call", { ...TEST_ROUTE, task: "usage report", description: "Read usage", longDescription: "Check the recorded usage for this action.", type: "general" }, undefined, undefined, ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+}
+
+const fullWorkerUsage = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: { total: 0.125 } };
+const fullCompressorUsage = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.25 } };
+
+test("dispatch reports complete model usage when history does not compact", { timeout: 1000 }, async (t) => {
+  const cwd = temporaryProject(t);
+  const sharedStore = store();
+  const manager = managerWithSessions([fakeSession(successfulPrompt([fullWorkerUsage]))], {}, fixtureRuntime(), sharedStore);
+  t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+  const output = await runThreadTool(cwd, sharedStore, manager);
+  assert.ok(output.content[0]?.type === "text");
+  assert.equal(output.content[0].text.split("\n")[1],
+    "Cost: $0.3750 across all calls and models | tokens: input 11, output 22, cache read 33, cache write 44 | ended test/worker @off | warm", output.content[0].text);
+});
+
+for (const [label, event, expectedCost, expectedUsage] of [
+  ["reported compaction", { type: "compaction_end", result: { usage: fullCompressorUsage } }, 0.25, { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }],
+  ["compaction without usage", { type: "compaction_end", result: { summary: "reduced" } }, undefined, undefined],
+  ["failed compaction", { type: "compaction_end", errorMessage: "failed" }, undefined, undefined],
+  ["aborted compaction", { type: "compaction_end", aborted: true }, undefined, undefined],
+  ["compaction without an end event", { type: "compaction_start" }, undefined, undefined],
+] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(current => {
+      current.emit(event);
+      successfulPrompt([fullWorkerUsage])(current, "");
+    });
+    t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const manager = managerWithSessions([session], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager);
+    const episode = sharedStore.episodes.get("t1.e1");
+    assert.ok(episode);
+    assert.equal(episode.compactionCostUsd, expectedCost);
+    assert.deepEqual(episode.compactionUsage, expectedUsage);
+    assert.ok(result.content[0]?.type === "text");
+    assert.equal(result.content[0].text.split("\n")[1], expectedCost === undefined
+      ? "Cost: ≥$0.3750 across reported calls and models. Some cost was not reported | tokens: input ≥11, output ≥22, cache read ≥33, cache write ≥44 | ended test/worker @off | warm"
+      : "Cost: $0.6250 across all calls and models | tokens: input 12, output 24, cache read 36, cache write 48 | ended test/worker @off | warm");
+  });
+}
+
+for (const label of ["no compressor candidate", "compression request without usage", "worker response without cost"] as const) {
+  test(`dispatch usage with ${label}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const { cost: _cost, ...workerTokens } = fullWorkerUsage;
+    const workerUsage = label === "worker response without cost" ? workerTokens : fullWorkerUsage;
+    const complete = t.mock.method(compressorStub, "complete", async () =>
+      label === "compression request without usage"
+        ? { stopReason: "stop", content: [{ type: "text", text: "compressed" }] }
+        : completeResponse(fullCompressorUsage));
+    const noCandidate = label === "no compressor candidate";
+    const manager = managerWithSessions([fakeSession(successfulPrompt([workerUsage]))], {}, fixtureRuntime(), sharedStore);
+    const result = await runThreadTool(cwd, sharedStore, manager, noCandidate ? context(cwd) : undefined);
+    assert.equal(complete.mock.callCount(), noCandidate ? 0 : 1);
+    assert.ok(result.content[0]?.type === "text");
+    const candidateLine = label === "compression request without usage"
+      ? "Cost: ≥$0.1250 across reported calls and models. Some cost was not reported | tokens: input ≥10, output ≥20, cache read ≥30, cache write ≥40"
+      : "Cost: ≥$0.2500 across reported calls and models. Some cost was not reported | tokens: input 11, output 22, cache read 33, cache write 44";
+    assert.equal(result.content[0].text.split("\n")[1],
+      (noCandidate ? "Cost: $0.1250 across all calls and models | tokens: input 10, output 20, cache read 30, cache write 40" : candidateLine) +
+      " | ended test/worker @off | warm");
+  });
+}
+
+const noModelTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+for (const ending of ["failure", "cancel"] as const) {
+  test(`startup accounting: ${ending}`, { timeout: 1000 }, async (t) => {
+    const cwd = temporaryProject(t), sharedStore = store();
+    const session = fakeSession(() => assert.fail("worker must not receive a task"));
+    const config = { workflow: { followUpIssues: false, routingRecommendations: false, asyncThreadScheduling: true } };
+    const manager = managerWithSessions([session], config, fixtureRuntime(), sharedStore);
+    const internals = manager as unknown as { openWorkerFor(args: unknown): Promise<unknown> };
+    const open = internals.openWorkerFor.bind(internals);
+    internals.openWorkerFor = async args => {
+      if (ending === "failure") throw new Error("startup failed");
+      const opened = await open(args);
+      manager.stopIndependent("t1");
+      return opened;
+    };
+    const complete = t.mock.method(compressorStub, "complete", async () => completeResponse(fullCompressorUsage));
+    const action = await manager.dispatchIndependent({ ...TEST_ROUTE, task: "stop at startup", type: "general" },
+      context(cwd, [model("test", "compressor")]));
+    const run = action.terminal;
+    if (ending === "cancel") {
+      await assert.rejects(run, /cancelled.*No episode was recorded/i);
+      assert.equal(sharedStore.episodes.size, 0);
+    } else {
+      const { episode, episodeText } = await run;
+      assert.equal(episode.status, "failed");
+      assert.match(episodeText, /failed before the worker produced a response/);
+      assert.deepEqual({ input: episode.input, output: episode.output, cacheRead: episode.cacheRead, cacheWrite: episode.cacheWrite }, noModelTokens);
+      assert.deepEqual(episode.compactionUsage, noModelTokens);
+      assert.deepEqual(episode.compressorUsage, noModelTokens);
+      assert.equal(episode.workerCostUsd, 0);
+      assert.equal(episode.compactionCostUsd, 0);
+      assert.equal(episode.compressorCostUsd, 0);
+    }
+    assert.equal(complete.mock.callCount(), 0);
+    assert.equal(sharedStore.workerCostUsd, 0);
+  });
+}
+
 test("compaction usage counts one event once and does not contaminate the next dispatch", { timeout: 1000 }, async (t) => {
   const cwd = temporaryProject(t);
   const compactionEvent = {
@@ -2253,9 +2485,8 @@ test("compaction usage counts one event once and does not contaminate the next d
 
   assert.deepEqual(firstResult.episode.compactionUsage, { input: 2, output: 3, cacheRead: 5, cacheWrite: 7 });
   assert.equal(firstResult.episode.compactionCostUsd, 0.25);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionUsage"), false);
-  assert.equal(secondResult.episode.compactionUsage, undefined);
-  assert.equal(Object.hasOwn(secondResult.episode, "compactionCostUsd"), false);
+  assert.deepEqual(secondResult.episode.compactionUsage, noModelTokens);
+  assert.equal(secondResult.episode.compactionCostUsd, 0);
 });
 
 test("dispatch subscriptions are removed after normal completion and error", { timeout: 1000 }, async (t) => {
@@ -2769,7 +3000,7 @@ test("worker failover preserves requested metadata when the fallback succeeds or
     const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "primary", anthropic: "claude-sonnet-5-5" }, guidelines: [], cautions: [] }], replace: [{ model: "claude-sonnet-5.5", preferredProvider: "test", providers: { test: "compressor" } }] }, compressor: { models: [{ model: "claude-sonnet-5.5", effort: "medium" }] } } } });
     const manager = managerWithSessions([session], {}, runtime);
     const result = await manager.dispatch(
-      { model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
+      { timeLimitMinutes: 30, model: "fixture", reason: `failover ${secondAttempt} canary`, task: `fallback ${secondAttempt}`, type: "general" },
       context(cwd, [primary, fallback, compressor]),
       undefined,
     );
@@ -2820,16 +3051,16 @@ test("request metadata stays out of first, reused-context, and compressor prompt
   const manager = managerWithSessions(sessions, {}, runtime);
   const ctx = context(cwd, [requested, actual, compressor]);
   const first = await manager.dispatch(
-    { model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
+    { timeLimitMinutes: 30, model: "fixture", reason: "FIRST-REASON-CANARY", task: "first safe task", type: "general" },
     ctx,
     undefined,
   );
   await manager.dispatch(
-    { model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
+    { timeLimitMinutes: 30, model: "fixture", reason: "SECOND-REASON-CANARY", task: "second safe task", type: "general", contextEpisodeIds: [first.episode.id] },
     ctx,
     undefined,
   );
-  assert.equal(workerPrompts[0], "first safe task");
+  assert.equal(workerPrompts[0], "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\nfirst safe task");
   assert.match(workerPrompts[2] ?? "", /Context from prior episodes/);
   for (const prompt of [...workerPrompts, ...compressorPrompts]) {
     assert.doesNotMatch(prompt, /FIRST-REASON-CANARY|SECOND-REASON-CANARY|request-canary\/secret-model/);
@@ -2892,6 +3123,7 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
       status: "ok",
       file: "/tmp/costs.md",
       workerCostUsd: 0.0163,
+      toolCostUsd: 0.25,
       compressorCostUsd: 0,
       compactionCostUsd: 1.25,
       createdAt: 4,
@@ -2905,13 +3137,25 @@ test("snapshot sanitizer restores fractional and zero dollar costs while preserv
 
   assert.ok(restored);
   assert.equal(restored.workerCostUsd, 0.0163);
+  assert.equal(restored.toolCostUsd, 0.25);
   assert.equal(restored.compressorCostUsd, 0);
   assert.equal(restored.compactionCostUsd, 1.25);
   assert.ok(absent);
   assert.equal(Object.hasOwn(absent, "workerCostUsd"), false);
+  assert.equal(Object.hasOwn(absent, "toolCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compressorCostUsd"), false);
   assert.equal(Object.hasOwn(absent, "compactionCostUsd"), false);
   assert.deepEqual(repairs, []);
+});
+
+for (const cost of [-1, NaN, Infinity, "1"]) test(`snapshot rejects invalid tool cost ${cost}`, () => {
+  const repairs: string[] = [];
+  const restored = sanitizeEpisodeRecord({
+    id: "t5.e1", threadId: "t5", task: "invalid cost", status: "ok", file: "/tmp/cost.md", createdAt: 5, toolCostUsd: cost,
+  }, repairs);
+  assert.ok(restored);
+  assert.equal(Object.hasOwn(restored, "toolCostUsd"), false);
+  assert.ok(repairs.some(note => note.includes("toolCostUsd")));
 });
 
 test("logical compressor uses production retries, moves forward, attributes usage, and remembers success", { timeout: 2_000 }, async (t) => {
@@ -3297,6 +3541,8 @@ for (const boundary of ["primary credentials", "same-route retry"] as const) {
     const result = await action.terminal;
     assert.equal(stopped, true);
     assert.equal(calls, boundary === "primary credentials" ? 0 : 1);
+    assert.equal(result.episode.compressorCostUsd, boundary === "primary credentials" ? 0 : undefined);
+    assert.deepEqual(result.episode.compressorUsage, boundary === "primary credentials" ? noModelTokens : { input: 1 });
     assert.equal(result.thread.status, "successful");
     assert.match(result.episodeText, /Compression was cancelled/);
     assert.match(result.episodeText, /turn 1/);
