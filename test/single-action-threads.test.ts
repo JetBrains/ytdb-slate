@@ -5733,6 +5733,52 @@ for (const fault of ["clock", "close"] as const) {
   });
 }
 
+test("running status records the limit while admission stays open", { timeout: 3000 }, async t => {
+  const clock = actionClock(), f = startFixture(t, false, true, 1, undefined, clock);
+  const hold = f.gate();
+  f.opts.timeLimitMinutes = 1;
+  f.prompt.run = async () => { await hold.hold(); f.answer("spare time report"); };
+  const run = f.start();
+  await hold.entered;
+  const { status } = lookupDispatch(f);
+  assert.doesNotMatch((await status()).content[0]!.text, /The action reached its time limit/);
+  assert.equal(f.timing().heartbeatTime?.(), "Used action time: 0 minutes 0 seconds. Remaining time: 1 minute 0 seconds.\n");
+  clock.set(60_000);
+  clock.fire();
+  assert.match((await status()).content[0]!.text, /Time limit: 1 minute\. The action reached its time limit\./);
+  assert.equal(f.store.threads.get("t1")?.actionUsedMs, null);
+  clock.set(63_000);
+  assert.equal(f.timing().heartbeatTime?.(), "Used action time: 1 minute 3 seconds. Remaining time: 4 minutes 57 seconds.\n");
+  hold.release();
+  const result = await run.terminal;
+  assert.equal(result.episode.status, "failed");
+  assert.equal(result.thread.actionUsedMs, 63_000);
+  assert.match(result.display?.displayAnswer ?? "", /spare time report/);
+});
+
+test("the final stop reports a runner that has not returned", { timeout: 3000 }, async t => {
+  const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+  const hold = f.gate();
+  f.opts.timeLimitMinutes = 1;
+  const progress: string[] = [];
+  Object.assign(f.session, { workerScripts: {
+    claimAtLimit: () => ({ runnerPending: () => true, waitingForResult: () => true }),
+    failure: () => undefined, recordedFailure: () => undefined,
+  } });
+  f.prompt.run = async () => { await hold.hold(); };
+  const run = f.manager.dispatch(f.opts, f.ctx, undefined, value => { progress.push(JSON.stringify(value)); });
+  await hold.entered;
+  clock.set(60_000);
+  clock.fire();
+  clock.set(360_000);
+  clock.fire();
+  assert.match(progress.join("\n"), /script runner did not return/);
+  hold.release();
+  const result = await run;
+  assert.equal(result.episode.status, "failed");
+  assert.equal(result.warnings.filter(w => w.includes("script runner did not return")).length, 1);
+});
+
 test("a clock fault at the final decision leaves used time unknown and clears the timer", { timeout: 3000 }, async t => {
   const clock = actionClock();
   let fail = false;

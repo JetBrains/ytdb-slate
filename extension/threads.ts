@@ -1239,7 +1239,11 @@ export class ThreadManager {
 		const selectFinalAnswer = (messages: unknown[]) => {
 			if (sawScript || stopRecord?.kind !== "normal") {
 				if (latestCompleteReport) return { message: latestCompleteReport, heading: "Worker report" as const };
-				return { message: lastWorkerText, heading: "Last worker text" as const };
+				const branch = (session ?? startupSession)?.sessionManager?.getBranch?.();
+				const source = branch?.findLast(entry => entry.type === "message" && entry.message === lastWorkerText);
+				const edit = source && branch?.findLast(entry => entry.type === "context_edit" && entry.targetId === source.id);
+				return { message: edit?.type === "context_edit" && edit.replacement === null ? undefined : lastWorkerText,
+					heading: "Last worker text" as const };
 			}
 			const message = session && startupLeaf !== undefined
 				? projectedActionAnswer(session.sessionManager, startupLeaf) : lastAssistantMessage(messages);
@@ -1367,7 +1371,10 @@ export class ThreadManager {
 			stopRecord = { kind, used: elapsed, failure: reached() ? [limitFailure, causes].filter(Boolean).join(" ") : causes };
 			if (kind !== "normal") pendingTiming = undefined;
 			if (limitClaim?.runnerPending()) {
-				warnings.push("A worker script runner did not return after Slate cancelled it at the time limit.");
+				const warning = "A worker script runner did not return after Slate cancelled it at the time limit.";
+				warnings.push(warning);
+				lines.push(warning);
+				emit(false, undefined, true);
 			}
 		};
 		const stopWarning = (error: unknown) => {
