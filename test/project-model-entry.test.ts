@@ -430,7 +430,7 @@ test("completed session keeps its records, cost and Pi model across open, reload
 			thinkingLevel: "low", logicalModel: "initial-model", kickoff: "Continue the work", summaryVisible: false, snapshot: { ...expected, threads: [], episodes: [],
 				currentChange: undefined, changeOwnerSessionId: undefined, sourceChange: undefined } });
 		session.appendCustomEntry("slate-state", { ...expected, paused: true, pauseReason: "adoption" });
-		session.appendCustomEntry("slate-state", expected);
+		session.appendCustomEntry("slate-state", { ...expected, workerCostUsd: 1, carriedCostUsd: 3 });
 		session.appendCustomMessageEntry("slate-kickoff-claimed", "", false, { sessionId: owner });
 		session.appendCustomMessageEntry("slate-kickoff", "Continue the work", false);
 		later = session.appendMessage({ role: "assistant", content: [{ type: "text", text: "Work continued" }],
@@ -441,10 +441,11 @@ test("completed session keeps its records, cost and Pi model across open, reload
 		return SessionManager.open(file, sessions);
 	});
 	const originalRestore = SlateStore.prototype.restore;
-	let store!: SlateStore, carriedAtRestore = 0;
+	let store!: SlateStore, workerAtRestore = 0, carriedAtRestore = 0;
 	t.mock.method(SlateStore.prototype, "restore", function (this: SlateStore, ctx: ExtensionContext) {
 		originalRestore.call(this, ctx);
 		store = this;
+		workerAtRestore = this.workerCostUsd;
 		carriedAtRestore = this.carriedCostUsd;
 	});
 	const check = () => {
@@ -464,6 +465,8 @@ test("completed session keeps its records, cost and Pi model across open, reload
 		sourceChange: source, changeOwnerSessionId: expected.changeOwnerSessionId });
 	f.save("medium");
 	await f.bind();
+	assert.equal(store.workerCostUsd, 2, "opening must keep the highest saved worker cost");
+	assert.equal(store.carriedCostUsd, 4, "opening must keep the highest saved carried cost");
 	records(); sameOwner();
 	await f.runtime.session.prompt("/slate resume");
 	records(); sameOwner();
@@ -487,6 +490,7 @@ test("completed session keeps its records, cost and Pi model across open, reload
 	const session = f.runtime.session;
 	session.sessionManager.branch(early);
 	await session.reload();
+	assert.equal(workerAtRestore, 2, "ordinary restore must keep the worker cost before the first saved state");
 	assert.equal(carriedAtRestore, 4, "ordinary restore must keep the carried cost before the first saved state");
 	assert.equal(store.carriedCostUsd, 4);
 	assert.match(f.statuses.at(-1) ?? "", /total \$6\.5000/);
