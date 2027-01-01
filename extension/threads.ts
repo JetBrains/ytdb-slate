@@ -1241,6 +1241,7 @@ export class ThreadManager {
 		let messagesBefore = 0;
 		let startupLeaf: string | null | undefined;
 		const selectFinalAnswer = (messages: unknown[]) => {
+			if (started === undefined) return { message: lastAssistantMessage(messages), heading: "Last worker text" as const };
 			if (reached() || sawScript || stopRecord?.kind !== "normal") {
 				const selected = latestCompleteReport ?? lastWorkerText;
 				const manager = (session ?? startupSession)?.sessionManager;
@@ -1687,7 +1688,7 @@ export class ThreadManager {
 				if (!lateAtLimit) {
 					latestAssistant = msg;
 					if (content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) {
-						lastWorkerText = msg;
+						if (started !== undefined) lastWorkerText = msg;
 					}
 				}
 				if (started !== undefined && !reportClosed && !signal?.aborted && ((session ?? startupSession)?.workerScripts?.canReport() ?? true) &&

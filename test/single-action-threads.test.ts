@@ -5357,6 +5357,40 @@ for (const late of [false, true]) {
   });
 }
 
+for (const elapsed of [360_000, 360_001]) {
+  test(`one clock sample at ${elapsed} stops work without sending timing messages or claiming scripts at the limit`, { timeout: 3000 }, async t => {
+    const clock = actionClock();
+    const f = startFixture(t, false, undefined, 1, undefined, clock);
+    const closed: string[] = [], sent: string[] = [];
+    let claims = 0;
+    f.opts.timeLimitMinutes = 1;
+    Object.assign(f.session, {
+      workerScripts: {
+        claimAtLimit() { claims++; }, canReport: () => true,
+        failure: () => undefined, recordedFailure: () => undefined,
+      },
+      closeManagedOperations(cause: string) { closed.push(cause); },
+    });
+    f.prompt.run = async () => {
+      await Promise.resolve();
+      clock.set(47_999);
+      assert.equal(f.timing().noticePending?.(), false);
+      assert.equal(clock.pending(), true);
+      clock.set(elapsed);
+      clock.fire();
+      assert.equal(f.timing().noticePending?.(), false);
+      await f.timing().deliverTiming?.(true, false, async text => { sent.push(text); });
+    };
+    const result = await f.start().terminal;
+    assert.deepEqual(sent, []);
+    assert.equal(claims, 0);
+    assert.ok(closed.includes("limit"));
+    assert.equal(result.thread.actionUsedMs, elapsed);
+    assert.equal(result.thread.actionLimitReached, true);
+    assert.equal(result.episode.status, "failed");
+  });
+}
+
 test("normal settlement in spare time keeps the accepted report", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;
@@ -5374,6 +5408,55 @@ test("normal settlement in spare time keeps the accepted report", { timeout: 300
 });
 
 for (const stopReason of ["stop", "aborted", "error"] as const) {
+  for (const elapsed of [30_000, 60_000]) {
+    test(`a late ${stopReason} response at ${elapsed} keeps the same report in the episode, result and observation`, { timeout: 3000 }, async t => {
+      const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
+      const caller = new AbortController(), progress: string[] = [], requests: string[] = [];
+      const belowLimit = elapsed < 60_000;
+      f.opts.timeLimitMinutes = 1;
+      f.hooks.compress = true;
+      Object.assign(f.ctx.modelRegistry, { streamSimple(_model: unknown, context: unknown) {
+        requests.push(JSON.stringify(context));
+        return { async result() { return { role: "assistant", stopReason: "error", content: [] }; } };
+      } });
+      f.prompt.run = async () => {
+        f.answer("accepted report");
+        await Promise.resolve();
+        clock.set(elapsed);
+        caller.abort();
+        const message = { role: "assistant", stopReason, content: [{ type: "text", text: "late response sentinel" }],
+          usage: { input: 7, output: 3, cost: { total: 0.125 } } };
+        f.session.messages.push(message);
+        f.emit({ type: "message_end", message });
+      };
+      const dispatch = f.manager.dispatch.bind(f.manager);
+      let outcome!: DispatchResult;
+      f.manager.dispatch = async (options, ctx, signal, notify) =>
+        outcome = await dispatch(options, ctx, signal, value => { progress.push(JSON.stringify(value)); notify?.(value); });
+      let tool!: ToolDefinition;
+      registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+        f.store, () => f.manager);
+      const output = await tool.execute("late", f.opts, caller.signal, undefined, f.ctx as ExtensionToolContext);
+      const resultText = output.content[0];
+      assert.equal(resultText?.type, "text");
+      assert.ok(resultText.text.endsWith(outcome.episodeText));
+      assert.equal(outcome.display?.displayAnswer, "accepted report");
+      assert.match(outcome.episodeText, /^## Worker report\n\naccepted report$/m);
+      const observation = outcome.episode.observations;
+      assert.ok(observation?.stored);
+      assert.equal(readFileSync(join(f.ctx.cwd, observation.path), "utf8"), "accepted report");
+      assert.equal(outcome.episode.workerCostUsd, 0.125);
+      assert.deepEqual([outcome.usage.input, outcome.usage.output], [7, 3]);
+      assert.equal(progress.some(line => line.includes("late response sentinel")), belowLimit);
+      const fact = `[final assistant text, stop reason=${stopReason}]\nlate response sentinel`;
+      assert.equal(outcome.episodeText.includes(fact), belowLimit || stopReason !== "stop");
+      if (belowLimit) {
+        assert.equal(requests.length, 1);
+        assert.match(requests[0]!, /late response sentinel/);
+      } else assert.deepEqual(requests, []);
+    });
+  }
+
   test(`a late ${stopReason} response after the limit keeps only allowed evidence`, { timeout: 3000 }, async t => {
     const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
     const progress: string[] = [];
@@ -5988,6 +6071,58 @@ test("only direct tool errors before the final stop warn and both outcomes retai
   assert.doesNotMatch(result.episodeText, /completed tool calls failed:[^\n]*late/);
   assert.match(result.episodeText, /late/);
 });
+
+for (const parent of ["direct parent", "returned script"]) {
+  test(`a nested failure from a ${parent} after caller stop never marks the display failed`, { timeout: 3000 }, async t => {
+    const f = startFixture(t), caller = new AbortController();
+    f.prompt.run = async () => {
+      f.answer("report before caller stop");
+      caller.abort();
+      f.emit({ type: "tool_execution_end", toolName: "late nested", parentToolCallId: parent,
+        isError: true, result: { content: [{ type: "text", text: "nested error" }] } });
+    };
+    const result = await f.start(caller.signal).terminal;
+    assert.equal(result.display?.displayFailure, "");
+    assert.match(result.episodeText, /nested tool calls: late nested 1 failed/);
+    assert.doesNotMatch(result.warnings.join("\n"), /completed tool calls failed/);
+  });
+}
+
+for (const stop of ["caller", "teardown", "owner"] as const) {
+  for (const order of ["before", "after"] as const) {
+    test(`a direct error ${order} ${stop} stop in spare time ${order === "before" ? "marks failure and warns" : "does not mark failure or warn"}`, { timeout: 3000 }, async t => {
+      const clock = actionClock(), f = startFixture(t, false, true, 1, undefined, clock);
+      const held = f.gate(), caller = new AbortController();
+      f.opts.timeLimitMinutes = 1;
+      const fail = () => f.emit({ type: "tool_execution_end", toolName: "direct error", isError: true,
+        result: { content: [{ type: "text", text: "tool failed" }] } });
+      f.prompt.run = async () => {
+        f.answer("report");
+        await held.hold();
+        if (order === "after") fail();
+      };
+      const independent = stop === "owner" ? await f.independent() : undefined;
+      const run = independent ?? f.start(caller.signal);
+      await held.entered;
+      clock.set(60_000);
+      clock.fire();
+      if (order === "before") fail();
+      if (independent) f.manager.stopIndependent(independent.id);
+      else if (stop === "teardown") void f.manager.disposeAll();
+      else caller.abort();
+      held.release();
+      const result = await run.terminal;
+      assert.equal(result.thread.actionLimitReached, true);
+      if (order === "before") {
+        assert.match(result.display?.displayFailure ?? "", /Tool failed: direct error/);
+        assert.match(result.warnings.join("\n"), /completed tool calls failed: direct error/);
+      } else {
+        assert.equal(result.display?.displayFailure, "");
+        assert.doesNotMatch(result.warnings.join("\n"), /completed tool calls failed/);
+      }
+    });
+  }
+}
 
 test("incomplete text is not headed as a worker report", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);

@@ -43,6 +43,7 @@ async function worker(
   selectedTools = ['read'],
   recordScriptNested?: Parameters<typeof openWorkerSession>[0]['recordScriptNested'],
   heartbeatClock?: Parameters<typeof openWorkerSession>[0]['testOnlyHeartbeatClock'],
+  holdResponse?: (message: AssistantMessage, requestNumber: number) => Promise<void> | undefined,
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "wc-"));
   fixtureRoots.add(root);
@@ -88,10 +89,21 @@ async function worker(
           content, stopReason, errorMessage, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
         const stream = createAssistantMessageEventStream();
-        if (stopReason === 'error') stream.push({ type: 'error', reason: 'error', error: message });
-        else if (stopReason === 'aborted') stream.push({ type: 'error', reason: 'aborted', error: message });
-        else stream.push({ type: "done", reason: stopReason, message });
-        stream.end();
+        const finish = () => {
+          if (stopReason === 'error') stream.push({ type: 'error', reason: 'error', error: message });
+          else if (stopReason === 'aborted') stream.push({ type: 'error', reason: 'aborted', error: message });
+          else stream.push({ type: "done", reason: stopReason, message });
+          stream.end();
+        };
+        const held = model.id === "worker" ? holdResponse?.(message, requests.length) : undefined;
+        if (held) {
+          const text = message.content.find(part => part.type === "text")?.text;
+          if (text) {
+            stream.push({ type: "start", partial: message });
+            stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message });
+          }
+          void held.then(finish);
+        } else finish();
         return stream;
       },
     });
@@ -3330,13 +3342,105 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
 });
 
 
-for (const point of ["waiting tool", "after normal end", "finish turn", "after delivery", "stream entry", "script submit", "script stop cause", "nested admission", "nested direct failure", "early nested direct failure", "late response", "slash command", "warning after compaction", "notice after compaction"] as const) {
+for (const kind of ["warning", "notice"] as const) {
+  for (const resume of [false, true]) {
+    test(`real Pi compaction ${resume ? "holds the " + kind + " until the next accepting turn" : "keeps normal end when the " + kind + " deadline passes"}`, { timeout: 10000 }, async () => {
+      const held = gate(), opened = gate();
+      let expire: (() => void) | undefined, now = 0, compactions = 0, turns = 0;
+      const delays: number[] = [];
+      const timing = /Finish or report before the limit|Spare time left:/;
+      const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
+        { model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
+          providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [] },
+      ] } } } });
+      await worker('register("ready");', async (_raw, _root, requests, _reports, ctx, fixture, next) => {
+        const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+        const manager = new ThreadManager(store, {}, undefined, runtime, undefined, {}, undefined, {
+          now: () => now,
+          schedule(callback, delay = 0) {
+            delays.push(delay);
+            expire = callback;
+            return () => { expire = undefined; };
+          },
+        });
+        const internals = manager as unknown as { live: Map<string, WorkerSession>; openWorkerFor(args: {
+          thread: { id: string }; requestContract: import("../extension/worker.ts").WorkerRequestContract;
+          observeSession?: (session: WorkerSession) => void;
+        }): Promise<{ session: WorkerSession }> };
+        let session: WorkerSession | undefined;
+        internals.openWorkerFor = async args => {
+          session = await openWorkerSession({ ctx, tools: ["read"], extensionPaths: [fixture], requestContract: args.requestContract,
+            onCreated: args.observeSession });
+          internals.live.set(args.thread.id, session);
+          session.settingsManager.getRetrySettings = () => ({ enabled: false, maxRetries: 0, baseDelayMs: 0, maxAgentDelayMs: 0 });
+          session.subscribe(event => {
+            if (event.type === "turn_start") turns++;
+            if (resume && event.type === "tool_execution_end" && event.toolCallId === "seed") {
+              next([], "error", "maximum context length exceeded");
+              session!.settingsManager.getCompactionSettings = () => ({ enabled: true, reserveTokens: 0, keepRecentTokens: 1 });
+            }
+            if (!resume && event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "stop") {
+              session!.settingsManager.getCompactionSettings = () => ({ enabled: true, reserveTokens: 99_999, keepRecentTokens: 1 });
+            }
+            if (event.type === "compaction_end") {
+              compactions++;
+              session!.settingsManager.getCompactionSettings = () => ({ enabled: false, reserveTokens: 0, keepRecentTokens: 0 });
+              if (resume) next([{ type: "toolCall", id: "resumed", name: "ready", arguments: {} }]);
+            }
+          });
+          return { session };
+        };
+        next([{ type: "toolCall", id: "seed", name: "ready", arguments: {} }]);
+        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check compaction",
+          task: "check worker compaction", type: "general" }, ctx, undefined);
+        try {
+          await within(opened.promise, "the compaction provider request is open");
+          now = kind === "notice" ? 60_000 : 48_000;
+          assert.ok(expire, "the action timer was scheduled");
+          expire();
+          assert.deepEqual(delays, resume ? [48_000, kind === "notice" ? 300_000 : 12_000] : [48_000]);
+          assert.equal([...store.threads.values()][0]?.actionLimitReached === true, resume && kind === "notice");
+          assert.equal(requests.length, 3);
+          assert.doesNotMatch(JSON.stringify(requests), timing);
+          held.resolve();
+          const result = await within(run, "compaction and worker settle");
+          assert.equal(requests.length, resume ? 6 : 4);
+          assert.equal(compactions, 1);
+          if (!resume) {
+            assert.equal(turns, 2);
+            assert.doesNotMatch(JSON.stringify(requests), timing);
+            assert.equal(result.thread.actionUsedMs, 0);
+          }
+          assert.equal(result.episode.status, resume && kind === "notice" ? "failed" : "ok");
+          const timingEntries = session?.sessionManager.getBranch().filter(entry => entry.type === "custom_message" &&
+            entry.customType === "slate-action-timing");
+          assert.equal(timingEntries?.length, resume ? 1 : 0);
+          if (resume) {
+            assert.doesNotMatch(JSON.stringify(requests.slice(3, -1)), timing);
+            assert.match(JSON.stringify(requests.at(-1)), timing);
+          }
+        } finally {
+          held.resolve();
+          await within(manager.disposeAll(), "compaction cleanup");
+          await Promise.allSettled([run]);
+        }
+      }, false, undefined, false, undefined, undefined, undefined, undefined, (message, request) => {
+        if (request !== 3) return;
+        message.content = [{ type: "text", text: "Compacted worker context" }];
+        opened.resolve();
+        return held.promise;
+      });
+    });
+  }
+}
+
+for (const point of ["waiting tool", "after normal end", "finish turn", "after delivery", "stream entry", "script submit", "script stop cause", "nested admission", "nested direct failure", "early nested direct failure", "late response", "caller stop keeps streamed partial text", "slash command", "warning after compaction", "notice after compaction"] as const) {
   test(`real Pi action timing at ${point}`, { timeout: 10000 }, async () => {
     let now = 0, expire: (() => void) | undefined;
     const follow = point === "warning after compaction" || point === "notice after compaction";
     let nextAfterCompaction: () => void = () => {};
     let directAbort = false, deliveries = 0, compactions = 0, registryClosed = false;
-    const toolEntered = gate(), releaseTool = gate();
+    const toolEntered = gate(), releaseTool = gate(), partial = gate();
     const caller = new AbortController();
     let secondToolCalls = 0;
     const key = Symbol.for("slate-test-action-timing");
@@ -3426,6 +3530,8 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
             };
           }
           session.subscribe(event => {
+            if (point === "caller stop keeps streamed partial text" && event.type === "message_update" &&
+                event.assistantMessageEvent.type === "text_delta") partial.resolve();
             if (point === "stream entry" && event.type === "turn_start") now = 361_000;
             if ((point === "after normal end" || follow) && compactions === 0 && event.type === "message_end" &&
               event.message.role === "assistant" && event.message.stopReason === "stop") {
@@ -3451,6 +3557,8 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
         } else if (point === "nested direct failure" || point === "early nested direct failure") {
           if (point === "early nested direct failure") releaseTool.resolve();
           next([{ type: "toolCall", id: "bridge", name: "bridge", arguments: {} }]);
+        } else if (point === "caller stop keeps streamed partial text") {
+          next([{ type: "text", text: "unfinished reply retained" }], "aborted");
         } else next([{ type: "text", text: "complete report" }]);
         const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
           task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, caller.signal);
@@ -3471,7 +3579,22 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
               expire();
             }
           }
+          if (point === "caller stop keeps streamed partial text") {
+            await within(partial.promise, "Pi receives partial text");
+            caller.abort();
+            releaseTool.resolve();
+          }
           const result = await within(run, "timed dispatch settles");
+          if (point === "caller stop keeps streamed partial text") {
+            assert.equal(requests.length, 1);
+            assert.equal(result.display?.displayAnswer, "unfinished reply retained");
+            assert.equal(result.thread.actionLimitReached, undefined);
+            assert.match(result.episodeText, /^## Last worker text\n\nunfinished reply retained$/m);
+            const observation = result.episode.observations;
+            assert.ok(observation?.stored);
+            assert.equal(readFileSync(join(ctx.cwd, observation.path), "utf8"), "unfinished reply retained");
+            return;
+          }
           if (point === "waiting tool") {
             directAbort = (globals[key] as { directAbort?: boolean }).directAbort === true;
             assert.equal(directAbort, true);
@@ -3523,23 +3646,30 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
           await within(manager.disposeAll(), "timed dispatch cleanup");
           await Promise.allSettled([run]);
         }
-      });
+      }, false, undefined, false, undefined, undefined, undefined, undefined,
+      point === "caller stop keeps streamed partial text" ? () => releaseTool.promise : undefined);
     } finally { delete globals[key]; }
   });
 }
 
 
 for (const kind of ["warning", "notice"] as const) {
-  const boundaries = ["due request", "finished worker", "failed send", "waiting script", "Pi retry", "queued work", "stop during send", "limit during warning send", "notice replaces warning", "compressor request", "result during failed warning", "notice after heartbeat", "notice with due result"] as const;
+  const boundaries = ["due request", "finished worker", "failed send", "waiting script", "Pi retry", "queued work", "stop during send", "limit during warning send", "notice replaces warning", "compressor request", "result during failed warning", "notice after heartbeat", "notice with due result", "result warning then heartbeat",
+    "notice holds and discards due heartbeats", "due request before cancelled runner returns",
+    "waiting notice stays pending until cancelled runner returns", "deadline during failed response",
+    "first heartbeat skipped", "first heartbeat send fails"] as const;
   for (const boundary of boundaries) for (const offset of ["due request", "finished worker", "Pi retry", "queued work"].includes(boundary) ? [-1, 0, 1] : [0]) {
     if (boundary === "stop during send" && kind === "notice" || boundary === "notice replaces warning" && kind === "warning" ||
         (["limit during warning send", "result during failed warning", "notice after heartbeat"].includes(boundary) && kind === "notice") ||
-        boundary === "notice with due result" && kind === "warning") continue;
+        (["notice with due result", "notice holds and discards due heartbeats", "due request before cancelled runner returns",
+          "waiting notice stays pending until cancelled runner returns"].includes(boundary) && kind === "warning") ||
+        (["result warning then heartbeat", "first heartbeat skipped", "first heartbeat send fails"].includes(boundary) && kind === "notice")) continue;
     test(`real Pi action timing sends a ${kind} for ${boundary} at offset ${offset}`, { timeout: 10000 }, async () => {
       let now = 0;
       let expire: (() => void) | undefined, blocking: (() => void) | undefined;
       let sendAttempts = 0;
       const nested = gate(), release = gate(), waiting = gate(), wakeResponse = gate();
+      const failedResponse = gate();
       const timeCommitted = gate(), heartbeat = manualHeartbeatClock();
       let opened: WorkerSession | undefined;
       const key = Symbol.for("slate-test-timing-messages");
@@ -3550,16 +3680,45 @@ for (const kind of ["warning", "notice"] as const) {
       const resultDuringWarning = boundary === "result during failed warning";
       const noticeAfterHeartbeat = boundary === "notice after heartbeat";
       const noticeWithResult = boundary === "notice with due result";
-      const sendInterleaving = resultDuringWarning || noticeAfterHeartbeat || noticeWithResult;
+      const ordered = boundary === "result warning then heartbeat";
+      const discard = boundary === "notice holds and discards due heartbeats";
+      const dueBeforeReturn = boundary === "due request before cancelled runner returns";
+      const waitForReturn = boundary === "waiting notice stays pending until cancelled runner returns";
+      const holdRunner = dueBeforeReturn || waitForReturn || discard;
+      const errorOpen = boundary === "deadline during failed response";
+      const skipHeartbeat = boundary === "first heartbeat skipped";
+      const failHeartbeat = boundary === "first heartbeat send fails";
+      const heartbeatCase = skipHeartbeat || failHeartbeat;
+      const heartbeatWork = [gate(), gate(), gate()];
+      const heartbeatTexts: string[] = [];
+      let sampleCount = 0;
+      const retry = boundary === "Pi retry" || errorOpen;
+      const sendInterleaving = resultDuringWarning || noticeAfterHeartbeat || noticeWithResult || ordered;
       const reached = limitDuringSend || noticeAfterHeartbeat || kind === "notice" && offset >= 0;
-      let pendingResult = noticeWithResult, pendingHeartbeat = noticeAfterHeartbeat;
+      let pendingResult = noticeWithResult || ordered, pendingHeartbeat = noticeAfterHeartbeat || ordered;
+      let pendingStale = 0, staleSends = 0, discards = 0;
       const stopDuringSend = boundary === "stop during send";
-      const held = boundary === "waiting script" || stopDuringSend;
+      const held = boundary === "waiting script" || stopDuringSend || holdRunner;
+      const waitingAgain = gate();
+      let waitCount = 0, runnerReturned = false;
       let nextAnswer: () => void = () => {};
+      let firstHeartbeatReply: Promise<unknown> | undefined;
       globals[key] = {
         enter: nested.resolve, release: release.promise, held, queue: boundary === "queued work",
-        end(turn: number) {
-          if (!held && boundary !== "Pi retry" && turn === 1) {
+        async end(turn: number) {
+          if (heartbeatCase) {
+            if (turn === 1) {
+              heartbeat.advance(60_000);
+              if (skipHeartbeat) {
+                heartbeatWork[0]!.resolve();
+                await firstHeartbeatReply;
+              }
+            }
+            if (turn === 2) heartbeatWork.forEach(item => item.resolve());
+            return;
+          }
+          if (boundary === "failed send" && turn === 1) nextAnswer();
+          if (!held && !retry && turn === 1) {
             if (boundary === "notice replaces warning") {
               now = 48_000;
               assert.ok(expire);
@@ -3577,9 +3736,10 @@ for (const kind of ["warning", "notice"] as const) {
             if (state.held) { state.enter(); await state.release; }
             return { content: [], details: undefined };
           } });
+          register("ready", { execute: async () => ({ content: [], details: undefined }) });
           let turns = 0;
-          pi.on("turn_end", () => {
-            state.end(++turns);
+          pi.on("turn_end", async () => {
+            await state.end(++turns);
             if (turns === 1 && state.queue) pi.sendMessage(
               { customType: "fixture-queue", content: "FIXTURE QUEUED WORK", display: false }, { deliverAs: "followUp" }
             );
@@ -3611,17 +3771,73 @@ for (const kind of ["warning", "notice"] as const) {
             if (held) {
               const scripts = session.workerScripts!;
               const wait = scripts.wait;
-              scripts.wait = signal => { waiting.resolve(); return wait(signal); };
+              scripts.wait = signal => {
+                if (++waitCount === 2) waitingAgain.resolve();
+                waiting.resolve();
+                return wait(signal);
+              };
+              if (holdRunner) {
+                const submit = scripts.submit;
+                scripts.submit = (_run, ...args) => submit(async () => {
+                  nested.resolve();
+                  await release.promise;
+                  runnerReturned = true;
+                  return scriptReply("cancelled runner result");
+                }, ...args);
+              }
             }
-            if (boundary === "Pi retry") {
+            if (heartbeatCase) {
+              const scripts = session.workerScripts!;
+              heartbeatWork.forEach((item, index) => {
+                const reply = scripts.submit(async owner => {
+                  const calls = Array.from({ length: 3 }, () => scripts.admit(owner)!);
+                  for (const call of calls) call.open({})?.({ content: [{ type: "text", text: ("💡".repeat(1300) + "\n").repeat(4) }] });
+                  await item.promise;
+                  for (const call of calls) call.end();
+                  return scriptReply("heartbeat fixture complete");
+                }, undefined, undefined, 1);
+                if (index === 0) firstHeartbeatReply = reply;
+              });
+              const sample = args.requestContract.timing!.heartbeatTime!;
+              args.requestContract.timing!.heartbeatTime = () => { sampleCount++; return sample(); };
+              const host = session as unknown as {
+                _commitBoundaryDrafts(drafts: { customType?: string; content: Parameters<typeof heartbeatText>[0] }[]): Promise<void>;
+              };
+              const commit = host._commitBoundaryDrafts.bind(host);
+              host._commitBoundaryDrafts = async drafts => {
+                for (const draft of drafts) if (draft.customType === SCRIPT_HEARTBEAT_TYPE) {
+                  const text = heartbeatText(draft.content);
+                  if (failHeartbeat && text.startsWith("Script 1 heartbeat")) throw new Error("first heartbeat send failed");
+                  heartbeatTexts.push(text);
+                }
+                await commit(drafts);
+              };
+            }
+            if (discard) {
+              const scripts = session.workerScripts!;
+              const deliver = scripts.deliverHeartbeats;
+              const drop = scripts.discardDueHeartbeats;
+              scripts.discardDueHeartbeats = () => { discards += pendingStale; pendingStale = 0; drop(); };
+              scripts.deliverHeartbeats = (send, ...args) => {
+                if (pendingStale === 0) return deliver(send, ...args);
+                pendingStale--;
+                staleSends++;
+                return Promise.resolve(send([{ type: "text", text: `stale heartbeat ${staleSends}` }])).then(() => true);
+              };
+            }
+            if (retry) {
               session.settingsManager.getRetrySettings = () => ({
-                enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10,
+                enabled: true, maxRetries: 1, baseDelayMs: 10, maxAgentDelayMs: 20,
               });
               session.subscribe(event => {
                 if (event.type !== "auto_retry_start") return;
-                now = deadline;
-                assert.ok(expire);
-                expire();
+                assert.equal(session.messages.filter(message => message.role === "custom" && message.customType === "slate-action-timing").length, 0);
+                if (!errorOpen) queueMicrotask(() => {
+                  assert.equal(session.isRetrying, true);
+                  now = deadline;
+                  assert.ok(expire);
+                  expire();
+                });
                 next([{ type: "toolCall", id: "retry-tool", name: "hold", arguments: {} }]);
               });
             }
@@ -3672,28 +3888,56 @@ for (const kind of ["warning", "notice"] as const) {
               code: "await tools.hold({});", heartbeatMinutes: 1,
             } }]);
             nextAnswer = () => next([{ type: "text", text: "warning seen" }]);
-          } else if (boundary === "Pi retry") {
+          } else if (retry) {
             next([], "error", "503 retry fixture");
           } else if (boundary === "finished worker" || boundary === "queued work" || sendInterleaving) {
             next([{ type: "text", text: "finished report" }]);
           } else next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
+          if (boundary === "failed send") nextAnswer = () => next([{ type: "toolCall", id: "after-failed-send", name: "ready", arguments: {} }]);
           const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
             task: "check worker messages", type: "general" }, ctx, undefined);
           try {
+            if (errorOpen) {
+              await within(failedResponse.promise, "the failed provider response is open");
+              now = deadline;
+              assert.ok(expire);
+              expire();
+              release.resolve();
+            }
             if (held) {
               await within(nested.promise, "nested call starts");
               assert.ok(blocking);
+              if (dueBeforeReturn) next([{ type: "toolCall", id: "ready", name: "ready", arguments: {} }]);
               blocking();
-              await within(waiting.promise, "worker waits for its script");
-              assert.equal(requests.length, 2);
+              if (!dueBeforeReturn) {
+                await within(waiting.promise, "worker waits for its script");
+                assert.equal(requests.length, 2);
+              }
+              if (discard) {
+                pendingStale = 2;
+                next([{ type: "toolCall", id: "follow", name: "ready", arguments: {} }]);
+              }
               now = deadline;
               assert.ok(expire);
               expire();
               if (stopDuringSend) await within(timeCommitted.promise, "warning commits at the final deadline");
               else {
-                await within(wakeResponse.promise, "timing message starts one request before nested call ends");
+                if (waitForReturn || discard) {
+                  await within(waitingAgain.promise, "the worker still waits after the limit");
+                  assert.equal(requests.length, 2);
+                  assert.equal(staleSends, 0, "no heartbeat can wake the worker while notice awaits the result");
+                  release.resolve();
+                }
+                await within(wakeResponse.promise, "timing message starts one request");
                 assert.equal(requests.length, 3);
-                if (kind === "notice") assert.match(JSON.stringify(requests[2]), /Script 1 failed.*Spare time left/s);
+                if (dueBeforeReturn) {
+                  assert.equal(runnerReturned, false);
+                  assert.match(JSON.stringify(requests[2]), /Spare time left:/);
+                  assert.doesNotMatch(JSON.stringify(requests[2]), /cancelled runner result/);
+                } else if (waitForReturn || discard) {
+                  assert.equal(runnerReturned, true);
+                  assert.match(JSON.stringify(requests[2]), /cancelled runner result.*Spare time left:/s);
+                } else if (kind === "notice") assert.match(JSON.stringify(requests[2]), /Script 1 failed.*Spare time left/s);
               }
               release.resolve();
             }
@@ -3714,6 +3958,34 @@ for (const kind of ["warning", "notice"] as const) {
               if (resultDuringWarning) assert.match(request, /ready script result/);
               if (noticeAfterHeartbeat) assert.match(request, /due heartbeat.*Spare time left:/s);
               if (noticeWithResult) assert.match(request, /ready script result.*Spare time left:/s);
+              if (ordered) assert.match(request, /ready script result.*Finish or report before the limit.*due heartbeat/s);
+              return;
+            }
+            if (heartbeatCase) {
+              assert.equal(heartbeatTexts.length, 2);
+              assert.equal(sampleCount, failHeartbeat ? 2 : 1);
+              assert.match(heartbeatTexts[0]!, /^Script 2 heartbeat.*Used action time:.*Remaining time:/s);
+              assert.match(heartbeatTexts[1]!, /^Script 3 heartbeat/s);
+              assert.doesNotMatch(heartbeatTexts[1]!, /Used action time:/);
+              for (const text of heartbeatTexts) {
+                assert.ok(Buffer.byteLength(text) <= 4096);
+                assert.match(text, /💡.*bytes omitted/s);
+              }
+              assert.match(JSON.stringify(requests[1]), /Script 2 heartbeat.*Used action time:.*Script 3 heartbeat/s);
+              assert.doesNotMatch(JSON.stringify(requests[1]), /Script 1 heartbeat/);
+              return;
+            }
+            if (discard) {
+              assert.equal(discards, 2);
+              assert.equal(requests.length, 4);
+              assert.doesNotMatch(JSON.stringify(requests.slice(2)), /stale heartbeat/);
+              return;
+            }
+            if (dueBeforeReturn || waitForReturn) {
+              assert.equal(requests.length, dueBeforeReturn ? 4 : 3);
+              if (dueBeforeReturn) assert.match(JSON.stringify(requests[3]), /cancelled runner result/);
+              assert.equal(opened?.sessionManager.getBranch().filter(entry => entry.type === "custom_message" &&
+                entry.customType === "slate-action-timing").length, 1);
               return;
             }
             if (compress) {
@@ -3726,13 +3998,13 @@ for (const kind of ["warning", "notice"] as const) {
             if (limitDuringSend) assert.match(JSON.stringify(requests[1]), /Finish or report before the limit.*Spare time left:/s);
             const message = kind === "warning" ? /Remaining time:/ : /Spare time left:/;
             const seen = requests.map(request => JSON.stringify(request)).filter(request => message.test(request));
-            if (!held) assert.equal(requests.length, boundary === "finished worker" ? 1 : boundary === "Pi retry" ? 3 : 2);
+            if (!held) assert.equal(requests.length, boundary === "finished worker" ? 1 : retry || boundary === "failed send" ? 3 : 2);
             else assert.equal(requests.length, kind === "notice" ? 3 : 4);
             if (boundary === "failed send") {
               assert.equal(sendAttempts, 1);
               assert.equal(result.warnings.filter(w => w.includes(`could not deliver the worker time ${kind}`)).length, 1);
             }
-            if (boundary === "due request" || boundary === "Pi retry" || boundary === "queued work" || boundary === "notice replaces warning") {
+            if (boundary === "due request" || retry || boundary === "queued work" || boundary === "notice replaces warning") {
               assert.equal(seen.length, offset < 0 ? 0 : 1);
               if (offset >= 0) {
                 const expected = kind === "warning"
@@ -3742,7 +4014,7 @@ for (const kind of ["warning", "notice"] as const) {
                 assert.ok(seen[0]?.includes("Time limit: 1 minute."));
               }
             }
-            if (boundary === "Pi retry") {
+            if (retry) {
               assert.doesNotMatch(JSON.stringify(requests[1]), message);
               if (offset >= 0) assert.match(JSON.stringify(requests[2]), message);
             }
@@ -3756,10 +4028,15 @@ for (const kind of ["warning", "notice"] as const) {
             assert.doesNotMatch(result.episodeText, /Spare time left:|Finish or report before the limit/);
           } finally {
             release.resolve();
+            heartbeatWork.forEach(item => item.resolve());
             await within(manager.disposeAll(), "timing message cleanup");
             await Promise.allSettled([run]);
           }
-        }, false, undefined, compress);
+        }, false, undefined, compress, undefined, undefined, undefined, undefined, (_message, request) => {
+          if (!errorOpen || request !== 1) return;
+          failedResponse.resolve();
+          return release.promise;
+        });
       } finally { delete globals[key]; }
     });
   }
