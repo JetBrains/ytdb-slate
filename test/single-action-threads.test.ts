@@ -1,4 +1,4 @@
-const limitLine = "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\n";
+const limitLine = "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\n";
 const notStartedTime = " Time limit: 30 minutes. The action clock did not start.";
 const zeroTime = " Used time: 0 minutes 0 seconds. Time limit: 30 minutes.";
 const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
@@ -5341,7 +5341,7 @@ for (const elapsed of [59_999, 60_000, 60_001]) {
     const result = await f.start().terminal;
     assert.equal(result.thread.actionUsedMs, elapsed);
     assert.equal(result.thread.actionLimitReached, elapsed >= 60_000 ? true : undefined);
-    assert.equal(causes[0], elapsed >= 60_000 ? "limit" : "stop");
+    assert.equal(causes[0], "stop");
     assert.equal(result.episode.status, elapsed >= 60_000 ? "failed" : "ok");
     assert.match(result.episodeText, /Time limit: 1 minute\./);
     assert.match(result.episodeText, /complete report/);
@@ -5370,7 +5370,10 @@ for (const stop of ["caller", "teardown", "independent", "main run"] as const) {
       if (stop === "teardown") void f.manager.disposeAll();
       if (stop === "independent" && "id" in action && typeof action.id === "string") f.manager.stopIndependent(action.id);
       if (stop === "main run") f.manager.observeMainExecution(AbortSignal.abort());
-      if (order === "limit first") assert.deepEqual(causes, ["limit"]);
+      if (order === "limit first") {
+        assert.deepEqual(causes, ["stop"]);
+        assert.equal(f.store.threads.values().next().value?.actionLimitReached, true);
+      }
       clock.set(120_000);
       clock.fire();
       held.release();
@@ -5384,7 +5387,7 @@ for (const stop of ["caller", "teardown", "independent", "main run"] as const) {
         assert.equal(result.episode.status, "failed");
         assert.match(result.thread.outcomeReason ?? "", /^The action reached its time limit of 1 minute\./);
         assert.doesNotMatch(result.episodeText, /late report/);
-        assert.equal(causes[0], order === "limit first" ? "limit" : "stop");
+        assert.equal(causes[0], "stop");
         assert.ok(saves.some(snapshot => {
           const value = JSON.stringify(snapshot);
           return value.includes('"actionLimitReached":true') && value.includes('"status":"running"');
@@ -5412,7 +5415,8 @@ for (const next of ["none", "new turn", "caller stop"] as const) {
     assert.equal(result.thread.actionUsedMs, next === "new turn" ? 90_000 : 45_000);
     assert.equal(result.thread.actionLimitReached, next === "new turn" ? true : undefined);
     assert.equal(result.episode.status, next === "none" ? "ok" : "failed");
-    assert.doesNotMatch(result.episodeText, /late report/);
+    if (next === "new turn") assert.match(result.episodeText, /late report/);
+    else assert.doesNotMatch(result.episodeText, /late report/);
   });
 }
 
@@ -5450,7 +5454,7 @@ for (const phase of ["retry backoff", "active compaction", "blocked tool"] as co
         f.emit({ type: "auto_retry_start" });
       }
       if (phase === "active compaction") f.emit({ type: "compaction_start" });
-      clock.set(60_002);
+      clock.set(360_002);
       if (phase === "blocked tool") f.timing().checkDeadline();
       else clock.fire();
       f.emit({ type: "turn_start" });
@@ -5459,7 +5463,7 @@ for (const phase of ["retry backoff", "active compaction", "blocked tool"] as co
     };
     f.session.settleManagedOperations = async () => { clock.set(90_000); };
     const result = await f.start().terminal;
-    assert.equal(result.thread.actionUsedMs, 60_002);
+    assert.equal(result.thread.actionUsedMs, 360_002);
     assert.equal(f.entries(), 1);
     assert.equal(result.episode.status, "failed");
     assert.equal(result.thread.outcomeReason?.includes("provider unavailable"), phase === "retry backoff");
@@ -5515,9 +5519,10 @@ test("an early deadline callback arms a timer from its only sample", { timeout: 
     assert.equal(samples, 1);
     clock.set(60_000);
     clock.fire();
-    clock.set(75_000);
+    clock.set(360_000);
+    clock.fire();
   };
-  assert.equal((await f.start().terminal).thread.actionUsedMs, 60_000);
+  assert.equal((await f.start().terminal).thread.actionUsedMs, 360_000);
 });
 
 for (const end of ["included failure", "final check", "refused request", "settlement turn"] as const) {
@@ -5577,7 +5582,7 @@ test("the response deadline preserves the earlier complete report without script
   f.opts.timeLimitMinutes = 1;
   f.prompt.run = async () => {
     f.answer("EARLIER COMPLETE REPORT");
-    clock.set(61_000);
+    clock.set(361_000);
     f.answer("LATE RESPONSE", undefined, 0.31);
     f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
       content: [{ type: "text", text: "LATE TOOL RESPONSE" }] } });
@@ -5595,7 +5600,7 @@ test("late tool-use responses are not completed facts after the timer stops work
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;
   f.prompt.run = async () => {
-    clock.set(60_000);
+    clock.set(360_000);
     clock.fire();
     f.emit({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
       content: [{ type: "text", text: "LATE TOOL TEXT" }], usage: { cost: { total: 0.12 } } } });
@@ -5607,7 +5612,7 @@ test("late tool-use responses are not completed facts after the timer stops work
   assert.doesNotMatch(result.episodeText, /^## (Worker report|Last worker text)$/m);
 });
 
-test("only direct tool errors before the limit warn and both outcomes retain their cost", { timeout: 3000 }, async t => {
+test("only direct tool errors before the final stop warn and both outcomes retain their cost", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;
   const end = (toolName: string) => f.emit({ type: "tool_execution_end", toolName, isError: true,
@@ -5615,7 +5620,7 @@ test("only direct tool errors before the limit warn and both outcomes retain the
   f.prompt.run = async () => {
     end("early");
     await Promise.resolve();
-    clock.set(60_000);
+    clock.set(360_000);
     clock.fire();
     end("late");
   };
@@ -5633,7 +5638,7 @@ test("incomplete text is not headed as a worker report", { timeout: 3000 }, asyn
     const message = { role: "assistant", stopReason: "toolUse", content: [{ type: "text", text: "WAITING FOR TOOL" }] };
     f.session.messages.push(message);
     f.emit({ type: "message_end", message });
-    clock.set(60_000);
+    clock.set(360_000);
     clock.fire();
   };
   const result = await f.start().terminal;
@@ -5650,7 +5655,7 @@ test("a recorded delivery failure survives the limit stop", { timeout: 3000 }, a
   f.prompt.run = async () => {
     failure = "worker script result delivery failed";
     await Promise.resolve();
-    clock.set(60_000);
+    clock.set(360_000);
     clock.fire();
     failure = "worker has undelivered script results";
   };
@@ -5659,7 +5664,7 @@ test("a recorded delivery failure survives the limit stop", { timeout: 3000 }, a
   assert.doesNotMatch(result.episodeText, /undelivered script results/);
 });
 
-test("a final script check that reaches the deadline closes work with the limit cause", { timeout: 3000 }, async t => {
+test("a final script check that reaches the deadline closes work with the stop cause", { timeout: 3000 }, async t => {
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;
   const causes: Array<string | undefined> = [];
@@ -5669,7 +5674,7 @@ test("a final script check that reaches the deadline closes work with the limit 
   });
   const result = await f.start().terminal;
   assert.equal(result.thread.actionLimitReached, true);
-  assert.equal(causes[0], "limit");
+  assert.equal(causes[0], "stop");
 });
 
 test("a final deadline decision retains all previously recorded failure causes", { timeout: 3000 }, async t => {
@@ -5680,11 +5685,11 @@ test("a final deadline decision retains all previously recorded failure causes",
   f.prompt.run = async () => {
     f.answer("worker output");
     f.includedFailure("included operation failed");
-    clock.set(60_000);
+    clock.set(360_000);
     assert.throws(f.refuse, /route contract violation/);
   };
   const result = await f.start().terminal;
-  assert.equal(result.thread.actionUsedMs, 60_000);
+  assert.equal(result.thread.actionUsedMs, 360_000);
   assert.match(result.thread.outcomeReason ?? "", /^The action reached its time limit/);
   for (const cause of [/route contract violation/, /included operation failed/, /script result delivery failed/]) {
     assert.match(result.episodeText, cause);
@@ -5706,8 +5711,12 @@ for (const fault of ["clock", "close"] as const) {
     } });
     f.prompt.run = async () => {
       await Promise.resolve();
-      fail = true;
       clock.set(60_000);
+      clock.fire();
+      assert.equal(f.store.threads.get("t1")?.actionLimitReached, true);
+      assert.equal(aborted, 0);
+      fail = true;
+      clock.set(360_000);
       assert.doesNotThrow(clock.fire);
     };
     const result = await f.start().terminal;
@@ -5766,7 +5775,7 @@ test("a response with only token usage keeps it in the limit episode", { timeout
   const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
   f.opts.timeLimitMinutes = 1;
   f.prompt.run = async () => {
-    clock.set(60_000);
+    clock.set(360_000);
     clock.fire();
     f.emit({ type: "message_end", message: { role: "assistant", stopReason: "stop",
       content: [{ type: "text", text: "AFTER LIMIT" }], usage: { input: 7, output: 3 } } });
@@ -5784,12 +5793,12 @@ test("a prompt rejection checks the deadline before it classifies recovery", { t
   f.session.abort = async () => { aborts++; };
   f.prompt.run = async () => {
     f.answer("output before rejection");
-    clock.set(61_000);
+    clock.set(361_000);
     throw new Error("prompt stopped");
   };
   const result = await f.start().terminal;
   assert.equal(aborts, 1);
-  assert.equal(result.thread.actionUsedMs, 61_000);
+  assert.equal(result.thread.actionUsedMs, 361_000);
 });
 
 test("a new turn checks the deadline after withdrawing a standing normal end", { timeout: 3000 }, async t => {
@@ -5824,13 +5833,15 @@ test("a turn during settlement cannot withdraw the final decision", { timeout: 3
   assert.equal(clock.pending(), false, "normal end must release its scheduled callback");
 });
 
-for (const reason of ["stop", "toolUse", "length", "settlement", "failure settlement"] as const) {
+for (const reason of ["stop", "toolUse", "length", "aborted", "settlement", "failure settlement"] as const) {
   test(`below-limit ${reason} response keeps its facts and usage`, { timeout: 3000 }, async t => {
     const f = startFixture(t);
     const caller = new AbortController();
     const respond = () => {
       const message = { role: "assistant", stopReason: reason.endsWith("settlement") ? "stop" : reason,
-        content: [{ type: "text", text: "COMPLETED RESPONSE" }], usage: { input: 7, output: 3, cost: { total: 0.5 } } };
+        content: [{ type: "text", text: "COMPLETED RESPONSE" },
+          ...(reason === "toolUse" ? [{ type: "toolCall", id: "late-tool", name: "read" }] : [])],
+        usage: { input: 7, output: 3, cost: { total: 0.5 } } };
       f.session.messages.push(message);
       f.emit({ type: "message_end", message });
     };
@@ -5843,10 +5854,42 @@ for (const reason of ["stop", "toolUse", "length", "settlement", "failure settle
     } else f.prompt.run = async () => { caller.abort(); respond(); };
     const result = await f.start(caller.signal).terminal;
     assert.match(result.episodeText, /COMPLETED RESPONSE/);
-    assert.match(result.display?.displayAnswer ?? "", /COMPLETED RESPONSE/);
+    assert.match(result.display?.displayAnswer ?? "", reason === "failure settlement" ? /initial report/ : /COMPLETED RESPONSE/);
     assert.equal(result.episode.workerCostUsd, 0.5);
     assert.equal(result.usage.input, 7);
     assert.equal(result.usage.output, 3);
+  });
+}
+
+for (const withScript of [false, true]) {
+  test(`a late response cannot replace the accepted report with scripts: ${withScript}`, { timeout: 3000 }, async t => {
+    const f = startFixture(t);
+    const caller = new AbortController();
+    const open = f.internals.openWorkerFor;
+    if (withScript) f.internals.openWorkerFor = async args => {
+      const record = (args as typeof args & { recordScript: (fact: { number: number; result: object; outcome: "success" }) => void }).recordScript;
+      const opened = await open(args);
+      const run = f.prompt.run;
+      f.prompt.run = async () => {
+        record({ number: 1, result: { content: [] }, outcome: "success" });
+        await run();
+      };
+      return opened;
+    };
+    f.prompt.run = async () => {
+      f.answer("ACCEPTED REPORT");
+      caller.abort();
+      f.answer("LATE PROGRESS", undefined, 0.5);
+    };
+    const progress: string[] = [];
+    const result = await f.manager.dispatch(f.opts, f.ctx, caller.signal, value => {
+      progress.push(JSON.stringify(value));
+    });
+    assert.match(progress.join("\n"), /LATE PROGRESS/);
+    assert.match(result.episodeText, /## Worker report\n\nACCEPTED REPORT/);
+    assert.match(result.episodeText, /LATE PROGRESS/);
+    assert.equal(result.display?.displayAnswer, "ACCEPTED REPORT");
+    assert.equal(result.episode.workerCostUsd, 0.5);
   });
 }
 

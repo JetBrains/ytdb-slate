@@ -179,7 +179,7 @@ export function createWorkerScripts(
 				const affected = runOwners.get(signal!);
 				if (!affected) return;
 				runOwners.delete(signal!);
-				stopThenAbort(new Set(affected.keys()), () => {
+				stopThenAbort(new Set([...affected].filter(([, script]) => !script.controller.signal.aborted).map(([owner]) => owner)), () => {
 					for (const member of affected.values()) cancel(member, "stop");
 				});
 			};
@@ -288,7 +288,10 @@ export function createWorkerScripts(
 				}
 			})();
 		},
-		deliverHeartbeats(send: (content: Result["content"]) => Promise<void> | void, signal?: AbortSignal): false | Promise<boolean> {
+		discardDueHeartbeats() {
+			for (const script of scripts.values()) script.heartbeat?.take();
+		},
+		deliverHeartbeats(send: (content: Result["content"]) => Promise<void> | void, signal?: AbortSignal, time?: () => string): false | Promise<boolean> {
 			const ready = [...scripts.values()].filter(script => script.heartbeat?.due());
 			if (!ready.length || stopped || signal?.aborted) return false;
 			return (async () => {
@@ -299,7 +302,7 @@ export function createWorkerScripts(
 					try {
 						const elapsed = script.heartbeat?.take();
 						if (elapsed === undefined) continue;
-						const header = `Script ${script.number} heartbeat. Elapsed: ${elapsed}.\n`;
+						const header = `Script ${script.number} heartbeat. Elapsed: ${elapsed}.\n${sent ? "" : time?.() ?? ""}`;
 						const data = [...script.running].map(call => call.describe()).join("\n\n");
 						const framed = frameScriptText([{ type: "text", text: data }]);
 						const footer = `\n${REPORT_RULE}`;
@@ -319,11 +322,24 @@ export function createWorkerScripts(
 				return sent;
 			})();
 		},
+		claimAtLimit() {
+			const claimed = [...scripts].filter(([, script]) => !script.result && !script.cause);
+			for (const [, script] of claimed) script.cause = "limit";
+			if (claimed.length > 0) stopThenAbort(new Set(claimed.map(([owner]) => owner)), () => {
+				for (const [, script] of claimed) cancel(script, "limit");
+			});
+			const background = claimed.filter(([, script]) => script.channel === "background");
+			return {
+				waitingForResult: () => background.length > 0 && background.every(([, script]) => script.result === undefined),
+				runnerPending: () => claimed.some(([, script]) => script.result === undefined),
+			};
+		},
 		stop(cause: CancelCause = "stop") {
 			if (stopped) return;
 			stopped = true;
 			for (const script of scripts.values()) if (!script.result) script.cause ??= cause;
-			stopThenAbort(new Set(scripts.keys()), () => {
+			const owners = [...scripts].filter(([, script]) => !script.controller.signal.aborted).map(([owner]) => owner);
+			stopThenAbort(new Set(owners), () => {
 				stopping.abort();
 				for (const [owner, s] of scripts) {
 					if (s.channel === "background") close(owner, s);

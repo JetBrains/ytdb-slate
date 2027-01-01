@@ -648,9 +648,9 @@ export class ActionDisplayProgress {
 		this.appendPreview(arg === undefined ? label :
 			`${label}: ${workerTextTail([{ type: "text", text: arg }], false, DISPLAY_TAIL_LIMIT - label.length - 2)}`);
 	}
-	finalAnswer(message?: { stopReason?: string; content?: readonly { type: string; text?: string }[] }): void {
-		const eligible = message && message.stopReason !== "error" && message.stopReason !== "aborted" &&
-			!message.content?.some(part => part.type === "toolCall");
+	finalAnswer(message?: { stopReason?: string; content?: readonly { type: string; text?: string }[] }, lastWorkerText = false): void {
+		const eligible = message && (lastWorkerText || (message.stopReason !== "error" && message.stopReason !== "aborted" &&
+			!message.content?.some(part => part.type === "toolCall")));
 		this.answer = eligible ? workerTextTail(message.content, true) : "";
 	}
 	toolStarted(name: unknown): void { this.activity = `Tool: ${short(name, 80)}`; }

@@ -110,7 +110,7 @@ Slate warns if it cannot complete the process tree search.
 This stop does not confine commands or guarantee that all processes end.
 On Windows, a cancelled Git Bash command can survive without a warning.
 See [Action concurrency and script workers](configuration.md#action-concurrency-and-script-workers) for the concurrency limits.
-The [action time limit](configuration.md#action-time-limit) stops managed work. It cannot interrupt code that blocks the Pi process until that code yields.
+The [action time limit](configuration.md#action-time-limit) cancels running scripts that have no earlier cancellation claim. Direct tools continue at the limit. Slate stops managed work at the end of five fixed minutes of spare time. Slate cannot interrupt code that blocks the Pi process until that code yields.
 
 A script run by Slate's `codemode` tool can itself call only active tools. Another tool it calls, such as a Model Context Protocol (MCP) gateway, may forward to a deferred tool.
 

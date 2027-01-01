@@ -1091,7 +1091,7 @@ export default function (pi) {
       const laterPrompt = (later as unknown as {
         buildPrompt(opts: { task: string; timeLimitMinutes: number; contextEpisodeIds: string[] }, cwd: string): string;
       }).buildPrompt({ timeLimitMinutes: 30, task: "later ordinary action", contextEpisodeIds: [] }, root);
-      assert.equal(laterPrompt, "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\nlater ordinary action");
+      assert.equal(laterPrompt, "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\nlater ordinary action");
       assert.doesNotMatch(laterPrompt, /opening caller cancellation|post-cancellation startup work/);
 
       assert.fail(cleanupProbe);

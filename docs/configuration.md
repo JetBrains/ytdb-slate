@@ -308,7 +308,13 @@ Set `timeLimitMinutes` on every `thread` call. Supply a whole number from 1 to 1
 
 The clock starts when Slate sends the task. Slot waits and worker startup do not count. Provider waits, retries and history compaction count during the action. For a task that Pi reads as a slash command, Slate keeps the command text intact and gives the limit to the next model turn as hidden context. Compaction after a complete response and settled work does not count unless the worker resumes work.
 
-At the limit, Slate stops the action and its scripts. The action fails even when it has no response. Slate saves the limit fact at the stop decision. It measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
+At 80 percent of the limit, Slate can send a warning to the worker. At the limit, Slate saves the limit fact and fixes the action outcome as failed. Slate cancels running scripts that have no earlier cancellation claim. Direct tools keep running.
+
+The worker has up to five fixed minutes after the limit. The whole interval counts from the original limit, even if Slate detects it late. The worker can check the work, start scripts and write a report. At the end of spare time, Slate stops the action and its work. A caller stop, session teardown or failure can end the action sooner.
+
+The limit notice asks the worker to check the work and report what is done, what remains and how much more time it needs. A warning or notice can join a due request or wake a worker that is waiting for scripts or their results. Neither message makes a request for a finished worker. A message due during a retry or compaction waits until the end of the next eligible turn. If a cancelled background script does not return a result, it can delay the notice until the final stop.
+
+Slate measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
 
 The result and episode show used time and the limit. If scripts ran or the action did not end normally, Slate uses the last complete report. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 
@@ -317,7 +323,7 @@ The result and episode show used time and the limit. If scripts ran or the actio
 Set `workflow.asyncThreadScheduling` to `true` to enable thread lookup in the main session.
 Use `thread_status` to read the state of one thread.
 Use `thread_result` to read its finished result.
-The status of a running action shows the limit. Both tools show used time and the limit after the action ends.
+The status of a running action shows the limit and whether the action reached it. Both tools show used time and the limit after the action ends.
 Pass the generated thread identifier, such as `t1`.
 A thread can reach a terminal state while Slate still closes the worker and handles temporary files.
 The result becomes complete after that work ends.
@@ -420,7 +426,7 @@ Slate refuses a missing or invalid interval before starting a script.
 There is no default or setting for the interval.
 
 A heartbeat is a hidden progress message for one running script.
-The heartbeat shows the script number and elapsed time.
+The heartbeat shows the script number and elapsed time. The first heartbeat in a request also shows used and remaining action time. During spare time, the remaining time counts down to the final stop.
 It lists the running tool calls with short arguments and recent output.
 For each call, the heartbeat shows the time since the last output and how long the last line has stayed the same.
 

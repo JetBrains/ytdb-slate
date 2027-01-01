@@ -111,7 +111,7 @@ test("selected guidance reaches the worker system blocks in selection order, onc
     assert.match(noChangeRules, /Put the diff in a private operating-system temporary folder outside the checkout/);
     assert.match(noChangeRules, /Delete the diff and its private folder after use\./);
     assert.equal(calls[0]!.opts.task, base.task);
-    assert.equal(calls[0]!.prompt, "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\n" + base.task);
+    assert.equal(calls[0]!.prompt, "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\n" + base.task);
     assert.doesNotMatch(calls[0]!.prompt, /research[- ]log|implementer[- ]report|slate-changes\//i);
     const reviewRules = readFileSync(new URL("../docs/review-rules.md", import.meta.url), "utf8");
     assert.match(reviewRules, /The supplied action temporary folder permits only the reviewer's own writing-checker diff and adds no reviewer input\./);

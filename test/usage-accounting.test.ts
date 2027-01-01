@@ -2851,7 +2851,7 @@ test("request metadata stays out of first, reused-context, and compressor prompt
     ctx,
     undefined,
   );
-  assert.equal(workerPrompts[0], "Time limit: 30 minutes. Slate stops this action when the limit is reached.\n\nfirst safe task");
+  assert.equal(workerPrompts[0], "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\nfirst safe task");
   assert.match(workerPrompts[2] ?? "", /Context from prior episodes/);
   for (const prompt of [...workerPrompts, ...compressorPrompts]) {
     assert.doesNotMatch(prompt, /FIRST-REASON-CANARY|SECOND-REASON-CANARY|request-canary\/secret-model/);

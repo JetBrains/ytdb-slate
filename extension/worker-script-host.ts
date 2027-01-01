@@ -34,8 +34,18 @@ type PiScriptHost = {
 	_commitBoundaryDrafts(drafts: [{ type: "custom_message"; customType: string; content: ReturnType<typeof scriptReply>["content"]; display: false }]): void | Promise<void>;
 };
 
-/** Join Pi 1.11.0's tool and turn boundaries without replacing its runner. */
-export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void, warn?: (message: string) => void, timing?: { checkDeadline(): void; normalEnd(): void }) {
+export const ACTION_TIMING_MESSAGE_TYPE = "slate-action-timing";
+
+export interface WorkerActionTiming {
+	checkDeadline(): void;
+	normalEnd(): void;
+	deliverTiming?(due: boolean, waiting: boolean, send: (text: string) => Promise<void>): Promise<boolean> | false;
+	noticePending?(): boolean;
+	heartbeatTime?(): string;
+}
+
+/** Join the Pi tool and turn boundaries without replacing its runner. */
+export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts, nestedFact: (name: string, failed: boolean) => void, warn?: (message: string) => void, timing?: WorkerActionTiming) {
 	const host = session as unknown as PiScriptHost;
 	const agent = session.agent;
 	type Event = Parameters<Parameters<typeof agent.subscribe>[0]>[0];
@@ -309,15 +319,23 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 			const resultSent = delivery !== false && await delivery;
 			timing?.checkDeadline();
 			if (scripts.stopped()) break;
-			const heartbeats = scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal);
+			const queued = dueToTools || hasQueue() || prior?.action === "continue";
+			const delayedCall = delayed > 0 && !canRunNested();
+			const timeDelivery = !signal?.aborted && timing?.deliverTiming?.(queued || delayedCall, resultSent || scripts.waiting(), text =>
+				commit(ACTION_TIMING_MESSAGE_TYPE, [{ type: "text", text }]));
+			const timeSent = timeDelivery ? await timeDelivery : false;
+			if (timeDelivery) timing?.checkDeadline();
+			if (scripts.stopped()) break;
+			const heartbeats = timing?.noticePending?.() ? false :
+				scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal, timing?.heartbeatTime);
 			const heartbeatSent = heartbeats !== false && await heartbeats;
 			if (scripts.stopped()) break;
 			if (resultSent) return { action: "continue" };
 			if (signal?.aborted) break;
-			if (heartbeatSent) return { action: "continue" };
+			if (timeSent || heartbeatSent) return { action: "continue" };
 			if (delivery !== false || heartbeats !== false) continue;
-			if (dueToTools || hasQueue() || prior?.action === "continue" || !scripts.waiting()) break;
-			if (delayed > 0 && !canRunNested()) return { action: "continue" };
+			if (queued || !scripts.waiting()) break;
+			if (delayedCall) return { action: "continue" };
 			await scripts.wait(signal);
 		}
 		if (!signal?.aborted && !scripts.stopped() && !dueToTools && !hasQueue() && prior?.action !== "continue" &&

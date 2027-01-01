@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 
 export const SCRIPT_HEARTBEAT_TYPE = "slate-worker-script-heartbeat";
-export const HEARTBEAT_GUIDANCE = "Choose a heartbeat interval that fits the script. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.";
+export const HEARTBEAT_GUIDANCE = "Choose a heartbeat interval that fits the script and the action limit. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.";
 
 export type Schedule = (expire: () => void, delayMs: number) => () => void;
 export type HeartbeatClock = { now(): number; schedule: Schedule };

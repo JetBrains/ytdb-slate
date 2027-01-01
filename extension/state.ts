@@ -669,14 +669,19 @@ export function requireActionTimeLimit(value: unknown): asserts value is number 
 const timeUnit = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
 export const actionLimitLabel = (minutes: number) => timeUnit(minutes, "minute");
 
+export function actionDurationLabel(ms: number): string {
+	const seconds = Math.floor(ms / 1000);
+	return `${timeUnit(Math.floor(seconds / 60), "minute")} ${timeUnit(seconds % 60, "second")}`;
+}
+
 export function actionTimeText(thread: Pick<ThreadRecord, "timeLimitMinutes" | "actionUsedMs" | "actionLimitReached">, pending = false): string {
 	if (thread.timeLimitMinutes === undefined) return "";
 	const limit = `Time limit: ${actionLimitLabel(thread.timeLimitMinutes)}.`;
-	if (pending) return limit;
+	const reached = thread.actionLimitReached ? " The action reached its time limit." : "";
+	if (pending) return limit + reached;
 	if (thread.actionUsedMs === null) return `${limit} The action clock did not start.`;
-	const seconds = thread.actionUsedMs === undefined ? undefined : Math.floor(thread.actionUsedMs / 1000);
-	const used = seconds === undefined ? "not recorded" : `${timeUnit(Math.floor(seconds / 60), "minute")} ${timeUnit(seconds % 60, "second")}`;
-	return `Used time: ${used}. ${limit}${thread.actionLimitReached ? " The action reached its time limit." : ""}`;
+	const used = thread.actionUsedMs === undefined ? "not recorded" : actionDurationLabel(thread.actionUsedMs);
+	return `Used time: ${used}. ${limit}${reached}`;
 }
 
 export function sanitizeThreadRecord(raw: unknown, repairs: string[]): ThreadRecord | undefined {

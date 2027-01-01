@@ -57,7 +57,7 @@ import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
 import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
-import { bindWorkerScripts } from "./worker-script-host.ts";
+import { bindWorkerScripts, type WorkerActionTiming } from "./worker-script-host.ts";
 import { isTranscriptPiTool } from "./transcript-rows.ts";
 
 export type WorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & {
@@ -113,7 +113,8 @@ export const WORKER_PREAMBLE = [
 	"Keep large intermediate data, such as copied text, in script variables instead of the context.",
 	"Pi waits for script capacity. A script that did not start caused no tool effects. You may submit it again. A script that started may already have caused tool effects. Check the available execution evidence before you act. Do not blindly repeat calls that already ran.",
 	"Codemode waits up to 10 seconds. Longer scripts return a number and send the result in a hidden message. Four scripts can hold slots. Call codemode_cancel directly with a returned number for a running script.",
-	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
+	"Set heartbeatMinutes to 1–15 whole minutes. Choose a heartbeat interval that fits the script and the action limit. If the last line stays the same, check that the event you await can still occur. A heartbeat can show output the script filters.",
+	"At 80 percent of the action limit, a warning asks you to finish or report. At the limit, a notice asks you to check and clean up the work. Report what is done, what remains and how much more time you need.",
 	"Report in a text response without tool calls after scripts stop running and results arrive.",
 	"A script run by Slate's codemode tool can itself call only active tools. Another tool it calls, such as an MCP gateway, may forward to a deferred tool.",
 ].join(" ");
@@ -275,7 +276,7 @@ export interface WorkerRequestContract {
 	 * the owner now expects.
 	 */
 	refusal(): string | undefined;
-	timing?: { checkDeadline(): void; normalEnd(): void };
+	timing?: WorkerActionTiming;
 	accept<T>(
 		model: { provider?: unknown; id?: unknown },
 		reasoning: unknown,
