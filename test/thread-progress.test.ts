@@ -160,7 +160,7 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 		warnings: ["warn" + hostile + "forged warning " + joined, "other warning"], threadId: "t1" + hostile + joined,
 		type: "reviewer", episodeId: "e1" + hostile + joined,
 		displaySelectedModel: "model" + hostile + joined, displayTotalCost: "≥$1" + hostile + joined };
-	const row = renderThreadResult({ details: JSON.parse(JSON.stringify(fields)) }, { expanded: true }, theme);
+	const row = renderThreadResult({ details: JSON.parse(JSON.stringify(fields)) }, { expanded: true, threadDevMode: true }, theme);
 	for (const width of [40, 80, 1, 2]) {
 		const lines = row.render(width);
 		assert.ok(lines.every(line => visibleWidth(line) <= width));
@@ -170,7 +170,7 @@ test("saved values cannot add Slate lines and each marked line fits", () => {
 		if (width === 1) assert.ok(lines.filter(line => line.startsWith("│")).every(line => line === "│"));
 	}
 	const wide = row.render(1000).map(line => line.trimEnd());
-	assert.match(wide[0]!, /^reviewer model.* \$1/u);
+	assert.match(wide[0]!, /^reviewer, model.*, \$1/u);
 	assert.match(wide[2]!, /^  reason +\]52;forged reason /u);
 	assert.deepEqual(wide.slice(3, 6), ["Last complete report or last worker text:", "│answer", "│⚠ forged answer"]);
 	assert.match(wide.at(-1)!, /^⚠ other warning/u);

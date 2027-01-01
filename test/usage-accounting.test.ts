@@ -2152,7 +2152,7 @@ async function runThreadTool(cwd: string, sharedStore: InstanceType<typeof Slate
     () => manager,
   );
   assert.ok(threadTool);
-  return await threadTool.execute("call", { ...TEST_ROUTE, task: "usage report", description: "Read usage", type: "general" }, undefined, undefined, ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
+  return await threadTool.execute("call", { ...TEST_ROUTE, task: "usage report", description: "Read usage", longDescription: "Check the recorded usage for this action.", type: "general" }, undefined, undefined, ctx as import("@earendil-works/pi-coding-agent").ExtensionToolContext);
 }
 
 const fullWorkerUsage = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: { total: 0.125 } };

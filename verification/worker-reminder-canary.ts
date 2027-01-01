@@ -20,7 +20,7 @@ const PROFILE = process.env.SLATE_WORKER_REMINDER_PROFILE ?? "normal";
 const THRESHOLD = PROFILE === "threshold" || PROFILE === "handler" || PROFILE.startsWith("compact-");
 const LENGTH_CADENCE = PROFILE === "length-cadence";
 const OVERFLOW = PROFILE === "overflow" || PROFILE === "overflow-disabled" || PROFILE === "length" || LENGTH_CADENCE;
-const INPUT_BUDGET = 3326;
+const INPUT_BUDGET = 3885;
 const OVERFLOW_ERROR = `context_length_exceeded: canary request exceeds ${INPUT_BUDGET} test tokens`;
 const QUEUED_GUIDANCE = "CANARY_EARLIER_GUIDANCE_51c824";
 const HANDLER_GUIDANCE = "CANARY_COMPACTION_FOLLOW_UP_51c824";
@@ -171,6 +171,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 				type: "general",
 				task: WORKER_TASK,
 				description: "Check worker reminders.",
+				longDescription: "LONG_THREAD_CANARY",
 				model: "worker-reminder-canary",
 				reason: "exercise the worker reminder path",
 				tools: ["read"],
@@ -187,7 +188,7 @@ function fakeStream(model: Model<any>, context: TranscriptContext, _options?: Si
 		return reply([{ type: "text", text: "WORKER_HISTORY_SUMMARY_51c824" }], "stop", 100);
 	}
 	const step = (id: string) => ({ type: "toolCall", id: `worker-step-${id}`, name: "slate_step",
-		arguments: { label: `STEP_CANARY_${id}` } } as const);
+		arguments: { label: `STEP_CANARY_${id}`, longDescription: `LONG_STEP_CANARY_${id}` } } as const);
 	if (kind === "worker" && prior === 0) {
 		return reply([
 			...(PROFILE === "normal" ? [step("first")] : []),

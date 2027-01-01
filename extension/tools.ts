@@ -15,6 +15,8 @@ import {
 	resolveEpisodeFile,
 	renderThreadId,
 	threadDescription as normalizeThreadDescription,
+	MAX_THREAD_DESCRIPTION_CHARACTERS,
+	MAX_LONG_DESCRIPTION_CHARACTERS,
 	sanitizeDispatchReason,
 	THREAD_TYPE_GLOSSES,
 	THREAD_TYPES,
@@ -32,6 +34,7 @@ import { CHANGE_RECORDS_DOC, SAFE_RECORD_WRITE_DOC } from "./paths.ts";
 import { implementerReportName, trackIdentifier, TRACK_IDENTIFIER_MAX, TRACK_IDENTIFIER_PATTERN } from "./record-names.ts";
 import { THREAD_LOOKUP_NAMES } from "./worker-extensions.ts";
 import type { HandoffPurpose } from "./handoff.ts";
+import { descriptionParameter } from "./writing-reminder.ts";
 
 const HANDOFF_TOOL_NAME = "handoff";
 const threadTypeGlosses = THREAD_TYPES.map((type) => `${type} ${THREAD_TYPE_GLOSSES[type]}`).join(", ");
@@ -411,6 +414,13 @@ function listThreads(
 	return { text: lines.join("\n"), details: { count, failedCount: totals.failed } };
 }
 
+function requireThreadDescription(field: "description" | "longDescription", value: unknown): string {
+	const limit = field === "description" ? MAX_THREAD_DESCRIPTION_CHARACTERS : MAX_LONG_DESCRIPTION_CHARACTERS;
+	const description = normalizeThreadDescription(value, limit);
+	if (description === undefined) throw new Error(`${field} must be visible text of at most ${limit} characters.`);
+	return description;
+}
+
 export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManager: () => ThreadManager,
 	transcript?: TranscriptRowInput): void {
 	const parameters = Type.Object({
@@ -424,7 +434,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 		}),
 		task: Type.String({ description: "The single bounded action to execute" }),
 		timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440, description: "Action time limit in whole minutes. Choose a limit that fits the work." }),
-		description: Type.String({ description: "Short task description for the user.", maxLength: 200 }),
+		description: Type.String({ description: descriptionParameter("Short thread description."), maxLength: MAX_THREAD_DESCRIPTION_CHARACTERS }),
+		longDescription: Type.String({ description: descriptionParameter("Long thread description."), maxLength: MAX_LONG_DESCRIPTION_CHARACTERS }),
 		context: Type.Optional(
 			Type.Array(Type.String(), { description: "Earlier episode ids to load in caller order", maxItems: MAX_CONTEXT_EPISODES }),
 		),
@@ -498,8 +509,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 				const original = args as Record<string, unknown>;
 				requireActionTimeLimit(original.timeLimitMinutes);
 				if (Object.prototype.hasOwnProperty.call(original, "trackNumber")) trackIdentifier(original.trackNumber);
-				if (Object.prototype.hasOwnProperty.call(original, "description") && typeof original.description !== "string") {
-					throw new Error("description must be visible text of at most 200 characters.");
+				for (const field of ["description", "longDescription"] as const) {
+					if (Object.hasOwn(original, field)) requireThreadDescription(field, original[field]);
 				}
 			}
 			return args as Static<typeof parameters>;
@@ -522,8 +533,8 @@ export function registerSlateTools(pi: ExtensionAPI, store: SlateStore, getManag
 			if (type === "implementer" && store.currentChange && params.trackNumber === undefined) {
 				throw new Error("An implementer on an open change requires trackNumber for its report.");
 			}
-			const description = normalizeThreadDescription(params.description);
-			if (description === undefined) throw new Error("description must be visible text of at most 200 characters.");
+			const description = requireThreadDescription("description", params.description);
+			requireThreadDescription("longDescription", params.longDescription);
 			const displayedType = (threadId: string) => displayThreadType(store.threads.get(threadId)?.type ?? type);
 			// Presentation fields are internal display metadata, not a supported consumer contract.
 			const onProgress = onUpdate && ((p: DispatchProgress) => {

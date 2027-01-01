@@ -1272,10 +1272,10 @@ exact current production renders are:
 | same boundary composition plus deferred issues | 6 | 28620 | 102 |
 | valid shipped policy plus 88 capped tools, source and legacy log | 6 | 34107 | 185 |
 
-Complete worker writing guidance measures 1161 UTF-8 bytes, including the design-scope exception.
-The permitted non-review preamble measures 3104 bytes.
-Its open-change record-writing system measures 4388 bytes.
-The short reviewer writing form measures 543 bytes, with a 4641-byte permitted review preamble.
+Complete worker writing guidance measures 1640 UTF-8 bytes, including the design-scope exception.
+The permitted non-review preamble measures 3583 bytes.
+Its open-change record-writing system measures 4867 bytes.
+The permitted review preamble measures 5738 bytes and includes the full worker writing form.
 
 The capped worker baseline has two units and four tools. Each unit label has 128
 characters. Each tool name has 64 characters. Each description has 140
@@ -1554,12 +1554,12 @@ The long work rule approval permits no other increase.
 See [Workflow context by phase](../docs/context-budget.md#workflow-context-by-phase) for the approved values.
 Ordinary research maximum limits are 181,614 bytes with publishing off and 193,126 with publishing on.
 Publishing-off ordinary maximum limits are 217,723 bytes in phases 2–4 and 269,770 in phases 5–6.
-The nested research resume maxima are 226,767 bytes with publishing off and 238,279 with publishing on.
+The nested research resume maxima are 226,643 bytes with publishing off and 238,155 with publishing on.
 Their limits are 233,984 and 250,828 bytes.
 Publishing-off ordinary required limits are 94,390 bytes in phase 1, 130,499 in phases 2–4 and 154,663 in phases 5–6.
 The approval of 2026-11-26 assigns 410 bytes of shipped model policy text to each comparison start and each of these seven ordinary maximum limits.
 The publishing-on ordinary maximum limits are 229,235 bytes in phases 2–4 and 281,282 in phases 5–6.
-Publishing-off ordinary research measures 94,390 required and 181,614 maximum bytes.
+Publishing-off ordinary research measures 94,390 required and 181,490 maximum bytes.
 The separate child research reservation limits are 94,390 required and 181,614 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -1932,23 +1932,20 @@ The worker reminder canary supplies a time limit on each thread call. The canary
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
 | Tools only | 415 | 468 | 494 | 584 |
-| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
-| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
+| Tools with full writing guidance | 2,057 | 2,129 | 2,155 | 2,245 |
 
 Use pi 1.11.0 to reproduce these UTF-8 byte counts with the Slate step tool active.
 The step sentence adds 85 bytes in every representation.
 The normal cases put a step before the reads in one response and after a read in another.
 They require the step results in the worker history and exclude them from the compressor request and episode.
 The normal runs measure full and tools-only provider objects with timestamps
-and the saved lines with line feeds. The real worker role tests also measure
-the short form at both points.
+and the saved lines with line feeds. The real worker role tests check the
+full form for each permitted role.
 The context-budget test uses Pi's conversion and a fixed record fixture for
-all three rows. The standalone full
-and short writing forms use 1,180 and 562 bytes including the header. The
-1,180-byte cap limits standalone writing and separately limits the writing
-increment. It does not limit the combined serialized object. The combined
-forms add 1,163 and 545 content bytes, or 1,180 and 547 serialized bytes per
-retained appearance. These are not wire or billing sizes. The worker-action
+both rows. The standalone writing form uses 1,659 bytes including the header.
+The 1,659-byte cap limits standalone writing and separately limits the writing
+increment. It does not limit the combined serialized object. Writing guidance
+adds 1,642 content bytes, or 1,661 serialized bytes per retained appearance. These are not wire or billing sizes. The worker-action
 section in the context budget gives the repetition assumptions.
 
 GNU `timeout` sends TERM after 60 seconds and KILL five seconds later if needed.

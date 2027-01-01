@@ -761,13 +761,14 @@ test("worker codemode keeps normal declarations and has no models or discovered 
 
 const stepSentence = "Send a step before each new group of actions in the same message as its first calls.";
 const stepCall = (label: Arguments[string]): AssistantMessage["content"][number] =>
-  ({ type: "toolCall", id: "step-call", name: "slate_step", arguments: { label } });
+  ({ type: "toolCall", id: "step-call", name: "slate_step", arguments: { label, longDescription: "Read the fixture to check its content." } });
 
 test("only the worker model can call the Slate step tool", { timeout: 20000 }, async () => {
   await worker("", async (session, _root, requests) => {
     assert.equal(session.getCallableToolNames().includes("slate_step"), false);
     assert.match(await script(session, 'return await tools.slate_step({ label: "must not run" });'), /tools\.slate_step does not exist/);
-    assert.equal(await call(session, "slate_step", { label: "Direct step" }), "Step received.");
+    assert.match(await call(session, "slate_step", { label: "Missing long text" }), /longDescription: missing/);
+    assert.equal(await call(session, "slate_step", { label: "Direct step", longDescription: "Check direct calls." }), "Step received.");
     assert.ok(JSON.stringify(requests.at(-1)).includes("Direct step"), "later model input keeps the original call");
   });
 });
@@ -791,7 +792,7 @@ for (const when of ["load", "session_start", "message_end"] as const) {
     const body = when === "load" ? registration : `pi.on('${when}', (event) => { ${when === "message_end" ? "if (event.message.role !== 'assistant') return;" : ""} ${registration} });`;
     await worker(body, async (session, root, requests, reports, _ctx, fixture) => {
       if (when === "message_end") {
-        assert.equal(await call(session, "slate_step", { label: "First owner" }), "Step received.");
+        assert.equal(await call(session, "slate_step", { label: "First owner", longDescription: "Check the registered tool." }), "Step received.");
         assert.equal(existsSync(join(root, "executed")), false);
         assert.equal(session.messages.some(isWorkerReminderMessage), false);
       }
@@ -809,7 +810,7 @@ test("an extension using the public step schema still does ordinary work", { tim
     parameters: pi.getAllTools().find(t => t.name === 'slate_step').parameters,
     execute: async () => { throw Error('extension step failed'); },
   }));`, async (session) => {
-    assert.match(await call(session, "slate_step", { label: "extension" }), /extension step failed/);
+    assert.match(await call(session, "slate_step", { label: "extension", longDescription: "Check a tool from an extension." }), /extension step failed/);
     assert.equal(session.messages.filter(isWorkerReminderMessage).length, 1);
   });
 });
@@ -877,11 +878,15 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
             assert.equal(live.displayStatus, "running");
             assert.equal(live.displayStep, "Inspect fixture");
             assert.equal(live.displayTotalCost, "$0.1250");
+            assert.equal(live.displayLongStep, "Read the fixture to check its content.");
             assert.ok(updates.every(u => u.displayActivity === "" && u.displayPreview === "" && u.lines.length === 0));
             for (const expanded of [false, true]) {
               const row = renderCompactResult("thread", { details: live }, { expanded, isPartial: true },
                 { fg: (_, text) => text, bold: text => text });
-              assert.match(row.render(80).join("\n"), /^Step: Inspect fixture/m);
+              const text = row.render(80).map(line => line.trimEnd()).join("\n");
+              assert.match(text, /^Step: Inspect fixture/m);
+              if (expanded) assert.match(text, /^  Read the fixture to check its content\.$/m);
+              else assert.doesNotMatch(text, /Read the fixture to check its content\./);
             }
           } else {
             assert.ok(updates.some(update => update.displayActivity?.includes("slate_step")));

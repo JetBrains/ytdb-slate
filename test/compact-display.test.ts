@@ -16,7 +16,7 @@ import { registerSlateMode } from "../extension/mode.ts";
 import { sanitizeThreadDevMode, SlateStore } from "../extension/state.ts";
 import type { ThreadManager } from "../extension/threads.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
-import { ActionDisplayProgress, protectDisplay, recordDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
+import { ActionDisplayProgress, createTranscriptClick, protectDisplay, recordDisplay, renderCompactCall, renderCompactResult } from "../extension/render.ts";
 import { createToolHtmlRenderer } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/export-html/tool-renderer.js";
 import { ToolExecutionComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/tool-execution.js";
 import { fileURLToPath } from "node:url";
@@ -768,7 +768,74 @@ test("older thread rows without outcome or execution do not claim status", () =>
 });
 
 
-test("Pi opens saved thread rows without inventing facts and exports only the call title", () => {
+test("thread facts use comma order and show clock facts only for the matching row state", t => {
+  const today = new Date(2026, 5, 12, 9, 20);
+  const yesterday = new Date(2026, 5, 11, 18, 5);
+  t.mock.timers.enable({ apis: ["Date"], now: today });
+  const details = { threadId: "t1", type: "reviewer", displaySelectedModel: "chosen", displaySelectedEffort: "high",
+    displayTotalCost: "$0.0342", displayContextTokens: 31_000, displayStartedAt: +yesterday,
+    displayLastStepAt: +today, displayStep: "Read", displayFinalTimeMs: 3_661_000 };
+  for (const expanded of [false, true]) for (const threadDevMode of [false, true]) {
+    const render = (status: string, isPartial: boolean, fields = {}) => output(renderCompactResult("thread",
+      { details: { ...details, displayStatus: status, ...fields } }, { expanded, threadDevMode, isPartial }, theme));
+    const type = threadDevMode ? "reviewer, " : "";
+    const facts = `${type}chosen/high, $0.0342, 31k context, started at: 2026-06-11 18:05`;
+    assert.equal(render("running", true), `Step: Read\n${facts}, last step at: 09:20\n⏳ running`);
+    assert.equal(render("running", true, { displayStep: "  " }), `${facts}\n⏳ running`);
+    assert.equal(render("waiting", true), `${type}chosen/high\n⏳ waiting`);
+    for (const status of ["successful", "failed", "cancelled"]) {
+      const indicator = status === "successful" ? "✓" : "✗";
+      assert.deepEqual(render(status, false).split("\n").slice(0, 2), [`${facts}, total time: 1:01:01`, `${indicator} ${status}`]);
+    }
+  }
+});
+
+test("a same-width redraw after local midnight refreshes both clocks and keeps the transcript line", t => {
+  const start = new Date(2026, 5, 12, 23, 58);
+  const step = new Date(2026, 5, 12, 23, 59);
+  const midnight = new Date(2026, 5, 13);
+  t.mock.timers.enable({ apis: ["Date"], now: step });
+  const details = { threadId: "t1", displayStatus: "running", displayStep: "Read",
+    displayStartedAt: +start, displayLastStepAt: +step };
+  const rows = [false, true].flatMap(expanded => [false, true].map(link => ({
+    link,
+    row: renderCompactResult("thread", { details }, { expanded, isPartial: true }, theme, { state: {} },
+      link ? { visible: () => true, click: createTranscriptClick(), paintedLine: () => undefined } : undefined),
+  })));
+  const check = (date: string) => {
+    for (const { link, row } of rows) {
+      const lines = row.render(120).map(line => stripTerminalSequences(line).trim());
+      assert.deepEqual(lines, ["Step: Read", ...(link ? ["[transcript]"] : []),
+        `started at: ${date}23:58, last step at: ${date}23:59`, "⏳ running"]);
+    }
+  };
+  check("");
+  t.mock.timers.setTime(+midnight);
+  check("2026-06-12 ");
+});
+
+test("old or malformed saved times omit only the affected facts", t => {
+  const today = new Date(2026, 5, 12, 9, 20);
+  t.mock.timers.enable({ apis: ["Date"], now: today });
+  for (const expanded of [false, true]) {
+    const render = (details: object, isPartial = false) => output(renderCompactResult("thread",
+      { details: { threadId: "t1", ...details } }, { expanded, isPartial }, theme));
+    for (const value of [undefined, null, "123", NaN, Infinity, -1, 8.64e15 + 1]) {
+      assert.equal(render({ displayStatus: "running", displayStep: "Read", displayStartedAt: value, displayLastStepAt: value }, true),
+        "Step: Read\n⏳ running");
+      assert.equal(render({ displayStatus: "successful", displayStartedAt: value, displayFinalTimeMs: 0 }),
+        "total time: 0:00\n✓ successful");
+    }
+    for (const value of [undefined, null, "123", NaN, Infinity, -1]) {
+      assert.equal(render({ displayStatus: "successful", displayStartedAt: +today, displayFinalTimeMs: value }),
+        "started at: 09:20\n✓ successful");
+    }
+  }
+});
+
+test("Pi opens saved thread rows and exports the duration outside the title", t => {
+  const today = new Date(2026, 5, 12, 9, 20);
+  t.mock.timers.enable({ apis: ["Date"], now: today });
   initTheme(undefined, false);
   const { registered } = registeredTools();
   const tool = registered.get("thread")!;
@@ -777,11 +844,13 @@ test("Pi opens saved thread rows without inventing facts and exports only the ca
     [{ threadId: "t1", status: "ok", done: true, ranModel: "physical", episodeId: "t1.e1" },
       args, ["t1 Inspect work.", "✓ successful"]],
     [{ threadId: "t2", status: "ok", done: true, displaySelectedModel: "old-model", displayTotalCost: "≥$0.0342" },
-      { name: "old name" }, ["t2 old name", "old-model $0.0342", "✓ successful"]],
+      { name: "old name" }, ["t2 old name", "old-model, $0.0342", "✓ successful"]],
     [{ threadId: "t3", status: "ok", done: true, displayTotalCost: "≥$0.0000" },
       args, ["t3 Inspect work.", "✓ successful"]],
     [{ status: "ok", done: true, displayFinalTimeMs: 60_000 },
       args, ["thread Inspect work.", "✓ successful"]],
+    [{ threadId: "t8", status: "ok", done: true, displayStartedAt: +today, displayFinalTimeMs: 60_000 },
+      args, ["t8 Inspect work.", "started at: 09:20, total time: 1:00", "✓ successful"]],
   ] as const;
   for (const [details, savedArgs, expected] of rows) {
     for (const expanded of [false, true]) {
@@ -807,9 +876,9 @@ test("Pi opens saved thread rows without inventing facts and exports only the ca
     threadId: "t8", done: true, status: "ok", displayFinalTimeMs: 60_000,
     displaySummary: "Stored summary.", displaySelectedModel: "chosen", displaySelectedEffort: "high", displayTotalCost: "$0.0000",
   }, false);
-  assert.match(result?.collapsed ?? "", /chosen\/high \$0\.0000[\s\S]*successful/u);
+  assert.match(result?.collapsed ?? "", /chosen\/high, \$0\.0000, total time: 1:00[\s\S]*successful/u);
   assert.match(result?.expanded ?? "", /successful[\s\S]*│ Stored summary\./u);
-  assert.doesNotMatch(JSON.stringify(result), /Inspect work|t8|1:00|Main session evidence/u);
+  assert.doesNotMatch(JSON.stringify(result), /Inspect work|t8|Main session evidence/u);
 });
 
 test("only the thread facts use muted text, including after wrapping", () => {
@@ -823,11 +892,11 @@ test("only the thread facts use muted text, including after wrapping", () => {
     const finished = { ...facts, done: true, status: "ok" };
     const row = (details: object, isPartial: boolean) => renderCompactResult("thread", { details }, { expanded, isPartial }, colored);
 
-    assert.equal(output(row(running, true)), ["Step: Read", paint(90, "old-model $0.0342 31k context"), status].join("\n"),
+    assert.equal(output(row(running, true)), ["Step: Read", paint(90, "old-model, $0.0342, 31k context"), status].join("\n"),
       "running row keeps the step uncolored and colors facts and status separately");
-    assert.equal(output(row(running, true), 18), ["Step: Read", "\x1b[90mold-model $0.0342", ` ${paint(90, "31k context")}`, status].join("\n"),
+    assert.equal(output(row(running, true), 20), ["Step: Read", "\x1b[90mold-model, $0.0342,", ` ${paint(90, "31k context")}`, status].join("\n"),
       "each wrapped facts line stays muted");
-    assert.equal(output(row(finished, false)), [paint(90, "old-model $0.0342 31k context"), paint(32, "✓ successful")].join("\n"),
+    assert.equal(output(row(finished, false)), [paint(90, "old-model, $0.0342, 31k context"), paint(32, "✓ successful")].join("\n"),
       "finished row colors facts and status separately");
     assert.equal(output(row({ done: true, status: "ok" }, false)), paint(32, "✓ successful"),
       "row without facts has no muted code or blank line");
@@ -1053,18 +1122,18 @@ test("registered thread forwards failed terminal progress and final display meta
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
-  const result = await tool.execute("call", { timeLimitMinutes: 30, type: "reviewer", task: "inspect", description: "Inspect work.", model: "fixture", reason: "test" }, undefined, (update) => {
+  const result = await tool.execute("call", { timeLimitMinutes: 30, type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", reason: "test" }, undefined, (update) => {
     updates++;
     assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));
-    assert.match(text, /^reviewer fixture\/high \$0\.1250\n✗ failed/);
+    assert.match(text, /^reviewer, fixture\/high, \$0\.1250, total time: 0:02\n✗ failed/);
     assert.match(text, /Tool failed: read/); assert.match(text, /Renew credentials/); assert.match(text, /Check results/);
   }, {} as ExtensionToolContext);
   assert.equal(updates, 1);
   assert.deepEqual(result.content, [{ type: "text", text: '[episode t1.e1 | thread t1 "probe" | STATUS: FAILED]\n' +
     'Cost: ≥$0.1250 across reported calls and models. Some cost was not reported | tokens: input ≥0, output ≥0, cache read ≥0, cache write ≥0 | ended p/physical @unknown effort\n\nunchanged evidence' }]);
   const long = output(tool.renderResult!(result, { expanded: true, isPartial: false }, theme as never, {} as never), 160);
-  assert.match(long, /^reviewer fixture\/high \$0\.1250\n✗ failed/);
+  assert.match(long, /^reviewer, fixture\/high, \$0\.1250, total time: 0:02\n✗ failed/);
   assert.doesNotMatch(long, /p\/physical|unchanged evidence|t1\.e1|≥/);
   const text = output(tool.renderResult!(result, { expanded: false, isPartial: false }, theme as never, {} as never));
   assert.match(text, /Tool failed: read/); assert.match(text, /Renew credentials/); assert.match(text, /Check results/);
@@ -1090,4 +1159,36 @@ test("episode retrieval and thread-list evidence remain byte-identical after ren
     } as ExtensionToolContext);
     assert.deepEqual(list.content, [{ type: "text", text: "No threads yet. Use the thread tool to create one." }]);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test("long descriptions are plain indented paragraphs in each thread row state", () => {
+  for (const [status, partial, started] of [
+    ["waiting", true, false], ["running", true, false], ["running", true, true],
+    ["successful", false, true], ["failed", false, false], ["cancelled", false, true],
+  ] as const) {
+    const args = { description: "Read the guide", longDescription: "Thread\x1b[31m\u009d8;;unsafe\u009c purpose\r\n⚠ warning" };
+    const details = { threadId: "t1", displayStatus: status,
+      ...(started ? { displayStartedAt: 100 } : {}),
+      ...(started || status !== "running" ? { displayStep: "Read", displayLongStep: "Step purpose\n✓ successful" } : {}) };
+    const render = (expanded: boolean, width: number) => renderCompactResult("thread", { details },
+      { expanded, isPartial: partial }, theme, { args }).render(width).map(line => line.trimEnd());
+    assert.doesNotMatch(render(false, 80).join("\n"), /purpose|⚠ warning/);
+    assert.equal(render(true, 80)[0], "  Thread purpose ⚠ warning");
+    const narrow = render(true, 13);
+    const threadEnd = narrow.findIndex(line => !line.startsWith("  "));
+    assert.ok(threadEnd > 1);
+    assert.equal(narrow.slice(0, threadEnd).map(line => line.trim()).join(" "), "Thread purpose ⚠ warning");
+    const lines = render(true, 80);
+    if (status === "running" && started) assert.deepEqual(lines.slice(1, 3), ["Step: Read", "  Step purpose ✓ successful"]);
+    else assert.doesNotMatch(lines.join("\n"), /Step purpose/);
+  }
+  const { registered } = registeredTools();
+  initTheme(undefined, false);
+  const exporter = createToolHtmlRenderer({ getToolRenderers: name => registered.get(name), theme: piTheme, cwd: "/tmp", width: 80 });
+  const longDescription = "Use <plain text> to describe the result.";
+  assert.doesNotMatch(exporter.renderCall("long", "thread", { description: "Read", longDescription }) ?? "", /plain text/u);
+  const result = exporter.renderResult("long", "thread", [], { threadId: "t1", done: true, status: "ok" }, false);
+  assert.doesNotMatch(result?.collapsed ?? "", /plain text/u);
+  assert.match(result?.expanded ?? "", /Use &lt;plain text&gt; to describe the result\.[\s\S]*successful/u);
 });

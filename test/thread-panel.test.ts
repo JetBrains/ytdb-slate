@@ -10,7 +10,23 @@ import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
 import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
 const empty = "No running threads. Click a thread here or [transcript] in its row to read it.";
-const rule = (width: number) => "─".repeat(width);
+const hint = "Click a thread row outside [transcript] for long descriptions";
+const rule = (width: number) => width < 67 ? "─".repeat(width) : "─".repeat(width - 65) + ` ${hint} ──`;
+
+test("separator keeps its full hint at 67 and 80 columns and has no target", () => {
+	for (const entries of [[], running]) for (const width of [66, 67, 80]) {
+		const targets: NonNullable<Parameters<typeof renderThreadPanel>[5]> = [];
+		const draw = (rows: number) => renderThreadPanel({ running: entries, waiting: 0 }, now, width, rows,
+			text => `[dim ${text}]`, targets, text => `[border ${text}]`);
+		const actual = draw(15);
+		const separator = width === 66 ? `[border ${"─".repeat(66)}]` :
+			`[border ${"─".repeat(width === 67 ? 2 : 15)}] [dim ${hint}] [border ──]`;
+		assert.equal(actual.length, 4);
+		assert.equal(actual.at(-1), separator);
+		assert.ok(targets.every(target => target.row < 3));
+		assert.equal(draw(5).length, 1);
+	}
+});
 const clean = (line: string) => stripTerminalSequences(line).replace(/[\u200e\u2066\u2069]/gu, "");
 const examples = [
 	["Read docs", 3865], ["Review diff", 491], ["Check output", 363], ["Check setup", 290],
@@ -743,7 +759,7 @@ test("the active theme supplies the muted border color", (t) => {
 	f.panel.setMode(true, f.ctx);
 	f.draw();
 	assert.ok(styled.length > 0);
-	assert.ok(styled.every(([slot, text]) => slot === "borderMuted" && text === rule(100)));
+	assert.deepEqual(styled, [["borderMuted", "─".repeat(35)], ["borderMuted", "──"]]);
 	f.panel.shutdown();
 });
 

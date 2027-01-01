@@ -222,16 +222,49 @@ The project must be trusted before Slate reads this file. Start a new session af
 Routine updates to a running `thread` row occur at most once per second after its first update.
 A script failure updates the row at once.
 The final update appears at once.
-The row shows the chosen model, its thinking level, and any reported cost.
-A waiting row shows no cost.
-A finished row puts the elapsed work time in its title if the thread held a running place.
-The running panel holds that same time until the thread leaves the panel.
 
-A worker calls `slate_step` with a required string named `label`.
+The fact line lists details about the work.
+It starts with the thread type, such as reviewer, only when `threadDevMode` is on.
+Next it lists the model and its thinking level as one item.
+Then it lists the cost and the context size.
+The times come last.
+Slate separates items with commas and leaves out missing items.
+
+A token is a unit of text, such as a word or part of a word.
+For context size, Slate shows the number of tokens the provider reports for the latest model response with a positive count.
+The count can include input, output and cached text.
+
+Slate records `started at:` when a thread gets a running place.
+The row shows `last step at:` beside the other facts only when it shows a `Step:` line.
+The last step time marks when Slate accepted that step.
+Slate uses local 24-hour time and adds the date if the time is not from today.
+After a thread ends, the row shows its duration as `total time:` if the thread held a running place.
+A waiting row shows no cost or times.
+The running panel keeps the elapsed time until the thread leaves the panel.
+
+The `thread` tool requires two descriptions for the user: `description` and `longDescription`.
+Slate rejects blank descriptions.
+The short description holds up to 200 characters.
+The long description holds up to 1,000 characters.
+Both forms show the short description in the title.
+The long form also shows the long description below the title.
+In fullscreen mode, click a row outside `[transcript]` to switch forms.
+In either display mode, use the tool output key to switch all rows.
+The default is Ctrl+O, which means Control and O together.
+The panel includes a hint when the separator has at least 67 columns.
+
+A worker calls `slate_step` with two required strings: `label` and `longDescription`.
 The label names the next group of actions.
-Slate cuts the label to 120 characters instead of refusing it.
-An empty label leaves the current step in place.
-Both forms of a running `thread` row show the step after the title.
+The running row shows at most 120 characters of the label.
+Slate shows at most 1,000 characters of the long description.
+A blank label leaves the current step and its time in place.
+Each accepted step replaces both descriptions and the step time, even when the label repeats.
+A blank long description leaves only the label visible.
+Both forms of a running row show the label in the `Step:` line.
+The long form shows the long step description below that line.
+In fullscreen mode, the `[transcript]` link has its own line below the descriptions and step when the link fits.
+In the transcript dialog, press `o` or the tool output key to show the long step descriptions below the dividers.
+In fullscreen mode, you can also click a step to show its long description.
 The compact form shows the latest activity until the worker sends a step.
 Waiting and ended rows show no step.
 The worker can call the step tool directly, but a script cannot call it.
@@ -258,7 +291,7 @@ Slate does not save the live preview.
 | --- | --- | --- | --- |
 | `orchestratorModeDefault` | boolean | `false` | Start fresh interactive sessions with orchestrator mode ON. |
 | `contextWindowCheck` | boolean | `true` | Show the [context window notice](#context-window-notice). An invalid value warns and uses `true`. |
-| `threadDevMode` | boolean | `false` | With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
+| `threadDevMode` | boolean | `false` | Both forms of the row show the thread type only with `true`. With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
 | `notifications.terminal`, `notifications.native`, `notifications.bell` | boolean | `true` | Channel permissions. A trusted project can turn a channel off but cannot enable a home-disabled channel. Configuration validation does not send notifications. |
 | `notifications.push.enabled` | boolean | `false` | Home permission for phone push. A trusted project can disable it but cannot enable it. Configuration validation does not contact a server. |
 | `notifications.detail` | `generic` \| `project` \| `message` | `generic` | Text permission for terminal and native channels. `generic` permits event text. `project` also permits the folder name. `message` also permits the agent message. A trusted project can only lower the home permission. |

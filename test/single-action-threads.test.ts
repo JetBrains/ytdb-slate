@@ -1,3 +1,4 @@
+import { Check, Errors } from "typebox/value";
 const limitLine = "Time limit: 30 minutes. At the limit, this action fails and Slate cancels running scripts. You have up to five more minutes to check the work and report.\n\n";
 const notStartedTime = " Time limit: 30 minutes. The action clock did not start.";
 const zeroTime = " Used time: 0 minutes 0 seconds. Time limit: 30 minutes.";
@@ -619,7 +620,7 @@ test("production dispatch excludes hidden action messages at the compressor boun
     const lookalike = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: writing.content }] };
     const completed = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "completed fact" }] };
     const tool = { role: "toolResult", content: [{ type: "text", text: "tool fact" }] };
-    const step = { type: "toolCall", id: "step", name: "slate_step", arguments: { label: "step fact" } };
+    const step = { type: "toolCall", id: "step", name: "slate_step", arguments: { label: "step fact", longDescription: "Check that step text stays private." } };
     const stepResult = { role: "toolResult", toolName: "slate_step", toolCallId: step.id, content: [{ type: "text", text: "step result" }] };
     const mixed = { ...lookalike, content: [...lookalike.content, step] };
     for (const contextEpisodeIds of [[], ["t99.e1"]]) for (const rewritten of [false, true]) {
@@ -898,7 +899,7 @@ test("removed fields are absent from the schema and rejected before creation", {
     [{ freshContext: [] }, 'The "freshContext" field was removed. Pass earlier episode ids through "context".'],
     [{ effort: "low" }, 'The "effort" field was removed. Select a logical model. Its policy fixes the effort.'],
   ] as const) {
-    const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", ...extra }, undefined, undefined, ctx);
+    const result = await threadTool.execute("x", { ...TEST_ROUTE, type: "general", task: "x", description: "Run work.", longDescription: "Run the fixture to verify the result.", ...extra }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
     assert.deepEqual(result.content, [{ type: "text", text: text + notStartedTime }]);
   }
@@ -1803,7 +1804,8 @@ test("folder retention keeps the higher-priority missing-reminder precaution", {
   assert.equal(result.display?.displayWarningSummary, "Review the worker transcript before you rely on the result.");
 });
 
-test("successful folder retention warnings appear only in developer-mode collapsed views", { timeout: 2000 }, async () => {
+test("successful folder retention warnings appear only in developer-mode collapsed views", { timeout: 2000 }, async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 5, 12, 9, 20) });
   const result = await dispatchWithUnpairedToolResult(false, undefined, true);
   assert.equal(result.thread.status, "successful", result.episodeText);
   assert.equal(result.episode.status, "ok");
@@ -1821,7 +1823,7 @@ test("successful folder retention warnings appear only in developer-mode collaps
   manager.dispatch = async () => result;
   registerSlateTools(pi, store, () => manager);
   assert.ok(threadTool);
-  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence", description: "Keep evidence." },
+  const toolResult = await threadTool.execute("call", { ...TEST_ROUTE, type: "general", task: "retain evidence", description: "Keep evidence.", longDescription: "Run the fixture to verify the result." },
     undefined, undefined, { cwd: process.cwd() } as ExtensionToolContext);
   assert.ok(toolResult.content.some((block) => block.type === "text" && block.text.includes(retention)));
   const before = JSON.stringify(toolResult);
@@ -1830,7 +1832,8 @@ test("successful folder retention warnings appear only in developer-mode collaps
     { expanded, threadDevMode }, theme).render(10000).join("\n");
   assert.doesNotMatch(render(false, false), /⚠|kept action temporary folder/);
   assert.match(render(false, true), /⚠ Slate kept action temporary folder/);
-  assert.equal(render(true, false), render(true, true));
+  assert.match(render(true, true), /^general, /u);
+  assert.equal(render(true, false).replace(/ +$/gmu, ""), render(true, true).replace(/^general, /u, "").replace(/ +$/gmu, ""));
   assert.ok(render(true, false).includes(retention));
   assert.equal(JSON.stringify(toolResult), before);
 });
@@ -2551,7 +2554,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   let contract!: WorkerRequestContract;
   let reportCleanup: Parameters<typeof hooks.closing>[0];
   let workerReport!: (message: string) => void;
-  let workerStep: ((label: string) => void) | undefined;
+  let workerStep: ((label: string, longDescription: string) => void) | undefined;
   let ownsStep = false;
   let includedOperationFailure: string | undefined;
   let entries = 0;
@@ -2605,7 +2608,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
     }
     return { session };
   };
-  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task." };
+  const opts = { ...TEST_ROUTE, timeLimitMinutes: Number(TEST_ROUTE.timeLimitMinutes), model: recovery ? "luna-6" : TEST_ROUTE.model, type: "general" as const, task: "perform action", description: "Run the task.", longDescription: "Run the fixture to verify the result." };
   const dispatches: Promise<unknown>[] = [];
   function joinOnCleanup<T>(promise: Promise<T>): Promise<T> {
     dispatches.push(promise.then(() => {}, () => {}));
@@ -2640,7 +2643,7 @@ function startFixture(t: TestContext, recovery: boolean | "cross-logical" = fals
   const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event); };
   return { ctx, store, manager, hooks, session, opts, start, independent, prompt, answer, refuse, internals, gate, emit,
     joinOnCleanup, countStartPublications, timing: () => contract.timing!, entries: () => entries, report: (message: string) => workerReport(message),
-    ownStep: () => { ownsStep = true; }, step: (label: string) => workerStep?.(label),
+    ownStep: () => { ownsStep = true; }, step: (label: string, longDescription = "") => workerStep?.(label, longDescription),
     includedFailure: (message: string) => { includedOperationFailure ??= message; } };
 }
 
@@ -2914,8 +2917,8 @@ test("saved row context rounds counts and excludes zero and waiting values", () 
   for (const [count, expected] of [[999, "999"], [1000, "1k"], [1499, "1k"], [1500, "2k"], [0, ""], [undefined, ""]] as const) {
     const paint = (displayStatus: "successful" | "waiting") => renderCompactResult("thread", {
       details: { type: "general", displayStatus, usage: { contextTokens: count } },
-    }, { expanded: false }, theme).render(80).map(line => stripTerminalSequences(line).trim());
-    assert.ok(paint("successful").includes(expected ? `general ${expected} context` : "general"));
+    }, { expanded: false, threadDevMode: true }, theme).render(80).map(line => stripTerminalSequences(line).trim());
+    assert.ok(paint("successful").includes(expected ? `general, ${expected} context` : "general"));
     assert.ok(paint("waiting").includes("general"));
     assert.doesNotMatch(paint("waiting").join("\n"), / context/u);
   }
@@ -3617,7 +3620,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   initTheme(undefined, false);
   let now = 0;
   t.mock.method(performance, "now", () => now);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date(2026, 5, 12, 9, 20) });
   const recovery = f.gate();
   const reports = f.countStartPublications();
   attachFixtureTranscript(f);
@@ -3636,7 +3639,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   f.prompt.run = async () => {
     if (f.entries() === 1) {
       const step = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "slate_step",
-        id: stepResult.toolCallId, arguments: { label: "STEP-RECOVERY-LABEL" } }] };
+        id: stepResult.toolCallId, arguments: { label: "STEP-RECOVERY-LABEL", longDescription: "Check the step after recovery." } }] };
       f.session.messages.push(step, stepResult);
       emit({ type: "message_end", message: step });
       emit({ type: "tool_execution_end", toolName: stepResult.toolName, result: stepResult, isError: false });
@@ -3669,7 +3672,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
     f.store, () => f.manager);
   const output = f.joinOnCleanup(Promise.resolve(tool.execute("row", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
   const row = new ToolExecutionComponent("thread", "row", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
-  const facts = () => row.render(80).map(line => stripTerminalSequences(line).trim()).find(line => line.startsWith("general "));
+  const facts = () => row.render(100).map(line => stripTerminalSequences(line).trim()).find(line => line.startsWith("luna-6/max"));
   try {
     const first = await Promise.race([recovery.entered.then(() => "entered backup"), output.then(() => "ended early")]);
     assert.equal(first, "entered backup");
@@ -3680,7 +3683,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
     t.mock.timers.tick(1000);
     row.updateResult({ ...updates.at(-1)!, isError: false }, true);
     assert.match(stripTerminalSequences(row.render(80).join("\n")), /Tool: read/u);
-    assert.equal(facts(), "general luna-6/max $0.0300 31k context");
+    assert.equal(facts(), "luna-6/max, $0.0300, 31k context, started at: 09:20");
     await commands.open("t1");
     await immediate();
     assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
@@ -3688,7 +3691,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   } finally { recovery.release(); }
   const saved = JSON.parse(JSON.stringify(await output));
   row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
-  assert.equal(facts(), "general luna-6/max $0.0600 84k context");
+  assert.equal(facts(), "luna-6/max, $0.0600, 84k context, started at: 09:20, total time: 0:01");
   commands.dialog?.read();
   assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
     "Slate thread t1 | Done | 0:01 | luna-6/max | $0.0600 | 84k context");
@@ -3828,9 +3831,10 @@ for (const [ending, status, cost, quote, failedCount] of [
     const count = fixed || refused || waiting ? failedCount : 84_000;
     const context = count ? "84k context" : "";
     const liveContext = fixed ? "" : context;
+    const wallStart = new Date(2026, 5, 12, 9, 20);
     let now = 2000;
     t.mock.method(performance, "now", () => now);
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: wallStart });
     f.hooks.compress = withCompressor;
     Object.assign(f.ctx.modelRegistry, {
       streamSimple() {
@@ -3901,7 +3905,8 @@ for (const [ending, status, cost, quote, failedCount] of [
         await nextTurn();
         assert.equal(updates.length, 1);
         row.updateResult({ ...updates[0]!, isError: false }, true);
-        assert.deepEqual(lines(), ["t1 Run the task.", "general fixture/off", "⏳ waiting"]);
+        assert.equal((updates[0]?.details as DisplayDetails).displayStartedAt, undefined);
+        assert.deepEqual(lines(), ["t1 Run the task.", "fixture/off", "⏳ waiting"]);
         now = 90_000;
       } else if (!refused) {
         await gate.entered;
@@ -3911,7 +3916,7 @@ for (const [ending, status, cost, quote, failedCount] of [
         const liveCost = ending === "summary" ? "$0.1550" : ending === "fallback" ? "$0.0000" :
           billed || ending === "running cancellation" ? "$0.0100" : undefined;
         assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.",
-          ["general fixture/off", liveCost, liveContext].filter(Boolean).join(" "), "⏳ running"]);
+          ["fixture/off", liveCost, liveContext, "started at: 09:20"].filter(Boolean).join(", "), "⏳ running"]);
         await commands.open("t1");
         await immediate();
         for (const second of [1, 2, 3]) {
@@ -3947,6 +3952,7 @@ for (const [ending, status, cost, quote, failedCount] of [
     const saved = JSON.parse(JSON.stringify(output)) as typeof output;
     const details = saved.details as DisplayDetails;
     const elapsed = refused || waiting ? undefined : withCompressor ? 62_000 : 61_000;
+    assert.equal(details.displayStartedAt, elapsed === undefined ? undefined : +wallStart);
     assert.deepEqual(
       [details.displayFinalTimeMs, details.displayTotalCost, details.displaySelectedModel, details.displaySelectedEffort, details.displaySummary, details.displayContextTokens],
       [elapsed, cost, refused ? undefined : "fixture", refused ? undefined : "off", storedSummary ? "Stored summary." : undefined, count],
@@ -3955,18 +3961,19 @@ for (const [ending, status, cost, quote, failedCount] of [
     const done = firstDone?.details as DisplayDetails | undefined;
     if (!refused && !waiting && ending !== "running cancellation") {
       assert.ok(done);
-      for (const key of ["displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer", "displayContextTokens"]) {
+      for (const key of ["displayStartedAt", "displayFinalTimeMs", "displayTotalCost", "displaySelectedModel", "displaySelectedEffort", "displaySummary", "displayAnswer", "displayContextTokens"]) {
         assert.equal(done[key], details[key], key);
       }
     }
-    const title = refused ? "thread Run the task." : waiting ? "t1 Run the task." :
-      `t1 ${withCompressor ? "1:02" : "1:01"} Run the task.`;
+    const title = refused ? "thread Run the task." : "t1 Run the task.";
+    const times = elapsed === undefined ? [] : ["started at: 09:20", `total time: ${finalTime}`];
     const resultStatus = status === "successful" ? "✓ successful" : `✗ ${status}`;
     const checkRow = (expanded: boolean) => {
       row.setExpanded(expanded);
       const view = lines();
-      assert.deepEqual(view.slice(0, refused ? 2 : 3), [title,
-        ...(!refused ? [["general fixture/off", cost, context].filter(Boolean).join(" ")] : []), resultStatus]);
+      const caption = expanded ? [f.opts.longDescription] : [];
+      assert.deepEqual(view.slice(0, (refused ? 2 : 3) + caption.length), [title, ...caption,
+        ...(!refused ? [["fixture/off", cost, context, ...times].filter(Boolean).join(", ")] : []), resultStatus]);
       assert.deepEqual(view.filter(line => line.includes("Run the task.")), [title]);
       assert.deepEqual(view.filter(line => line.startsWith("│")), expanded && quote ? [quote] : []);
       assert.equal(view.includes("Last complete report or last worker text:"), expanded && quote === "│Worker answer.");
@@ -4014,7 +4021,9 @@ for (const [ending, status, cost, quote, failedCount] of [
 test("thread rows report a real wait and restore the saved description", { timeout: 3_000 }, async (t) => {
   const f = startFixture(t);
   let now = 2000;
+  const wallBase = +new Date(2026, 5, 12, 9, 20);
   t.mock.method(performance, "now", () => now);
+  t.mock.method(Date, "now", () => wallBase + now);
   f.prompt.run = async () => { now += 1000; f.answer("worker output"); };
   for (const full of [false, true]) {
     initTheme(undefined, false);
@@ -4022,6 +4031,7 @@ test("thread rows report a real wait and restore the saved description", { timeo
     registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, f.store, () => f.manager);
     const updates: Array<Parameters<NonNullable<Parameters<typeof tool.execute>[3]>>[0]> = [];
     if (full) await f.internals.semaphore.acquire();
+    const expectedStart = Date.now() + (full ? 5000 : 0);
     const action = f.joinOnCleanup(Promise.resolve(tool.execute("call", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
     if (full) {
       try {
@@ -4033,10 +4043,11 @@ test("thread rows report a real wait and restore the saved description", { timeo
     const result = await action;
     assert.notEqual(result.isError, true);
     assert.equal((result.details as DisplayDetails).displayFinalTimeMs, 1000);
+    assert.equal((result.details as DisplayDetails).displayStartedAt, expectedStart);
     const finished = new ToolExecutionComponent("thread", "call", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
     finished.updateResult({ ...result, isError: false }, false);
     assert.equal(stripTerminalSequences(finished.render(120).find(line => line.includes("Run the task.")) ?? "").trim(),
-      `${full ? "t2" : "t1"} 0:01 Run the task.`);
+      `${full ? "t2" : "t1"} Run the task.`);
     const status = (update: typeof updates[number]) => (update.details as { displayStatus?: string }).displayStatus;
     assert.equal(status(updates[0]!), full ? "waiting" : "running");
     assert.equal(updates.map(status).includes("waiting"), full);
@@ -4565,6 +4576,8 @@ for (const ending of ["plain", "retained work", "save", "episode store", "teardo
 
 for (const ending of ["startup", "partial", "separate failure", "worker error", "storage"] as const) {
   test(`thread row retains its selected status after ${ending}`, { timeout: 3_000 }, async (t) => {
+    t.mock.method(performance, "now", () => 0);
+    t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 5, 12, 9, 20) });
     const stop = new AbortController();
     const f = startFixture(t, false, undefined, 1, (_kind, data) => {
       if (ending === "storage" && (data as { threads: ThreadRecord[] }).threads[0]?.status === "successful") throw new Error("store fixture");
@@ -4603,7 +4616,7 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
         assert.ok(view.map(line => line.trim()).join(" ").includes(fullReason.slice(0, -zeroTime.length)));
       }
       if (ending === "storage" && expanded) {
-        assert.equal(view[0]!.trim(), "general fixture/off");
+        assert.equal(view[0]!.trim(), "fixture/off, started at: 09:20, total time: 0:00");
         assert.doesNotMatch(view.join("\n"), /thread ID:|episode ID:|total cost:/u);
         assert.match(view.join("\n"), /completed tool calls failed: read/u);
       }
@@ -4611,12 +4624,13 @@ for (const ending of ["startup", "partial", "separate failure", "worker error", 
   });
 }
 
-test("live steps use the row timer, normalize labels, and disappear at the end", { timeout: 3000 }, async t => {
+test("live steps record acceptance time, including repeats, and ignore blank labels", { timeout: 3000 }, async t => {
   const f = startFixture(t);
   const held = f.gate();
+  const wallStart = new Date(2026, 5, 12, 9, 20, 59, 500);
   let now = 0;
   t.mock.method(performance, "now", () => now);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: wallStart });
   f.ownStep();
   f.prompt.run = async () => {
     f.step(` \t\x1b\u200b\n${"🧪".repeat(119)} x${"x".repeat(100_000)}`);
@@ -4633,12 +4647,13 @@ test("live steps use the row timer, normalize labels, and disappear at the end",
   const first = "🧪".repeat(119);
   now += 1000;
   t.mock.timers.tick(1000);
-  assert.partialDeepStrictEqual(updates[1]?.details, { displayStep: first, lines: [], displayPreview: "", displayActivity: "" });
+  assert.partialDeepStrictEqual(updates[1]?.details,
+    { displayStep: first, displayLastStepAt: +wallStart, lines: [], displayPreview: "", displayActivity: "" });
   f.step("\x1b\u200d\u034f\u2800\u0300");
   now += 1000;
   t.mock.timers.tick(1000);
   assert.equal(updates.length, 2);
-  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: first });
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: first, displayLastStepAt: +wallStart });
   initTheme(undefined, false);
   for (const expanded of [false, true]) {
     const row = new ToolExecutionComponent("thread", "run", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
@@ -4646,22 +4661,38 @@ test("live steps use the row timer, normalize labels, and disappear at the end",
     row.updateResult({ ...updates[1]!, isError: false }, true);
     const lines = row.render(300).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
     assert.equal(lines[0], "t1 Run the task.");
-    assert.equal(lines[1], `Step: ${first}`);
-    assert.equal(lines[2], "general fixture/off");
-    assert.equal(lines[3], "⏳ running");
+    const start = expanded ? 2 : 1;
+    if (expanded) assert.equal(lines[1], f.opts.longDescription);
+    assert.equal(lines[start], `Step: ${first}`);
+    assert.equal(lines[start + 1], "fixture/off, started at: 09:20, last step at: 09:20");
+    assert.equal(lines[start + 2], "⏳ running");
   }
-  f.step("Read\nfiles");
+  f.step("Read\nfiles", "First explanation");
+  const firstRead = Date.now();
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLongStep: "First explanation", displayLastStepAt: firstRead });
+  now += 200;
+  t.mock.timers.tick(200);
+  f.step("Read files", "🧪".repeat(1001));
+  const repeatedRead = Date.now();
+  assert.equal(repeatedRead, firstRead + 200);
   f.step("\u200b".repeat(100_000) + "not scanned");
-  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files" });
+  assert.equal(updates.length, 3);
+  now += 800;
+  t.mock.timers.tick(800);
+  assert.equal(updates.length, 4);
+  assert.partialDeepStrictEqual(updates.at(-1)?.details, { displayStep: "Read files", displayLongStep: "🧪".repeat(1000), displayLastStepAt: repeatedRead });
+  f.step("Read files", " \t\n");
   now += 1000;
   t.mock.timers.tick(1000);
-  assert.equal(updates.length, 3);
+  assert.equal((updates.at(-1)?.details as { displayLongStep?: string }).displayLongStep, undefined);
   f.step("a pending step");
   held.release();
   const finished = await run;
-  assert.equal(Object.hasOwn(finished.details as object, "displayStep"), false);
-  assert.equal(Object.hasOwn(updates.at(-1)?.details as object, "displayStep"), false);
-  assert.equal(updates.length, 5);
+  for (const details of [finished.details, updates.at(-1)?.details]) {
+    assert.equal(Object.hasOwn(details as object, "displayStep"), false);
+    assert.equal(Object.hasOwn(details as object, "displayLastStepAt"), false);
+  }
+  assert.equal(updates.length, 6);
 });
 
 for (const outcome of ["stop", "empty success", "provider error", "extension"] as const) {
@@ -6858,4 +6889,34 @@ test("caller cancellation with only invalid tool cost keeps its warning", { time
   assert.equal(result.episode.status, "failed");
   assert.equal(result.episode.toolCostUsd, undefined);
   assert.match(result.warnings.join("\n"), /ignored invalid worker tool cost/);
+});
+
+test("thread descriptions are required and checked before dispatch", async () => {
+  let tool!: ToolDefinition;
+  const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
+  registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI,
+    store, () => { throw new Error("Invalid descriptions must not reach dispatch"); });
+  const valid = { timeLimitMinutes: 30, type: "general", task: "Work", model: "fixture", reason: "test",
+    description: "🧪".repeat(200), longDescription: "🧪".repeat(1000) };
+  assert.ok(Check(tool.parameters, valid));
+  for (const [field, limit] of [["description", 200], ["longDescription", 1000]] as const) {
+    const missing: Record<string, unknown> = { ...valid };
+    delete missing[field];
+    const blank = ["", " \t\n\u200b"].map(value => ({ ...valid, [field]: value }));
+    const invalid = ["🧪".repeat(limit + 1), 123, null].map(value => ({ ...valid, [field]: value }));
+    for (const input of [missing, ...invalid]) {
+      assert.equal(Check(tool.parameters, input), false);
+      assert.ok(Errors(tool.parameters, input).some(error => error.instancePath === `/${field}` || error.message?.includes(field)), field);
+    }
+    for (const input of blank) assert.ok(Check(tool.parameters, input));
+    for (const input of [...blank, ...invalid]) {
+      assert.throws(() => tool.prepareArguments?.(input), new RegExp(field + " must be visible text"));
+    }
+    for (const input of [missing, ...blank, ...invalid]) {
+      const result = await tool.execute("invalid", input, undefined, undefined, {} as ExtensionToolContext);
+      assert.equal(result.isError, true);
+      assert.match(JSON.stringify(result.content), new RegExp(field + " must be visible text"));
+    }
+  }
+  assert.equal(store.threads.size, 0);
 });

@@ -64,7 +64,11 @@ export function renderThreadPanel(state: ThreadOccupancy, now: number, width: nu
 	if (width < 1 || lineLimit < 1) return [];
 	const lines = renderPanelContent(state, now, width, lineLimit, dim, targets);
 	while (lines.length < lineLimit) lines.push("");
-	if (rows >= 6) lines.push(border("─".repeat(width)));
+	if (rows >= 6) {
+		const hint = "Click a thread row outside [transcript] for long descriptions";
+		lines.push(width < 67 ? border("─".repeat(width)) :
+			border("─".repeat(width - hint.length - 4)) + " " + dim(hint) + " " + border("──"));
+	}
 	return lines;
 }
 

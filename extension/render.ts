@@ -1,7 +1,7 @@
 /** Terminal rows for orchestration tools. Display protection leaves tool evidence intact. */
 
 import { Text, sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth, type TuiMouseEvent, type Component } from "@earendil-works/pi-tui";
-import { displayLabel, isThreadType, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
+import { displayLabel, isThreadType, MAX_LONG_DESCRIPTION_CHARACTERS, MAX_STEP_CHARACTERS, renderThreadId, threadDescription } from "./state.ts";
 import { RECORD_WRITE_REASONS } from "./record-admission.ts";
 import { RESEARCH_LOG_NAME, STATUS_NAME, trackIdentifier, trackLogName } from "./record-names.ts";
 
@@ -35,6 +35,7 @@ export interface DisplayDetails {
 	warnings?: readonly string[];
 	displayActivity?: string;
 	displayStep?: string;
+	displayLongStep?: string;
 	displayFailure?: string;
 	displayFailureReason?: string;
 	displayWarning?: boolean;
@@ -48,6 +49,8 @@ export interface DisplayDetails {
 	displaySelectedEffort?: string;
 	displayTotalCost?: string;
 	displayContextTokens?: number;
+	displayStartedAt?: number;
+	displayLastStepAt?: number;
 	displayFinalTimeMs?: number;
 	displaySummary?: string;
 	count?: number;
@@ -64,6 +67,46 @@ function validDetails(value: unknown): boolean {
 		&& (d.lines === undefined || Array.isArray(d.lines))
 		&& (d.warnings === undefined || (Array.isArray(d.warnings) && d.warnings.every((item) => typeof item === "string")))
 		&& ["count", "failedCount"].every((key) => d[key] === undefined || (typeof d[key] === "number" && Number.isSafeInteger(d[key]) && d[key] >= 0));
+}
+
+// Keep the text of a control string if it has no terminator.
+export function withoutSequences(text: string): string {
+	const pieces: string[] = [];
+	let start = 0;
+	for (let i = 0; i < text.length;) {
+		const code = text.charCodeAt(i);
+		const esc = code === 0x1b;
+		if (!esc && (code < 0x90 || code > 0x9f)) { i++; continue; }
+		const next = text.charAt(i + 1);
+		const osc = code === 0x9d || (esc && next === "]");
+		const controlString = osc || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f ||
+			(esc && (next === "P" || next === "X" || next === "^" || next === "_"));
+		const csi = code === 0x9b || (esc && next === "[");
+		if (!esc && !controlString && !csi) { i++; continue; }
+		pieces.push(text.slice(start, i));
+		const begin = i + (esc && (controlString || csi) ? 2 : 1);
+		let j = begin;
+		let end = i + 1;
+		if (controlString) {
+			for (; j < text.length; j++) {
+				const ch = text.charCodeAt(j);
+				if (ch === 0x9c || (osc && ch === 7)) { end = j + 1; break; }
+				if (ch === 0x1b) {
+					if (text.charAt(j + 1) === "\\") end = j + 2;
+					break;
+				}
+				if (ch === 0x90 || ch === 0x98 || ch === 0x9b || ch === 0x9d || ch === 0x9e || ch === 0x9f) break;
+			}
+		} else {
+			if (csi) while (text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
+			while (text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
+			const ch = text.charCodeAt(j);
+			if (ch >= (csi ? 0x40 : 0x30) && ch <= 0x7e) end = j + 1;
+		}
+		start = end;
+		i = Math.max(j, end);
+	}
+	return pieces.length ? pieces.join("") + text.slice(start) : text;
 }
 
 /** Remove control characters individually so removal cannot assemble an escape. */
@@ -242,6 +285,18 @@ class RowText extends Text {
 	}
 }
 
+export function longDescriptionText(value: unknown): string {
+	return typeof value === "string"
+		? displayLabel(protectDisplay(withoutSequences(value).replace(/\r\n|[\v\f\u0085]/gu, " "), true), MAX_LONG_DESCRIPTION_CHARACTERS)
+		: "";
+}
+
+export function descriptionParagraph(text: string, width: number): string[] {
+	if (!text || width < 1) return [];
+	if (width <= 2) return [" ".repeat(width)];
+	return new Text(text, 0, 0).render(width - 2).flatMap(line => fitRowLine(line, width, "  "));
+}
+
 function failedDisplay(tool: string, theme: ThemeLike): Text {
 	return new RowText(theme.fg("error", `✗ ${tool}: invalid display data`));
 }
@@ -311,7 +366,7 @@ function longThreadRow(details: DisplayDetails, status: string, title: string, e
 	return new ThreadRow(title, reasons.join("\n"), marked, summary, warnings);
 }
 
-function readLabelField(data: Record<string, unknown>, key: "description" | "name"): unknown {
+function readLabelField(data: Record<string, unknown>, key: "description" | "longDescription" | "name"): unknown {
 	try { return data[key]; } catch { return undefined; }
 }
 
@@ -338,25 +393,55 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 
 type ThreadRowState = { title?: string };
 
-function threadTitle(details: Record<string, unknown>, args: unknown, finished: boolean, theme: ThemeLike): string | undefined {
-	const id = renderThreadId(details.threadId);
-	if (!id) return undefined;
+function threadTitle(id: string, details: Record<string, unknown>, args: unknown, theme: ThemeLike): string {
 	const data = object(args);
 	const label = threadDescription(readLabelField(data, "description")) ||
 		short(readLabelField(data, "name"), 60) || short(details.threadName, 60);
-	const elapsed = details.displayFinalTimeMs;
-	const time = finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
-		? formatThreadTime(elapsed) : "";
-	return [theme.fg("toolTitle", theme.bold(id)), time, label].filter(Boolean).join(" ");
+	return [theme.fg("toolTitle", theme.bold(id)), label].filter(Boolean).join(" ");
 }
 
-function threadFacts(details: Record<string, unknown>, waiting: boolean): string {
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+
+function localDate(date: Date): string {
+	return `${String(date.getFullYear()).padStart(4, "0")}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
+}
+
+function savedClockTime(value: unknown): Date | undefined {
+	if (typeof value !== "number" || value < 0) return undefined;
+	const date = new Date(value);
+	return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function clockTime(label: string, time: Date | undefined, today: string): string {
+	if (!time) return "";
+	const date = localDate(time);
+	return `${label}: ${date === today ? "" : date + " "}${twoDigits(time.getHours())}:${twoDigits(time.getMinutes())}`;
+}
+
+function datedRow(build: (today: string) => Text): Component {
+	let today = localDate(new Date());
+	let row = build(today);
+	return {
+		invalidate() { row.invalidate(); },
+		render(width: number) {
+			// Refresh the row and its wrapped lines when the local date changes.
+			const date = localDate(new Date());
+			if (date !== today) {
+				row = build(date);
+				today = date;
+			}
+			return row.render(width);
+		},
+	};
+}
+
+function threadFacts(details: Record<string, unknown>, waiting: boolean, showType: boolean): string[] {
 	const model = formatThreadModel(details.displaySelectedModel, details.displaySelectedEffort);
 	const saved = short(details.displayTotalCost);
 	const amount = waiting || saved === "≥$0.0000" ? "" : saved.replace(/^≥/u, "");
 	const context = waiting ? "" : formatThreadContext(details.displayContextTokens ?? object(details.usage).contextTokens);
-	const type = isThreadType(details.type) ? details.type : "";
-	return [type, model, amount, context].filter(Boolean).join(" ");
+	const type = showType && isThreadType(details.type) ? details.type : "";
+	return [type, model, amount, context];
 }
 
 export function renderCompactResult(
@@ -390,18 +475,32 @@ export function renderCompactResult(
 			tool === "thread" ? `${indicator} ${status}` : `${indicator} ${tool} ${status}`) : tool === "thread" ? "" : tool;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
 		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
-		if (tool === "thread") {
-			const facts = threadFacts(details, status === "waiting");
-			text = [step && `Step: ${step}`, facts && theme.fg("muted", facts), text].filter(Boolean).join("\n");
-			if (rowState) rowState.title = threadTitle(details, context?.args, failed || status === "successful" || details.done === true, theme);
-		}
-		const withLabel = (row: Text) => {
+		const threadRow = (build: (body: string) => Text) => {
 			const id = details.threadId;
-			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
-				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
+			const titleId = renderThreadId(id);
+			if (rowState && titleId) rowState.title = threadTitle(titleId, details, context?.args, theme);
+			const waiting = status === "waiting";
+			const items = threadFacts(details, waiting, options.threadDevMode === true);
+			const start = waiting ? undefined : savedClockTime(details.displayStartedAt);
+			const lastStep = step ? savedClockTime(details.displayLastStepAt) : undefined;
+			const elapsed = details.displayFinalTimeMs;
+			const finished = !waiting && (failed || status === "successful" || details.done === true);
+			const total = titleId && finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
+				? `total time: ${formatThreadTime(elapsed)}` : "";
+			const threadText = expanded ? longDescriptionText(readLabelField(object(context?.args), "longDescription")) : "";
+			const stepText = expanded && step ? longDescriptionText(details.displayLongStep) : "";
+			const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
+			const buildRow = (today: string) => {
+				const facts = [...items, clockTime("started at", start, today),
+					clockTime("last step at", lastStep, today) || total].filter(Boolean).join(", ");
+				return build([facts && theme.fg("muted", facts), text].filter(Boolean).join("\n"));
+			};
+			const row = start || lastStep ? datedRow(buildRow) : buildRow("");
+			return transcriptRow(row, threadText, stepRow, stepText,
+				typeof id === "string" && titleId ? { id, owner: context?.state } : undefined, transcript, theme);
 		};
 		if (expanded && tool === "thread") {
-			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
+			return threadRow(body => longThreadRow(details as DisplayDetails, status, body, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
 		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
@@ -433,7 +532,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return withLabel(new RowText(text, tool === "thread"));
+		return tool === "thread" ? threadRow(body => new RowText(body, true)) : new RowText(text);
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -572,34 +671,34 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 		visible && click && paintedLine ? { visible, click, paintedLine } : undefined);
 }
 
-function transcriptRow(row: Text, step: string, id: string, owner: object,
-	{ visible, click, paintedLine }: TranscriptRowInput, theme: ThemeLike): Component {
-	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
-	let cached: { source: readonly string[]; lines: string[] } | undefined;
-	const fits = (width: number) => visible() && width >= TRANSCRIPT_LABEL.length;
+function transcriptRow(row: Component, threadText: string, stepRow: RowText | undefined, stepText: string,
+	link: { id: string; owner?: object } | undefined, transcript: TranscriptRowInput | undefined, theme: ThemeLike): Component {
+	let cached: { width: number; source: readonly string[]; linked: boolean; lines: string[] } | undefined;
+	const fits = (width: number) => !!link?.owner && !!transcript?.visible() && width >= TRANSCRIPT_LABEL.length;
 	return {
-		invalidate() { row.invalidate(); cached = undefined; },
+		invalidate() { row.invalidate(); stepRow?.invalidate(); cached = undefined; },
 		render(width: number) {
 			const source = row.render(width);
-			if (!fits(width)) return source;
-			if (cached?.source !== source) {
-				const labelRow = stepRow?.render(width).length ?? 0;
-				const label = theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`);
-				cached = { source, lines: [...source.slice(0, labelRow), label, ...source.slice(labelRow)] };
+			const linked = fits(width);
+			if (!cached || cached.width !== width || cached.source !== source || cached.linked !== linked) {
+				const label = linked ? [theme.fg("mdLink", `\x1b[4m${TRANSCRIPT_LABEL}\x1b[24m`)] : [];
+				cached = { width, source, linked, lines: [...descriptionParagraph(threadText, width),
+					...(stepRow?.render(width) ?? []), ...descriptionParagraph(stepText, width), ...label, ...source] };
 			}
 			return cached.lines;
 		},
 		handleMouse(event: TuiMouseEvent) {
+			if (!transcript || !link?.owner) return;
 			let hit = false;
 			if ((event.type === "press" || event.type === "click") && fits(event.width) &&
 				event.x >= 0 && event.x < TRANSCRIPT_LABEL.length) {
-				const line = paintedLine(event.screenY);
+				const line = transcript.paintedLine(event.screenY);
 				if (line !== undefined) {
 					const start = event.screenX - event.x;
 					hit = stripTerminalSequences(sliceByColumn(line, start, TRANSCRIPT_LABEL.length, true)) === TRANSCRIPT_LABEL;
 				}
 			}
-			return click(event, owner, hit ? id : undefined);
+			return transcript.click(event, link.owner, hit ? link.id : undefined);
 		},
 	};
 }
@@ -609,6 +708,7 @@ export class ActionDisplayProgress {
 	status?: RowStatus;
 	statusReason?: string;
 	step?: string;
+	longStep?: string;
 	activity = "";
 	failure = "";
 	warning = false;
@@ -622,6 +722,8 @@ export class ActionDisplayProgress {
 	private readonly model?: string;
 	private readonly effort?: string;
 	started?: number;
+	startedAt?: number;
+	lastStepAt?: number;
 	finalTimeMs?: number;
 	costUsd?: number;
 	contextTokens?: number;
@@ -673,12 +775,14 @@ export class ActionDisplayProgress {
 		}
 	}
 	details(live = false): DisplayDetails {
-		return { ...(live && this.step ? { displayStep: this.step } : {}), ...(this.status === undefined ? {} : { displayStatus: this.status }),
+		return { ...(live && this.step ? { displayStep: this.step, displayLongStep: this.longStep, displayLastStepAt: this.lastStepAt } : {}),
+			...(this.status === undefined ? {} : { displayStatus: this.status }),
 			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
 			...(this.reason === undefined ? {} : { displayReason: this.reason }),
 			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),
 			...(this.model === undefined ? {} : { displaySelectedModel: this.model }),
 			...(this.effort === undefined ? {} : { displaySelectedEffort: this.effort }),
+			...(this.startedAt === undefined ? {} : { displayStartedAt: this.startedAt }),
 			...(this.finalTimeMs === undefined ? {} : { displayFinalTimeMs: this.finalTimeMs }),
 			...(this.costUsd === undefined ? {} : { displayTotalCost: formatThreadCost(this.costUsd) }),
 			...(this.contextTokens === undefined ? {} : { displayContextTokens: this.contextTokens }),

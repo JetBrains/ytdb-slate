@@ -149,13 +149,15 @@ reminder fires. Later requests resend it with the rest of the conversation.
 ## What always-loaded tool definitions cost the budget
 
 The registered `thread` tool description is 973 UTF-8 bytes. Its serialized
-parameter schema is 2,423 bytes from `JSON.stringify(parameters)`. The schema
-requires a logical `model`, a `reason` and a task `description` for the user.
-The description has a 200-character limit. The schema includes the bounded `context` list,
+parameter schema is 3,606 bytes from `JSON.stringify(parameters)`. The schema
+requires a logical `model`, a `reason`, a `timeLimitMinutes` value and two descriptions for the user.
+The `description` limit is 200 characters. The `longDescription` limit is 1,000 characters. The schema includes the bounded `context` list,
 the optional implementer `trackNumber` with canonical dotted identifiers,
 the built-in `reviewPerspectives` list, and the 200-character reason limit.
-The two values total 3,396 bytes before provider
+The two values total 4,579 bytes before provider
 framing. The figure excludes the tool name, prompt text, and outer serialization.
+Slate’s `slate_step` description is 177 bytes and its serialized parameter schema is 1,344 bytes.
+Together they use 1,521 bytes before provider framing.
 
 ## Compaction policy
 
@@ -307,16 +309,15 @@ per-turn doctrine.
 | Worker preamble form | UTF-8 bytes | Increase from base |
 | --- | ---: | ---: |
 | Base | 1,942 | — |
-| Base + complete writing guidance | 3,104 | 1,162 |
+| Base + complete writing guidance | 3,583 | 1,641 |
 | Base + reviewer charter | 4,097 | 2,155 |
-| Base + short writing guidance + reviewer charter | 4,641 | 2,699 |
+| Base + complete writing guidance + reviewer charter | 5,738 | 3,796 |
 
 The preamble explains that the harness runs calls issued in one turn at the
 same time. It also explains that cumulative token cost grows with the square of
 the number of turns because each turn resends the conversation history.
 
-The writing guidance is 1,161 bytes. This complete form includes the design-scope exception.
-Short review writing guidance is 543 bytes.
+The writing guidance is 1,640 bytes. It includes the design-scope exception and 447 bytes of description rules.
 The reviewer charter constant is 2,154 bytes.
 The writing addendum needs one separating space. The reviewer charter addendum
 needs one separating newline. The current text uses UTF-8 punctuation, so byte
@@ -324,7 +325,7 @@ and character counts can differ.
 These figures measure the preamble in the worker system prompt.
 Slate assembles it once per session. Each ordinary worker request includes it.
 For example, a worker with full guidance that reads a file and then answers
-carries the 1,162-byte addition in both requests. The 2,324-byte total measures
+carries the 1,641-byte addition in both requests. The 3,282-byte total measures
 logical request content, not billed input.
 
 ### Change-folder guidance
@@ -345,8 +346,8 @@ Portable review sizes omit the installed documentation directory prefix and keep
 | No-change hidden action message | 0 | 0 | 0 | 0 |
 
 The message includes both final line feeds. System blocks have no final line feed.
-Open-change record-writing system totals are 3,226 or 4,388 bytes without or with writing guidance.
-Open-change review system totals (portable) are 4,794 or 5,338 bytes without or with writing guidance.
+Open-change record-writing system totals are 3,226 or 4,867 bytes without or with writing guidance.
+Open-change review system totals (portable) are 4,794 or 6,435 bytes without or with writing guidance.
 These totals exclude selected review guidance, prompt documents, base Pi text, and provider framing.
 
 The parent-session cache key stays unchanged.
@@ -379,7 +380,7 @@ The count excludes the original task and its separating newlines.
 | Writing guidance | System preamble bytes | Task guidance bytes, no source / source | Sum, no source / source |
 | --- | ---: | ---: | ---: |
 | Off | 1,942 | 1,926 / 2,480 | 3,868 / 4,422 |
-| On | 3,104 | 1,926 / 2,480 | 5,030 / 5,584 |
+| On | 3,583 | 1,926 / 2,480 | 5,509 / 6,063 |
 
 The sums exclude message and provider framing.
 They do not join the preamble and task as one system block.
@@ -393,7 +394,7 @@ and context overflow behavior. `model-routing.md` documents logical selection,
 validation, and recovery.
 
 Slate queues one hidden tool reminder per eligible tool round. When writing
-is due and permitted, the same reminder adds the role's writing guidance.
+is due and permitted, the same reminder adds the full worker writing guidance.
 Use pi 1.11.0 to reproduce these UTF-8 byte counts.
 The table includes the step sentence.
 When a worker extension owns the step tool name, each size is 85 bytes smaller.
@@ -402,20 +403,18 @@ An announcement from Slate's step tool alone sends no reminder.
 | Worker reminder form | Content | Converted without timestamp | Provider-facing object | Saved JSON Lines record |
 | --- | ---: | ---: | ---: | ---: |
 | Tools only | 415 | 468 | 494 | 584 |
-| Tools with full writing guidance | 1,578 | 1,648 | 1,674 | 1,764 |
-| Tools with short writing guidance | 960 | 1,015 | 1,041 | 1,131 |
+| Tools with full writing guidance | 2,057 | 2,129 | 2,155 | 2,245 |
 
-The standalone writing form includes its header. It uses 1,180 bytes for
-the full form and 562 for the short form. Slate caps it at 1,180 content bytes
+The standalone writing form includes its header. It uses 1,659 bytes. Slate caps it at 1,659 content bytes
 with no reserve. The combined reminder keeps the tools opening and replaces
-the writing header with two line feeds. This adds 1,163 or 545 content bytes.
+the writing header with two line feeds. This adds 1,642 content bytes.
 Slate checks the increment against the same cap. The cap does not cover tools
 text or serialization.
 
 Pi converts each reminder to a user message with one text part. The
 provider-facing figure includes the timestamp. The saved record includes
 two eight-character identifiers, a timestamp and the final line feed.
-Escaped line feeds make the serialized increase 1,180 or 547 bytes per
+Escaped line feeds make the serialized increase 1,661 bytes per
 appearance. The figures measure compact JavaScript Object Notation (JSON).
 They include no installed path. They do not measure network bytes or tokens.
 
@@ -654,7 +653,7 @@ Phases 5 and 6 add 117 bytes to each maximum limit.
 The review document reflow approval sets 66 growth ceilings to measured values after removing the prior review text measurement change.
 The table shows the full measured sizes.
 The review document reflow approval permits no other increase.
-Ordinary research with publishing off measures 94,390 required and 181,614 maximum bytes.
+Ordinary research with publishing off measures 94,390 required and 181,490 maximum bytes.
 Its limits are 94,390 required and 181,614 maximum bytes.
 Each phase row and session read has separate required and maximum growth ceilings.
 Each growth ceiling equals the approved byte measurement for that read.
@@ -765,42 +764,42 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 
 | Phase | Publishing | Plan | Required bytes | Estimated tokens | Byte limit | Token limit | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1. Research | off | ordinary | 94390 | 23598 | 94390 | 23598 | 181614 | 45404 | 181614 | 45404 |
-| 1. Research | off | nested | 109703 | 27426 | 130031 | 32508 | 196927 | 49232 | 233984 | 58496 |
-| 1. Research | on | ordinary | 105902 | 26476 | 105902 | 26476 | 193126 | 48282 | 193126 | 48282 |
-| 1. Research | on | nested | 121215 | 30304 | 146875 | 36719 | 208439 | 52110 | 250828 | 62707 |
-| 2. Risk assessment | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217723 | 54431 | 217723 | 54431 |
-| 2. Risk assessment | off | nested | 145812 | 36453 | 168576 | 42144 | 233036 | 58259 | 242768 | 60692 |
-| 2. Risk assessment | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229235 | 57309 | 229235 | 57309 |
-| 2. Risk assessment | on | nested | 157324 | 39331 | 185420 | 46355 | 244548 | 61137 | 259612 | 64903 |
-| 3. Design validation | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217723 | 54431 | 217723 | 54431 |
-| 3. Design validation | off | nested | 145812 | 36453 | 168576 | 42144 | 233036 | 58259 | 242768 | 60692 |
-| 3. Design validation | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229235 | 57309 | 229235 | 57309 |
-| 3. Design validation | on | nested | 157324 | 39331 | 185420 | 46355 | 244548 | 61137 | 259612 | 64903 |
-| 4. Focus reconfirmation | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217723 | 54431 | 217723 | 54431 |
-| 4. Focus reconfirmation | off | nested | 145812 | 36453 | 168576 | 42144 | 233036 | 58259 | 242768 | 60692 |
-| 4. Focus reconfirmation | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229235 | 57309 | 229235 | 57309 |
-| 4. Focus reconfirmation | on | nested | 157324 | 39331 | 185420 | 46355 | 244548 | 61137 | 259612 | 64903 |
-| 5. Adversarial design review | off | ordinary | 154663 | 38666 | 154663 | 38666 | 269770 | 67443 | 269770 | 67443 |
-| 5. Adversarial design review | off | nested | 169976 | 42494 | 192928 | 48232 | 285083 | 71271 | 296293 | 74074 |
-| 5. Adversarial design review | on | ordinary | 166175 | 41544 | 166175 | 41544 | 281282 | 70321 | 281282 | 70321 |
-| 5. Adversarial design review | on | nested | 181488 | 45372 | 209772 | 52443 | 296595 | 74149 | 313137 | 78285 |
-| 6. Final design approval | off | ordinary | 154663 | 38666 | 154663 | 38666 | 269770 | 67443 | 269770 | 67443 |
-| 6. Final design approval | off | nested | 169976 | 42494 | 192928 | 48232 | 285083 | 71271 | 296293 | 74074 |
-| 6. Final design approval | on | ordinary | 166175 | 41544 | 166175 | 41544 | 281282 | 70321 | 281282 | 70321 |
-| 6. Final design approval | on | nested | 181488 | 45372 | 209772 | 52443 | 296595 | 74149 | 313137 | 78285 |
-| 7. Track loop | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297660 | 74415 | 309373 | 77344 |
-| 7. Track loop | off | nested | 194539 | 48635 | 217559 | 54390 | 297660 | 74415 | 309373 | 77344 |
-| 7. Track loop | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309172 | 77293 | 326218 | 81555 |
-| 7. Track loop | on | nested | 206051 | 51513 | 234403 | 58601 | 309172 | 77293 | 326218 | 81555 |
-| 8. Final acceptance | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297660 | 74415 | 309373 | 77344 |
-| 8. Final acceptance | off | nested | 194539 | 48635 | 217559 | 54390 | 297660 | 74415 | 309373 | 77344 |
-| 8. Final acceptance | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309172 | 77293 | 326218 | 81555 |
-| 8. Final acceptance | on | nested | 206051 | 51513 | 234403 | 58601 | 309172 | 77293 | 326218 | 81555 |
-| 9. Delivery | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297660 | 74415 | 309373 | 77344 |
-| 9. Delivery | off | nested | 194539 | 48635 | 217559 | 54390 | 297660 | 74415 | 309373 | 77344 |
-| 9. Delivery | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309172 | 77293 | 326218 | 81555 |
-| 9. Delivery | on | nested | 206051 | 51513 | 234403 | 58601 | 309172 | 77293 | 326218 | 81555 |
+| 1. Research | off | ordinary | 94390 | 23598 | 94390 | 23598 | 181490 | 45373 | 181614 | 45404 |
+| 1. Research | off | nested | 109703 | 27426 | 130031 | 32508 | 196803 | 49201 | 233984 | 58496 |
+| 1. Research | on | ordinary | 105902 | 26476 | 105902 | 26476 | 193002 | 48251 | 193126 | 48282 |
+| 1. Research | on | nested | 121215 | 30304 | 146875 | 36719 | 208315 | 52079 | 250828 | 62707 |
+| 2. Risk assessment | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217599 | 54400 | 217723 | 54431 |
+| 2. Risk assessment | off | nested | 145812 | 36453 | 168576 | 42144 | 232912 | 58228 | 242768 | 60692 |
+| 2. Risk assessment | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229111 | 57278 | 229235 | 57309 |
+| 2. Risk assessment | on | nested | 157324 | 39331 | 185420 | 46355 | 244424 | 61106 | 259612 | 64903 |
+| 3. Design validation | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217599 | 54400 | 217723 | 54431 |
+| 3. Design validation | off | nested | 145812 | 36453 | 168576 | 42144 | 232912 | 58228 | 242768 | 60692 |
+| 3. Design validation | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229111 | 57278 | 229235 | 57309 |
+| 3. Design validation | on | nested | 157324 | 39331 | 185420 | 46355 | 244424 | 61106 | 259612 | 64903 |
+| 4. Focus reconfirmation | off | ordinary | 130499 | 32625 | 130499 | 32625 | 217599 | 54400 | 217723 | 54431 |
+| 4. Focus reconfirmation | off | nested | 145812 | 36453 | 168576 | 42144 | 232912 | 58228 | 242768 | 60692 |
+| 4. Focus reconfirmation | on | ordinary | 142011 | 35503 | 142011 | 35503 | 229111 | 57278 | 229235 | 57309 |
+| 4. Focus reconfirmation | on | nested | 157324 | 39331 | 185420 | 46355 | 244424 | 61106 | 259612 | 64903 |
+| 5. Adversarial design review | off | ordinary | 154663 | 38666 | 154663 | 38666 | 269646 | 67412 | 269770 | 67443 |
+| 5. Adversarial design review | off | nested | 169976 | 42494 | 192928 | 48232 | 284959 | 71240 | 296293 | 74074 |
+| 5. Adversarial design review | on | ordinary | 166175 | 41544 | 166175 | 41544 | 281158 | 70290 | 281282 | 70321 |
+| 5. Adversarial design review | on | nested | 181488 | 45372 | 209772 | 52443 | 296471 | 74118 | 313137 | 78285 |
+| 6. Final design approval | off | ordinary | 154663 | 38666 | 154663 | 38666 | 269646 | 67412 | 269770 | 67443 |
+| 6. Final design approval | off | nested | 169976 | 42494 | 192928 | 48232 | 284959 | 71240 | 296293 | 74074 |
+| 6. Final design approval | on | ordinary | 166175 | 41544 | 166175 | 41544 | 281158 | 70290 | 281282 | 70321 |
+| 6. Final design approval | on | nested | 181488 | 45372 | 209772 | 52443 | 296471 | 74118 | 313137 | 78285 |
+| 7. Track loop | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297536 | 74384 | 309373 | 77344 |
+| 7. Track loop | off | nested | 194539 | 48635 | 217559 | 54390 | 297536 | 74384 | 309373 | 77344 |
+| 7. Track loop | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309048 | 77262 | 326218 | 81555 |
+| 7. Track loop | on | nested | 206051 | 51513 | 234403 | 58601 | 309048 | 77262 | 326218 | 81555 |
+| 8. Final acceptance | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297536 | 74384 | 309373 | 77344 |
+| 8. Final acceptance | off | nested | 194539 | 48635 | 217559 | 54390 | 297536 | 74384 | 309373 | 77344 |
+| 8. Final acceptance | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309048 | 77262 | 326218 | 81555 |
+| 8. Final acceptance | on | nested | 206051 | 51513 | 234403 | 58601 | 309048 | 77262 | 326218 | 81555 |
+| 9. Delivery | off | ordinary | 179226 | 44807 | 179226 | 44807 | 297536 | 74384 | 309373 | 77344 |
+| 9. Delivery | off | nested | 194539 | 48635 | 217559 | 54390 | 297536 | 74384 | 309373 | 77344 |
+| 9. Delivery | on | ordinary | 190738 | 47685 | 190738 | 47685 | 309048 | 77262 | 326218 | 81555 |
+| 9. Delivery | on | nested | 206051 | 51513 | 234403 | 58601 | 309048 | 77262 | 326218 | 81555 |
 
 ### Session reads
 
@@ -830,8 +829,8 @@ differ from the phase totals. Their measured entry totals follow.
 
 | Publishing | Required bytes | Estimated tokens | Conditional maximum bytes | Estimated tokens | Byte limit | Token limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| off | 109703 | 27426 | 226767 | 56692 | 233984 | 58496 |
-| on | 121215 | 30304 | 238279 | 59570 | 250828 | 62707 |
+| off | 109703 | 27426 | 226643 | 56661 | 233984 | 58496 |
+| on | 121215 | 30304 | 238155 | 59539 | 250828 | 62707 |
 
 The doctrine requires common change records at every start. Nested planning
 and resume load recursive workflow. A new set cannot reuse prior context
@@ -855,11 +854,11 @@ guidance, and all twelve charters from phase 5. Built-in review loads its
 implementation input for workers only. It adds no orchestrator read.
 | Conditional set | Bytes | Estimated tokens |
 | --- | ---: | ---: |
-| Rationale | 39009 | 9753 |
-| Unusual prose | 28452 | 7113 |
+| Rationale | 38860 | 9715 |
+| Unusual prose | 28477 | 7120 |
 | Early notes | 11986 | 2997 |
 | Ordinary split | 15313 | 3829 |
-| Manual review | 56335 | 14084 |
+| Manual review | 56360 | 14090 |
 | Record exception | 7777 | 1945 |
 
 Maps and designs have soft guidelines of about 1,500 and 2,500 words.
@@ -890,7 +889,7 @@ and record either the updated assignments, expectations, and publication or a no
 
 The whole workflow rules measure 62,305 bytes.
 The whole common record rules measure 17,370 bytes.
-The whole rationale measures 39,009 bytes.
+The whole rationale measures 38,860 bytes.
 The whole recovery rules measure 7,777 bytes.
 The worker-only safe-record-write.md reference measures 13,990 bytes.
 Its separate and repeated reads are excluded from fixed orchestrator context.

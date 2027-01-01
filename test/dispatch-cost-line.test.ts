@@ -11,7 +11,7 @@ interface ThreadTool {
   name: string;
   execute(
     toolCallId: string,
-    params: DispatchOptions,
+    params: DispatchOptions & { longDescription: string },
     signal: AbortSignal | undefined,
     onUpdate: undefined,
     ctx: ExtensionContext,
@@ -86,7 +86,7 @@ async function renderedCostLine(
   assert.ok(registered, "the thread tool must be registered");
   const result = await registered.execute(
     "call-1",
-    { ...TEST_ROUTE, task: "measure cost", description: "Measure cost.", type: "general", model: requestedModel },
+    { ...TEST_ROUTE, task: "measure cost", description: "Measure cost.", longDescription: "Check the reported cost.", type: "general", model: requestedModel },
     undefined,
     undefined,
     {} as ExtensionContext,

@@ -30,7 +30,6 @@ const {
   changeGuidance,
   WORKER_PREAMBLE,
   WORKER_WRITING_GUIDANCE,
-  REVIEWER_WRITING_GUIDANCE,
 } = await import("../extension/worker.ts");
 
 interface ManagerInternals {
@@ -64,9 +63,9 @@ const EXPECTED_CHARTER_BY_THREAD_TYPE = {
 
 const PREAMBLE_HASHES = [
   "31e9e195ce5f276a858deedb2ad97a4086d97624d41f17b2bb6663a50ecf0cfe",
-  "b2245789f10375cee47d3f972d95ab0841014a7f2d375e1b41cef3959c551912",
+  "2235f0d3d3b1c5541cffd836a0d4681dd8ed3bc1bac108c0321c0e586d4cfbd9",
   "307e50c09d24f5fc53bbab9628186bf13d998c8720aca9cef3ee333e103a90ec",
-  "7042bbf52cb1715c2cb33ee7e2365dcaf13de2c5dec35648c2089abd41cf0d95",
+  "c5d88efe5fff04e3b914518bd1ce1cc30592ed7e10bb3cea660e362a997c56f5",
 ];
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -77,7 +76,7 @@ const COST_REASON_SENTENCES = [
   "Cumulative token cost grows with the square of the number of turns because each turn resends the conversation history.",
 ] as const;
 
-test("workerPreamble keeps unchanged reviewer guidance independent of writing trust", () => {
+test("workerPreamble includes the reviewer charter whether settings allow writing guidance", () => {
   const untrusted = workerPreamble(false, false);
   const trusted = workerPreamble(true, false);
   const untrustedReviewer = workerPreamble(false, true);
@@ -87,22 +86,19 @@ test("workerPreamble keeps unchanged reviewer guidance independent of writing tr
   assert.equal(trusted, `${WORKER_PREAMBLE} ${WORKER_WRITING_GUIDANCE}`);
   assert.ok(WORKER_WRITING_GUIDANCE.includes("Describe only the current state in the README, docs, code comments and the project's own agent instruction file, not removed features or past behavior, but allow change records such as pull request descriptions, commit bodies, release notes and issues to describe removals and past behavior."));
   assert.equal(untrustedReviewer, `${WORKER_PREAMBLE}\n${REVIEWER_CHARTER}`);
-  assert.equal(trustedReviewer, `${WORKER_PREAMBLE} ${REVIEWER_WRITING_GUIDANCE}\n${REVIEWER_CHARTER}`);
+  assert.equal(trustedReviewer, `${WORKER_PREAMBLE} ${WORKER_WRITING_GUIDANCE}\n${REVIEWER_CHARTER}`);
   for (const preamble of [untrusted, trusted, untrustedReviewer, trustedReviewer]) {
     assert.equal(preamble.split(PARALLEL_TOOL_RULE).length - 1, 1);
     for (const sentence of COST_REASON_SENTENCES) assert.equal(preamble.split(sentence).length - 1, 1);
   }
   assert.deepEqual(
     [untrusted, trusted, untrustedReviewer, trustedReviewer].map((preamble) => Buffer.byteLength(preamble)),
-    [1942, 3104, 4097, 4641],
+    [1942, 3583, 4097, 5738],
   );
   assert.deepEqual([untrusted, trusted, untrustedReviewer, trustedReviewer].map(digest), PREAMBLE_HASHES);
-  assert.deepEqual([WORKER_WRITING_GUIDANCE, REVIEWER_WRITING_GUIDANCE].map(digest), [
-    "843d2b18183011d985de68e1d38e8d5cea6be77530ecca33a976c101f629af2f",
-    "bbdef61a465a839c7b92a759416e35973f5d26f543651dee80855317e20ef6eb",
-  ]);
+  assert.equal(digest(WORKER_WRITING_GUIDANCE), "7906721874ea420884c36e9e1a9793e6419062210c961cb76318a7a22bce627b");
   assert.equal(untrustedReviewer.match(/^- /gm)?.length, 10);
-  assert.equal(trustedReviewer.match(/^- /gm)?.length, 10);
+  assert.equal(trustedReviewer.match(/^- /gm)?.length, 20);
   assert.doesNotMatch(untrusted, /Trace, don't guess/);
   assert.doesNotMatch(trusted, /Trace, don't guess/);
   assert.match(untrustedReviewer, /Trace, don't guess/);
@@ -191,11 +187,9 @@ test("real worker assembly delivers the charter only to review thread types", { 
         assert.equal(typeof assembled === "string" && assembled.includes(REVIEWER_CHARTER), hasCharter, type ?? "untyped");
         assert.equal(typeof assembled === "string" && assembled.includes(PARALLEL_TOOL_RULE), true, type ?? "untyped");
         const text = String(assembled);
-        const count = permitted && !hasCharter ? 1 : 0;
+        const count = permitted ? 1 : 0;
         for (const item of [WRITING_REQUIREMENTS_TITLE, ...WRITING_STYLE_RULES.map(x => x.text), ...WRITING_REQUIREMENTS.map(x => x.text)]) {
-          // The short review form retains the shared semicolon rule.
-          const expected = hasCharter && permitted && item === WRITING_STYLE_RULES[2]!.text ? 1 : count;
-          assert.equal(text.split(item).length - 1, expected, `${permission}/${type ?? "untyped"}: ${item}`);
+          assert.equal(text.split(item).length - 1, count, `${permission}/${type ?? "untyped"}: ${item}`);
         }
         assert.equal(text.split(WRITING_SCOPE_EXCLUSION).length - 1, permitted ? 1 : 0);
         assert.equal(text.split("A high-level design remains governed even inside a research log.").length - 1, count);
