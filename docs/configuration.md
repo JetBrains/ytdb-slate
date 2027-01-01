@@ -322,6 +322,7 @@ Slate measures used time before it waits for work to stop. After an interrupted 
 Slate gives the main session the long work instruction only in orchestrator mode, in a trusted project or when it loads home preferences in an untrusted project.
 The main session asks the user before long work.
 It gives notice before it continues work that reached its limit.
+The question replaces the notice when both are due.
 Slate instructs the model. It does not check totals or refuse work under this rule.
 
 Slate validates `workerAskIntervalMinutes` after it merges home and permitted project settings.
