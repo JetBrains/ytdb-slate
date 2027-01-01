@@ -2093,6 +2093,7 @@ test("worker role selection renders the exact cadence form in the real provider 
 
 for (const phase of ["retry wait", "prompt preparation"] as const) {
 	test(`real worker stop during ${phase} renders cancelled`, { timeout: 10_000 }, async t => {
+		t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 5, 12, 9, 20) });
 		const root = mkdtempSync(join(tmpdir(), "slate-stop-row-host-"));
 		const agent = join(root, "agent");
 		const project = join(root, "project");
@@ -2180,9 +2181,10 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 			const context = { args, expanded, state: {} };
 			const call = renderThreadCall(args, theme, context);
 			const view = renderThreadResult(saved, { expanded }, theme, context).render(120);
-			assert.match(call.render(120).join("\n").trim(), /^t1 (?:\d+:)?\d+:\d{2} Run a fixture\.$/u);
+			assert.equal(call.render(120).join("\n").trim(), "t1 Run a fixture.");
 			const status = view.findIndex(line => line.trim() === "✗ cancelled");
 			assert.notEqual(status, -1);
+			assert.match(view[status - 1]!.trim(), /started at: 09:20, total time: (?:\d+:)?\d+:\d{2}$/u);
 			assert.equal(view[status + 1]!.trim(), CANCELLED_REASON);
 		}
 	});

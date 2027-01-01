@@ -1034,6 +1034,7 @@ export class ThreadManager {
 			this.slotWaiters.delete(thread.id);
 			checkStop();
 			const started = display.started = performance.now();
+			display.startedAt = Date.now();
 			this.slotHolders.set(thread.id, { thread, display, running: Object.freeze({
 				id: thread.id, label: thread.description || thread.name, started,
 				get finalTimeMs() { return display.finalTimeMs; },
@@ -1517,8 +1518,9 @@ export class ThreadManager {
 					},
 					onStep: (value) => {
 						const label = displayLabel(value, MAX_STEP_CHARACTERS);
-						if (!label || label === display.step) return;
+						if (!label) return;
 						display.step = label;
+						display.lastStepAt = Date.now();
 						emit(false);
 					},
 					observeSession: (created) => {

@@ -221,15 +221,26 @@ The project must be trusted before Slate reads this file. Start a new session af
 
 A running `thread` row updates at most once per second after its first update.
 The final update appears at once.
-The row shows the chosen model, its thinking level, and any reported cost.
-A waiting row shows no cost.
-A finished row puts the elapsed work time in its title if the thread held a running place.
-The running panel holds that same time until the thread leaves the panel.
+The fact line lists details about the work.
+It starts with the thread type, such as reviewer, only when `threadDevMode` is on.
+Next it lists the model and its thinking level as one item.
+Then it lists the cost and the context size, which counts units of model input.
+The times come last.
+Slate separates items with commas and leaves out missing items.
+
+Slate records `started at:` when a thread gets a running place.
+The row shows `last step at:` beside the other facts only when it shows a `Step:` line.
+The last step time marks when Slate accepted that step.
+Slate uses local 24-hour time and adds the date if the time is not from today.
+After a thread ends, the row shows its duration as `total time:` if the thread held a running place.
+A waiting row shows no cost or times.
+The running panel keeps the elapsed time until the thread leaves the panel.
 
 A worker calls `slate_step` with a required string named `label`.
 The label names the next group of actions.
 Slate cuts the label to 120 characters instead of refusing it.
-An empty label leaves the current step in place.
+A blank label leaves the current step and its time in place.
+A repeated label updates the step time.
 Both forms of a running `thread` row show the step after the title.
 The compact form shows the latest activity until the worker sends a step.
 Waiting and ended rows show no step.
@@ -258,7 +269,7 @@ Slate does not save the live preview.
 | --- | --- | --- | --- |
 | `orchestratorModeDefault` | boolean | `false` | Start fresh interactive sessions with orchestrator mode ON. |
 | `contextWindowCheck` | boolean | `true` | Show the [context window notice](#context-window-notice). An invalid value warns and uses `true`. |
-| `threadDevMode` | boolean | `false` | With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
+| `threadDevMode` | boolean | `false` | Both forms of the row show the thread type only with `true`. With `false`, the collapsed `thread` view of a running or successful action shows no warnings or failed tool calls. A failed or cancelled action shows its status, reason, failed tool calls and warning summary even with `false`. With `true`, every action shows warnings and failed tool calls. The expanded `thread` row shows the reason and warnings. It shows up to 50 screen lines of recent activity for a running thread. For a finished thread it shows up to 50 screen lines of the saved summary, or the end of the last worker message. A non-boolean value warns and uses `false`. |
 | `notifications.terminal`, `notifications.native`, `notifications.bell` | boolean | `true` | Channel permissions. A trusted project can turn a channel off but cannot enable a home-disabled channel. Configuration validation does not send notifications. |
 | `notifications.push.enabled` | boolean | `false` | Home permission for phone push. A trusted project can disable it but cannot enable it. Configuration validation does not contact a server. |
 | `notifications.detail` | `generic` \| `project` \| `message` | `generic` | Text permission for terminal and native channels. `generic` permits event text. `project` also permits the folder name. `message` also permits the agent message. A trusted project can only lower the home permission. |

@@ -48,6 +48,8 @@ export interface DisplayDetails {
 	displaySelectedEffort?: string;
 	displayTotalCost?: string;
 	displayContextTokens?: number;
+	displayStartedAt?: number;
+	displayLastStepAt?: number;
 	displayFinalTimeMs?: number;
 	displaySummary?: string;
 	count?: number;
@@ -338,25 +340,55 @@ export function renderCompactCall(tool: string, args: unknown, theme: ThemeLike,
 
 type ThreadRowState = { title?: string };
 
-function threadTitle(details: Record<string, unknown>, args: unknown, finished: boolean, theme: ThemeLike): string | undefined {
-	const id = renderThreadId(details.threadId);
-	if (!id) return undefined;
+function threadTitle(id: string, details: Record<string, unknown>, args: unknown, theme: ThemeLike): string {
 	const data = object(args);
 	const label = threadDescription(readLabelField(data, "description")) ||
 		short(readLabelField(data, "name"), 60) || short(details.threadName, 60);
-	const elapsed = details.displayFinalTimeMs;
-	const time = finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
-		? formatThreadTime(elapsed) : "";
-	return [theme.fg("toolTitle", theme.bold(id)), time, label].filter(Boolean).join(" ");
+	return [theme.fg("toolTitle", theme.bold(id)), label].filter(Boolean).join(" ");
 }
 
-function threadFacts(details: Record<string, unknown>, waiting: boolean): string {
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+
+function localDate(date: Date): string {
+	return `${String(date.getFullYear()).padStart(4, "0")}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
+}
+
+function savedClockTime(value: unknown): Date | undefined {
+	if (typeof value !== "number" || value < 0) return undefined;
+	const date = new Date(value);
+	return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function clockTime(label: string, time: Date | undefined, today: string): string {
+	if (!time) return "";
+	const date = localDate(time);
+	return `${label}: ${date === today ? "" : date + " "}${twoDigits(time.getHours())}:${twoDigits(time.getMinutes())}`;
+}
+
+function datedRow(build: (today: string) => Text): Component {
+	let today = localDate(new Date());
+	let row = build(today);
+	return {
+		invalidate() { row.invalidate(); },
+		render(width: number) {
+			// Refresh the row and its wrapped lines when the local date changes.
+			const date = localDate(new Date());
+			if (date !== today) {
+				row = build(date);
+				today = date;
+			}
+			return row.render(width);
+		},
+	};
+}
+
+function threadFacts(details: Record<string, unknown>, waiting: boolean, showType: boolean): string[] {
 	const model = formatThreadModel(details.displaySelectedModel, details.displaySelectedEffort);
 	const saved = short(details.displayTotalCost);
 	const amount = waiting || saved === "≥$0.0000" ? "" : saved.replace(/^≥/u, "");
 	const context = waiting ? "" : formatThreadContext(details.displayContextTokens ?? object(details.usage).contextTokens);
-	const type = isThreadType(details.type) ? details.type : "";
-	return [type, model, amount, context].filter(Boolean).join(" ");
+	const type = showType && isThreadType(details.type) ? details.type : "";
+	return [type, model, amount, context];
 }
 
 export function renderCompactResult(
@@ -390,18 +422,29 @@ export function renderCompactResult(
 			tool === "thread" ? `${indicator} ${status}` : `${indicator} ${tool} ${status}`) : tool === "thread" ? "" : tool;
 		if (tool === "episode" && !failed && !partial) text = theme.fg("success", "✓ Episode loaded");
 		const step = tool === "thread" && partial && status === "running" ? displayLabel(details.displayStep, MAX_STEP_CHARACTERS) : "";
-		if (tool === "thread") {
-			const facts = threadFacts(details, status === "waiting");
-			text = [step && `Step: ${step}`, facts && theme.fg("muted", facts), text].filter(Boolean).join("\n");
-			if (rowState) rowState.title = threadTitle(details, context?.args, failed || status === "successful" || details.done === true, theme);
-		}
-		const withLabel = (row: Text) => {
+		const threadRow = (build: (body: string) => Text) => {
 			const id = details.threadId;
-			return transcript && context?.state && typeof id === "string" && renderThreadId(id)
+			const titleId = renderThreadId(id);
+			if (rowState && titleId) rowState.title = threadTitle(titleId, details, context?.args, theme);
+			const waiting = status === "waiting";
+			const items = threadFacts(details, waiting, options.threadDevMode === true);
+			const start = waiting ? undefined : savedClockTime(details.displayStartedAt);
+			const lastStep = step ? savedClockTime(details.displayLastStepAt) : undefined;
+			const elapsed = details.displayFinalTimeMs;
+			const finished = !waiting && (failed || status === "successful" || details.done === true);
+			const total = titleId && finished && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0
+				? `total time: ${formatThreadTime(elapsed)}` : "";
+			const buildRow = (today: string) => {
+				const facts = [...items, clockTime("started at", start, today),
+					clockTime("last step at", lastStep, today) || total].filter(Boolean).join(", ");
+				return build([step && `Step: ${step}`, facts && theme.fg("muted", facts), text].filter(Boolean).join("\n"));
+			};
+			const row = start || lastStep ? datedRow(buildRow) : buildRow("");
+			return transcript && context?.state && typeof id === "string" && titleId
 				? transcriptRow(row, step, id, context.state, transcript, theme) : row;
 		};
 		if (expanded && tool === "thread") {
-			return withLabel(longThreadRow(details as DisplayDetails, status, text, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
+			return threadRow(body => longThreadRow(details as DisplayDetails, status, body, errorText?.split("\n\nReceived arguments:\n", 1)[0]));
 		}
 		if (expanded) {
 			// Text does not interpret Markdown or create terminal hyperlinks.
@@ -433,7 +476,7 @@ export function renderCompactResult(
 				text += `\n  ⚠ ${short(details.displayWarningSummary) || "Action warning. Expand for details."}`;
 			}
 		}
-		return withLabel(new RowText(text, tool === "thread"));
+		return tool === "thread" ? threadRow(body => new RowText(body, true)) : new RowText(text);
 	} catch {
 		return failedDisplay(tool, theme);
 	}
@@ -572,7 +615,7 @@ export function renderThreadResult(result: unknown, options: DisplayOptions, the
 		visible && click && paintedLine ? { visible, click, paintedLine } : undefined);
 }
 
-function transcriptRow(row: Text, step: string, id: string, owner: object,
+function transcriptRow(row: Component, step: string, id: string, owner: object,
 	{ visible, click, paintedLine }: TranscriptRowInput, theme: ThemeLike): Component {
 	const stepRow = step ? new RowText(`Step: ${step}`, true) : undefined;
 	let cached: { source: readonly string[]; lines: string[] } | undefined;
@@ -622,6 +665,8 @@ export class ActionDisplayProgress {
 	private readonly model?: string;
 	private readonly effort?: string;
 	started?: number;
+	startedAt?: number;
+	lastStepAt?: number;
 	finalTimeMs?: number;
 	costUsd?: number;
 	contextTokens?: number;
@@ -673,12 +718,14 @@ export class ActionDisplayProgress {
 		}
 	}
 	details(live = false): DisplayDetails {
-		return { ...(live && this.step ? { displayStep: this.step } : {}), ...(this.status === undefined ? {} : { displayStatus: this.status }),
+		return { ...(live && this.step ? { displayStep: this.step, displayLastStepAt: this.lastStepAt } : {}),
+			...(this.status === undefined ? {} : { displayStatus: this.status }),
 			...(this.statusReason === undefined ? {} : { displayStatusReason: this.statusReason }),
 			...(this.reason === undefined ? {} : { displayReason: this.reason }),
 			...(this.answer === undefined ? {} : { displayAnswer: this.answer }),
 			...(this.model === undefined ? {} : { displaySelectedModel: this.model }),
 			...(this.effort === undefined ? {} : { displaySelectedEffort: this.effort }),
+			...(this.startedAt === undefined ? {} : { displayStartedAt: this.startedAt }),
 			...(this.finalTimeMs === undefined ? {} : { displayFinalTimeMs: this.finalTimeMs }),
 			...(this.costUsd === undefined ? {} : { displayTotalCost: formatThreadCost(this.costUsd) }),
 			...(this.contextTokens === undefined ? {} : { displayContextTokens: this.contextTokens }),

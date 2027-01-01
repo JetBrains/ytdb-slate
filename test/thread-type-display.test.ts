@@ -489,8 +489,9 @@ test("dispatch call lines omit routine type and model details", () => {
     assert.equal(firstLine(rendered), `thread ${entry.name}`);
     const expanded = renderCompactCall("thread", { type: entry.type, model: "fixture" }, theme, { expanded: true }).render(1000).join("\n");
     assert.equal(expanded.trim(), "thread");
-    const result = renderThreadResult({ details: { type: entry.type, done: true } }, { expanded: true }, theme).render(1000).join("\n");
-    assert.match(result, new RegExp(`^${entry.type}\\s*$`));
+    const result = { details: { type: entry.type, done: true } };
+    assert.equal(renderThreadResult(result, { expanded: true, threadDevMode: false }, theme).render(1000).join("\n").trim(), "");
+    assert.equal(firstLine(renderThreadResult(result, { expanded: true, threadDevMode: true }, theme)), entry.type);
   }
 });
 
@@ -531,7 +532,7 @@ test("thread tool populates type details for progress and completion", { timeout
   }]);
 });
 
-test("dispatch result lines show a type above the status and omit the episode", () => {
+test("dispatch result lines show type only in developer mode and omit the episode", () => {
   initTheme(undefined, false);
   const absentProgress = renderThreadResult(
     { details: { threadName: "absent", done: false } },
@@ -540,24 +541,25 @@ test("dispatch result lines show a type above the status and omit the episode", 
   );
   assert.equal(firstLine(absentProgress), "⏳ running");
 
-  for (const type of ["reviewer", "general"] as const) {
+  for (const type of ["reviewer", "general"] as const) for (const threadDevMode of [false, true]) {
+    const facts = threadDevMode ? [type] : [];
     const details = { threadName: type, type, episodeId: "t1.e1", status: "ok" as const };
-    const progress = renderThreadResult({ details: { ...details, done: false } }, { expanded: false, isPartial: true }, theme);
-    assert.deepEqual(progress.render(1000).map(line => line.trim()), [type, "⏳ running"]);
+    const progress = renderThreadResult({ details: { ...details, done: false } }, { expanded: false, isPartial: true, threadDevMode }, theme);
+    assert.deepEqual(progress.render(1000).map(line => line.trim()), [...facts, "⏳ running"]);
 
     const completed = renderThreadResult(
       { content: [{ type: "text", text: "" }], details: { ...details, done: true } },
-      { expanded: false },
+      { expanded: false, threadDevMode },
       theme,
     );
-    assert.deepEqual(completed.render(1000).map(line => line.trim()), [type, "✓ successful"]);
+    assert.deepEqual(completed.render(1000).map(line => line.trim()), [...facts, "✓ successful"]);
 
     const expanded = renderThreadResult(
       { content: [{ type: "text", text: "episode" }], details: { ...details, done: true } },
-      { expanded: true },
+      { expanded: true, threadDevMode },
       theme,
     );
-    assert.deepEqual(expanded.render(1000).map(line => line.trim()), [type, "✓ successful"]);
+    assert.deepEqual(expanded.render(1000).map(line => line.trim()), [...facts, "✓ successful"]);
   }
 });
 
@@ -568,17 +570,17 @@ test("result rendering omits unknown, absent, and malformed stored types", () =>
     const details = { threadName: "safe", type, episodeId: "t1.e1", status: "ok" as const };
     const progress = renderThreadResult(
       { details: { ...details, done: false } },
-      { expanded: false, isPartial: true },
+      { expanded: false, isPartial: true, threadDevMode: true },
       theme,
     );
     const collapsed = renderThreadResult(
       { content: [{ type: "text", text: "" }], details: { ...details, done: true } },
-      { expanded: false },
+      { expanded: false, threadDevMode: true },
       theme,
     );
     const expanded = renderThreadResult(
       { content: [{ type: "text", text: "episode" }], details: { ...details, done: true } },
-      { expanded: true },
+      { expanded: true, threadDevMode: true },
       theme,
     );
     assert.equal(firstLine(progress), "⏳ running");
