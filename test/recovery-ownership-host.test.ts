@@ -526,6 +526,11 @@ test("real Pi delivers, stores, and refreshes current category choices", { timeo
 		assert.deepEqual(copiesAtRequest[5], [first, changed]);
 		assert.deepEqual(copiesAtRequest[6], [changed], "compaction removes the old choices and triggers one new copy");
 		assert.equal(stored().length, 3);
+		active = false;
+		phase = "idle";
+		await within(session.prompt("Do not send stored choices with mode off."), "a request after mode turns off");
+		assert.deepEqual(copiesAtRequest.slice(7), [[]]);
+		assert.equal(stored().length, 3, "mode off changes the request, not history");
 	} finally { await session.dispose(); }
 });
 
@@ -3778,7 +3783,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			contextBudget: { tokens: scenario === "budget again" ? 50_000 : 800_000 },
 			...(scenario === "reminder" ? { writing: { remindTurns: 1, remindOnFinding: false } } : {}),
 			...(scenario === "recovery" ? { router: { models: { include: [], add: [{
-				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				model: "reset", capabilityRating: 73, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "reset-test", providers: { "reset-test": "fixture", "reset-fallback": "alternate" },
 			}] } } } : {}),
 		}));
@@ -4158,7 +4163,11 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				} finally { allow.resolve(); await within(reset, "reset completes"); }
 				await within(session.waitForIdle(), "overlap settles");
 				assert.match(requests[0]?.messages[0] ?? "", /The conversation history before this point was compacted.*A hard handoff reset/s);
-				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above."]);
+				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above.", [
+					"Current models for Slate categories:",
+					...(["auxiliary", "routine", "demanding", "critical"].map((category) => category + ": no usable variant")),
+					"This message replaces earlier choices. A choice can change before an action starts. The thread result names the variant that started.",
+				].join("\n")]);
 				assert.doesNotMatch(requests[0]!.messages[0]!, /EARLIER_|Ordinary overlap|Provider response/);
 				assert.equal(detailedState()?.paused, false);
 				assert.equal(kickoffRequests, 1);
@@ -4482,7 +4491,7 @@ export default (pi: any) => {
 			}] } } } : {}),
 			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
 			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
-				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				model: "reset", capabilityRating: 73, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "handoff-fixture", providers: { "handoff-fixture": "fixture", "handoff-alternate": "alternate" },
 			}] } } } : {}),
 		}));

@@ -39,9 +39,12 @@ export function registerCategoryChoices(
 	pi.on("context", (event, ctx) => {
 		checkStorage(ctx);
 		try {
-			if (!isActive(ctx)) return;
-			const runtime = getRuntime();
-			if (!runtime?.policy || runtime.criticalErrors.length > 0) return;
+			const isChoice = (message: (typeof event.messages)[number]) => message.role === "custom" && message.customType === CATEGORY_CHOICES_TYPE;
+			const latest = event.messages.findLast(isChoice);
+			const runtime = isActive(ctx) ? getRuntime() : undefined;
+			if (!runtime?.policy || runtime.criticalErrors.length > 0) {
+				return latest ? { messages: event.messages.filter((message) => !isChoice(message)) } : undefined;
+			}
 			const content = [
 				"Current models for Slate categories:",
 				...MODEL_CATEGORIES.map((category) => {
@@ -51,7 +54,6 @@ export function registerCategoryChoices(
 				}),
 				"This message replaces earlier choices. A choice can change before an action starts. The thread result names the variant that started.",
 			].join("\n");
-			const latest = event.messages.findLast((message) => message.role === "custom" && message.customType === CATEGORY_CHOICES_TYPE);
 			if (latest?.role === "custom" && latest.content === content) return;
 			const message = { customType: CATEGORY_CHOICES_TYPE, content, display: false, details: randomUUID() };
 			const reply = { messages: [...event.messages, { ...message, role: "custom" as const, timestamp: Date.now() }] };

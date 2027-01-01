@@ -19,7 +19,7 @@ function policyWithSharedRoute() {
 		router: {
 			models: {
 				add: [{
-					model: "shared-alias", capabilityRating: 45, effort: "max", costRating: 11,
+					model: "shared-alias", capabilityRating: 84, effort: "max", costRating: 11,
 					preferredProvider: "openai", providers: { openai: "gpt-6-luna" },
 					guidelines: [], cautions: [],
 				}],
@@ -84,22 +84,13 @@ test("compressor routes use remembered, preferred, then declared providers", () 
  assert.equal(runtime.publishCompressorProvider(next, "gemini-4-neon", "invented"), false);
 });
 
-test("reverse mapping reports zero, one, and many and accepts only a matching trusted identity", () => {
-	const ordinary = createLogicalRuntime({ trusted: true });
-	assert.deepEqual(ordinary.reverseMap({ provider: "absent", model: "none" }), { kind: "none" });
-	assert.deepEqual(ordinary.reverseMap({ provider: "anthropic", model: "claude-opus-5-6" }), {
-		kind: "one", logicalModel: "opus-5-6", source: "exact-route",
-	});
-	assert.deepEqual(ordinary.reverseMap({ provider: "openai", model: "gpt-6.2-sol" }), {
-		kind: "one", logicalModel: "sol-6.2", source: "exact-route",
-	});
-	const shared = createLogicalRuntime({ trusted: true, projectConfig: policyWithSharedRoute() });
-	const ambiguous = shared.reverseMap({ provider: "openai", model: "gpt-6-luna" });
-	assert.deepEqual(ambiguous, { kind: "several", logicalModels: ["luna-6", "shared-alias"] });
-	assert.equal(shared.reverseMap({ provider: "openai", model: "gpt-6-luna" }, "not-a-match").kind, "several");
-	assert.deepEqual(shared.reverseMap({ provider: "openai", model: "gpt-6-luna" }, "shared-alias"), {
-		kind: "one", logicalModel: "shared-alias", source: "trusted-identity",
-	});
+test("startup adopts only a unique exact physical route", () => {
+ const ordinary = createLogicalRuntime({ trusted: true });
+ assert.equal(ordinary.startupLogicalIdentity({ provider: "absent", model: "none" }), undefined);
+ assert.equal(ordinary.startupLogicalIdentity({ provider: "anthropic", model: "claude-opus-5-6" }), "opus-5-6");
+ assert.equal(ordinary.startupLogicalIdentity({ provider: "openai", model: "gpt-6.2-sol" }), "sol-6.2");
+ const shared = createLogicalRuntime({ trusted: true, projectConfig: policyWithSharedRoute() });
+ assert.equal(shared.startupLogicalIdentity({ provider: "openai", model: "gpt-6-luna" }), undefined);
 });
 
 test("older physical routes have no default dispatch or reverse mapping", () => {
@@ -113,10 +104,10 @@ test("older physical routes have no default dispatch or reverse mapping", () => 
     ["gemini-3.8-flash", "google-vertex", "gemini-3.8-flash"],
   ]) {
     assert.equal(defaults.policy?.ordinary.find((entry) => entry.model === name), undefined);
-    assert.deepEqual(defaults.reverseMap({ provider: provider!, model: model! }), { kind: "none" });
+    assert.equal(defaults.startupLogicalIdentity({ provider: provider!, model: model! }), undefined);
     const included = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [name] } } } });
     assert.equal(included.policy?.ordinary[0]?.providers[provider!], model);
-    assert.deepEqual(included.reverseMap({ provider: provider!, model: model! }), { kind: "one", logicalModel: name, source: "exact-route" });
+    assert.equal(included.startupLogicalIdentity({ provider: provider!, model: model! }), name);
   }
 });
 
@@ -192,6 +183,7 @@ test("main recovery matches only rated active routes and uses routine as its min
 	assert.deepEqual(runtime.recoveryCategory(physical, undefined), { kind: "unmatched", reason: "has no rating at this thinking level" });
 	assert.deepEqual(runtime.recoveryCategory(physical, "max", "another"), { kind: "unmatched", reason: "matches several definitions without a trusted identity" });
 	assert.deepEqual(runtime.recoveryCategory(physical, "max", "luna-6"), { kind: "matched", category: "routine" });
+	assert.deepEqual(runtime.recoveryCategory(physical, "max", "shared-alias"), { kind: "matched", category: "critical" });
 	assert.deepEqual(runtime.recoveryCategory(physical, "high", "shared-alias"), { kind: "matched", category: "routine" });
 	assert.deepEqual(runtime.recoveryCategory({ provider: "elsewhere", model: physical.model }, "max"), { kind: "unmatched", reason: "is not in the active pool" });
 	const restricted = createLogicalRuntime({ trusted: true, projectConfig: { router: { minimumRatings: { auxiliary: 33 } } } });

@@ -29,11 +29,6 @@ export interface CreateLogicalRuntimeInput {
 	ownership?: RecoveryOwnership;
 }
 
-export type LogicalReverseMapping =
-	| { kind: "none" }
-	| { kind: "one"; logicalModel: string; source: "exact-route" | "trusted-identity" }
-	| { kind: "several"; logicalModels: readonly string[] };
-
 type MainRecoveryCategory =
 	| { kind: "matched"; category: ModelCategory }
 	| { kind: "unmatched"; reason: string };
@@ -99,7 +94,7 @@ export interface LogicalRuntime {
 	admit(): RecoveryAdmission | undefined;
 	planCompressor(snapshot: RecoveryPreferenceSnapshot): readonly RecoveryCandidate[];
 	recoveryCategory(route: PhysicalRoute, effort: LogicalModelEffort | undefined, trustedLogicalIdentity?: string): MainRecoveryCategory;
-	reverseMap(route: PhysicalRoute, trustedLogicalIdentity?: string): LogicalReverseMapping;
+	startupLogicalIdentity(route: PhysicalRoute): string | undefined;
 	publishCompressorProvider(admission: RecoveryAdmission, logicalName: string, provider: string): boolean;
 	publishCompressor(admission: RecoveryAdmission, index: number): boolean;
 	resetPreferences(): void;
@@ -210,15 +205,9 @@ export function createLogicalRuntime(input: CreateLogicalRuntimeInput): Readonly
 			const category = categoryForCapability(policy.minimumRatings, match.rating.capability);
 			return { kind: "matched", category: !category || category === "auxiliary" ? "routine" : category };
 		},
-		reverseMap: (route, trustedLogicalIdentity) => {
-			if (!policy) return { kind: "none" };
-			const matches = policy.ordinary.filter((definition) => routeMatches(definition, route)).map((definition) => definition.model);
-			if (matches.length === 0) return { kind: "none" };
-			if (matches.length === 1) return { kind: "one", logicalModel: matches[0]!, source: "exact-route" };
-			if (trustedLogicalIdentity !== undefined && matches.includes(trustedLogicalIdentity)) {
-				return { kind: "one", logicalModel: trustedLogicalIdentity, source: "trusted-identity" };
-			}
-			return { kind: "several", logicalModels: Object.freeze(matches) };
+		startupLogicalIdentity: (route) => {
+			const matches = policy?.ordinary.filter((definition) => routeMatches(definition, route));
+			return matches?.length === 1 ? matches[0]?.model : undefined;
 		},
 		publishCompressorProvider: (admission, logicalName, provider) => preferences?.publishCompressorProvider(admission, logicalName, provider) ?? false,
 		publishCompressor: (admission, index) => preferences?.publishCompressor(admission, index) ?? false,

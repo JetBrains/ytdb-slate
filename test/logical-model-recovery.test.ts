@@ -442,13 +442,14 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 		input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10_000,
 		maxTokens: 100, thinkingLevelMap: { max: "max" },
 	} as Model<any>);
-	const models = [sdkModel("p1", "start"), sdkModel("p2", "duplicate"), sdkModel("p3", "final")];
+	const models = [sdkModel("p1", "start"), sdkModel("p2", "duplicate"), sdkModel("p3", "final"), sdkModel("p4", "missing")];
+	const notices: string[] = [];
 	const ctx = {
-		model: models[0], cwd: "/tmp", hasUI: false,
+		model: models[0], cwd: "/tmp", mode: "tui", hasUI: true, ui: { notify: (text: string) => notices.push(text) },
 		modelRegistry: {
 			find(provider: string, id: string) { return models.find((item) => item.provider === provider && item.id === id); },
 			hasConfiguredAuth: () => true,
-			async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
+			async getApiKeyAndHeaders({ provider }: { provider: string }) { return { ok: provider !== "p4", apiKey: "fixture" }; },
 		},
 	} as unknown as ExtensionContext;
 	let thinking: any = "max";
@@ -462,7 +463,7 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 		trusted: true,
 		projectConfig: { router: { models: {
 			replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "start", p2: "duplicate" } , effort: "max", capabilityRating: 73 }],
-			add: [{ model: "duplicate-alias", capabilityRating: 73, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p2: "duplicate", p3: "final" }, guidelines: [], cautions: [] }],
+			add: [{ model: "duplicate-alias", capabilityRating: 73, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p2: "duplicate", p3: "final", p4: "missing" }, guidelines: [], cautions: [] }],
 		} } },
 	});
 	const base = createBaseModelTracker({ warn() {} }); base.seed(models[0], "max"); base.adoptLogicalIdentity("luna-6");
@@ -474,6 +475,10 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 	await turn({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
 	await settle({}, ctx);
 	assert.deepEqual(switched, ["p2/duplicate", "p3/final"]);
+	await turn({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
+	await settle({}, ctx);
+	assert.deepEqual(switched, ["p2/duplicate", "p3/final"]);
+	assert.deepEqual(notices, ["slate: no usable variant remains in category routine. Failed after retries: p1/start at thinking level max, luna-6 | p2 | duplicate | max, duplicate-alias | p3 | final | max. Skipped by Slate: duplicate-alias | p4 | missing | max. Choose a model to continue."]);
 });
 
 test("registered main hooks stop on unmapped and ambiguous physical identity", { timeout: 2_000 }, async () => {
