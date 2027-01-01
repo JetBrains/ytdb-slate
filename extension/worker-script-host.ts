@@ -312,32 +312,39 @@ export function bindWorkerScripts(session: AgentSession, scripts: WorkerScripts,
 		allTerminate = true;
 		const prior = (await finishTurn.call(agent, turn, signal)) ?? undefined;
 		if (prior?.action === "end" || turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return prior;
+		let resultSent = false;
+		let timingSent = false;
+		let heartbeatSent = false;
 		while (!signal?.aborted && !scripts.stopped()) {
 			timing?.checkDeadline();
-			if (scripts.stopped()) break;
+			if (signal?.aborted || scripts.stopped()) break;
 			const delivery = scripts.deliver(content => commit(SCRIPT_RESULT_TYPE, content));
-			const resultSent = delivery !== false && await delivery;
-			timing?.checkDeadline();
-			if (scripts.stopped()) break;
+			if (delivery !== false) {
+				if (await delivery) resultSent = true;
+				continue;
+			}
 			const queued = dueToTools || hasQueue() || prior?.action === "continue";
 			const delayedCall = delayed > 0 && !canRunNested();
-			const timeDelivery = !signal?.aborted && timing?.deliverTiming?.(queued || delayedCall, resultSent || scripts.waiting(), text =>
+			const requestDue = resultSent || timingSent || heartbeatSent;
+			const timeDelivery = timing?.deliverTiming?.(requestDue || queued || delayedCall, scripts.waiting(), text =>
 				commit(ACTION_TIMING_MESSAGE_TYPE, [{ type: "text", text }]));
-			const timeSent = timeDelivery ? await timeDelivery : false;
-			if (timeDelivery) timing?.checkDeadline();
-			if (scripts.stopped()) break;
-			const heartbeats = timing?.noticePending?.() ? false :
-				scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal, timing?.heartbeatTime);
-			const heartbeatSent = heartbeats !== false && await heartbeats;
-			if (scripts.stopped()) break;
-			if (resultSent) return { action: "continue" };
-			if (signal?.aborted) break;
-			if (timeSent || heartbeatSent) return { action: "continue" };
-			if (delivery !== false || heartbeats !== false) continue;
+			if (timeDelivery) {
+				if (await timeDelivery) timingSent = true;
+				continue;
+			}
+			const heartbeat = timing?.noticePending?.() ? false :
+				scripts.deliverHeartbeats(content => commit(SCRIPT_HEARTBEAT_TYPE, content), signal,
+					heartbeatSent ? undefined : timing?.heartbeatTime, true);
+			if (heartbeat !== false) {
+				if (await heartbeat) heartbeatSent = true;
+				continue;
+			}
+			if (requestDue) return { action: "continue" };
 			if (queued || !scripts.waiting()) break;
 			if (delayedCall) return { action: "continue" };
 			await scripts.wait(signal);
 		}
+		if (resultSent && !scripts.stopped()) return { action: "continue" };
 		if (!signal?.aborted && !scripts.stopped() && !dueToTools && !hasQueue() && prior?.action !== "continue" &&
 			!scripts.waiting() && !scripts.failure() && (turn.message.stopReason === "stop" || turn.toolResults.length > 0)) timing?.normalEnd();
 		return prior;

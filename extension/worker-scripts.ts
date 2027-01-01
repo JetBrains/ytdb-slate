@@ -291,8 +291,8 @@ export function createWorkerScripts(
 		discardDueHeartbeats() {
 			for (const script of scripts.values()) script.heartbeat?.take();
 		},
-		deliverHeartbeats(send: (content: Result["content"]) => Promise<void> | void, signal?: AbortSignal, time?: () => string): false | Promise<boolean> {
-			const ready = [...scripts.values()].filter(script => script.heartbeat?.due());
+		deliverHeartbeats(send: (content: Result["content"]) => Promise<void> | void, signal?: AbortSignal, time?: () => string, oneSend = false): false | Promise<boolean> {
+			const ready = [...scripts.values()].filter(script => !script.result && !script.cause && script.heartbeat?.due());
 			if (!ready.length || stopped || signal?.aborted) return false;
 			return (async () => {
 				let sent = false;
@@ -318,6 +318,7 @@ export function createWorkerScripts(
 							warn?.("slate: could not deliver a worker script heartbeat.");
 						}
 					}
+					if (oneSend) break;
 				}
 				return sent;
 			})();

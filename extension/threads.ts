@@ -200,15 +200,15 @@ type OpenedWorkerSession = Awaited<ReturnType<typeof openWorkerSession>>;
 
 /** Select the settled action answer by its source entry, even across compaction. */
 function projectedActionAnswer(
-	manager: WorkerSession["sessionManager"], startupLeaf: string | null,
+	manager: WorkerSession["sessionManager"], startupLeaf: string | null, selected?: WorkerAssistantMsg,
 ): WorkerAssistantMsg | undefined {
 	const branch = manager.getBranch();
 	const boundary = startupLeaf === null ? -1 : branch.findIndex(entry => entry.id === startupLeaf);
-	if (startupLeaf !== null && boundary === -1) return undefined;
-	const end = branch.findLastIndex((entry, index) =>
-		index > boundary && entry.type === "message" && entry.message.role === "assistant");
+	if (selected === undefined && startupLeaf !== null && boundary === -1) return undefined;
+	const end = branch.findLastIndex((entry, index) => entry.type === "message" &&
+		(selected === undefined ? index > boundary && entry.message.role === "assistant" : entry.message === selected));
 	const candidate = branch[end];
-	if (candidate?.type !== "message" || candidate.message.role !== "assistant") return undefined;
+	if (candidate?.type !== "message" || candidate.message.role !== "assistant") return selected;
 
 	const settled = manager.buildSessionProjection().entries;
 	const retainedSource = (id: string) => settled.find(entry => entry.sourceEntry.id === id);
@@ -226,6 +226,10 @@ function projectedActionAnswer(
 		return buildSessionProjection(branch, branch[cut - 1]!.id).entries.find(entry => entry.sourceEntry.id === id);
 	}
 
+	if (selected !== undefined) {
+		const source = retainedSource(candidate.id) ?? replaySource(candidate.id, end);
+		return lastAssistantMessage(source?.messages ?? []);
+	}
 	const reason = candidate.message.stopReason;
 	const canBeRecoveryAttempt = reason === "error" || reason === "length";
 	const retained = retainedSource(candidate.id);
@@ -1237,13 +1241,11 @@ export class ThreadManager {
 		let messagesBefore = 0;
 		let startupLeaf: string | null | undefined;
 		const selectFinalAnswer = (messages: unknown[]) => {
-			if (sawScript || stopRecord?.kind !== "normal") {
-				if (latestCompleteReport) return { message: latestCompleteReport, heading: "Worker report" as const };
-				const branch = (session ?? startupSession)?.sessionManager?.getBranch?.();
-				const source = branch?.findLast(entry => entry.type === "message" && entry.message === lastWorkerText);
-				const edit = source && branch?.findLast(entry => entry.type === "context_edit" && entry.targetId === source.id);
-				return { message: edit?.type === "context_edit" && edit.replacement === null ? undefined : lastWorkerText,
-					heading: "Last worker text" as const };
+			if (reached() || sawScript || stopRecord?.kind !== "normal") {
+				const selected = latestCompleteReport ?? lastWorkerText;
+				const manager = (session ?? startupSession)?.sessionManager;
+				const message = selected && manager?.getBranch ? projectedActionAnswer(manager, startupLeaf ?? null, selected) : selected;
+				return { message, heading: latestCompleteReport ? "Worker report" as const : "Last worker text" as const };
 			}
 			const message = session && startupLeaf !== undefined
 				? projectedActionAnswer(session.sessionManager, startupLeaf) : lastAssistantMessage(messages);
@@ -1268,6 +1270,7 @@ export class ThreadManager {
 		let startupFailureOrder: number | undefined;
 		let startupFailureDetail: string | undefined;
 		let terminalFailureBeforeStop: string | undefined;
+		let promptFailure: string | undefined;
 		let settlementFailureBeforeStop: string | undefined;
 		const recordTerminalFailure = (reason: string) => {
 			if (!signal?.aborted && !this.teardownStarted) terminalFailureBeforeStop ??= reason;
@@ -1367,10 +1370,10 @@ export class ThreadManager {
 			if (stopRecord && (stopRecord.kind !== "normal" || kind === "normal")) return;
 			const elapsed = stopRecord ? stopRecord.used : sample === undefined ? used() : sample;
 			if (elapsed !== null && elapsed >= deadlineMs) markLimit();
-			const causes = reached() ? [...new Set([failure, ...priorFailures()].filter(Boolean))].join(". ") : failure;
+			const causes = reached() ? [...new Set([failure, promptFailure, ...priorFailures()].filter(Boolean))].join(". ") : failure;
 			stopRecord = { kind, used: elapsed, failure: reached() ? [limitFailure, causes].filter(Boolean).join(" ") : causes };
 			if (kind !== "normal") pendingTiming = undefined;
-			if (limitClaim?.runnerPending()) {
+			if (kind === "limit" && limitClaim?.runnerPending()) {
 				const warning = "A worker script runner did not return after Slate cancelled it at the time limit.";
 				warnings.push(warning);
 				lines.push(warning);
@@ -1412,16 +1415,11 @@ export class ThreadManager {
 			if (!attemptsEnded) decide("stop", reason, sample);
 			if (!workerSettled && stopRecord?.kind !== "limit") abortWork("stop");
 		};
-		const checkDeadline = (elapsed = stopRecord || attemptsEnded ? null : used(), terminalFailure?: string) => {
+		const checkDeadline = (elapsed = stopRecord || attemptsEnded ? null : used()) => {
 			if (stopRecord || attemptsEnded || started === undefined) return;
 			if (signal?.aborted || this.teardownStarted) { stopAction(cancellationReason(), elapsed); return; }
 			if (elapsed === null) {
 				decide("failure", "Slate could not check the worker time limit.", null);
-				abortWork("stop");
-				return;
-			}
-			if (terminalFailure !== undefined && elapsed >= deadlineMs) {
-				decide("failure", terminalFailure, elapsed);
 				abortWork("stop");
 				return;
 			}
@@ -1431,23 +1429,23 @@ export class ThreadManager {
 				return;
 			}
 			const scripts = (session ?? startupSession)?.workerScripts;
-			if (elapsed >= deadlineMs && !reached()) {
-				markLimit();
-				pendingTiming = "notice";
-				try { limitClaim = scripts?.claimAtLimit?.(); }
-				catch (error) { stopWarning(error); }
-			} else if (elapsed >= warningMs && !warned && !reached()) {
-				warned = true;
-				pendingTiming = "warning";
-			} else return;
-			scripts?.wake?.();
+			const atLimit = elapsed >= deadlineMs && !reached();
+			if (!atLimit && (elapsed < warningMs || warned || reached())) return;
+			pendingTiming = atLimit ? "notice" : "warning";
+			warned = true;
 			clearDeadline?.();
 			clearDeadline = undefined;
-			armDeadline(elapsed);
+			armDeadline(elapsed, atLimit ? finalDeadlineMs : deadlineMs);
+			if (atLimit) {
+				markLimit();
+				try { limitClaim = scripts?.claimAtLimit?.(); }
+				catch (error) { stopWarning(error); }
+			}
+			try { scripts?.wake?.(); }
+			catch (error) { stopWarning(error); }
 		};
-		const armDeadline = (elapsed: number) => {
+		const armDeadline = (elapsed: number, next = reached() ? finalDeadlineMs : warned ? deadlineMs : warningMs) => {
 			if (stopRecord || attemptsEnded || clearDeadline) return;
-			const next = reached() ? finalDeadlineMs : warned ? deadlineMs : warningMs;
 			clearDeadline = this.actionClock.schedule(() => {
 				clearDeadline = undefined;
 				if (stopRecord || attemptsEnded) return;
@@ -1458,10 +1456,9 @@ export class ThreadManager {
 		};
 		const normalEnd = () => {
 			if (started === undefined || stopRecord || attemptsEnded) return;
-			if (signal?.aborted || this.teardownStarted) { stopAction(cancellationReason()); return; }
 			const elapsed = used();
-			if (elapsed === null || elapsed >= finalDeadlineMs) checkDeadline(elapsed);
-			else decide("normal", undefined, elapsed);
+			checkDeadline(elapsed);
+			decide("normal", undefined, elapsed);
 		};
 		const resumeWork = () => {
 			// Post-run compaction can be followed by a new turn. Time resumes from task start.
@@ -1619,9 +1616,9 @@ export class ThreadManager {
 				const scripts = (session ?? startupSession)?.workerScripts;
 				const ownedNested = typeof event.parentToolCallId === "string" && scripts?.owns(event.parentToolCallId);
 				const ownedReply = scriptReplyEvidence(tool.result);
-				const limitAbortedDirectTool = stopRecord?.kind === "limit";
+				const stoppedAfterLimit = reached() && isTerminalEnd();
 				const lateNested = event.parentToolCallId !== undefined && (isTerminalEnd() || attemptsEnded);
-				if (tool.isError && !ownedReply && !ownedNested && !limitAbortedDirectTool && !lateNested) {
+				if (tool.isError && !ownedReply && !ownedNested && !stoppedAfterLimit && !lateNested) {
 					display.toolFailed(tool.toolName);
 					emit(false);
 				}
@@ -1629,7 +1626,7 @@ export class ThreadManager {
 					if (!ownedNested) recordNested(tool.toolName, tool.isError);
 				} else if (!ownedReply) {
 					completedFacts.addTool(tool.toolName, tool.result, tool.isError);
-					if (tool.isError && !limitAbortedDirectTool) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
+					if (tool.isError && !stoppedAfterLimit) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				}
 			} else if (event.type === "turn_end") {
 				const message = (event as unknown as { message: WorkerAssistantMsg }).message;
@@ -1661,8 +1658,6 @@ export class ThreadManager {
 			} else if (event.type === "message_end") {
 				const msg = (event as unknown as { message: WorkerAssistantMsg }).message;
 				if (msg.role !== "assistant") return;
-				checkDeadline();
-				const reportClosed = isTerminalEnd() || attemptsEnded;
 				const incomplete = msg.stopReason === "error" || msg.stopReason === "aborted";
 				for (const part of msg.content ?? []) {
 					if (part.type === "toolCall" && part.id !== undefined && isStep(part.name)) stepIds.add(part.id);
@@ -1670,17 +1665,6 @@ export class ThreadManager {
 				const content = msg.content?.filter(part => !isRecordedStep(part));
 				const justSteps = content?.length !== msg.content?.length && !content?.some(part => part.type === "toolCall" ||
 					(part.type === "text" && /\S/u.test(part.text ?? "")));
-				const lateAtLimit = reportClosed && reached();
-				if (lateAtLimit) lateLimitMessages.add(msg);
-				if (!lateAtLimit) {
-					latestAssistant = msg;
-					if (started !== undefined && content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) {
-						lastWorkerText = msg;
-					}
-				}
-				if (started !== undefined && !reportClosed && !signal?.aborted && ((session ?? startupSession)?.workerScripts?.canReport() ?? true) &&
-					msg.stopReason === "stop" && !msg.content?.some(part => part.type === "toolCall") &&
-					msg.content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) latestCompleteReport = msg;
 				if (retryingCandidate !== undefined && retryingCandidate !== msg) {
 					const replaced = terminalCandidates.indexOf(retryingCandidate);
 					if (replaced !== -1) terminalCandidates.splice(replaced, 1);
@@ -1691,9 +1675,24 @@ export class ThreadManager {
 					if (replaced !== -1) terminalCandidates.splice(replaced, 1);
 					overflowContinuation = undefined;
 				}
-				if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-					terminalCandidates.push(msg);
+				const providerError = msg.stopReason === "error";
+				if (providerError && (!isTerminalEnd() || !reached())) terminalCandidates.push(msg);
+				const elapsed = stopRecord || attemptsEnded ? null : used();
+				// The attempt can still fail or retry. Only the final deadline ends it here.
+				if (!providerError || elapsed === null || elapsed < deadlineMs || elapsed >= finalDeadlineMs) checkDeadline(elapsed);
+				if (msg.stopReason === "aborted" && (!isTerminalEnd() || !reached())) terminalCandidates.push(msg);
+				const reportClosed = isTerminalEnd() || attemptsEnded;
+				const lateAtLimit = reportClosed && reached();
+				if (lateAtLimit) lateLimitMessages.add(msg);
+				if (!lateAtLimit) {
+					latestAssistant = msg;
+					if (content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) {
+						lastWorkerText = msg;
+					}
 				}
+				if (started !== undefined && !reportClosed && !signal?.aborted && ((session ?? startupSession)?.workerScripts?.canReport() ?? true) &&
+					msg.stopReason === "stop" && !msg.content?.some(part => part.type === "toolCall") &&
+					msg.content?.some(part => part.type === "text" && /\S/u.test(part.text ?? ""))) latestCompleteReport = msg;
 				const emittedText = lateAtLimit && !incomplete ? "" : completedFacts.addAssistant(content, msg.stopReason);
 				if (/\S/u.test(emittedText)) completedWorkerText = emittedText;
 				usage.turns++;
@@ -1853,6 +1852,7 @@ export class ThreadManager {
 			// Startup assistant messages remain completed facts, but they cannot
 			// classify the ordinary task or a slash command that returns no response.
 			latestAssistant = undefined;
+			lastWorkerText = undefined;
 			latestCompleteReport = undefined;
 			executionReport = undefined;
 			terminalCandidates.length = 0;
@@ -1898,6 +1898,7 @@ export class ThreadManager {
 			}
 			lastExecution = requestContract.latestAccepted();
 			let outcome = deriveOutcome(thrown);
+			if (thrown) promptFailure = outcome.diagnostics;
 			// A refusal from worker startup or from this prompt, including one inside
 			// automatic history compaction, is a terminal fault for this action. It
 			// therefore starts no logical recovery and no substitute request.
@@ -1909,10 +1910,7 @@ export class ThreadManager {
 			// the current physical route are exhausted. The same worker session and its
 			// transcript are retained. Only the continuation nudge is added.
 			const recoverySession = session;
-			const isAborted = () => {
-				checkDeadline(undefined, thrown && (outcome.diagnostics ?? "The worker prompt failed."));
-				return signal?.aborted === true || isTerminalEnd();
-			};
+			const isAborted = () => signal?.aborted === true || isTerminalEnd();
 			const initialAttempt = refusedBeforeRecovery !== undefined
 				? { kind: "terminal-fault" as const, reason: refusedBeforeRecovery }
 				: thrown !== undefined && !isAborted()
@@ -1965,6 +1963,7 @@ export class ThreadManager {
 						lastExecution = requestContract.latestAccepted();
 						const retryOutcome = deriveOutcome(retryThrow);
 						outcome = retryOutcome;
+						if (retryThrow) promptFailure = retryOutcome.diagnostics;
 						// Recovery may replace failures in its ordinary attempt chain, not
 						// other included turns. Wait for proved recovery success below.
 						// A refused recovery request, including a refused compaction inside
@@ -2004,6 +2003,7 @@ export class ThreadManager {
 				diagnostics = initialAttempt.kind === "unknown"
 					? initialAttempt.reason
 					: initialAttempt.kind === "cancelled" ? "worker action was cancelled" : diagnostics;
+				if (initialAttempt.kind === "cancelled" && this.teardownStarted && !signal?.aborted) diagnostics = cancellationReason();
 			}
 			// The last read of the same owner. It records the refusal of an action whose
 			// work already stopped at the reader that observed it first. A refused action
@@ -2069,7 +2069,8 @@ export class ThreadManager {
 			clearDeadline?.();
 			if (started !== undefined) thread.actionUsedMs = stopRecord?.used ?? undefined;
 			requestContract.invalidate();
-			closeOperations(stopRecord?.kind === "limit" ? "limit" : "stop");
+			if (reached() && stopRecord?.kind === "failure") abortWork("stop");
+			else closeOperations(stopRecord?.kind === "limit" ? "limit" : "stop");
 			try {
 				await ownedSession?.settleManagedOperations?.();
 				await callerAbort;

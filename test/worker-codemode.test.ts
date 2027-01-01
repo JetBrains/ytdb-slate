@@ -3530,9 +3530,11 @@ for (const point of ["waiting tool", "after normal end", "finish turn", "after d
 
 
 for (const kind of ["warning", "notice"] as const) {
-  const boundaries = ["due request", "finished worker", "failed send", "waiting script", "Pi retry", "queued work", "stop during send", "notice replaces warning"] as const;
+  const boundaries = ["due request", "finished worker", "failed send", "waiting script", "Pi retry", "queued work", "stop during send", "limit during warning send", "notice replaces warning", "compressor request", "result during failed warning", "notice after heartbeat", "notice with due result"] as const;
   for (const boundary of boundaries) for (const offset of ["due request", "finished worker", "Pi retry", "queued work"].includes(boundary) ? [-1, 0, 1] : [0]) {
-    if (boundary === "stop during send" && kind === "notice" || boundary === "notice replaces warning" && kind === "warning") continue;
+    if (boundary === "stop during send" && kind === "notice" || boundary === "notice replaces warning" && kind === "warning" ||
+        (["limit during warning send", "result during failed warning", "notice after heartbeat"].includes(boundary) && kind === "notice") ||
+        boundary === "notice with due result" && kind === "warning") continue;
     test(`real Pi action timing sends a ${kind} for ${boundary} at offset ${offset}`, { timeout: 10000 }, async () => {
       let now = 0;
       let expire: (() => void) | undefined, blocking: (() => void) | undefined;
@@ -3543,7 +3545,14 @@ for (const kind of ["warning", "notice"] as const) {
       const key = Symbol.for("slate-test-timing-messages");
       const globals = globalThis as Record<symbol, unknown>;
       const deadline = (kind === "warning" ? 48_000 : 60_000) + offset;
-      const reached = kind === "notice" && offset >= 0;
+      const limitDuringSend = boundary === "limit during warning send";
+      const compress = boundary === "compressor request";
+      const resultDuringWarning = boundary === "result during failed warning";
+      const noticeAfterHeartbeat = boundary === "notice after heartbeat";
+      const noticeWithResult = boundary === "notice with due result";
+      const sendInterleaving = resultDuringWarning || noticeAfterHeartbeat || noticeWithResult;
+      const reached = limitDuringSend || noticeAfterHeartbeat || kind === "notice" && offset >= 0;
+      let pendingResult = noticeWithResult, pendingHeartbeat = noticeAfterHeartbeat;
       const stopDuringSend = boundary === "stop during send";
       const held = boundary === "waiting script" || stopDuringSend;
       let nextAnswer: () => void = () => {};
@@ -3578,7 +3587,9 @@ for (const kind of ["warning", "notice"] as const) {
           const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [
             { model: "fixture", capabilityRating: 50, costRating: 50, effort: "off", preferredProvider: "codemode-offline",
               providers: { "codemode-offline": "worker" }, guidelines: [], cautions: [] },
-          ] } } } });
+            ...(compress ? [{ model: "summary", capabilityRating: 50, costRating: 50, effort: "off",
+              preferredProvider: "codemode-offline", providers: { "codemode-offline": "compressor" }, guidelines: [], cautions: [] }] : []),
+          ] }, ...(compress ? { compressor: { models: [{ model: "summary", effort: "off" }] } } : {}) } } });
           const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
           const manager = new ThreadManager(store, {}, undefined, runtime, undefined, {}, undefined, {
             now: () => now,
@@ -3614,19 +3625,40 @@ for (const kind of ["warning", "notice"] as const) {
                 next([{ type: "toolCall", id: "retry-tool", name: "hold", arguments: {} }]);
               });
             }
-            if (boundary === "failed send" || stopDuringSend) {
+            if (sendInterleaving) {
+              const scripts = session.workerScripts!;
+              scripts.waiting = () => requests.length === 1;
+              scripts.canReport = () => true;
+              scripts.wait = async () => { throw new Error("the worker waited with a message ready"); };
+              scripts.claimAtLimit = () => ({
+                waitingForResult: () => noticeWithResult, runnerPending: () => false,
+              });
+              scripts.deliver = send => {
+                if (!pendingResult || requests.length !== 1) return false;
+                pendingResult = false;
+                return Promise.resolve(send([{ type: "text", text: "ready script result" }])).then(() => true);
+              };
+              scripts.deliverHeartbeats = send => {
+                if (!pendingHeartbeat) return false;
+                pendingHeartbeat = false;
+                return Promise.resolve(send([{ type: "text", text: "due heartbeat" }])).then(() => true);
+              };
+            }
+            if (boundary === "failed send" || stopDuringSend || limitDuringSend || sendInterleaving) {
               const host = session as unknown as {
                 _commitBoundaryDrafts(drafts: { customType?: string }[]): Promise<void>;
               };
               const commit = host._commitBoundaryDrafts.bind(host);
               host._commitBoundaryDrafts = async drafts => {
                 const timing = drafts.some(draft => draft.customType === "slate-action-timing");
-                if (timing && !stopDuringSend) {
+                if (timing && (boundary === "failed send" || resultDuringWarning)) {
+                  if (resultDuringWarning) pendingResult = true;
                   sendAttempts++;
                   throw new Error("timing append rejected");
                 }
                 await commit(drafts);
-                if (timing) {
+                if (timing && limitDuringSend || noticeAfterHeartbeat && drafts.some(draft => draft.customType === SCRIPT_HEARTBEAT_TYPE)) now = 60_000;
+                if (timing && stopDuringSend) {
                   now = 360_000;
                   heartbeat.advance(60_000);
                   timeCommitted.resolve();
@@ -3642,7 +3674,7 @@ for (const kind of ["warning", "notice"] as const) {
             nextAnswer = () => next([{ type: "text", text: "warning seen" }]);
           } else if (boundary === "Pi retry") {
             next([], "error", "503 retry fixture");
-          } else if (boundary === "finished worker" || boundary === "queued work") {
+          } else if (boundary === "finished worker" || boundary === "queued work" || sendInterleaving) {
             next([{ type: "text", text: "finished report" }]);
           } else next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
           const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
@@ -3676,6 +3708,22 @@ for (const kind of ["warning", "notice"] as const) {
               assert.ok(!types?.includes(SCRIPT_HEARTBEAT_TYPE));
               return;
             }
+            if (sendInterleaving) {
+              assert.equal(requests.length, 2);
+              const request = JSON.stringify(requests[1]);
+              if (resultDuringWarning) assert.match(request, /ready script result/);
+              if (noticeAfterHeartbeat) assert.match(request, /due heartbeat.*Spare time left:/s);
+              if (noticeWithResult) assert.match(request, /ready script result.*Spare time left:/s);
+              return;
+            }
+            if (compress) {
+              assert.equal(requests.length, 3);
+              assert.match(JSON.stringify(requests[1]), kind === "warning" ? /Finish or report before the limit/ : /Spare time left:/);
+              assert.match(result.episodeText, /OUTER-PRINTED-SENTINEL/);
+              assert.doesNotMatch(JSON.stringify(requests[2]), /slate-action-timing|Finish or report before the limit|Spare time left:/);
+              return;
+            }
+            if (limitDuringSend) assert.match(JSON.stringify(requests[1]), /Finish or report before the limit.*Spare time left:/s);
             const message = kind === "warning" ? /Remaining time:/ : /Spare time left:/;
             const seen = requests.map(request => JSON.stringify(request)).filter(request => message.test(request));
             if (!held) assert.equal(requests.length, boundary === "finished worker" ? 1 : boundary === "Pi retry" ? 3 : 2);
@@ -3711,7 +3759,7 @@ for (const kind of ["warning", "notice"] as const) {
             await within(manager.disposeAll(), "timing message cleanup");
             await Promise.allSettled([run]);
           }
-        });
+        }, false, undefined, compress);
       } finally { delete globals[key]; }
     });
   }
@@ -4474,6 +4522,38 @@ test('round 4: an open script cannot use another open script owner', { timeout: 
   } finally { delete globals[key]; }
 });
 
+
+test("the limit searches once for all unclaimed scripts and keeps each result channel", { timeout: 3000 }, async () => {
+  const hold = [gate(), gate(), gate()], timers: Array<() => void> = [];
+  const owners: string[] = [], searches: string[][] = [], facts: ScriptFact[] = [];
+  const scripts = createWorkerScripts(fact => facts.push(fact), timer => { timers.push(timer); return () => {}; });
+  scripts.setBeforeAbort(set => { if (set.size) searches.push([...set]); });
+  const replies = hold.map((work, index) => scripts.submit(async owner => {
+    owners[index] = owner;
+    await work.promise;
+    return scriptReply(`output ${index + 1}`);
+  }));
+  try {
+    timers[1]!();
+    timers[2]!();
+    await Promise.all(replies.slice(1));
+    const cancelled = scripts.cancel(3);
+    scripts.claimAtLimit();
+    assert.deepEqual(searches, [[owners[2]!], [owners[0]!, owners[1]!]]);
+    hold.forEach(work => work.resolve());
+    assert.match(heartbeatText((await replies[0]!).content), /output 1/);
+    assert.match(heartbeatText((await cancelled).content), /output 3/);
+    await scripts.join();
+    const background: string[] = [];
+    assert.equal(await scripts.deliver(content => { background.push(heartbeatText(content)); }), true);
+    assert.match(background.join(""), /output 2/);
+    assert.doesNotMatch(background.join(""), /output [13]/);
+    assert.deepEqual(facts.sort((a, b) => a.number - b.number).map(fact => fact.cause), ["limit", "limit", "worker"]);
+  } finally {
+    hold.forEach(work => work.resolve());
+    await scripts.join();
+  }
+});
 
 test("the first committed heartbeat reserves bytes for action time", { timeout: 3000 }, async () => {
   const work = gate(), timer = manualHeartbeatClock(), reports: string[] = [];

@@ -312,11 +312,13 @@ At 80 percent of the limit, Slate can send a warning to the worker. At the limit
 
 The worker has up to five fixed minutes after the limit. The whole interval counts from the original limit, even if Slate detects it late. The worker can check the work, start scripts and write a report. At the end of spare time, Slate stops the action and its work. A caller stop, session teardown or failure can end the action sooner.
 
-The limit notice asks the worker to check the work and report what is done, what remains and how much more time it needs. A warning or notice can join a due request or wake a worker that is waiting for scripts or their results. Neither message makes a request for a finished worker. A message due during a retry or compaction waits until the end of the next eligible turn. If a cancelled background script does not return a result, it can delay the notice until the final stop.
+The limit notice asks the worker to check the work and report what is done, what remains and how much more time it needs. A warning or notice can join a due request or wake a worker that is waiting for scripts or their results. Neither message makes a request for a finished worker. A message due during a retry or compaction waits until the end of the next eligible turn. If no request is due, a cancelled background script can delay the notice until a result is ready or the action stops.
+
+The warning and the notice are hidden messages. Identify them by their role `custom` and their `customType` value `slate-action-timing`. Do not rely on the message text.
 
 Slate measures used time before it waits for work to stop. After an interrupted session, used time may be unavailable.
 
-The result and episode show used time and the limit. If scripts ran or the action did not end normally, Slate uses the last complete report. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
+The result and episode show used time and the limit. Slate uses the last complete report if scripts ran, the action reached its limit or the action did not end normally. A complete report is a finished text response without tool calls. It must arrive while no script is running and no result waits for delivery. If no complete report exists, the result and episode say so.
 
 ## Thread lookup tools
 
