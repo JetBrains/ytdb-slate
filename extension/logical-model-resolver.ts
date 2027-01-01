@@ -178,6 +178,7 @@ function readCategorySettings(router: UnknownRecord | undefined, errors: string[
 		const values = record(read(router, "minimumRatings", errors, "router"));
 		if (!values) errors.push(`${path} must be an object.`);
 		else {
+			const startErrors = errors.length;
 			for (const key of keys(values, path, errors)) {
 				if (!MODEL_CATEGORIES.some((category) => key === category)) errors.push(`${path} has unknown category ${JSON.stringify(key)}.`);
 			}
@@ -187,7 +188,8 @@ function readCategorySettings(router: UnknownRecord | undefined, errors: string[
 				if (rating(value)) minimumRatings[category] = value;
 				else errors.push(`${path}.${category} must be an integer from 1 through 100.`);
 			}
-			if (MODEL_CATEGORIES.some((category, index) => index > 0 && minimumRatings[category] <= minimumRatings[MODEL_CATEGORIES[index - 1]!])) {
+			if (errors.length === startErrors
+				&& MODEL_CATEGORIES.some((category, index) => index > 0 && minimumRatings[category] <= minimumRatings[MODEL_CATEGORIES[index - 1]!])) {
 				errors.push(`${path} values must rise strictly from auxiliary to routine to demanding to critical.`);
 			}
 		}
@@ -283,16 +285,19 @@ function readPolicy<T extends { model: string }>(input: ResolveLogicalPolicyInpu
 		}
 	}
 	if (compressor.length === 0 && !errors.some((message) => message.includes("compressor.models must not be empty"))) errors.push("No usable compressor entry remains.");
+	if (errors.length > 0) return { errors, warnings, settings };
 	let initial = include ?? DEFAULT_LOGICAL_MODEL_NAMES;
 	if (categorized && !include) {
 		const restricted = excluded.size > 0 || addedNames.length > 0 || replacesProviders;
 		const namesNewModel = NEW_MODEL_NAMES.some((name) => !addedNames.includes(name)
 			&& (excluded.has(name) || replacedNames.has(name) || compressor.some((item) => item.model === name)));
 		if (restricted && !namesNewModel) {
-			warnings.push(`The default pool omits ${NEW_MODEL_NAMES.join(", ")} for this configuration. Use router.models.include to list all models you want to enable.`);
+			const omitted = NEW_MODEL_NAMES.filter((name) => !addedNames.includes(name));
+			if (omitted.length > 0) {
+				warnings.push(`The default pool omits ${omitted.join(", ")} for this configuration. Use router.models.include to list all models you want to enable.`);
+			}
 		} else initial = [...initial, ...NEW_MODEL_NAMES];
 	}
-	if (errors.length > 0) return { errors, warnings, settings };
 	const ordinary = [...new Set([...initial, ...addedNames])].filter((name) => !excluded.has(name)).map((name) => definitions.get(name)!);
 	const definitionObject = Object.assign(Object.create(null) as Record<string, T>, Object.fromEntries(definitions));
 	return { policy: { definitions: definitionObject, ordinary, compressor }, errors, warnings, settings };

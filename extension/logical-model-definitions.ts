@@ -199,8 +199,11 @@ export const NEW_RATED_MODELS = deepFreeze([
 // These are Slate project estimates from January 2027 evidence.
 // Slate combines Ramp SWE-Bench results into one family.
 // Estimates with one benchmark family are also Slate calculations, not copies of a source table.
-// The estimates also use CursorBench, LiveBench (https://livebench.ai/, licensed under CC BY 4.0),
-// Terminal-Bench and effort comparisons that OpenAI and Anthropic published.
+// Slate uses LiveBench scores (https://livebench.ai/) under the Creative Commons
+// Attribution 4.0 license (https://creativecommons.org/licenses/by/4.0/).
+// Slate normalizes the LiveBench scores and combines them with the other evidence.
+// The estimates also use CursorBench, Terminal-Bench and effort comparisons
+// that OpenAI and Anthropic published.
 // Costs include the Google charge announced for January 12, 2027.
 export const SHIPPED_VARIANT_RATINGS: Readonly<Partial<Record<string, readonly (readonly [LogicalModelEffort, number, number])[]>>> = deepFreeze({
 	"luna-6": [["off", 10, 10], ["low", 14, 2], ["medium", 24, 7], ["high", 28, 8], ["xhigh", 30, 11], ["max", 32, 22]],

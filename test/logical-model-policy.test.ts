@@ -78,11 +78,49 @@ test("settings reject invalid values in both policies", () => {
 	assert.deepEqual(ratedPolicy({ minimumRatings: { auxiliary: 97, routine: 98, demanding: 99, critical: 100 } }).minimumRatings, { auxiliary: 97, routine: 98, demanding: 99, critical: 100 });
 });
 
+test("both policies accept an explicit minimum of one", () => {
+	const router = { minimumRatings: { auxiliary: 1 } };
+	assert.deepEqual(resolve({ router }), resolve({ router: {} }));
+	assert.equal(ratedPolicy(router).minimumRatings.auxiliary, 1);
+});
+
+test("both policies accept a fractional price range and selection uses it", () => {
+	const router = { priceRange: 0.25 };
+	assert.deepEqual(resolve({ router }), resolve({ router: {} }));
+	const policy = ratedPolicy(router);
+	assert.equal(policy.priceRange, 0.25);
+	const usable = (_provider: string, modelId: string) => modelId === "gpt-6.2-sol";
+	assert.equal(selectCategoryVariant(policy, "routine", usable)?.effort, "medium");
+	assert.equal(selectCategoryVariant(ratedPolicy(), "routine", usable)?.effort, "high");
+});
+
+test("both policies check minimum order only after validating the supplied values", () => {
+	for (const resolveRouter of [resolveRated, (router: unknown) => resolve({ router })]) {
+		const invalid = resolveRouter({ minimumRatings: { auxiliary: 60, routine: "70", demanding: 80, critical: 90 } });
+		assert.equal(invalid.policy, undefined);
+		assert.deepEqual(invalid.errors, ["router.minimumRatings.routine must be an integer from 1 through 100."]);
+		const wrongOrder = resolveRouter({ minimumRatings: { auxiliary: 60, routine: 59, demanding: 80, critical: 90 } });
+		assert.equal(wrongOrder.policy, undefined);
+		assert.deepEqual(wrongOrder.errors, ["router.minimumRatings values must rise strictly from auxiliary to routine to demanding to critical."]);
+	}
+});
+
+const poolWarningSuffix = "for this configuration. Use router.models.include to list all models you want to enable.";
+const fullPoolWarning = `The default pool omits sonnet-5-6, gemini-4-neon, gemini-helium ${poolWarningSuffix}`;
+
+test("repeating the shipped provider map in replace keeps the former pool", () => {
+	const actual = resolveRated({ models: { replace: [{ model: "sol-6.2", providers: { openai: "gpt-6.2-sol" } }] } });
+	assert.deepEqual(actual.errors, []);
+	assert.ok(actual.policy);
+	assert.deepEqual(names(actual.policy), formerPool);
+	assert.deepEqual(actual.warnings, [fullPoolWarning]);
+});
+
 test("without include, only the three conditions together retain the former pool", () => {
 	const add = [{ ...legacyModel, guidelines: [] }];
 	const replace = [{ model: "sol-6.2", providers: { openai: "gateway/sol" } }];
 	const exclude = ["luna-6"];
-	const omit = 'The default pool omits sonnet-5-6, gemini-4-neon, gemini-helium for this configuration. Use router.models.include to list all models you want to enable.';
+	const omit = fullPoolWarning;
 	for (const [models, expected] of [
 		[{ exclude }, ["sol-6.2", "astra-6.3", "opus-5-6"]],
 		[{ add }, [...formerPool, "custom"]],
@@ -128,6 +166,48 @@ test("earlier custom names can override new shipped models without enabling othe
 		assert.match(resolveRated({ models: { add, replace: [{ model }] } }).errors.join("\n"), /cannot appear in both add and replace/);
 	}
 	assert.match(resolveRated({ models: { add: [{ ...legacyModel, model: "opus-5-6" }] } }).errors.join("\n"), /add cannot replace existing model "opus-5-6"/);
+});
+
+test("the pool warning names only the new models absent after one custom addition", () => {
+	const actual = resolveRated({ models: { add: [{ ...legacyModel, model: "gemini-helium" }] } });
+	assert.deepEqual(actual.errors, []);
+	assert.ok(actual.policy);
+	assert.deepEqual(names(actual.policy), [...formerPool, "gemini-helium"]);
+	assert.deepEqual(actual.warnings, [
+		'Converted ratings for "gemini-helium": capability 56, cost $1.05.',
+		`The default pool omits sonnet-5-6, gemini-4-neon ${poolWarningSuffix}`,
+	]);
+});
+
+test("the pool warning is absent when custom additions supply all new models", () => {
+	const added = ["sonnet-5-6", "gemini-4-neon", "gemini-helium"];
+	const actual = resolveRated({ models: { add: added.map((model) => ({ ...legacyModel, model })) } });
+	assert.deepEqual(actual.errors, []);
+	assert.ok(actual.policy);
+	assert.deepEqual(names(actual.policy), fullPool);
+	assert.deepEqual(actual.warnings, added.map((model) => `Converted ratings for "${model}": capability 56, cost $1.05.`));
+});
+
+test("the pool warning is absent for a rejected configuration", () => {
+	const actual = resolveRated({ models: {
+		exclude: ["luna-6"],
+		replace: [{ model: "gemini-helium", capabilityRating: 84 }],
+	} });
+	assert.equal(actual.policy, undefined);
+	assert.deepEqual(actual.errors, ['router.models.replace[0] must supply effort when replacing ratings for "gemini-helium".']);
+	assert.deepEqual(actual.warnings, []);
+});
+
+test("replacing a Luna rating without a level keeps max and inherits its cost", () => {
+	const policy = ratedPolicy({ models: { replace: [{ model: "luna-6", capabilityRating: 84 }] } });
+	assert.deepEqual(policy.definitions["luna-6"]?.ratings, [{ effort: "max", capability: 64, costCents: 22 }]);
+});
+
+test("replacing only capability warns with only the converted capability", () => {
+	const actual = resolveRated({ models: { replace: [{ model: "sol-6.2", capabilityRating: 84 }] } });
+	assert.deepEqual(actual.errors, []);
+	assert.ok(actual.policy);
+	assert.deepEqual(actual.warnings, ['Converted ratings for "sol-6.2": capability 64.']);
 });
 
 test("replace applies metadata at every level and inherits only matching ratings", () => {

@@ -1134,7 +1134,7 @@ reduction, writing and reminder policy, worker prompt plumbing, and the shipped
 workflow contracts.
 
 The logical import guard parses TypeScript and JavaScript references. Its exact
-edge roster must equal the active six-module logical graph. It fails on missing,
+edge roster must equal the active logical graph. It fails on missing,
 duplicate, computed, external, or unreviewed recognized edges and parse errors.
 Recognized edges are static imports, exports, import-equals declarations,
 dynamic imports, and direct `require` calls. Arbitrary loader forms are an
