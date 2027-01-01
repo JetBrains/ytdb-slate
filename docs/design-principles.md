@@ -202,7 +202,7 @@ Authors may use any structure for workflow documents outside this set.
 The two checked copies of the [focus-area table](blast-radius.md#focus-areas-and-their-gates) are exempt from P17.
 
 ::dp-rule-owner State each rule in one authoritative place, which is the source that governs the action.
-Refer to that place from elsewhere instead of restating the rule.
+Refer to that place from elsewhere instead of restating the rule, unless a check requires a copy.
 
 ::dp-rule-unit Give each rule a unique identifier across all Slate workflow documents.
 Identify one complete duty, normally one paragraph or list item.
@@ -294,6 +294,30 @@ Keep common cases in the main document.
 
 ::dp-separation-safeguards Preserve every action, decision and safeguard when you move text.
 A move gives no reader new access to private evidence, which only authorized readers may see.
+
+#### P20 — Keep only needed lines
+
+::dp-need-scope Apply P20 to each line that is new or changes its meaning, in Slate workflow documents and Slate instructions.
+A line is a sentence or a list item.
+The limits on need, content and repetition do not apply to failure notes, definitions that the writing requirements demand or copies that a check requires.
+Slate instructions are all rule text that Slate gives to the orchestrator or a worker in a system prompt, a message or a tool description.
+They exclude task text that the orchestrator writes, documents that a project configures and the data lists that `design-principles.md::dp-separation-scope` names.
+
+::dp-line-need Keep a line only if both are true:
+- Without it, a strong engineer who joined the project today would probably do something wrong, or a model does.
+- This engineer cannot easily find it in the code, the documents or a failing check.
+
+::dp-line-content Such a line states a decision or a right of the user, a project fact, a hard limit, a required result and how to recognize it, or an observed model failure.
+
+::dp-line-once Say each thing once.
+Leave out reasons, evidence, examples and history, unless the line is unclear without them.
+
+::dp-rule-steps A rule prescribes steps only if their order matters or if the user needs them.
+
+For example, the user needs design approval before code.
+
+::dp-failure-note For an observed model failure, name the model and what it does wrong without the rule, in a short note beside the rule and outside its binding text.
+In source code, use a comment.
 
 ### Built-in focus-area authoring
 
