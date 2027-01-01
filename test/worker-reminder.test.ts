@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { DefaultResourceLoader, type AgentSession, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { openWorkerSession, type WorkerSession } from "../extension/worker.ts";
-import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "../extension/writing-reminder.ts";
+import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "../extension/writing-reminder.ts";
 import {
 	isWorkerReminderMessage,
 	createWorkerReminderRuntime,
@@ -220,8 +220,7 @@ test("due writing waits through nested results and never sends at turn end", () 
 
 test("worker forms and the standalone byte boundary include the header", () => {
 	for (const [body, standaloneBytes, incrementBytes, combinedBytes] of [
-		[WORKER_WRITING_GUIDANCE, 1180, 1163, 1493],
-		[REVIEWER_WRITING_GUIDANCE, 562, 545, 875],
+		[WORKER_WRITING_GUIDANCE, 1659, 1642, 1972],
 	] as const) {
 		const fixture = reminderFixture(undefined, { interval: 1, standalone: header + body });
 		fixture.completedTurn("stop");
@@ -239,17 +238,17 @@ test("worker forms and the standalone byte boundary include the header", () => {
 
 test("worker cadence defaults invalid intervals to five and accepts twenty", () => {
 	for (const [interval, expected] of [[undefined, 5], [0, 5], [1.5, 5], [21, 5], [20, 20]] as const) {
-		const fixture = reminderFixture(undefined, { interval, standalone: header + REVIEWER_WRITING_GUIDANCE });
+		const fixture = reminderFixture(undefined, { interval, standalone: header + WORKER_WRITING_GUIDANCE });
 		for (let turn = 0; turn < expected; turn++) {
 			assert.equal(toolRound(fixture), WORKER_REMINDER_TEXT);
 			fixture.completedTurn("stop");
 		}
-		assert.equal(toolRound(fixture), WORKER_REMINDER_TEXT + "\n\n" + REVIEWER_WRITING_GUIDANCE);
+		assert.equal(toolRound(fixture), WORKER_REMINDER_TEXT + "\n\n" + WORKER_WRITING_GUIDANCE);
 	}
 });
 
 test("a synchronous combined send failure leaves writing due for the same-round retry", () => {
-	const body = REVIEWER_WRITING_GUIDANCE;
+	const body = WORKER_WRITING_GUIDANCE;
 	const combined = WORKER_REMINDER_TEXT + "\n\n" + body;
 	let attempts = 0;
 	const fixture = reminderFixture(() => {

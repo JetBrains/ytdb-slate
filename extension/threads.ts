@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { isMissingTranscript, openTranscript, transcriptReference } from "./transcript-file.ts";
 import { closeSync } from "node:fs";
-import { ActionDisplayProgress, type DisplayDetails } from "./render.ts";
+import { ActionDisplayProgress, longDescriptionText, type DisplayDetails } from "./render.ts";
 import { WORKER_STEP_TOOL } from "./worker-step.ts";
 import { ThreadProgress } from "./thread-progress.ts";
 import { sanitizeMaxConcurrent } from "./concurrency.ts";
@@ -792,7 +792,7 @@ export class ThreadManager {
 		 * failed result can still read the startup work of its own session.
 		 */
 		observeSession?: (session: OpenedWorkerSession) => void;
-		onStep?: (label: string) => void;
+		onStep?: (label: string, longDescription: string) => void;
 		/** Record an ordinary startup failure at the point the open promise observes it. */
 		observeStartupFailure?: (detail: string) => void;
 	}): Promise<{ session: OpenedWorkerSession }> {
@@ -1034,6 +1034,7 @@ export class ThreadManager {
 			this.slotWaiters.delete(thread.id);
 			checkStop();
 			const started = display.started = performance.now();
+			display.startedAt = Date.now();
 			this.slotHolders.set(thread.id, { thread, display, running: Object.freeze({
 				id: thread.id, label: thread.description || thread.name, started,
 				get finalTimeMs() { return display.finalTimeMs; },
@@ -1515,10 +1516,12 @@ export class ThreadManager {
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
 					},
-					onStep: (value) => {
+					onStep: (value, longDescription) => {
 						const label = displayLabel(value, MAX_STEP_CHARACTERS);
-						if (!label || label === display.step) return;
+						if (!label) return;
 						display.step = label;
+						display.longStep = longDescriptionText(longDescription) || undefined;
+						display.lastStepAt = Date.now();
 						emit(false);
 					},
 					observeSession: (created) => {

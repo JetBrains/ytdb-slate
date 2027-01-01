@@ -49,9 +49,10 @@ test("worker writing guidance uses shared writing exports without design require
   assert.equal(lines[13], WRITING_SCOPE_EXCLUSION);
   assert.equal(lines[14], WORKER_DESIGN_SCOPE_EXCEPTION);
   assert.equal(WORKER_DESIGN_SCOPE_EXCEPTION, "A high-level design remains governed even inside a research log.");
-  assert.equal(lines.length, 16);
+  assert.deepEqual(lines.slice(16), ["", `Thread and step descriptions: ${shared.DESCRIPTION_RULES}`]);
+  assert.equal(lines.length, 18);
   assert.doesNotMatch(WORKER_WRITING_GUIDANCE, /Give diagrams, tables and prose equal value/);
-  assert.equal(Buffer.byteLength(WORKER_WRITING_GUIDANCE), 1161);
+  assert.equal(Buffer.byteLength(WORKER_WRITING_GUIDANCE), 1640);
   for (const { text } of DESIGN_REQUIREMENTS) assert.equal(WORKER_WRITING_GUIDANCE.includes(text), false);
 });
 

@@ -52,7 +52,7 @@ const resetLookup = "Call `threads({parentSession: true})` to list the newest ea
 
 const isToolReminderText = (text: string | undefined) => text?.startsWith(WORKER_REMINDER_TEXT) === true;
 const TOOLS_WITH_STEP = WORKER_REMINDER_TEXT + " Send a step before each new group of actions in the same message as its first calls.";
-import { REVIEWER_WRITING_GUIDANCE, WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
+import { WORKER_WRITING_GUIDANCE } from "../extension/writing-reminder.ts";
 
 function deferred(): { promise: Promise<void>; resolve(): void } {
 	let resolvePromise!: () => void;
@@ -241,7 +241,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "abd982fedf585d456c3d87a588246fdf9fc4894df479963b08c5db598a88ffe4";
+	const digest = "d496b493fdc1c1f78e2eb74b78d4259433fc2730ad0bdcd5fbf90e65d4cad149";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -856,7 +856,7 @@ function matrixProvider(state: MatrixState, provider: string, id: string) {
 		const partial = partialScenario && !summarizing && state.primaryCalls === 2;
 		const output = matrixMessage(requestModel, partial ? "tool" : kind,
 			retryObservation ? (state.primaryCalls === 1 ? "No findings." : "follow-up completed answer") : responseText);
-		if (sendStep) output.content = [{ type: "toolCall", name: "slate_step", id: "edited-step", arguments: { label: "PRIVATE STEP" } }];
+		if (sendStep) output.content = [{ type: "toolCall", name: "slate_step", id: "edited-step", arguments: { label: "PRIVATE STEP", longDescription: "PRIVATE LONG STEP" } }];
 		if (recoveryStep && kind === "error") output.errorMessage = "503 service unavailable";
 		if (state.observationEvents && !retryObservation && !summarizing) {
 			const startup = state.primaryCalls === 1;
@@ -1717,7 +1717,7 @@ test("edited step results do not stop recovery across three real routes", { time
 	assert.ok(resultEntry);
 	assert.deepEqual(entries.filter(entry => entry.type === "context_edit" && entry.targetId === resultEntry.id)
 		.map(entry => entry.replacement.content), [resultEntry.message.content]);
-	assert.doesNotMatch(step.episodeBytes, /PRIVATE STEP|Step received|slate_step/);
+	assert.doesNotMatch(step.episodeBytes, /PRIVATE STEP|PRIVATE LONG STEP|Step received|slate_step/);
 });
 
 test("worker observations use the settled action projection", { timeout: 30_000 }, async (t) => {
@@ -1978,7 +1978,7 @@ test("an extension can stop a worker before a due reminder reaches a provider", 
 test("worker role selection renders the exact cadence form in the real provider request", { timeout: 15_000 }, async () => {
 	for (const role of THREAD_TYPES) {
 		const { state, transcript, result } = await runWorkerRequestMatrixScenario("cadence-retry", false, undefined, 2, role);
-		const body = role === "reviewer" || role === "adversarial" ? REVIEWER_WRITING_GUIDANCE : WORKER_WRITING_GUIDANCE;
+		const body = WORKER_WRITING_GUIDANCE;
 		const combined = TOOLS_WITH_STEP + "\n\n" + body;
 		assert.equal(result.episode.status, "ok", role);
 		assert.deepEqual(state.cadenceCalls?.at(-1)?.messages.filter(isToolReminderText),
@@ -1988,14 +1988,14 @@ test("worker role selection renders the exact cadence form in the real provider 
 			const entry = JSON.parse(line);
 			return [entry.content, entry.display];
 		}), [[TOOLS_WITH_STEP, false], [TOOLS_WITH_STEP, false], [combined, false]], role);
-		const short = role === "reviewer" || role === "adversarial";
-		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, short ? 1131 : 1764], role);
-		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, short ? 1041 : 1674], role);
+		assert.deepEqual(lines.map(line => Buffer.byteLength(line + "\n")), [584, 584, 2245], role);
+		assert.deepEqual(state.cadenceCalls?.at(-1)?.reminderBytes, [494, 494, 2155], role);
 	}
 });
 
 for (const phase of ["retry wait", "prompt preparation"] as const) {
 	test(`real worker stop during ${phase} renders cancelled`, { timeout: 10_000 }, async t => {
+		t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 5, 12, 9, 20) });
 		const root = mkdtempSync(join(tmpdir(), "slate-stop-row-host-"));
 		const agent = join(root, "agent");
 		const project = join(root, "project");
@@ -2065,7 +2065,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		let tool!: ToolDefinition;
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
 		const args = {
-			task: "Perform the fixture task.", description: "Run a fixture.", type: "general", model: "fixture", reason: "fixture",
+			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", reason: "fixture",
 		};
 		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
 		try { await within(entered.promise, phase); }
@@ -2083,9 +2083,10 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 			const context = { args, expanded, state: {} };
 			const call = renderThreadCall(args, theme, context);
 			const view = renderThreadResult(saved, { expanded }, theme, context).render(120);
-			assert.match(call.render(120).join("\n").trim(), /^t1 (?:\d+:)?\d+:\d{2} Run a fixture\.$/u);
+			assert.equal(call.render(120).join("\n").trim(), "t1 Run a fixture.");
 			const status = view.findIndex(line => line.trim() === "✗ cancelled");
 			assert.notEqual(status, -1);
+			assert.match(view[status - 1]!.trim(), /started at: 09:20, total time: (?:\d+:)?\d+:\d{2}$/u);
 			assert.equal(view[status + 1]!.trim(), CANCELLED_REASON);
 		}
 	});
@@ -2314,7 +2315,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 		const output = matrixMessage(model, needsRead ? "tool" : "text", "CADENCE_SAVED_ANSWER");
 		if (needsRead) output.content = [{ type: "toolCall", id: "reopen-read-" + (++readId), name: "read", arguments: { path: join(project, "alpha.txt") } }];
 		if (needsRead && task.endsWith("ownership read")) output.content.push(
-			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report" } },
+			{ type: "toolCall", id: "source-step", name: "slate_step", arguments: { label: "Source fixture report", longDescription: "Report the fixture result." } },
 			{ type: "toolCall", id: "source-codemode", name: "codemode", arguments: { code: "text('recorded script value');" } },
 			{ type: "toolCall", id: "source-foreign", name: "powershell", arguments: { command: "foreign fixture input" } },
 		);
@@ -2359,9 +2360,9 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	const denied = await open(false, { ...homeConfig });
 	assert.deepEqual(warnings, []);
 	assert.ok(trusted.systemPrompt.includes(WORKER_WRITING_GUIDANCE), "the opener without a role flag uses the full form");
-	assert.ok(home.systemPrompt.includes(REVIEWER_WRITING_GUIDANCE));
+	assert.ok(home.systemPrompt.includes(WORKER_WRITING_GUIDANCE));
 	assert.ok(denied.systemPrompt.includes(REVIEWER_CHARTER), "denial does not remove the charter");
-	assert.ok(!denied.systemPrompt.includes(REVIEWER_WRITING_GUIDANCE));
+	assert.ok(!denied.systemPrompt.includes(WORKER_WRITING_GUIDANCE));
 	const prompt = async (worker: typeof trusted, label: string, read = false) => {
 		const index = received.length;
 		await worker.prompt("CADENCE_PROMPT " + label + (read ? " read" : ""));
@@ -2376,7 +2377,7 @@ test("real worker reopening keeps ordinary records but starts fresh cadence", { 
 	await prompt(projectOnly, "untrusted tool-free two");
 	assert.deepEqual(await prompt(projectOnly, "untrusted project settings", true), [TOOLS_WITH_STEP]);
 	assert.deepEqual(await prompt(trusted, "first trusted", true), [TOOLS_WITH_STEP]);
-	assert.deepEqual(await prompt(home, "authenticated home", true), [TOOLS_WITH_STEP + "\n\n" + REVIEWER_WRITING_GUIDANCE]);
+	assert.deepEqual(await prompt(home, "authenticated home", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	assert.deepEqual(await prompt(denied, "copied home", true), [TOOLS_WITH_STEP]);
 	assert.deepEqual(await prompt(trusted, "second trusted", true), [TOOLS_WITH_STEP + "\n\n" + WORKER_WRITING_GUIDANCE]);
 	const sessionFile = trusted.sessionFile;
@@ -3092,7 +3093,7 @@ export default (pi: any) => {
         } else if (activeQuit) {
           output.stopReason = "toolUse";
           output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
-            arguments: { task: "Wait for the slot", description: "Wait for the slot", model: "fixture", reason: "Check quit", type: "general" } }];
+            arguments: { task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", reason: "Check quit", type: "general" } }];
           events.push({ type: "done", reason: "toolUse", message: output });
           events.end();
         } else {

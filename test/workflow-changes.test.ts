@@ -73,6 +73,30 @@ test("registered record results hide imitations returned by a blocking hook", { 
   assert.deepEqual(displayed, Array(2 * cases.length).fill("Record result unavailable."));
 });
 
+for (const [field, value, limit] of [
+  ["description", " ", 200],
+  ["description", "x".repeat(201), 200],
+  ["longDescription", " ", 1000],
+  ["longDescription", "x".repeat(1001) + "PRIVATE_LONG_TEXT", 1000],
+  ["longDescription", { text: "PRIVATE_LONG_TEXT" }, 1000],
+] as const) {
+  test(`thread refuses ${field} (${typeof value}, ${typeof value === "string" ? value.length : "object"}) without echoing arguments`, { timeout: 3000 }, async t => {
+    const result = await recordInvoker(harness(t))("thread", {
+      description: "Read the guide",
+      longDescription: "PRIVATE_LONG_TEXT",
+      task: "PRIVATE_TASK_TEXT",
+      type: "general",
+      model: "fixture",
+      reason: "Test refusal",
+      [field]: value,
+    });
+    assert.equal(result.isError, true);
+    const content = JSON.stringify(result.result.content);
+    assert.doesNotMatch(content, /PRIVATE_TASK_TEXT|PRIVATE_LONG_TEXT|Received arguments:/);
+    assert.deepEqual(result.result.content, [{ type: "text", text: `${field} must be visible text of at most ${limit} characters.` }]);
+  });
+}
+
 test("registered change description states the close order", t => {
   const f = harness(t);
   const tool = f.tools.get("slate_change") as Tool & { description: string };
@@ -609,7 +633,7 @@ test("implementer receives its report path and approved method with and without 
       };
     } }) as unknown as ThreadManager);
   assert.ok(thread);
-  const call = { name: "implementation", type: "implementer", task: "Make the fix", description: "Make the fix.", model: "sol-6.1", reason: "routine" };
+  const call = { name: "implementation", type: "implementer", task: "Make the fix", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "routine" };
   const missing = await thread.execute("id", call, undefined, undefined, {});
   assert.equal(missing.isError, true);
   assert.match(missing.content[0]?.text ?? "", /requires trackNumber/);
@@ -727,7 +751,7 @@ test("all worker task identities retain literal totals and accepted growth", { t
   for (const source of [false, true]) for (const role of ["Implementer", "Fixer"]) {
     store.sourceChange = source ? "change-20261004T000000Z-" + "d".repeat(32) : undefined;
     const task = role === "Fixer" ? "Agentic-review fix" : "Make the fix";
-    assert.notEqual((await thread!.execute("id", { type: "implementer", task, description: "Make the fix.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {})).isError, true);
+    assert.notEqual((await thread!.execute("id", { type: "implementer", task, description: "Make the fix.", longDescription: "Run the fixture to verify the result.", trackNumber: 3, model: "sol-6.1", reason: "routine" }, undefined, undefined, {})).isError, true);
     assertMapMethod(rendered);
     assertReportMethod(rendered);
     assert.doesNotMatch(rendered, /record-write-pending\.md|RECORD_WRITE_PENDING_DOC/);
@@ -804,7 +828,7 @@ test("dispatch validates original and changed identifiers through real Pi prepar
   assert.match(identifierParameter.description, /Each component is 1 through 9007199254740991, without leading zeros/);
   const tool = { ...definition, execute: (id: string, args: unknown, signal: AbortSignal | undefined, update: unknown) =>
     (definition as unknown as Tool).execute(id, args, signal, update, {}) } as AgentTool;
-  const call = { type: "implementer", task: "work", description: "Make the fix.", model: "sol-6.1", reason: "test" };
+  const call = { type: "implementer", task: "work", description: "Make the fix.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "test" };
   const invoke = (args: Record<string, unknown>, hook?: (context: any) => Promise<void>) => runToolCall(
     { type: "toolCall", id: "test", name: "thread", arguments: args as never },
     { tools: [tool], context: { messages: [], tools: [tool] }, assistantMessage: {} as never, beforeToolCall: hook ? async (context) => { await hook(context); return undefined; } : undefined },
@@ -925,7 +949,7 @@ for (const event of ["session_start", "session_shutdown"]) {
       await operation;
       throw new Error("held operation finished");
     };
-    const worker = f.tools.get("thread")!.execute("held", { type: "general", task: "held ordinary work", description: "Hold the worker.", model: "sol-6.1", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
+    const worker = f.tools.get("thread")!.execute("held", { type: "general", task: "held ordinary work", description: "Hold the worker.", longDescription: "Run the fixture to verify the result.", model: "sol-6.1", reason: "fixture" }, undefined, undefined, f.ctx).catch((error: Error) => error);
     await started;
     f.session("fork-owner");
     let finished = false;
