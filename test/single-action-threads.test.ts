@@ -5941,21 +5941,30 @@ for (const elapsed of [59_999, 60_000, 60_001]) {
 }
 
 for (const scenario of ["operation", "script", "refusal", "two causes", "same cause", "no cause",
-  "caller stop", "spare time ends", "below the limit", "result readers"] as const) {
+  "caller stop", "spare time ends", "below the limit", "result readers", "all causes",
+  "late error at the limit", "late aborted at the limit", "late error below the limit", "late aborted below the limit",
+  "response read at settlement"] as const) {
   test(`settlement at the time limit: ${scenario}`, { timeout: 3000 }, async t => {
     const clock = actionClock(), f = startFixture(t, false, undefined, 1, undefined, clock);
     const caller = new AbortController();
     const limit = "The action reached its time limit of 1 minute.";
     const operation = "included operation failed in settlement";
     const script = "script failed in settlement";
+    const response = "worker response failed in settlement";
+    const responseStop = scenario.includes("aborted") ? "aborted" : "error";
+    const transcriptOnly = scenario === "response read at settlement";
+    const lateResponse = scenario.startsWith("late ") || scenario === "all causes" || transcriptOnly;
+    const belowLimit = scenario.endsWith("below the limit");
     let scriptFailure: string | undefined;
     let refusal: string | undefined;
     f.opts.timeLimitMinutes = 1;
     Object.assign(f.session, { workerScripts: { ...createWorkerScripts(() => {}), failure: () => scriptFailure } });
     const terminalStop = scenario === "caller stop" || scenario === "spare time ends";
-    const elapsed = scenario === "below the limit" ? 59_999 : scenario === "spare time ends" ? 360_000 : 60_000;
+    const elapsed = belowLimit ? 59_999 : scenario === "spare time ends" ? 360_000 : 60_000;
     f.prompt.run = async () => {
-      f.answer("complete report");
+      if (transcriptOnly) {
+        f.session.messages.push({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "complete report" }] });
+      } else f.answer("complete report");
       clock.set(elapsed);
       if (scenario === "caller stop") caller.abort();
       else if (scenario === "spare time ends") clock.fire();
@@ -5966,9 +5975,15 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
       if (["operation", "two causes", "same cause", "result readers", "below the limit"].includes(scenario) || terminalStop) {
         f.includedFailure(operation);
       }
-      if (scenario === "script" || scenario === "two causes") scriptFailure = script;
+      if (scenario === "all causes") f.includedFailure(operation);
+      if (lateResponse) {
+        const message = { role: "assistant", stopReason: responseStop, errorMessage: response, content: [] };
+        f.session.messages.push(message);
+        if (!transcriptOnly) f.emit({ type: "message_end", message });
+      }
+      if (scenario === "script" || scenario === "two causes" || scenario === "all causes") scriptFailure = script;
       if (scenario === "same cause") scriptFailure = operation;
-      if (scenario === "refusal") {
+      if (scenario === "refusal" || scenario === "all causes") {
         assert.throws(f.refuse, error => {
           assert.ok(error instanceof Error);
           refusal = error.message;
@@ -5983,12 +5998,16 @@ for (const scenario of ["operation", "script", "refusal", "two causes", "same ca
       : scenario === "two causes" ? `${limit} ${operation} ${script}`
       : scenario === "caller stop" ? `${limit} cancelled by the caller`
       : scenario === "spare time ends" || scenario === "no cause" ? limit
-      : scenario === "below the limit" ? operation
+      : scenario === "all causes" ? `${limit} ${refusal} ${operation} ${response} ${script}`
+      : lateResponse ? belowLimit ? response : `${limit} ${response}`
+      : belowLimit ? operation
       : `${limit} ${operation}`;
     assert.equal(result.thread.actionUsedMs, elapsed);
-    assert.equal(result.thread.actionLimitReached, scenario === "below the limit" ? undefined : true);
+    assert.equal(result.thread.actionLimitReached, belowLimit ? undefined : true);
     assert.equal(result.episode.status, "failed");
     assert.equal(result.thread.outcomeReason, expected);
+    if (!belowLimit) assert.equal(result.display.displayStatusReason, expected);
+    if (!transcriptOnly) assert.ok(result.episodeText.split("\n").includes(`> failure: ${expected}`));
     if (scenario === "result readers") {
       assert.ok(result.episodeText.split("\n").some(line => line === `> failure: ${expected}`));
       assert.ok((await lookupDispatch(f).result()).content.some(block => block.text.includes(expected)));

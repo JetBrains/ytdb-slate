@@ -2099,6 +2099,7 @@ export class ThreadManager {
 			const terminal = terminalCandidates[0];
 			const terminalFailure = terminal?.errorMessage ?? (terminal ? `worker stopReason: ${terminal.stopReason}` : undefined);
 			const includedFailure = ownedSession?.includedOperationFailure?.();
+			let settledOutcomeFailure: string | undefined;
 			if (workerCallStarted && status === "ok") {
 				const failure = includedFailure ?? terminalFailure;
 				if (failure !== undefined) {
@@ -2108,7 +2109,7 @@ export class ThreadManager {
 					const settled = deriveOutcome();
 					if (settled.status === "failed") {
 						status = "failed";
-						diagnostics = settled.diagnostics;
+						diagnostics = settledOutcomeFailure = settled.diagnostics;
 					}
 				}
 			}
@@ -2141,7 +2142,9 @@ export class ThreadManager {
 				status = "failed";
 				diagnostics = stopRecord?.failure ?? limitFailure;
 				if (stopRecord?.kind === "normal") {
-					for (const cause of [settlementRefusal, includedFailure, stopped ? undefined : settledScriptFailure]) {
+					const causes = stopped ? [settlementRefusal, includedFailure]
+						: [settlementRefusal, includedFailure, terminalFailure, settledOutcomeFailure, settledScriptFailure];
+					for (const cause of causes) {
 						if (cause !== undefined && !diagnostics.includes(cause)) diagnostics += ` ${cause}`;
 					}
 				}
