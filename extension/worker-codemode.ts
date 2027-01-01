@@ -60,7 +60,7 @@ export function createWorkerCodemodeComponent(warn: (message: string) => void, b
 					return script.execute(id, args, scriptSignal, partial => {
 						if (inCall()) update?.(partial);
 					}, background.context(owner, scriptSignal));
-				}, signal, owner => background.attachEvidence(owner, id), args.heartbeatMinutes),
+				}, signal, owner => background.attachEvidence(owner, id), args.heartbeatMinutes, id),
 			});
 		};
 		const api = Object.create(pi) as ExtensionAPI;

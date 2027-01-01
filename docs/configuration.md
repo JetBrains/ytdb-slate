@@ -966,7 +966,9 @@ The guide also explains what happens when a route is missing or matches more tha
 
 The default compressor is `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-The configured compressor provider receives worker messages, requested arguments for ordinary completed top-level tool calls, and tool results. Slate records its own script outcomes separately.
+The configured compressor provider receives worker messages, requested arguments of completed tool calls, and tool results.
+The arguments include worker script text. Each script record holds the arguments of the call that submitted it.
+The reply that says the script is still running adds no record.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
 An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.

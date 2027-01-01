@@ -29,7 +29,14 @@ export function scriptReplyEvidence(result: unknown): ScriptReplyEvidence | unde
 function ownedReply(result: Result, owner: string, pending: boolean): OwnedReply {
 	return { ...result, [SCRIPT_REPLY]: { owner, pending } };
 }
-export type ScriptFact = { number: number; result: Result; outcome: "success" | "failure" | "cancelled"; cause?: CancelCause };
+export type ScriptFact = {
+	number: number;
+	result: Result;
+	outcome: "success" | "failure" | "cancelled";
+	cause?: CancelCause;
+	toolCallId?: string;
+	owner?: string;
+};
 
 export function scriptReply(text: string, isError = false): Result {
 	return { content: [{ type: "text", text }], details: undefined, isError };
@@ -148,7 +155,7 @@ export function createWorkerScripts(
 				signal?.addEventListener("abort", done, { once: true });
 			});
 		},
-		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number): Promise<Result> {
+		async submit(run: (owner: string, signal: AbortSignal, inCall: () => boolean) => Promise<Result>, signal?: AbortSignal, atReturn?: (owner: string) => void, minutes?: number, toolCallId?: string): Promise<Result> {
 			checkDeadline?.();
 			if (stopped || signal?.aborted) return scriptReply("Slate worker tool admission is closed.", true);
 			const held = [...scripts.values()].filter(unsettled);
@@ -162,7 +169,10 @@ export function createWorkerScripts(
 						checkDeadline?.();
 						script.result = result;
 						script.heartbeat?.stop();
-						const fact: ScriptFact = { number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success", cause: script.cause };
+						const fact: ScriptFact = {
+							number, result, outcome: script.cause ? "cancelled" : result.isError ? "failure" : "success",
+							cause: script.cause, ...(toolCallId === undefined ? {} : { toolCallId, owner }),
+						};
 						if (fact.outcome !== "cancelled" && script.failedNested !== undefined) toolFailed?.(script.failedNested);
 						if (fact.outcome === "failure") toolFailed?.("codemode", number);
 						if (atReturn && !stopped && (script.channel === "call" || script.channel === "cancel")) {

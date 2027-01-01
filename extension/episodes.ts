@@ -75,7 +75,8 @@ export interface CompletedFactRecorder {
 	discardToolStart(toolCallId: string): void;
 	addTool(toolName: string, result: unknown, isError: boolean, toolCallId?: string): void;
 	addNestedTool(toolName: string, isError: boolean): void;
-	addScript(number: number, outcome: string, result: unknown): void;
+	keepScriptInput(owner: string, toolCallId: string): void;
+	addScript(number: number, outcome: string, result: unknown, toolCallId?: string, owner?: string): void;
 	freeze(): FrozenCompletedFacts;
 }
 
@@ -166,14 +167,13 @@ function boundedFact(
 	requireNonblank: boolean,
 	nonTextIsOmitted: boolean,
 	resultHeading = "",
+	resultLabelExtraChars = 0,
 ): BoundedFactCandidate | undefined {
 	const maxLabelChars = COMPLETED_FACT_MAX_CHARS - 3;
 	const boundedLabel = label.slice(0, maxLabelChars);
 	const prefix = `[${boundedLabel}]\n`;
 	const room = kind === "assistant" ? ASSISTANT_TEXT_MAX_CHARS : COMPLETED_FACT_MAX_CHARS - prefix.length;
-	// The call label is two characters shorter than the label reserved for its result.
-	const resultRoom = resultHeading ? Math.max(0, room - ("result".length - "call".length)) : room;
-	const bounded = boundedTextSuffix(content, resultRoom, nonTextIsOmitted);
+	const bounded = boundedTextSuffix(content, Math.max(0, room - resultLabelExtraChars), nonTextIsOmitted);
 	if (requireNonblank && !bounded.hasNonWhitespace) return undefined;
 	return {
 		fact: Object.freeze({ kind, label: boundedLabel, text: `${prefix}${resultHeading}${bounded.text}` }),
@@ -195,6 +195,19 @@ function toolResultContent(result: unknown): unknown {
  */
 export function createCompletedFactRecorder(): CompletedFactRecorder {
 	const pendingInputs = new Map<string, string>();
+	const scriptInputs = new Map<string, string | undefined>();
+	const takeInput = (toolCallId: string | undefined, owner?: string) => {
+		if (owner !== undefined && scriptInputs.has(owner)) {
+			const input = scriptInputs.get(owner);
+			scriptInputs.delete(owner);
+			return input;
+		}
+		if (toolCallId === undefined) return undefined;
+		const input = pendingInputs.get(toolCallId);
+		pendingInputs.delete(toolCallId);
+		return input;
+	};
+	const requestedInput = (input: string | undefined) => `requested input: ${input ?? "[input unknown]"}\nresult:\n`;
 	let facts: CompletedFact[] = [];
 	let chars = 0;
 	let omitted = false;
@@ -243,20 +256,23 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 			pendingInputs.set(toolCallId, input);
 		},
 		discardToolStart(toolCallId) { pendingInputs.delete(toolCallId); },
+		keepScriptInput(owner, toolCallId) {
+			if (frozen === undefined && !scriptInputs.has(owner)) scriptInputs.set(owner, takeInput(toolCallId));
+		},
 		addTool(toolName, result, isError, toolCallId) {
-			const input = toolCallId === undefined ? undefined : pendingInputs.get(toolCallId);
-			if (toolCallId !== undefined) pendingInputs.delete(toolCallId);
 			add(boundedFact(
 				"tool",
 				`completed tool call: ${toolName}${isError ? " (error)" : ""}`,
 				toolResultContent(result),
 				false,
 				true,
-				`requested input: ${input ?? "[input unknown]"}\nresult:\n`,
+				requestedInput(takeInput(toolCallId)),
+				"result".length - "call".length,
 			));
 		},
-		addScript(number, outcome, result) {
-			add(boundedFact("tool", `codemode script ${number}: ${outcome}`, toolResultContent(result), false, true));
+		addScript(number, outcome, result, toolCallId, owner) {
+			add(boundedFact("tool", `codemode script ${number}: ${outcome}`, toolResultContent(result), false, true,
+				requestedInput(takeInput(toolCallId, owner))));
 		},
 		addNestedTool(toolName, isError) {
 			add(boundedFact("tool", `nested tool: ${toolName}`, isError ? "failed" : "succeeded", false, false));
@@ -264,6 +280,7 @@ export function createCompletedFactRecorder(): CompletedFactRecorder {
 		freeze() {
 			if (frozen !== undefined) return frozen;
 			pendingInputs.clear();
+			scriptInputs.clear();
 			const marker = omitted ? `${COMPLETED_FACT_OMISSION_MARKER}\n\n` : "";
 			while (chars + marker.length > MAX_TRANSCRIPT_CHARS && facts.length > 1) removeOldest();
 			const text = marker + facts.map((fact) => fact.text).join("\n\n").slice(-(MAX_TRANSCRIPT_CHARS - marker.length));

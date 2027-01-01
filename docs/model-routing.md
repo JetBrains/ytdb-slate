@@ -161,7 +161,9 @@ Flash uses this caution: `Do not use as a reviewer. It relies too much on passin
 
 The independent shipped compressor list contains one entry: `sol-6.2` at `low`.
 Ordinary Sol 6.2 keeps effort `high`.
-The configured compressor provider receives worker messages, requested arguments for ordinary completed top-level tool calls, and tool results. Slate records its own script outcomes separately.
+The configured compressor provider receives worker messages, requested arguments of completed tool calls, and tool results.
+The arguments include worker script text. Each script record holds the arguments of the call that submitted it.
+The reply that says the script is still running adds no record.
 The default provider is `openai`.
 Arguments can contain secrets typed into a command. Slate does not redact these arguments.
 An episode can contain these arguments, including secrets, after successful or failed compression. The orchestrator and later workers can read the episode. Their model providers receive its text.
@@ -490,7 +492,7 @@ at `message_end`. Finalized text counts for every stop reason, including
 `error`, `aborted`, and `length`. Streaming deltas, blank finalized text, and a
 tool-call-only assistant message are not completed facts. Empty and non-text
 tool results still record their completion. Slate need not retain image or
-binary bytes. An ordinary completed top-level tool call also holds the arguments that
+binary bytes. A completed top-level tool call or script record also holds the arguments that
 the worker requested. A top-level call comes from the worker, not from another
 tool. Slate keeps the first 4,000 characters of the argument text. The
 `[input shortened]` mark shows when Slate cuts that text. This mark is

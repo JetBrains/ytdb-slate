@@ -1643,7 +1643,12 @@ export class ThreadManager {
 						typeof event.toolCallId === "string" ? event.toolCallId : undefined);
 					if (tool.isError && !stoppedAfterLimit) toolErrors.set(tool.toolName, (toolErrors.get(tool.toolName) ?? 0) + 1);
 				} else if (typeof event.toolCallId === "string") {
-					completedFacts.discardToolStart(event.toolCallId);
+					if (tool.toolName === "codemode") {
+						// The script can outlive the reply and a later call can reuse the identifier.
+						completedFacts.keepScriptInput(ownedReply.owner, event.toolCallId);
+					} else {
+						completedFacts.discardToolStart(event.toolCallId);
+					}
 				}
 			} else if (event.type === "turn_end") {
 				const message = (event as unknown as { message: WorkerAssistantMsg }).message;
@@ -1792,9 +1797,9 @@ export class ThreadManager {
 						const reportedAggregate = `slate: worker extension startup did not complete: ${reportedStartupDetails.join("; ")}`;
 						if (reportedStartupDetails.length === 0 || detail !== reportedAggregate) startupFailureDetail = detail;
 					},
-					recordScript: ({ number, outcome, result, cause }) => {
+					recordScript: ({ number, outcome, result, cause, toolCallId, owner }) => {
 						sawScript = true;
-						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result);
+						completedFacts.addScript(number, cause ? `${outcome} by ${cause}` : outcome, result, toolCallId, owner);
 					},
 					recordScriptToolFailure: (name, script) => {
 						if (isTerminalEnd() || attemptsEnded) return;

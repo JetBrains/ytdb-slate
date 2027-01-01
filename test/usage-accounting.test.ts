@@ -1044,6 +1044,27 @@ test("the argument allowance adds to the result allowance and counts toward the 
   assert.deepEqual(orphan.freeze(), { facts: [], text: "", hasFacts: false, omitted: false });
 });
 
+test("script results keep their original result allowance and take the newest input once", () => {
+  const recorder = createCompletedFactRecorder();
+  const long = { code: "A".repeat(4_100) };
+  const result = "start:" + "b".repeat(8_500) + ":end";
+  recorder.startTool("reused", { code: "old" });
+  recorder.startTool("reused", long);
+  recorder.addScript(1, "success", result, "reused");
+  recorder.addScript(2, "failure", "no start", "reused");
+  recorder.startTool("unreadable", { code: 1n });
+  recorder.addScript(3, "failure", "bad input", "unreadable");
+  const { facts, omitted } = recorder.freeze();
+  const label = "[codemode script 1: success]\n";
+  assert.equal(omitted, true);
+  assert.deepEqual(facts.map(fact => fact.kind), ["tool", "tool", "tool"]);
+  assert.deepEqual(facts.map(fact => fact.text), [
+    label + "requested input: " + JSON.stringify(long).slice(0, 4_000) + " [input shortened]\nresult:\n" + result.slice(-(8_000 - label.length)),
+    "[codemode script 2: failure]\nrequested input: [input unknown]\nresult:\nno start",
+    "[codemode script 3: failure]\nrequested input: [input could not be read]\nresult:\nbad input",
+  ]);
+});
+
 test("record overflow removes older tool facts before a worker message", () => {
   const recorder = createCompletedFactRecorder();
   recorder.addAssistant("KEEP EARLY ANSWER", "stop");
