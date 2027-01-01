@@ -431,7 +431,7 @@ export default (pi: any) => {
 	}
 });
 
-for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "aborted", "final", "tool turns", "request change", "Pi write failure", "compaction", "mode off", "blocked", "untrusted"] as const) {
+for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "aborted", "final", "tool turns", "earlier turn entry", "request change", "Pi write failure", "compaction", "mode off", "blocked", "untrusted"] as const) {
 	test(`real Pi category choices: ${scenario}`, { timeout: 12_000 }, async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "slate-context-storage-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -452,7 +452,7 @@ for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "abor
 		let policy = scenario === "blocked" ? createLogicalRuntime({ trusted, projectConfig: { router: { compressor: { models: [] } } } }) : makePolicy(model.id);
 		let store: SlateStore | undefined;
 		let queueFollowUp: (() => void) | undefined;
-		let toolsLeft = scenario === "tool turns" ? 3 : ["request change", "Pi write failure", "compaction"].includes(scenario) ? 1 : 0;
+		let toolsLeft = scenario === "tool turns" ? 3 : ["earlier turn entry", "request change", "Pi write failure", "compaction"].includes(scenario) ? 1 : 0;
 		let compactions = 0;
 		let toolCalls = 0;
 		let published = false;
@@ -499,6 +499,12 @@ for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "abor
 					projected.push(event.messages.filter(message => message.role === "custom" && message.customType === type).length);
 					observedTrust = ctx.isProjectTrusted();
 				});
+				if (scenario === "earlier turn entry") {
+					pi.on("turn_end", (event) => {
+						if (event.outcome !== "completed" || event.toolResults.length === 0) return;
+						return { entries: [{ type: "custom_message", customType: "earlier-turn-entry", content: "Earlier extension message", display: false }] };
+					});
+				}
 				if (scenario === "mode off" || scenario === "blocked" || scenario === "untrusted") {
 					registerSlateMode(pi, store, { effectiveContextBudget: () => undefined }, () => ({}), () => ({ units: [], paths: [], toolNames: [] }), () => policy);
 				} else registerCategoryChoices(pi, () => policy, () => true);
@@ -558,6 +564,11 @@ for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "abor
 				assert.deepEqual(choices, [[first], [first], [first], [first, changed]], "the next request uses the stored message without a duplicate");
 				assert.equal(toolCalls, 3);
 				assert.deepEqual(stored().flatMap((entry) => entry.type === "custom_message" ? [[entry.content, entry.display]] : []), [[first, false], [changed, false]]);
+			} else if (scenario === "earlier turn entry") {
+				assert.equal(toolCalls, 1);
+				assert.deepEqual(choices, [[first], [first]], "the next request contains one choices message");
+				assert.deepEqual(manager.getEntries().flatMap((entry) => entry.type === "custom_message" ? [entry.customType] : []),
+					["earlier-turn-entry", type], "Pi stores the earlier entry before the Slate entry");
 			} else if (scenario === "request change") {
 				assert.equal(published, true);
 				assert.deepEqual(choices, [[first], [first, choiceText("remembered at off via context-fixture/fixture")]]);

@@ -53,7 +53,7 @@ export function registerCategoryChoices(
 		try {
 			const content = render(ctx);
 			if (content === undefined || event.context.contextMessages.findLast(isChoice)?.content === content) return;
-			return { entries: [{ type: "custom_message", customType: CATEGORY_CHOICES_TYPE, content, display: false }] };
+			return { entries: [...event.entries, { type: "custom_message", customType: CATEGORY_CHOICES_TYPE, content, display: false }] };
 		} catch { warn(ctx); }
 		return undefined;
 	});

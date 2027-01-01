@@ -252,7 +252,7 @@ test("category choices contain rendering errors and warn once per session", (t) 
 	assert.equal(message?.customType, CATEGORY_CHOICES_TYPE);
 	assert.deepEqual(notices, []);
 	assert.equal(context({ messages: [message] }, ctx), undefined);
-	const toolTurn = { outcome: "completed", toolResults: [{}], context: { contextMessages: [] } };
+	const toolTurn = { outcome: "completed", toolResults: [{}], entries: [], context: { contextMessages: [] } };
 	assert.deepEqual(turnEnd(toolTurn, ctx), { entries: [{ type: "custom_message", customType: CATEGORY_CHOICES_TYPE, content: message.content, display: false }] });
 	assert.equal(turnEnd({ ...toolTurn, context: { contextMessages: [message] } }, ctx), undefined);
 	for (const outcome of ["error", "aborted"]) assert.equal(turnEnd({ ...toolTurn, outcome }, ctx), undefined);
