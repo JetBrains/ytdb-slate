@@ -341,6 +341,66 @@ for (const scenario of ["success", "abort", "user", "branch", "busy", "ran first
 	});
 }
 
+for (const scenario of ["automatic", "paused", "other error", "early run", "waiting prompt", "branch move", "send failure", "queue failure", "reload", "idle limit"] as const) {
+	test(`normal handoff short history: ${scenario}`, { timeout: 2000 }, async t => {
+		const f = fixture(t);
+		t.after(() => f.endReset());
+		f.store.paused = scenario === "paused";
+		let idleTick: (() => void) | undefined;
+		if (scenario === "idle limit") {
+			const interval = globalThis.setInterval;
+			t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
+				assert.equal(delay, 1000);
+				idleTick = callback;
+				return interval(() => {}, 60_000);
+			});
+		}
+		f.accept("short history brief");
+		await f.event("agent_settled");
+		const started = f.marker();
+		await tick();
+		if (scenario === "early run") f.countRun();
+		f.pending()!.onError!(new Error(scenario === "other error" ? "Nothing to compact (different reason)" : "Nothing to compact (session too small)"));
+		await started;
+		const refusal = "slate: Pi refused the handoff reset because the history is short. The conversation stays unchanged. The orchestrator should tell the user and continue with the next step without another handoff.";
+		const notice = scenario === "paused" ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/
+			: scenario === "other error" ? /Nothing to compact \(different reason\)/ : refusal;
+		if (typeof notice === "string") assert.equal(f.notices[0], notice);
+		else assert.match(f.notices[0]!, notice);
+		assert.deepEqual(f.messages, [{ customType: "slate-handoff-failure", content: f.notices[0], display: false, triggerTurn: false }]);
+		assert.equal(f.store.paused, scenario === "paused");
+		assert.equal(f.operations.filter(op => op === "slate-handoff-purpose").length, 1);
+		if (scenario === "waiting prompt") f.countRun();
+		if (scenario === "branch move") f.branch(() => []);
+		if (scenario === "send failure") f.broken("send");
+		if (scenario === "queue failure") f.broken("defer");
+		if (scenario === "reload") f.endReset(f.ctx);
+		await tick();
+		if (scenario === "idle limit") {
+			for (let second = 0; second < 30; second++) idleTick!();
+		}
+		await f.marker();
+		await tick();
+		const failure = {
+			"branch move": "the accepting handoff call is not on the current branch. Slate did not request a run.",
+			"send failure": "Slate could not request the next run: Error: send denied",
+			"queue failure": "Slate could not queue the next run: Error: defer denied",
+			reload: "the session reload stopped the request for the next run.",
+			"idle limit": "Slate could not start the next run.",
+		};
+		if (scenario in failure) {
+			assert.equal(f.notices.length, scenario === "send failure" ? 3 : 2);
+			assert.equal(f.notices[1], `slate: Pi refused the reset, and ${failure[scenario as keyof typeof failure]}`);
+		} else assert.equal(f.notices.length, 1);
+		const next = f.messages.filter(message => message.customType === "slate-normal-handoff");
+		assert.equal(next.length, scenario === "automatic" || scenario === "send failure" ? 1 : 0);
+		if (scenario === "automatic") assert.deepEqual(next[0], { customType: "slate-normal-handoff", display: false, triggerTurn: true,
+			content: "Pi refused the handoff reset because the history is short. The conversation stays unchanged. Tell the user and continue with the next step without another handoff." });
+		assert.equal(f.ownsNormalReset(), false);
+		if (scenario === "automatic" || scenario === "waiting prompt") f.accept("new brief");
+	});
+}
+
 for (const scenario of ["unreadable context", "different session"] as const) {
 	test(`normal handoff retires quietly after settlement: ${scenario}`, { timeout: 2000 }, async t => {
 		const f = fixture(t);

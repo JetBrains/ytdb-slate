@@ -78,7 +78,7 @@ d607c3bed3e076d845299ab3be3f4b295441acae1e211c452409055257f355f5  docs/review-pe
 
 fca95f10bbf20319e35c8f0618ab2d10e8f91c53742cc8ce8e7f7e260eb4c577  docs/safe-record-write.md
 
-bdc5afc4397c0c8e563a0a462270b05ac37bcde970480e1e8f14a48f87b7161d  docs/safety-and-trust.md
+1ed045a0368cfe19fc7e6f4d149aeb0a8e51a482233aa96ade32bddc1faa2e7e  docs/safety-and-trust.md
 
 dea2f42e0058e82db86a85090e87d71ca316d4bca823311da42ac7d7385f50b8  docs/track-workflow.md
 
