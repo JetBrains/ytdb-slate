@@ -760,18 +760,18 @@ The protected pool owns 211 bytes (187 + 5 + 17 + 2). This ownership adds no mea
 | 6. Final design approval | off | nested | 169969 | 42493 | 192928 | 48232 | 284933 | 71234 | 296293 | 74074 |
 | 6. Final design approval | on | ordinary | 166168 | 41542 | 166175 | 41544 | 281132 | 70283 | 281282 | 70321 |
 | 6. Final design approval | on | nested | 181481 | 45371 | 209772 | 52443 | 296445 | 74112 | 313137 | 78285 |
-| 7. Track loop | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299096 | 74774 | 309373 | 77344 |
-| 7. Track loop | off | nested | 194532 | 48633 | 217559 | 54390 | 299096 | 74774 | 309373 | 77344 |
-| 7. Track loop | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310608 | 77652 | 326218 | 81555 |
-| 7. Track loop | on | nested | 206044 | 51511 | 234403 | 58601 | 310608 | 77652 | 326218 | 81555 |
-| 8. Final acceptance | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299096 | 74774 | 309373 | 77344 |
-| 8. Final acceptance | off | nested | 194532 | 48633 | 217559 | 54390 | 299096 | 74774 | 309373 | 77344 |
-| 8. Final acceptance | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310608 | 77652 | 326218 | 81555 |
-| 8. Final acceptance | on | nested | 206044 | 51511 | 234403 | 58601 | 310608 | 77652 | 326218 | 81555 |
-| 9. Delivery | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299096 | 74774 | 309373 | 77344 |
-| 9. Delivery | off | nested | 194532 | 48633 | 217559 | 54390 | 299096 | 74774 | 309373 | 77344 |
-| 9. Delivery | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310608 | 77652 | 326218 | 81555 |
-| 9. Delivery | on | nested | 206044 | 51511 | 234403 | 58601 | 310608 | 77652 | 326218 | 81555 |
+| 7. Track loop | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299163 | 74791 | 309373 | 77344 |
+| 7. Track loop | off | nested | 194532 | 48633 | 217559 | 54390 | 299163 | 74791 | 309373 | 77344 |
+| 7. Track loop | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310675 | 77669 | 326218 | 81555 |
+| 7. Track loop | on | nested | 206044 | 51511 | 234403 | 58601 | 310675 | 77669 | 326218 | 81555 |
+| 8. Final acceptance | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299163 | 74791 | 309373 | 77344 |
+| 8. Final acceptance | off | nested | 194532 | 48633 | 217559 | 54390 | 299163 | 74791 | 309373 | 77344 |
+| 8. Final acceptance | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310675 | 77669 | 326218 | 81555 |
+| 8. Final acceptance | on | nested | 206044 | 51511 | 234403 | 58601 | 310675 | 77669 | 326218 | 81555 |
+| 9. Delivery | off | ordinary | 179219 | 44805 | 179226 | 44807 | 299163 | 74791 | 309373 | 77344 |
+| 9. Delivery | off | nested | 194532 | 48633 | 217559 | 54390 | 299163 | 74791 | 309373 | 77344 |
+| 9. Delivery | on | ordinary | 190731 | 47683 | 190738 | 47685 | 310675 | 77669 | 326218 | 81555 |
+| 9. Delivery | on | nested | 206044 | 51511 | 234403 | 58601 | 310675 | 77669 | 326218 | 81555 |
 
 ### Session reads
 
@@ -832,7 +832,7 @@ implementation input for workers only. It adds no orchestrator read.
 | Ordinary split | 15313 | 3829 |
 | Manual review | 56239 | 14060 |
 | Record exception | 7777 | 1945 |
-| Repeated implementation failure | 1586 | 397 |
+| Repeated implementation failure | 1653 | 414 |
 
 Maps and designs have soft guidelines of about 1,500 and 2,500 words.
 Diagrams do not count. The map reference is 3,680 bytes per full read.

@@ -340,9 +340,10 @@ Slate accepts and ignores compatibility keys `modelFailover`, `episodeModel`, ar
 
 The routing rule appears in every orchestrator prompt.
 Slate renders one caution line per active model with caution text.
-Slate removes invisible formatting characters from model names, cautions and policy errors.
-The same filter replaces unpaired surrogates with spaces. A surrogate is one part of a two-part character code.
-Slate also replaces line breaks, other control characters and Markdown markers in model names and cautions.
+In model names, cautions and policy error text, Slate replaces line breaks and other control characters with spaces.
+Slate also replaces unpaired surrogates with spaces. A surrogate is one part of a two-part character code.
+Slate then removes invisible formatting characters from all three.
+Slate replaces Markdown markers only in model names and cautions.
 Slate removes leading list and rule markers only from cautions.
 The rule may contain at most 19,400 portable characters and 105 lines.
 Slate counts the rule without its number or leading line break and counts only the filename of the installed procedure document.

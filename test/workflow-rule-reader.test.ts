@@ -274,7 +274,7 @@ test("the separation, routing, and changed review rules match their exact text",
   const expected = {
     "dp-separation-scope": "81ccf651db700f1ee591e4bf422f12354841496136d3b989f6a0e13526230442",
     "fi-investigation": "f06d4893d4f0050fe686b0eb3ae60c24e798fccf2bc626ad585de5fbde1cb86f",
-    "fi-sequence": "419274ba73ef0f0eaf357d0d4d89a237a7db736e4e5e96384ecda355fe316cfd",
+    "fi-sequence": "1d371137ae45658009373a6c37174e8df46a694e116419ab45f7ffa61f82fe4d",
     "fi-limits": "41014973aa6a134fe12efa58c72f0b16ba45361e9c4c4974f4dfd0cbc0ceed69",
     "fi-later": "00927fb9e9dc26df1ecfe9a5cd976e37a2cbcbe96b81e7793c86e0de4978a760",
     "tw-no-area-category": "ee9a0e16d86e927a27a0923016027ddb383c29cca493a546c7cbcbfd133c5e24",

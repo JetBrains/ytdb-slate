@@ -1,7 +1,7 @@
 import { DEFAULT_MINIMUM_RATINGS, MODEL_CATEGORIES, type CategoryModelPolicy } from "./logical-model-categories.ts";
 import { basename } from "node:path";
 import { FAILED_IMPLEMENTATION_DOC } from "./paths.ts";
-import { stripInvisibleFormatting } from "./notify.ts";
+import { stripHiddenCharacters } from "./notify.ts";
 
 const CALL_FORMS = "A `thread` call supplies either `category`, or one concrete `model` with its `effort` and an optional `provider`. Slate selects a usable variant of the category. A variant is one model from one provider at one thinking level.";
 const CATEGORY_DEFINITIONS = {
@@ -23,8 +23,8 @@ const CHARACTER_LIMIT = 19_400;
 const LINE_LIMIT = 105;
 
 function cautionField(value: string, name = false): string {
-	const clean = stripInvisibleFormatting(value)
-		.replace(/[\p{Cc}\s`*~#|<>\[\]\\]/gu, " ")
+	const clean = stripHiddenCharacters(value)
+		.replace(/[\s`*~#|<>\[\]\\]/gu, " ")
 		.trim();
 	return name ? clean : clean.replace(/^(?:(?:[-+=:_]+|\d+[.)])(?: +|$))+/u, "");
 }

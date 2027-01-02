@@ -215,6 +215,26 @@ for (const source of ["home", "trusted project"]) {
   }
 }
 
+const blockedKey = "unknown\u007fA\u0085B\u009bC\u2028D\u2029E\u200b#Field";
+const cleanKeyError = 'router has unknown field "unknown A B C D E#Field".';
+const blockedKeyRuntime = () => createLogicalRuntime({
+  trusted: true, projectConfig: { router: { [blockedKey]: true } },
+});
+
+test("blocked policy prompt shows the cleaned settings key", { timeout: 5000 }, async () => {
+  const prompt = await renderDoctrine(blockedKeyRuntime());
+  assert.ok(prompt.split("\n").includes(`11. Logical model work is blocked: ${cleanKeyError}`));
+});
+
+for (const [form, args] of [
+  ["category", { category: "routine" }],
+  ["concrete model", { model: "luna-6", effort: "max" }],
+] as const) {
+  test(`blocked policy ${form} refusal shows the cleaned settings key`, () => {
+    assert.throws(() => blockedKeyRuntime().validateWorkerArguments(args), { message: cleanKeyError });
+  });
+}
+
 test("worker tool and unit text has no invisible formatting or controls", { timeout: 5000 }, async () => {
   const hidden = "\u200b\u{E0041}\u202e\ud800\u0085";
   const extensions = { ...EMPTY_WORKER_EXTENSION_SET, units: [{ path: "/fixture", source: "Unit" + hidden + "label", isDirectory: true, tools: [

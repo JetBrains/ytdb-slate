@@ -1,6 +1,6 @@
-export function stripInvisibleFormatting(value: string): string {
+export function stripHiddenCharacters(value: string): string {
 	// Replace unpaired surrogates first so deletion cannot join them into a code point.
-	return value.replace(/\p{Cs}/gu, " ").replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "");
+	return value.replace(/[\p{Cs}\p{Cc}\u2028\u2029]/gu, " ").replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "");
 }
 
 /**

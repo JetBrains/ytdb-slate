@@ -31,7 +31,7 @@ import { createChangeDirectory } from "./slate-files.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SlateHandoffHooks } from "./handoff.ts";
 import type { LogicalRuntime } from "./logical-model-runtime.ts";
-import { sanitizeForNotify, stripInvisibleFormatting } from "./notify.ts";
+import { stripHiddenCharacters } from "./notify.ts";
 import {
 	BLAST_RADIUS_DOC,
 	DESIGN_PRINCIPLES_DOC,
@@ -133,16 +133,19 @@ const DOCTRINE_DESC_MAX = 140;
 // system prompt, so a raw value must not be able to: (WB20) inject a newline
 // that forges a new numbered directive; (WB21) run on for thousands of
 // characters; or (WB22) carry backticks/markdown that break the block's
-// structure or read as an instruction. Remove invisible formatting characters.
-// Turn controls and Markdown markers into spaces, then collapse whitespace.
+// structure or read as an instruction. Filter hidden characters and replace
+// Markdown markers with spaces, then collapse whitespace.
 // Cap the result with an ellipsis when it exceeds the limit.
 function sanitizeForDoctrine(value: string, max: number): string {
-	const cleaned = stripInvisibleFormatting(value)
-		.replace(/\p{Cc}/gu, " ") // control chars + newlines → space (WB20)
+	const cleaned = stripHiddenCharacters(value)
 		.replace(/[`*_~#>|]/g, " ") // code fences / markdown structure → space (WB22)
 		.replace(/\s+/g, " ")
 		.trim();
-	return cleaned.length > max ? `${cleaned.slice(0, max - 1).replace(/\p{Cs}$/u, "")}\u2026` : cleaned;
+	return capDoctrineField(cleaned, max);
+}
+
+function capDoctrineField(value: string, max: number): string {
+	return value.length > max ? `${value.slice(0, max - 1).replace(/\p{Cs}$/u, "")}\u2026` : value;
 }
 
 /**
@@ -232,7 +235,7 @@ function buildWorkerExtensionsRule(extensions: WorkerExtensionSet, n: number): s
 function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n: number): string {
 	if (!runtime?.routingRule || runtime.criticalErrors.length > 0) {
 		const reason = runtime?.criticalErrors.join(" ") || "The logical model policy is unavailable.";
-		return `\n${n}. Logical model work is blocked: ${sanitizeForNotify(sanitizeForDoctrine(reason, 600), 600)}`;
+		return `\n${n}. Logical model work is blocked: ${capDoctrineField(stripHiddenCharacters(reason), 600)}`;
 	}
 	return `\n${n}. ${runtime.routingRule}`;
 }

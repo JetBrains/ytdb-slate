@@ -8,7 +8,7 @@ That investigation can use the next higher category.
 It then takes the place of finding the cause in `failed-implementation.md::fi-sequence`.
 
 ::fi-sequence Start from the highest category that a failed attempt used.
-For a concrete call, start from the category that its task needs.
+For a concrete call, start from the higher of two categories: the one that its task needs and the one of its variant, if it has one.
 Follow this order:
 1. Use the next higher category to find the cause and write repair instructions.
 2. Let the implementer try those instructions in its own category. For a concrete call, use the same model.

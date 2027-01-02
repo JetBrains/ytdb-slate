@@ -507,7 +507,7 @@ const descriptionGuidanceMaximumDelta = -124;
 const categoryRuleDelta = -6634;
 // Scoped change to the measured reads, not an increase to the phase limits.
 const routingReadDelta = (key: string, side: number) =>
-  6752 - 47 + (side === 1 ? 102 + (/^[7-9] /.test(key) ? 1586 : 0) : 0);
+  6752 - 47 + (side === 1 ? 102 + (/^[7-9] /.test(key) ? 1653 : 0) : 0);
 const handoffTextDelta = [-78, -199] as const;
 const longWorkTextDelta = 959;
 const phaseTextDelta = (key: string, side: number) =>
