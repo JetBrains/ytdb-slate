@@ -94,6 +94,8 @@ If no category is usable, check the registry, thinking levels and credentials.
 ## Shipped definitions
 
 The [default model list](../extension/default-model-list.json) defines the shipped models and their January 2027 ratings.
+Use the file as a reference for the installed version of Slate.
+Do not edit it because a Slate update replaces it.
 
 Each row gives the exact provider and Pi model identifier for one permitted route.
 

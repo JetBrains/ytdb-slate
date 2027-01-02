@@ -90,6 +90,8 @@ const SDK = [
 // Lifecycle scripts npm runs on a consumer's machine at install time.
 const INSTALL_SCRIPTS = ["prepare", "postinstall", "install", "preinstall"];
 
+const DEFAULT_MODEL_LIST_PATH = "extension/default-model-list.json";
+
 // What the package is allowed to ship. `extension` and `docs` in `files` expand
 // recursively, so these say what may live UNDER them, not just at the top.
 const ALLOWED = [
@@ -106,7 +108,7 @@ const ALLOWED = [
 	// verification/package-content-check.mjs is what asserts that it really does
 	// ship; this guard only says the kind is allowed to.
 	{ label: "extension/**/*.mjs", test: (p) => /^extension\/(?:[^/]+\/)*[^/]+\.mjs$/.test(p) },
-	{ label: "extension/default-model-list.json", test: (p) => p === "extension/default-model-list.json" },
+	{ label: DEFAULT_MODEL_LIST_PATH, test: (p) => p === DEFAULT_MODEL_LIST_PATH },
 ];
 
 // Junk/secret shapes that must never ship. A pattern containing "/" is matched
@@ -283,6 +285,11 @@ PACK.set("pack-doctrine-docs", (ctx) => {
 	};
 });
 
+PACK.set("pack-default-models", (ctx) => {
+	const count = ctx.files.filter((p) => p === DEFAULT_MODEL_LIST_PATH).length;
+	return { ok: count === 1, detail: `the real pack file list contains exactly one ${DEFAULT_MODEL_LIST_PATH} — found: ${count}` };
+});
+
 PACK.set("pack-no-tarball", (ctx) => ({
 	ok: ctx.tarballs.length === 0,
 	detail: `the --dry-run pack left no *.tgz in the checkout (node_modules/.git excluded) — found: ${list(ctx.tarballs)}`,
@@ -297,6 +304,10 @@ MUTATE_PACK.set("pack-doctrine-docs", (c) => {
 	const gone = `docs/${c.docs[0]}`;
 	c.files = c.files.filter((p) => p !== gone);
 	return `dropped ${gone} from the shipped paths`;
+});
+MUTATE_PACK.set("pack-default-models", (c) => {
+	c.files = c.files.filter((p) => p !== DEFAULT_MODEL_LIST_PATH);
+	return `dropped ${DEFAULT_MODEL_LIST_PATH} from the shipped paths`;
 });
 MUTATE_PACK.set("pack-no-tarball", (c) => (c.tarballs.push("ytdb-slate-0.0.0.tgz"), 'added a stray "ytdb-slate-0.0.0.tgz"'));
 

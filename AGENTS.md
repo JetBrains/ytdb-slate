@@ -446,7 +446,8 @@ predicates.
 The `worker-preamble` check audits five shell launch cases against an explicit
 list and checks the original launch safeguards.
 Re-run the resolver suite after a change to any covered production module,
-doctrine source, workflow contract, import edge, or published budget figure.
+`extension/default-model-list.json`, doctrine source, workflow contract, import edge,
+or published budget figure.
 `verification/README.md` records the fixture basis and check families.
 
 Doctrine size uses portable characters. The check removes each installed

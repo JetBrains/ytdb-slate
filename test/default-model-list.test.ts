@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { DEFAULT_MODEL_LIST, loadDefaultModelList, type DefaultModelListResult } from "../extension/logical-model-definitions.ts";
+import { DEFAULT_LOGICAL_MODEL_NAMES, DEFAULT_MODEL_LIST, NEW_MODEL_NAMES, loadDefaultModelList, type DefaultModelListResult } from "../extension/logical-model-definitions.ts";
 import { resolveCategoryModelPolicy } from "../extension/logical-model-resolver.ts";
 
 const formerPool = ["luna-6", "sol-6.2", "astra-6.3", "opus-5-6"];
@@ -41,6 +41,25 @@ test("the shipped list orders seven enabled models before seven disabled models"
   assert.deepEqual(DEFAULT_MODEL_LIST.models.map(({ model }) => model), [...fullPool, ...disabled]);
   assert.deepEqual(DEFAULT_MODEL_LIST.enabled, fullPool);
   assert.deepEqual(resolveCategoryModelPolicy({ trusted: false }).policy?.ordinary.map(({ model }) => model), fullPool);
+});
+
+test("shipped enabled names match the router.models pool order", () => {
+  assert.ok("models" in DEFAULT_MODEL_LIST);
+  assert.deepEqual(DEFAULT_MODEL_LIST.enabled, [...DEFAULT_LOGICAL_MODEL_NAMES, ...NEW_MODEL_NAMES]);
+});
+
+test("the loader defaults each omitted optional field", (t) => {
+  const { load } = fixture(t);
+  const { providers, preferredProvider, levels, cautions } = entry;
+  const required = { providers, preferredProvider, levels };
+  const list = load({ models: {
+    "both-omitted": required,
+    "cautions-omitted": { ...required, enabled: false },
+    "enabled-omitted": { ...required, cautions },
+  } });
+  assert.ok("models" in list);
+  assert.deepEqual(list.enabled, ["both-omitted", "enabled-omitted"]);
+  assert.deepEqual(list.models.map((model) => model.cautions), [[], [], cautions]);
 });
 
 test("the loader keeps provider order and checks levels in canonical order with exact cents", (t) => {
@@ -134,9 +153,9 @@ test("invalid and missing entry fields name the file, model and field", (t) => {
   }
   const infinite = JSON.stringify({ models: { sample: entry } }).replace('"cost":0.29', '"cost":1e400');
   assert.match(errors(loadText(infinite)).join("\n"), /models\["sample"\]\.levels\.high\.cost/);
-  for (const value of [undefined, null, "caution", {}]) bad("sample", { ...entry, cautions: value }, ".cautions", /array of strings/);
+  for (const value of [null, "caution", {}]) bad("sample", { ...entry, cautions: value }, ".cautions", /array of strings/);
   for (const caution of [null, "", " \t", 1]) bad("sample", { ...entry, cautions: [caution] }, ".cautions[0]", /non-empty string/);
-  for (const value of [undefined, null, "true", 0]) bad("sample", { ...entry, enabled: value }, ".enabled", /must be a boolean/);
+  for (const value of [null, "true", 0]) bad("sample", { ...entry, enabled: value }, ".enabled", /must be a boolean/);
 });
 
 test("only the default form uses file membership and order", (t) => {

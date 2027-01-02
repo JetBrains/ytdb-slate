@@ -179,8 +179,8 @@ function checkEntry(input: Fields, model: string, issue: FieldIssue): { definiti
 		issue("preferredProvider", "must be present in providers.");
 	}
 	const ratings = checkLevels(input.levels, issue);
-	const cautions = checkCautions(input.cautions, issue);
-	const { enabled } = input;
+	const cautions = Object.hasOwn(input, "cautions") ? checkCautions(input.cautions, issue) : [];
+	const enabled = Object.hasOwn(input, "enabled") ? input.enabled : true;
 	if (typeof enabled !== "boolean") issue("enabled", "must be a boolean.");
 	if (!providers || !preferredProvider || !ratings || !cautions || typeof enabled !== "boolean") return undefined;
 	return { definition: { model, preferredProvider, providers, cautions, ratings }, enabled };

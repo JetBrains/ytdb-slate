@@ -1,7 +1,7 @@
 {
   "models": {
     "luna-6": {
-      "providers": {"openai":"gpt-6-luna"},
+      "providers": { "openai": "gpt-6-luna" },
       "preferredProvider": "openai",
       "levels": {
         "off": { "capability": 10, "cost": 0.10 },
@@ -22,7 +22,7 @@
       "enabled": true
     },
     "sol-6.2": {
-      "providers": {"openai":"gpt-6.2-sol"},
+      "providers": { "openai": "gpt-6.2-sol" },
       "preferredProvider": "openai",
       "levels": {
         "low": { "capability": 40, "cost": 0.36 },
@@ -46,7 +46,7 @@
       "enabled": true
     },
     "astra-6.3": {
-      "providers": {"openai":"gpt-6.3-astra"},
+      "providers": { "openai": "gpt-6.3-astra" },
       "preferredProvider": "openai",
       "levels": {
         "low": { "capability": 46, "cost": 0.90 },
@@ -65,7 +65,7 @@
       "enabled": true
     },
     "opus-5-6": {
-      "providers": {"anthropic":"claude-opus-5-6"},
+      "providers": { "anthropic": "claude-opus-5-6" },
       "preferredProvider": "anthropic",
       "levels": {
         "low": { "capability": 60, "cost": 2.05 },
@@ -80,7 +80,7 @@
       "enabled": true
     },
     "sonnet-5-6": {
-      "providers": {"anthropic":"claude-sonnet-5-6"},
+      "providers": { "anthropic": "claude-sonnet-5-6" },
       "preferredProvider": "anthropic",
       "levels": {
         "low": { "capability": 50, "cost": 0.79 },
@@ -95,7 +95,7 @@
       "enabled": true
     },
     "gemini-4-neon": {
-      "providers": {"google":"gemini-4-neon"},
+      "providers": { "google": "gemini-4-neon" },
       "preferredProvider": "google",
       "levels": {
         "low": { "capability": 46, "cost": 1.39 },
@@ -107,7 +107,7 @@
       "enabled": true
     },
     "gemini-helium": {
-      "providers": {"google":"gemini-helium"},
+      "providers": { "google": "gemini-helium" },
       "preferredProvider": "google",
       "levels": {
         "minimal": { "capability": 24, "cost": 0.18 },
@@ -120,7 +120,7 @@
       "enabled": true
     },
     "claude-sonnet-5.5": {
-      "providers": {"anthropic":"claude-sonnet-5-5"},
+      "providers": { "anthropic": "claude-sonnet-5-5" },
       "preferredProvider": "anthropic",
       "levels": {
         "high": { "capability": 44, "cost": 0.95 }
@@ -131,7 +131,7 @@
       "enabled": false
     },
     "sol-6.1": {
-      "providers": {"openai":"gpt-6.1-sol"},
+      "providers": { "openai": "gpt-6.1-sol" },
       "preferredProvider": "openai",
       "levels": {
         "high": { "capability": 40, "cost": 0.84 }
@@ -147,7 +147,7 @@
       "enabled": false
     },
     "gemini-3.8-flash": {
-      "providers": {"google-vertex":"gemini-3.8-flash"},
+      "providers": { "google-vertex": "gemini-3.8-flash" },
       "preferredProvider": "google-vertex",
       "levels": {
         "medium": { "capability": 37, "cost": 2.62 }
@@ -158,7 +158,7 @@
       "enabled": false
     },
     "claude-opus-5.5": {
-      "providers": {"anthropic":"claude-opus-5-5"},
+      "providers": { "anthropic": "claude-opus-5-5" },
       "preferredProvider": "anthropic",
       "levels": {
         "high": { "capability": 56, "cost": 3.02 }
@@ -169,7 +169,7 @@
       "enabled": false
     },
     "gpt-6-astra": {
-      "providers": {"openai":"gpt-6-astra"},
+      "providers": { "openai": "gpt-6-astra" },
       "preferredProvider": "openai",
       "levels": {
         "medium": { "capability": 52, "cost": 13.79 }
@@ -178,7 +178,7 @@
       "enabled": false
     },
     "fable-5-2": {
-      "providers": {"anthropic":"claude-fable-5-2"},
+      "providers": { "anthropic": "claude-fable-5-2" },
       "preferredProvider": "anthropic",
       "levels": {
         "high": { "capability": 58, "cost": 9.96 }
@@ -187,7 +187,7 @@
       "enabled": false
     },
     "astra-6.2": {
-      "providers": {"openai":"gpt-6.2-astra"},
+      "providers": { "openai": "gpt-6.2-astra" },
       "preferredProvider": "openai",
       "levels": {
         "high": { "capability": 64, "cost": 4.34 }

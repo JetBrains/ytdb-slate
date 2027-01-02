@@ -152,6 +152,12 @@ After approval, apply the pool decision in [the default model list](../extension
 
 `extension/logical-model-definitions.ts` owns the four older default names, the three newer default names and the default levels for replacements in `router.models`. For explicit use only, leave the name out of both lists in code. For the newer defaults, add the name to `NEW_MODEL_NAMES`. For both pools, add the name to `DEFAULT_LOGICAL_MODEL_NAMES` only. The default list file must contain every model named by these facts and the default compressor model.
 
+The enabled entries in the file must be exactly the names in `DEFAULT_LOGICAL_MODEL_NAMES` followed by the names in `NEW_MODEL_NAMES`, in that order.
+Without `router.models`, Slate uses the enabled entries in file order.
+The full default pool with `router.models` follows the two lists in code.
+Model order decides exact ties.
+The test named `shipped enabled names match the router.models pool order` in `test/default-model-list.test.ts` checks that the orders match.
+
 Check the pool in `extension/logical-model-resolver.ts` with ordinary defaults, older settings and explicit inclusion. An explicit inclusion list replaces the defaults. Without one, an addition, exclusion or provider-map replacement keeps the older pool unless an exclusion, replacement or compressor entry refers to a new shipped model. The compressor makes a short record of worker results. A custom addition with the same name does not count as a shipped reference. Apply additions in order and exclusions last.
 
 Update the affected owners:
@@ -160,7 +166,7 @@ Update the affected owners:
 - `extension/logical-model-categories.ts`: `DEFAULT_MINIMUM_RATINGS`. The resolver owns the default `priceRange`. Check its conversion anchors for older settings if the scale or price basis changes.
 - `docs/model-routing.md`: shipped definitions, ratings, categories, cautions, defaults, selection and credits. Check `docs/configuration.md` and `docs/safety-and-trust.md` when a provider or default changes.
 - Measure affected prompt sizes for `docs/context-budget.md`, `verification/README.md` and `verification/resolver-checks.mjs`.
-- Check the expected values in `test/logical-model-categories.test.ts`, `test/logical-model-recovery.test.ts`, `test/logical-model-runtime.test.ts`, `test/config-loading.test.ts`, `test/worker-category-dispatch.test.ts` and `test/doctrine-contract.test.ts`. Also check `test/logical-model-policy.test.ts`, `test/concurrency-entry.test.ts`, `test/workflow-context-budget.test.ts` and the resolver checks. Update expectations only for approved effects. The full test and strict resolver runs may name other affected files.
+- Check the expected values in `test/default-model-list.test.ts`, `test/logical-model-categories.test.ts`, `test/logical-model-recovery.test.ts`, `test/logical-model-runtime.test.ts`, `test/config-loading.test.ts`, `test/worker-category-dispatch.test.ts` and `test/doctrine-contract.test.ts`. Also check `test/logical-model-policy.test.ts`, `test/concurrency-entry.test.ts`, `test/workflow-context-budget.test.ts` and the resolver checks. Update expectations only for approved effects. The full test and strict resolver runs may name other affected files.
 
 ## 10. Complete the record and run checks
 
