@@ -376,13 +376,13 @@ test("effective command reads current preferences without policy or provider wor
   assert.match(notices[0]!, /Remembered compressor selection: none/);
 });
 
-test("project startup settings merge causally and select claude-opus-5-6 at xhigh when unscoped", { timeout: 5000 }, async () => {
+test("project startup settings merge causally and select claude-opus-5-6 at high when unscoped", { timeout: 5000 }, async () => {
   const settingsPath = join(process.cwd(), ".pi", "settings.json");
   const projectSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
   assert.deepEqual(projectSettings, {
     defaultProvider: "anthropic",
     defaultModel: "claude-opus-5-6",
-    defaultThinkingLevel: "xhigh",
+    defaultThinkingLevel: "high",
     packages: ["../../main", "npm:pi-smart-fetch@0.3.23", "npm:pi-web-search@1.7.0", "npm:pi-mcp-adapter@7.0.1"],
   });
   const agentDir = join(scratch, "startup-agent");
@@ -399,7 +399,7 @@ test("project startup settings merge causally and select claude-opus-5-6 at xhig
   const manager = settingsModule.SettingsManager.create(process.cwd(), agentDir, { projectTrusted: true });
   assert.equal(manager.getDefaultProvider(), "anthropic");
   assert.equal(manager.getDefaultModel(), "claude-opus-5-6");
-  assert.equal(manager.getDefaultThinkingLevel(), "xhigh");
+  assert.equal(manager.getDefaultThinkingLevel(), "high");
   assert.deepEqual(manager.getProjectSettings().packages, projectSettings.packages);
   const astra = { provider: "openai", id: "gpt-6.2-astra" };
   const opus = { provider: "anthropic", id: "claude-opus-5-6" };
@@ -422,7 +422,7 @@ test("project startup settings merge causally and select claude-opus-5-6 at xhig
     defaultThinkingLevel: manager.getDefaultThinkingLevel(), modelRuntime: runtime,
   });
   assert.strictEqual(selected.model, opus);
-  assert.equal(selected.thinkingLevel, "xhigh");
+  assert.equal(selected.thinkingLevel, "high");
   const scoped = await resolverModule.findInitialModel({
     scopedModels: [{ model: other, thinkingLevel: "low" }], isContinuing: false,
     defaultProvider: manager.getDefaultProvider(), defaultModelId: manager.getDefaultModel(),
@@ -441,17 +441,17 @@ for (const { name, args, expected, resume } of [
   {
     name: "uses the project default in a fresh unscoped session",
     args: [],
-    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "high" },
   },
   {
     name: "prefers the eligible project default over the first scoped model",
     args: ["--models", "openai/gpt-6.2-astra,anthropic/claude-opus-5-6"],
-    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "xhigh" },
+    expected: { provider: "anthropic", id: "claude-opus-5-6", thinkingLevel: "high" },
   },
   {
     name: "selects the first scoped model when only a different provider offers the default ID in scope",
     args: ["--models", "openai/gpt-6.2-astra,openai/claude-opus-5-6"],
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
   },
   {
     name: "honors the explicit provider, model and thinking level over the project defaults",
@@ -462,7 +462,7 @@ for (const { name, args, expected, resume } of [
     name: "restores a usable saved model over the project default",
     args: [],
     resume: true,
-    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "xhigh" },
+    expected: { provider: "openai", id: "gpt-6.2-astra", thinkingLevel: "high" },
   },
 ]) test(`real Pi startup ${name}`, { timeout: 15000 }, () => {
   const trackedSettings = JSON.parse(readFileSync(join(process.cwd(), ".pi", "settings.json"), "utf8"));
@@ -474,7 +474,7 @@ for (const { name, args, expected, resume } of [
   assert.deepEqual(trackedDefaults, {
     defaultProvider: "anthropic",
     defaultModel: "claude-opus-5-6",
-    defaultThinkingLevel: "xhigh",
+    defaultThinkingLevel: "high",
   });
   const cliScratch = mkdtempSync(join(tmpdir(), "slate-startup-cli-"));
   const projectDir = join(cliScratch, "project");
