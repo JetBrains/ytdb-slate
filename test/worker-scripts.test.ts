@@ -51,6 +51,40 @@ for (const failedPhase of ["start", "end"] as const) {
 	});
 }
 
+for (const cause of ["cancel", "stop"] as const) {
+	test(`background ${cause} saves an error with partial output and details`, { timeout: 2000 }, async () => {
+		const records: unknown[] = [];
+		let expire!: () => void;
+		const scripts = createWorkerScripts(() => {}, fire => { expire = fire; return () => {}; }, undefined,
+			undefined, undefined, undefined, undefined, entry => records.push(entry));
+		const partial = { ...scriptReply("partial output"), details: { count: 42 } };
+		const reply = scripts.submit(async (_owner, signal) => {
+			await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return partial;
+		}, undefined, undefined, undefined, undefined, "call_0");
+		expire();
+		assert.match(JSON.stringify(await reply), /Script 1 is still running/);
+		if (cause === "cancel") assert.deepEqual(await scripts.cancel(1), partial);
+		else scripts.stop();
+		await scripts.join();
+		assert.deepEqual(records, [
+			{ phase: "start", number: 1, toolCallId: "call_0" },
+			{ phase: "end", number: 1, toolCallId: "call_0", durationMs: (records[1] as { durationMs?: number } | undefined)?.durationMs,
+				result: { ...partial, isError: true } },
+		]);
+	});
+}
+
+test("a script that finishes before going to the background saves no script records", { timeout: 2000 }, async () => {
+	const records: unknown[] = [];
+	const scripts = createWorkerScripts(() => {}, () => () => {}, undefined,
+		undefined, undefined, undefined, undefined, entry => records.push(entry));
+	const result = scriptReply("short output");
+	assert.deepEqual(await scripts.submit(async () => result, undefined, undefined, undefined, undefined, "call_0"), result);
+	await scripts.join();
+	assert.deepEqual(records, []);
+});
+
 const CANNOT_CANCEL = "Cannot cancel that script. Use a number returned for a script that is still running.";
 
 function deferred<T>() {

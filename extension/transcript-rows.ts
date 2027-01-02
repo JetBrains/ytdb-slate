@@ -303,6 +303,7 @@ interface ToolPart {
 	unsafeDetails?: boolean;
 	fixedStepReply?: boolean;
 	background?: true;
+	repeatedId: boolean;
 	own: boolean;
 	row: TranscriptRow;
 }
@@ -495,13 +496,20 @@ export class TranscriptRows {
 				// Without content, Pi draws only the reason why the message ended.
 				return [...wrap(`${visible.join("\n")}\n${largeNote}`, width), ...draw([])];
 			});
+			const seenIds = new Set<string>(), repeatedIds = new Set<string>();
+			for (const block of content) if (block.type === "toolCall") {
+				const id = string(block.id);
+				if (seenIds.has(id)) repeatedIds.add(id);
+				seenIds.add(id);
+			}
 			for (const block of content) if (block.type === "toolCall") {
 				const id = string(block.id), name = string(block.name);
 				if (!id || !name) { this.damaged = true; continue; }
 				const draw = (style: Draw) => this.tool(part, id, style);
 				const inputState = { key: false };
 				const input = clean(block.arguments, inputState);
-				const part: ToolPart = { name, input, recordedInput: block.arguments, unsafeInput: inputState.key, own: this.sources.get(id) === name, row: this.add(draw) };
+				const part: ToolPart = { name, input, recordedInput: block.arguments, unsafeInput: inputState.key,
+					repeatedId: repeatedIds.has(id), own: this.sources.get(id) === name, row: this.add(draw) };
 				this.setToolRow(part);
 				this.calls.set(id, part);
 				this.unanswered.add(part);
@@ -560,7 +568,7 @@ export class TranscriptRows {
 		if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1 || typeof toolCallId !== "string") return false;
 		if (phase === "start") {
 			const part = this.calls.get(toolCallId);
-			if (part?.name !== "codemode" || part.background || this.background.has(number)) return false;
+			if (part?.name !== "codemode" || part.repeatedId || part.background || this.background.has(number)) return false;
 			part.background = true;
 			part.result = undefined;
 			part.unsafeDetails = undefined;

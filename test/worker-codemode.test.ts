@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -23,6 +24,7 @@ import { SLATE_TOOL_NAMES } from "../extension/worker-extensions.ts";
 import { createWorkerScripts, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 import { bashScriptGuidance, createWorkerCodemodeComponent, WORKER_CODEMODE_COMPONENT_NAME } from "../extension/worker-codemode.ts";
 import { SHELL_STOP_WARNING } from "../extension/worker-tree-stop.ts";
+import { TranscriptReader, transcriptReference, type TranscriptEntry } from "../extension/transcript-file.ts";
 const EXPECTED_SCRIPT_WAIT_RULE = 'If a script still runs and you have no other work, end your turn now with a short final answer, for example "Waiting for the script." This answer does not end your task. Slate then waits and sends you the result. Report only after all scripts finish and their results arrive.';
 
 type TestWorkerSession = Awaited<ReturnType<typeof createAgentSession>>["session"] & { shutdownWorker(): Promise<void> };
@@ -4578,20 +4580,183 @@ test('background cancellation writes its end before Pi publishes parallel tool r
   } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
 });
 
+const scriptRecordType = 'slate-background-script';
+const callHoldingScript = (id: string, large = false) => ({
+  type: 'toolCall' as const, name: 'codemode', id,
+  arguments: { heartbeatMinutes: 5, code: (large ? '// @options: {"max_output_tokens": 30000}\n' : '') +
+    'await tools.hold({}); text(' + (large ? '"large output ".repeat(7500)' : JSON.stringify('output of ' + id)) + ');' },
+});
+
+test('script records do not change automatic compaction requests or worker history', { timeout: 15000 }, async () => {
+  const compare: { requestCount: number; summaryInput: string[] }[] = [];
+  let saved: { entries: ReturnType<SessionManager['getEntries']>; branch: ReturnType<SessionManager['getBranch']> } | undefined;
+  for (const saveRecords of [false, true]) {
+    const entered = gate(), release = gate();
+    const key = Symbol.for('slate-test-compaction-script-records');
+    (globalThis as Record<symbol, unknown>)[key] = { entered: entered.resolve, release: release.promise };
+    let expire!: () => void;
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-compaction-script-records')];
+        register('hold', { execute: async () => {
+          state.entered(); await state.release;
+          return { content: [], details: undefined };
+        }});`, async (session, _root, requests, reports, _ctx, _path, setNext) => {
+        const manager = session.sessionManager;
+        const append = manager.appendCustomEntry.bind(manager);
+        if (!saveRecords) manager.appendCustomEntry = (type, data) => type === scriptRecordType ? manager.getLeafId()! : append(type, data);
+        const summaryInput: string[] = [];
+        setNext([callHoldingScript('original', true)]);
+        const run = session.prompt('Start the long script.');
+        try {
+          await within(entered.promise, 'long script entered');
+          expire();
+          await within(run, 'compaction and worker settlement', 8000);
+        } finally { release.resolve(); await run; }
+        assert.equal(manager.getBranch().filter(entry => entry.type === 'compaction').length, 1);
+        assert.equal(reports.filter(message => message.includes('could not record a background script')).length, 0);
+        assert.ok(requests.some(request => JSON.stringify(request.messages).includes('large output '.repeat(7500))), 'all 90,000 characters reach the worker');
+        for (const request of requests) {
+          const json = JSON.stringify(request.messages);
+          if (json.includes('<conversation>')) summaryInput.push(json.replace(/"timestamp":\d+/gu, '"timestamp":0')
+            .replace(/Script data [\da-f-]{36}/gu, 'Script data fixture'));
+        }
+        compare.push({ requestCount: requests.length, summaryInput });
+        if (saveRecords) {
+          const entries = readFileSync(session.sessionFile!, 'utf8').trimEnd().split('\n').slice(1)
+            .map(line => JSON.parse(line) as ReturnType<SessionManager['getEntries']>[number]);
+          saved = { entries, branch: manager.getBranch() };
+        }
+      }, false, undefined, false, fire => { expire = fire; return () => {}; }, ['read'], undefined, undefined, (message, requestNumber) => {
+        if (requestNumber === 2) {
+          message.usage.input = 80_000;
+          message.usage.totalTokens = 80_001;
+          release.resolve();
+        }
+        return undefined;
+      });
+    } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+  }
+  assert.equal(compare[0]?.requestCount, 4, 'control has three worker requests and one summary request');
+  assert.equal(compare[1]?.requestCount, compare[0]?.requestCount, 'script records do not add a summary request');
+  assert.equal(compare[0]?.summaryInput.length, 1);
+  assert.deepEqual(compare[1]?.summaryInput, compare[0]?.summaryInput);
+  assert.ok(saved);
+  const records = saved.entries.filter(entry => entry.type === 'custom' && entry.customType === scriptRecordType);
+  assert.deepEqual(records.map(entry => entry.type === 'custom' && (entry.data as TranscriptEntry).phase), ['start', 'end']);
+  assert.deepEqual(saved.entries.filter(entry => !records.includes(entry)).map(entry => entry.id), saved.branch.map(entry => entry.id));
+  for (const [index, entry] of saved.branch.entries()) assert.equal(entry.parentId, saved.branch[index - 1]?.id ?? null);
+  for (const entry of records) assert.ok(saved.branch.some(parent => parent.id === entry.parentId));
+});
+
+for (const [phase, undoFails] of [['start', false], ['end', false], ['end', true]] as const) {
+  const name = undoFails ? 'a failed script write rollback still warns and delivers the result' :
+    `a partially written script ${phase} leaves later transcript records readable`;
+  test(name, { timeout: 15000 }, async t => {
+    const timers = new Set<() => void>();
+    const entered = [gate(), gate()], release = [gate(), gate()];
+    const key = Symbol.for('slate-test-partial-script-record');
+    (globalThis as Record<symbol, unknown>)[key] = { entered, release };
+    try {
+      await worker(`const state = globalThis[Symbol.for('slate-test-partial-script-record')];
+        let index = 0;
+        register('hold', { execute: async () => {
+          const i = index++; state.entered[i].resolve(); await state.release[i].promise;
+          return { content: [], details: undefined };
+        }});
+        register('ordinary');`, async (session, root, requests, reports, _ctx, _path, setNext) => {
+        const file = session.sessionFile!;
+        const ref = transcriptReference(root, file)!;
+        const reader = new TranscriptReader();
+        const entries: TranscriptEntry[] = [];
+        const read = (final: boolean) => reader.read(root, ref, entry => entries.push(entry), final);
+        const manager = session.sessionManager;
+        const append = manager.appendCustomEntry.bind(manager);
+        let injected = 0, attemptedUndo = 0;
+        const truncate = fs.truncateSync;
+        const undo = t.mock.method(fs, 'truncateSync', (path: Parameters<typeof truncate>[0], size?: number) => {
+          if (path === file) {
+            attemptedUndo++;
+            if (undoFails) throw new Error('fixture cannot restore the file size');
+          }
+          truncate(path, size);
+        });
+        syncBuiltinESMExports();
+        t.after(() => { undo.mock.restore(); syncBuiltinESMExports(); });
+        t.mock.method(manager, 'appendCustomEntry', (type: string, data?: { phase: string; number: number }) => {
+          if (type === scriptRecordType && data?.phase === phase && data.number === 1) {
+            const tail = JSON.stringify({ type: 'custom', customType: type, data }).slice(0, 30);
+            appendFileSync(file, tail);
+            read(false);
+            assert.equal(reader.damaged, false, 'the live read does not consume a partial line');
+            injected++;
+            throw new Error('fixture append wrote only a prefix');
+          }
+          return append(type, data);
+        });
+        for (const [index, id] of ['first', 'second'].entries()) {
+          setNext([callHoldingScript(id)]);
+          const run = session.prompt('Run ' + id);
+          try {
+            await within(entered[index]!.promise, 'script entered');
+            for (const expire of [...timers]) expire();
+            release[index]!.resolve();
+            await within(run, 'script delivered', 5000);
+          } finally { release[index]!.resolve(); await run; }
+        }
+        setNext([{ type: 'toolCall', id: 'check', name: 'ordinary', arguments: {} }]);
+        await session.prompt('Run an ordinary tool.');
+        read(true);
+        assert.equal(injected, 1);
+        assert.equal(attemptedUndo, 1);
+        assert.equal(reader.damaged, undoFails, 'the failed record consumes the next line only when rollback fails');
+        if (!undoFails) {
+          assert.deepEqual(entries.filter(entry => entry.customType === scriptRecordType)
+            .map(entry => { const data = entry.data as TranscriptEntry; return [data.phase, data.number]; }),
+            [...(phase === 'start' ? [['end', 1]] : [['start', 1]]), ['start', 2], ['end', 2]]);
+        }
+        assert.ok(entries.some(entry => (entry.message as TranscriptEntry | undefined)?.toolCallId === 'check'));
+        assert.match(JSON.stringify(requests), /Script 1 finished.*output of first/);
+        const warnings = reports.filter(message => message.includes('could not record a background script'));
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0]!, phase === 'start' ? /script start/ : /script result/);
+      }, false, undefined, false, fire => { timers.add(fire); return () => { timers.delete(fire); }; });
+    } finally { delete (globalThis as Record<symbol, unknown>)[key]; }
+  });
+}
+
 test('a saved script record after compaction does not move the worker compaction boundary', { timeout: 10000 }, async () => {
-  await worker('', async session => {
+  let expire!: () => void;
+  await worker('', async (raw, _root, _requests, _reports, ctx) => {
+    const session = raw as WorkerSession;
     await session.prompt('Create a saved conversation.');
     const manager = session.sessionManager;
+    const scripts = session.workerScripts!;
+    const done = gate();
+    const reply = scripts.submit(async () => { await done.promise; return scriptReply('saved result'); },
+      undefined, undefined, undefined, undefined, 'call_0');
+    expire();
+    assert.match(JSON.stringify(await reply), /Script 1 is still running/);
     const first = manager.getBranch()[0]!;
     const summary = manager.appendCompaction('summary', first.id, 1000);
     const before = manager.buildSessionProjection().messages;
-    const status = manager.appendCustomEntry('slate-background-script', { phase: 'end', number: 1, toolCallId: 'call_0' });
-    assert.equal(manager.getLeafId(), status);
-    assert.equal(manager.getBranch(status).at(-1)?.id, status);
+    done.resolve();
+    await scripts.join();
+    const status = manager.getEntries().at(-1)!;
+    assert.ok(status.type === 'custom' && status.customType === scriptRecordType);
+    assert.equal((status.data as TranscriptEntry).phase, 'end');
+    assert.equal(status.parentId, summary);
+    assert.equal(manager.getLeafId(), summary);
+    assert.equal(manager.getBranch(status.id).at(-1)?.id, status.id);
     assert.equal(manager.getBranch().at(-1)?.id, summary);
     assert.deepEqual(manager.buildSessionProjection().messages, before);
     await assert.rejects(() => session.compact(), /Already compacted/);
-  });
+    const resumed = await openWorkerSession({ ctx, sessionFile: session.sessionFile });
+    try {
+      assert.equal(resumed.sessionManager.getLeafId(), summary);
+      assert.equal(JSON.stringify(resumed.sessionManager.buildSessionProjection().messages), JSON.stringify(before));
+      await assert.rejects(() => resumed.compact(), /Already compacted/);
+    } finally { await resumed.shutdownWorker(); }
+  }, false, undefined, false, fire => { expire = fire; return () => {}; });
 });
 
 test('a direct result cannot remove a running script scope', { timeout: 10000 }, async () => {

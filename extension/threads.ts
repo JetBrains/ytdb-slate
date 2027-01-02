@@ -1872,7 +1872,7 @@ export class ThreadManager {
 			if (!appliedValidation.ok) throw new DispatchAbort(`Logical worker startup stopped before billed work: ${appliedValidation.reason}`);
 
 			messagesBefore = session.messages.length;
-			startupLeaf = session.sessionManager?.getBranch?.().at(-1)?.id ?? session.sessionManager?.getLeafId();
+			startupLeaf = session.sessionManager?.getLeafId();
 			// Startup assistant messages remain completed facts, but they cannot
 			// classify the ordinary task or a slash command that returns no response.
 			latestAssistant = undefined;

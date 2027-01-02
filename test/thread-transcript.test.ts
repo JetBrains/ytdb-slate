@@ -2067,6 +2067,34 @@ test("background end records stay with the start row when call identifiers repea
 	assert.doesNotMatch(f.render(true), /interim|hidden-image-data|hidden-control|Took 10\.0s/);
 });
 
+for (const order of ["before start", "before end", "after end"] as const) {
+	test(`repeated identifiers in one message keep their ordinary rows: ${order}`, t => {
+		const f = renderer(t);
+		const baseline = renderer(t);
+		const calls = { type: "message", message: { role: "assistant", content: [
+			{ type: "toolCall", id: "duplicate", name: "codemode", arguments: { code: "callA()" } },
+			{ type: "toolCall", id: "duplicate", name: "codemode", arguments: { code: "callB()" } },
+		] } };
+		baseline.rows.append(calls);
+		baseline.result("duplicate", "A interim");
+		baseline.result("duplicate", "B error", true);
+		f.rows.append(calls);
+		if (order === "before start") f.result("duplicate", "A interim");
+		f.rows.append(scriptEntry("start", 1, "duplicate"));
+		const count = f.rows.backgroundCount;
+		if (order === "before end") f.result("duplicate", "A interim");
+		f.rows.append(scriptEntry("end", 1, "duplicate", scriptOutput("A saved output")));
+		if (order === "after end") f.result("duplicate", "A interim");
+		f.result("duplicate", "B error", true);
+		const output = f.render(true);
+		assert.match(output, /B error/);
+		assert.doesNotMatch(output, /A saved output/);
+		assert.equal(count, 0);
+		assert.equal(f.rows.backgroundCount, 0);
+		assert.equal(output, baseline.render(true));
+	});
+}
+
 test("dialog counts only marked scripts without an end record while running", { timeout: 2000 }, async t => {
 	const f = commands(t);
 	const append = (...entries: TranscriptEntry[]) => appendFileSync(f.file, entries.map(line).join(""));
