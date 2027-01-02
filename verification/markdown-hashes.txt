@@ -98,7 +98,7 @@ e9f74ea03dd24d6b407c7828ea906369bad54fcd4a8baeb51c31bd0721ea2ce5  research/diges
 
 31c013f106c6fe120faa695710b6cb935b6a368f81502087177d3ef441c5eb1e  research/gaps.md
 
-bdea26ca7c799186f326f3128ff2165f12d5a91c8d718c4b04e241cbdba3a242  research/model-rating-guideline.md
+2331f2eb42e33f85a98164017cfe2ca5bf57e192bc9ec6313d0bfbf9b8e47966  research/model-rating-guideline.md
 
 db2e17b2d59bd17e8493f7a92fba85d580ae052a7907b8f81a8eef2c5a6062b7  research/model-ratings-2027-01-01.md
 

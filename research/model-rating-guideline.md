@@ -2,6 +2,8 @@
 
 Reassess ratings by hand every month. Use the same steps to add a model, add a thinking level or handle a price change. Start with the latest dated record, the public sources and the Pi version pinned in `package.json`. A maintainer approves each changed rating before any project file changes.
 
+If a step lacks an input or gives two results, stop that step. Keep the current ratings and ask the maintainer.
+
 A **variant** is one model at one exact thinking level. A rating has two parts. **Capability** estimates benchmark performance on Slate's scale from 1 to 100. A benchmark is a standard test. **Cost** estimates US dollars per finished benchmark task, including a run that fails the test. A **category** groups variants for work that needs a given level of judgment. A **benchmark edition** is a release of a benchmark with its own tasks and scoring method. A **source family** supplies one set of estimates or one vote even if it contains more than one edition.
 
 ## 1. Set the scope
@@ -10,7 +12,7 @@ Record the date and the models in scope. Check that each candidate is the newest
 
 ## 2. Collect and credit the sources
 
-Use current sources that still add models. Record the publisher, edition, publication date, retrieval date, link, setup and cost basis. A setup includes the program that runs the model and gives it tools. Do not compare raw scores across editions of a benchmark. Map each edition separately before combining estimates.
+Use current sources that still add models. Record the publisher, edition, publication date, retrieval date, link, setup and price basis. A setup includes the program that runs the model and gives it tools. The **price basis** is the set of prices used to calculate a cost. Do not compare raw scores across editions of a benchmark. Map each edition separately before combining estimates.
 
 - **C:** CursorBench, Cursor's test of coding tasks. Read it by hand. Do not collect data from the Cursor site by automated means.
 - **R:** Ramp SWE-Bench, Ramp's test of software engineering tasks. Treat the Bash and Native editions as one family after separate mapping.
@@ -45,11 +47,9 @@ For example, suppose a task writes 1,000 input tokens and produces 500 output to
 
 If a count or billing split is missing, use a marked upper bound. Assign the unknown usage to the highest applicable charge that fits the known totals. For an added write surcharge with no write count, treat every eligible non-read input token as a write. When only an old bill is available, bound the new bill by multiplying it by the largest applicable new-to-old rate ratio. If the old basis does not support a finite bound, do not invent a repriced cost. Do not call an upper bound a measured bill.
 
-For a model-wide multiplier, use the largest new-to-old ratio from rows with the counts needed to bound the affected charge. Record whether the ratio is an upper bound. Round it to the nearest 0.005. A multiplier rounded from an upper bound gives an estimate. It does not preserve the bound.
+For a model-wide multiplier, use the largest new-to-old ratio from rows with the counts needed to bound the affected charge. Record whether the ratio is an upper bound. Round it to the nearest 0.005. A multiplier rounded from an upper bound gives an estimate. It does not preserve the bound. Use the multiplier to convert from the old price basis to the new one. Divide by the multiplier to convert in the other direction. Section 5 applies this conversion before combining estimates.
 
 ## 4. Calculate capability
-
-If a step lacks an input or gives two results, stop that step. Keep the current ratings and ask the maintainer.
 
 1. **Fix the scale.** Use only the 40 reference variants in the first dated record to set the CursorBench mean to 50 and population standard deviation to 15. Compute the population standard deviation as the square root of the mean squared distance from the mean. A new model does not change those targets. If CursorBench changes edition or loses reference rows, use the variants that have both a board score and a current Slate rating. Use those overlaps to map the edition to the mean and spread of the shared Slate ratings. If fewer than three shared rated variants remain, keep all current ratings and ask the maintainer.
 2. **Map the editions.** For each other edition, use the variants it shares with mapped CursorBench. In the formula below, `from` is the source score set and `to` is the target score set. For the other editions, calculate both sets of statistics on the same overlaps. A board with fewer than three shared variants gives order votes only. Two points always fit a line. If the source scores have zero spread, use the board for order votes only. Average the two mapped Ramp scores when both exist. Otherwise use the one available score.
@@ -59,21 +59,32 @@ If a step lacks an input or gives two results, stop that step. Keep the current 
    ```
 
 3. **Set the independent estimate.** For each variant take the weighted arithmetic mean, `sum(weight × mapped score) / sum(weight)`, over available independent families. Use weights C 2, R 2, L 2 and T 1. The **anchor level** is the rated level from which a provider adjustment starts. Use `high` if at least two independent families support it. Otherwise use the level with the most independent families. If several levels tie, use the highest tied level in the sweep.
-4. **Add the provider estimate.** Use only sweeps with exact scores for every rated level that the model supports from `low` through `max`. Each sweep must use one edition and setup. For both standard deviations, use the same `low` through `max` levels with both a mapped CursorBench score and a sweep score. To infer a new level without a CursorBench score, use those shared levels to scale the difference. Use the rated comparison point from §6 as the anchor. Use this method for new `off` and `minimal` levels too. With fewer than three shared levels, leave the new level unrated and ask the maintainer. Reverse the sign of scores where lower is better. For each non-anchor level in the sweep, calculate one difference per sweep. If the sweep scores are constant, the difference is zero. Find the median after scaling each difference. With an even count, average the middle two. Add the median to the independent anchor estimate from step 3. Count this result once with weight 1 as P. Recompute the weighted mean with P, even if CursorBench is the only independent family for that level. Do not add P at the anchor.
+4. **Add the provider estimate.** Use only sweeps with exact scores for every rated level that the model supports from `low` through `max`. Each sweep must use one edition and setup. For both standard deviations, use the same `low` through `max` levels with both a mapped CursorBench score and a sweep score. Reverse the sign of scores where lower is better. Use the anchor level from step 3.
+
+   - **Levels with a CursorBench score.** Apply the provider adjustment to each non-anchor level in the sweep.
+   - **New levels without a CursorBench score.** Use the same shared levels to scale the difference from the anchor level. Use this method for new `off` and `minimal` levels too. With fewer than three shared levels, leave the new level unrated and ask the maintainer.
+
+   For both parts, calculate one difference per sweep with the formula below. A sweep with constant scores gives a difference of zero. Find the median after scaling each difference. With an even count, average the middle two. Add the median to the independent anchor estimate from step 3. Count this result once with weight 1 as P. Recompute the weighted mean with P, even if CursorBench is the only independent family for that level. Do not add P at the anchor.
 
    ```text
    difference = (level score - anchor score) × min(1, sd(mapped C levels) / sd(sweep levels))
    ```
 
 5. **Choose orders.** An **order vote** is a family's preference between two exact variants. Within one edition, use the sign of the score difference. A tie or absent pair gives zero. For Ramp, use the sign of the sum of the two edition votes. P does not vote. An equal split between families gives no direct order. An indirect order can still apply. Sort orders by decreasing absolute sum of votes, then by decreasing number of nonzero family votes. Next use the decreasing absolute gap in raw CursorBench scores, or zero if either score is absent. Break ties by the earlier row number for the pair, then by the later row number. Use the latest dated table and put new variants after its rows. Skip an order if a path of already accepted orders leads from its loser back to its winner.
-6. **Fit and round.** Let `m` be the mean after step 4 and `x` the fitted capability. Minimize `sum((x - m)^2)` over all variants together. For each accepted order, require the winner's `x` minus the loser's `x` to be at least 2 if two or more families back the winner. Otherwise require at least 0. Round to the nearest multiple of 2 with midpoints up. Then limit values to 1 through 100. Check every accepted order again. If any required gap is lost, stop under the rule at the start of this section.
+6. **Fit and round.** Let `m` be the mean after step 4 and `x` the fitted capability. Minimize `sum((x - m)^2)` over all variants together. For each accepted order, require the winner's `x` minus the loser's `x` to be at least 2 if two or more families back the winner. Otherwise require at least 0. Round to the nearest multiple of 2 with midpoints up. Then limit values to 1 through 100. Check every accepted order again. If any required gap is lost, follow the stop rule in the introduction.
 
 ## 5. Calculate cost
 
 1. If a source reports total cost, divide it by the number of completed runs, including failures. Use a reported cost per attempt as is. For Terminal-Bench, count trials, not distinct tasks.
-2. For each board, use Sol `high` as the cost reference if the board reports it. Otherwise use Sol `max` if the board reports its cost. If neither has a cost on the board, use the first variant in the dated table that has both a board cost and a current Slate cost. A board with no shared reference gives no cost estimate. Divide each board cost by its reference cost and multiply by the target. For CursorBench, use the current Slate reference cost as the target. For other boards, use the unrounded scaled CursorBench cost of their reference. If CursorBench has no cost for that variant, use its current Slate cost. Count each reference cost once.
-3. Use the weighted geometric mean, `exp(sum(weight × ln(cost)) / sum(weight))`. Combine the Ramp estimates with equal weights first. Then combine independent costs with the capability weights. Use the capability anchor for the provider calculation. In each full sweep with dollar figures, divide the level cost by the anchor cost. Take the geometric mean of those ratios and multiply by the independent anchor cost. Add this provider estimate at weight 1 for non-anchor levels only.
-4. Scale costs using board rows and reference costs on the same price basis. Then apply any §3 multiplier once to the unrounded combined costs of the affected models only. Change a reference cost only when the boards report the new prices. For example, if Sol prices fall 20 percent and the boards still use old prices, keep the old reference for scaling. Apply 0.8 to Sol alone. The Opus estimate stays the same.
+2. For each board, use Sol `high` as the cost reference if the board reports it. Otherwise use Sol `max` if the board reports its cost. If neither has a cost on the board, use the first variant in the dated table that has both a board cost and a current Slate cost. A board with no shared reference gives no cost estimate. For CursorBench, use the current Slate reference cost as the target. For other boards, use the unrounded scaled CursorBench cost of their reference. If CursorBench has no cost for that variant, use its current Slate cost. Count each reference cost once.
+3. Set the price basis before you combine costs.
+   - Handle the price basis of each board separately.
+   - Use a reference target on the same price basis as the board. If the basis differs, convert the target first with the reference model’s multiplier from §3. Divide each board cost by its reference cost and multiply by that target.
+   - Apply a model’s multiplier once to each scaled estimate from a board that still uses the old price. Leave estimates from boards with the new price unchanged.
+   - The provider estimate starts from the adjusted anchor cost. Do not apply the multiplier again. If a provider sweep spans two price dates, stop the step under the rule in the introduction.
+   - If Sol prices fall 20 percent and all boards still use old prices, scale with the old reference cost. Then apply 0.8 to the Sol estimates alone. The Opus estimate stays the same.
+   - If Opus prices fall 20 percent, CursorBench shows the new price and two other boards show the old price, apply 0.8 only to the two old estimates.
+4. Use the weighted geometric mean, `exp(sum(weight × ln(cost)) / sum(weight))`. Combine the two Ramp cost estimates with equal weights first. Then combine independent costs with the capability weights. Use the anchor level from §4 step 3 for the provider calculation. In each full sweep with dollar figures, divide the level cost by the anchor cost. Take the geometric mean of those ratios and multiply by the adjusted independent anchor cost. Add this provider estimate at weight 1 for non-anchor levels only.
 5. Round costs to cents with midpoints up. Record the price date. List exact independent capability sources in C, R, L, T order, even if a reference cost has no weight. Append P if a provider sweep contributes to capability or cost. Flag C-only when CursorBench is the only independent capability source.
 
 ## 6. Handle missing results
@@ -85,7 +96,7 @@ A **comparison point** is a variant with current results that links two comparis
 | A board reports the exact variant. | Use current eligible scores and costs. Calculate both values. | measured |
 | An older model or a single rated level loses its result. | Use the last results and a current comparison point. Keep the rating while it fits the order. Ask the maintainer before using a different value. | kept |
 | A new model has no board row. | Use a same-provider comparison. Start one two-point step from the comparison point in the direction of the order. Use the nearest such step that fits all supported orders. If no step fits, leave it unrated and ask the maintainer. Multiply the comparison point's Slate cost by the new model cost divided by the comparison point cost. Take both provider costs from the same sweep and setup. Without both, leave the model unrated. | inferred |
-| A new level, including `off` or `minimal`, has no board row. | Use a rated level of the same model as the comparison point. Use the scaled provider difference from §4 and the cost ratio from §5. | inferred |
+| A new level, including `off` or `minimal`, has no board row. | Use the anchor level from §4 step 3 as the comparison point. Use the scaled provider difference from §4 and the cost ratio from §5. | inferred |
 | A shipped estimate comes from an earlier rating method. | Mark it as converted, not measured. Keep its cost when prices change because its price basis is unknown. Record the change and tell the maintainer. | converted |
 | No supported result or usable cost evidence. | Record the gap and leave the new variant unrated. | none |
 
