@@ -6,8 +6,8 @@ The [How Slate works](../README.md#how-slate-works) section defines orchestrator
 
 A handoff lets the orchestrator continue work with a brief.
 A brief is a short account of what the orchestrator needs to continue.
-The handoff resets the conversation in the same session.
-The model input starts with the brief.
+The handoff requests a reset in the same session.
+After a reset, the model input starts with the brief.
 Pi calls this operation compaction.
 
 ### Start a handoff
@@ -57,9 +57,11 @@ The reset stays in effect.
 | --- | --- |
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
-| Pi refuses a normal or hard reset because the history is too short to compact. | Slate starts no run after the refusal. If a pause remains, run `/slate resume` first. Send a message to continue in the same session. Work can proceed at a mandatory boundary. |
+| Pi refuses a normal reset because the history is short. No pause is active. | Slate continues in the same session with the full history. You do not need to act. Work can proceed at a mandatory boundary. |
+| Pi refuses a normal reset because the history is short. A pause is active. | Slate starts no run. Choose `/slate handoff` to try again or `/slate resume` to clear the pause. Then send a message to continue. |
+| Pi refuses a hard reset because the history is short. | Slate starts no run. If a pause remains, run `/slate resume` first. Send a message to continue. |
 | Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |
-| A normal or hard reset fails or is cancelled before completion. | Any existing pause stays in effect. Retry with `/slate handoff`, then use `/slate handoff --hard` if the normal command does not help. To continue without a handoff, clear any pause with `/slate resume`, then send a message. |
+| Another failure or cancellation stops a normal or hard reset. | Any existing pause stays in effect. Retry with `/slate handoff`, then use `/slate handoff --hard` if the normal command does not help. To continue without a handoff, clear any pause with `/slate resume`, then send a message. |
 
 ### Continue from a pause
 

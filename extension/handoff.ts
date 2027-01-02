@@ -14,7 +14,7 @@
  * with only pauseThresholdPercent leaves threshold compaction to Pi.
  * The contextBudget setting selects the token budget rule.
  *
- * The handoff tool resets the conversation in the current session.
+ * The handoff tool requests a reset in the current session.
  * /slate handoff [focus] asks the orchestrator to call the tool.
  * /slate handoff --hard [focus] can reset without a new model reply.
  */
@@ -49,6 +49,8 @@ const BRIEF_HEADROOM_TOKENS = 32_768;
 /** Used when the merged settings cannot be read (mirrors pi's own default). */
 const FALLBACK_RESERVE_TOKENS = 16_384;
 const BRIEF_MAX_CHARS = 6000;
+// Pi 1.11.0 uses this error message. Other error messages do not start a run.
+const SHORT_HISTORY_ERROR = "Nothing to compact (session too small)";
 const resetThreadLookup = "Call `threads({parentSession: true})` to list the newest earlier threads. To list threads further back, call `threads` with `before` set to the oldest thread identifier shown. To read a report, pass its episode identifier from the list to `episode`.";
 
 export type HandoffPurpose = "track-boundary" | "post-check" | "context-budget" | "user-request";
@@ -376,6 +378,7 @@ export function registerSlateHandoff(
 		agentEndCount?: number;
 		retryStopped?: boolean;
 		overlapped?: boolean;
+		refused?: boolean;
 		continuationRequested?: boolean;
 		timer?: ReturnType<typeof setInterval>;
 		retired: Promise<void>;
@@ -435,12 +438,15 @@ export function registerSlateHandoff(
 			else console.log(notice);
 		} catch { /* A notice failure does not change the request. */ }
 	};
+	const continuationNotice = (owner: NormalReset) => owner.refused
+		? "slate: Pi refused the reset."
+		: "slate: the reset is in effect, but";
 	const endReset = (reloadContext?: ExtensionContext) => {
 		sessionLoad++;
 		clearHandoffRequest();
 		if (reset?.kind === "normal" && reloadContext) {
-			reportNormal(reloadContext, reset.request.result === "verified"
-				? "slate: the reset is in effect, but the session reload stopped the request for the next run."
+			reportNormal(reloadContext, reset.refused || reset.request.result === "verified"
+				? `${continuationNotice(reset)} ${reset.refused ? "The" : "the"} session reload stopped the request for the next run.`
 				: "slate: Slate cancelled the normal handoff because the session reloaded.");
 		}
 		reset?.stop();
@@ -620,7 +626,10 @@ export function registerSlateHandoff(
 		try {
 			pi.sendUserMessage(markerFor(owner));
 		} catch (error) {
-			cancelNormal(ctx, owner, `Slate could not queue its reset: ${sanitizeForNotify(String(error))}`);
+			if (owner.refused) {
+				reportNormal(ctx, `${continuationNotice(owner)} Slate could not queue the next run: ${sanitizeForNotify(String(error))}`);
+				releaseNormal(owner);
+			} else cancelNormal(ctx, owner, `Slate could not queue its reset: ${sanitizeForNotify(String(error))}`);
 		}
 	};
 	const watchMarker = (ctx: ExtensionContext, owner: NormalReset) => {
@@ -630,7 +639,7 @@ export function registerSlateHandoff(
 			if (!checkNormalContext(ctx, owner, true) || owner.phase === "compacting") return;
 			if (owner.continuationRequested || ++idleSeconds === 30) {
 				reportNormal(ctx, owner.phase === "continuing"
-					? "slate: the reset is in effect, but Slate could not start the next run."
+					? `${continuationNotice(owner)} Slate could not start the next run.`
 					: withResetChoices("slate: Slate could not start the normal handoff before the idle limit."));
 				releaseNormal(owner);
 			} else sendMarker(ctx, owner);
@@ -653,10 +662,18 @@ export function registerSlateHandoff(
 			if (outcome.error !== undefined) {
 				// Shutdown handlers can retire the owner after Pi cancels compaction.
 				await new Promise<void>(resolve => setImmediate(resolve));
-				if (checkNormalContext(ctx, owner)) reportNormal(ctx, withResetChoices(`slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`));
+				if (!checkNormalContext(ctx, owner)) return;
+				if (store.paused || !(outcome.error instanceof Error) || outcome.error.message !== SHORT_HISTORY_ERROR) {
+					reportNormal(ctx, withResetChoices(`slate: Pi reported a normal handoff compaction error: ${sanitizeForNotify(String(outcome.error))}`));
+					return;
+				}
+				owner.refused = true;
+				reportNormal(ctx, "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. Tell the user and continue with the next step without another handoff.");
+				if (owner.overlapped || !checkNormalContext(ctx, owner)) return;
 			} else if (!request.result) {
 				reportNormal(ctx, withResetChoices("slate: Pi completed compaction, but Slate could not verify a stored reset."));
-			} else if (request.result === "verified" && !request.finishFailed) {
+			}
+			if (owner.refused || (outcome.error === undefined && request.result === "verified" && !request.finishFailed)) {
 				owner.phase = "continuing";
 				watchMarker(ctx, owner);
 				// Give prompts queued behind the reset a chance to start first.
@@ -668,6 +685,13 @@ export function registerSlateHandoff(
 			if (owner.phase !== "continuing") releaseNormal(owner);
 		}
 	};
+	const acceptingCallOnBranch = (ctx: ExtensionContext, owner: NormalReset) => {
+		try {
+			return ctx.sessionManager.getBranch().some(entry => entry.id === owner.callEntryId);
+		} catch {
+			return false;
+		}
+	};
 	pi.on("input", async (event, ctx) => {
 		if (event.source !== "extension" || !event.text.includes(markerPrefix)) return;
 		const owner = reset;
@@ -677,17 +701,22 @@ export function registerSlateHandoff(
 				// Let Pi process any prompts queued behind the marker before starting a run.
 				setImmediate(() => {
 					if (!checkNormalContext(ctx, owner, true) || owner.continuationRequested) return;
-					if (!resetStillCurrent(ctx, owner.request)) {
-						reportNormal(ctx, resetNoLongerCurrent);
+					if (owner.refused ? !acceptingCallOnBranch(ctx, owner) : !resetStillCurrent(ctx, owner.request)) {
+						reportNormal(ctx, owner.refused
+							? "slate: Pi refused the reset. The accepting handoff call is not on the current branch. Slate did not request a run."
+							: resetNoLongerCurrent);
 						releaseNormal(owner);
 						return;
 					}
 					owner.continuationRequested = true;
 					watchMarker(ctx, owner);
 					try {
-						pi.sendMessage({ customType: "slate-normal-handoff", content: "Continue from the normal handoff message above.", display: false }, { triggerTurn: true });
+						const content = owner.refused
+							? "Pi refused the handoff reset because the history is short. Tell the user and continue with the full history without another handoff."
+							: "Continue from the normal handoff message above.";
+						pi.sendMessage({ customType: "slate-normal-handoff", content, display: false }, { triggerTurn: true });
 					} catch (error) {
-						reportNormal(ctx, `slate: the reset is in effect, but Slate could not request the next run: ${sanitizeForNotify(String(error))}`);
+						reportNormal(ctx, `${continuationNotice(owner)} Slate could not request the next run: ${sanitizeForNotify(String(error))}`);
 						releaseNormal(owner);
 					}
 				});
@@ -701,6 +730,8 @@ export function registerSlateHandoff(
 		if (owner?.kind !== "normal") return;
 		if (owner.phase === "waiting" || (owner.phase === "accepting" && run !== owner.acceptingRun)) {
 			cancelNormal(ctx, owner, "another run started before the reset");
+		} else if (owner.phase === "continuing" && owner.refused) {
+			releaseNormal(owner);
 		} else if (owner.phase === "compacting" || owner.phase === "continuing") {
 			verifyStoredReset(ctx, owner, owner.request);
 			if (resetStillCurrent(ctx, owner.request)) releaseNormal(owner);
