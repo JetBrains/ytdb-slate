@@ -9,20 +9,26 @@ import { SlateStore } from "../extension/state.ts";
 import { EMPTY_WORKER_EXTENSION_SET } from "../extension/worker-extensions.ts";
 
 import { panelViewport, renderLayoutFrame } from "./thread-panel-fixture.ts";
-const empty = "No running threads. Click a thread here or [transcript] in its row to read it.";
-const hint = "Click a thread row outside [transcript] for long descriptions";
-const rule = (width: number) => width < 67 ? "─".repeat(width) : "─".repeat(width - 65) + ` ${hint} ──`;
+const empty = "No running threads.";
+const shortHint = "Click a thread or [transcript] to read it";
+const hint = shortHint + ", or its row for long descriptions";
+const rule = (width: number) => {
+	const text = width >= 80 ? hint : shortHint;
+	return width < 46 ? "─".repeat(width) : "── " + text + " " + "─".repeat(width - text.length - 4);
+};
 
-test("separator keeps its full hint at 67 and 80 columns and has no target", () => {
-	for (const entries of [[], running]) for (const width of [66, 67, 80]) {
+test("separator aligns hints at 46 and 80 columns and has no target", () => {
+	for (const entries of [[], running]) for (const width of [45, 46, 79, 80, 100]) {
 		const targets: NonNullable<Parameters<typeof renderThreadPanel>[5]> = [];
 		const draw = (rows: number) => renderThreadPanel({ running: entries, waiting: 0 }, now, width, rows,
 			text => `[dim ${text}]`, targets, text => `[border ${text}]`);
 		const actual = draw(15);
-		const separator = width === 66 ? `[border ${"─".repeat(66)}]` :
-			`[border ${"─".repeat(width === 67 ? 2 : 15)}] [dim ${hint}] [border ──]`;
+		const text = width >= 80 ? hint : shortHint;
+		const separator = width < 46 ? `[border ${"─".repeat(width)}]` :
+			`[border ──] [dim ${text}] [border ${"─".repeat(width - text.length - 4)}]`;
 		assert.equal(actual.length, 4);
 		assert.equal(actual.at(-1), separator);
+		assert.equal(visibleWidth(renderThreadPanel({ running: entries, waiting: 0 }, now, width, 15).at(-1)!), width);
 		assert.ok(targets.every(target => target.row < 3));
 		assert.equal(draw(5).length, 1);
 	}
@@ -729,7 +735,7 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 		{ component: f.tui.layoutRoot!, basis: 50, shrink: 0, visible: () => shown },
 		{ component: new Text("other", 0, 0), basis: 50, shrink: 0 },
 	]);
-	assert.match(f.draw()[0]!, /No running threads\..*…/u);
+	assert.match(f.draw()[0]!, /^No running threads\. +other$/u);
 	const before = f.renders;
 	if (hidden) {
 		shown = false;
@@ -749,6 +755,33 @@ for (const hidden of [false, true]) test(`timer compares at drawn width (hidden:
 	f.panel.shutdown();
 });
 
+test("panel refresh paints the whole entry when only its clock color changes", t => {
+	const f = fixture(t);
+	const colors = { warning: "\x1b[33m", error: "\x1b[31m" };
+	Object.assign(f.ctx.ui, { theme: { fg(slot: keyof typeof colors, text: string) {
+		return colors[slot] ? colors[slot] + text + "\x1b[39m" : text;
+	} } });
+	const entry = { id: "t1", label: "Check state", started: 0, finalTimeMs: 1000 };
+	f.setState({ running: [entry], waiting: 1 });
+	f.panel.setMode(true, f.ctx);
+	const raw = () => renderLayoutFrame(f.tui.layoutRoot, 100, 40, () => {}).lines[0]!;
+	const normal = raw();
+	assert.match(normal, /t1 0:01 Check state/u);
+	for (const timeColor of ["warning", "error"] as const) {
+		const before = f.renders;
+		f.setState({ running: [{ ...entry, timeColor }], waiting: 1 });
+		f.advance();
+		assert.equal(f.renders, before + 1);
+		const row = raw();
+		assert.ok(row.includes(colors[timeColor] + "t1 0:01 Check state\x1b[39m"));
+		assert.equal(clean(row), clean(normal));
+		assert.equal(visibleWidth(row), visibleWidth(normal));
+		f.advance();
+		assert.equal(f.renders, before + 1);
+	}
+	f.panel.shutdown();
+});
+
 test("the active theme supplies the muted border color", (t) => {
 	const f = fixture(t);
 	const styled: Array<[string, string]> = [];
@@ -759,7 +792,7 @@ test("the active theme supplies the muted border color", (t) => {
 	f.panel.setMode(true, f.ctx);
 	f.draw();
 	assert.ok(styled.length > 0);
-	assert.deepEqual(styled, [["borderMuted", "─".repeat(35)], ["borderMuted", "──"]]);
+	assert.deepEqual(styled, [["borderMuted", "──"], ["borderMuted", "─".repeat(21)]]);
 	f.panel.shutdown();
 });
 

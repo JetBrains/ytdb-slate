@@ -288,7 +288,7 @@ const snapshot = (currentChange?: string, owner?: string, orchestratorMode = tru
 	workerCostUsd: 0, carriedCostUsd: 0, currentChange, changeOwnerSessionId: owner,
 });
 
-const RUNNING_PANEL = "No running threads. Click a thread here or [transcript] in its row to read it.";
+const RUNNING_PANEL = "No running threads.";
 
 function fullscreenPanel(t: test.TestContext) {
 	const viewport = panelViewport();

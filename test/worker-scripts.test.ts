@@ -20,6 +20,71 @@ function noDelivery(scripts: ReturnType<typeof createWorkerScripts>) {
 
 import { createWorkerScripts, frameScriptText, scriptReply, type ScriptFact } from "../extension/worker-scripts.ts";
 
+for (const failedPhase of ["start", "end"] as const) {
+	test(`background script keeps its reply and delivery when the ${failedPhase} write throws`, { timeout: 2000 }, async t => {
+		let now = 0;
+		t.mock.method(performance, "now", () => now);
+		const warnings: string[] = [];
+		const records: unknown[] = [];
+		let expire!: () => void;
+		const scripts = createWorkerScripts(() => {}, fire => { expire = fire; return () => {}; }, undefined,
+			message => warnings.push(message), undefined, undefined, undefined, entry => {
+				if (entry.phase === failedPhase) throw new Error("transcript write failed");
+				records.push(entry);
+			});
+		const runner = deferred<ReturnType<typeof scriptReply>>();
+		const reply = scripts.submit(() => runner.promise, undefined, undefined, undefined, undefined, "call_0");
+		now = 10_000;
+		expire();
+		assert.match(JSON.stringify(await reply), /Script 1 is still running/);
+		const settled = scripts.wait();
+		now = 95_000;
+		runner.resolve(scriptReply("background output"));
+		await settled;
+		assert.deepEqual(records, [failedPhase === "start"
+			? { phase: "end", number: 1, toolCallId: "call_0", durationMs: 95_000, result: scriptReply("background output") }
+			: { phase: "start", number: 1, toolCallId: "call_0" }]);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0]!, failedPhase === "start" ? /interim reply as a success/ : /count it until the thread ends/);
+		assert.equal(await scripts.deliver(content => assert.match(JSON.stringify(content), /Script 1 finished.*background output/)), true);
+		assert.equal(scripts.failure(), undefined);
+	});
+}
+
+for (const cause of ["cancel", "stop"] as const) {
+	test(`background ${cause} saves an error with partial output and details`, { timeout: 2000 }, async () => {
+		const records: unknown[] = [];
+		let expire!: () => void;
+		const scripts = createWorkerScripts(() => {}, fire => { expire = fire; return () => {}; }, undefined,
+			undefined, undefined, undefined, undefined, entry => records.push(entry));
+		const partial = { ...scriptReply("partial output"), details: { count: 42 } };
+		const reply = scripts.submit(async (_owner, signal) => {
+			await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return partial;
+		}, undefined, undefined, undefined, undefined, "call_0");
+		expire();
+		assert.match(JSON.stringify(await reply), /Script 1 is still running/);
+		if (cause === "cancel") assert.deepEqual(await scripts.cancel(1), partial);
+		else scripts.stop();
+		await scripts.join();
+		assert.deepEqual(records, [
+			{ phase: "start", number: 1, toolCallId: "call_0" },
+			{ phase: "end", number: 1, toolCallId: "call_0", durationMs: (records[1] as { durationMs?: number } | undefined)?.durationMs,
+				result: { ...partial, isError: true } },
+		]);
+	});
+}
+
+test("a script that finishes before going to the background saves no script records", { timeout: 2000 }, async () => {
+	const records: unknown[] = [];
+	const scripts = createWorkerScripts(() => {}, () => () => {}, undefined,
+		undefined, undefined, undefined, undefined, entry => records.push(entry));
+	const result = scriptReply("short output");
+	assert.deepEqual(await scripts.submit(async () => result, undefined, undefined, undefined, undefined, "call_0"), result);
+	await scripts.join();
+	assert.deepEqual(records, []);
+});
+
 const CANNOT_CANCEL = "Cannot cancel that script. Use a number returned for a script that is still running.";
 
 function deferred<T>() {

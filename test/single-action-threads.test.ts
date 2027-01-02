@@ -3694,7 +3694,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
     f.store, () => f.manager);
   const output = f.joinOnCleanup(Promise.resolve(tool.execute("row", f.opts, undefined, update => updates.push(update), f.ctx as ExtensionToolContext)));
   const row = new ToolExecutionComponent("thread", "row", f.opts, {}, tool, { requestRender() {} } as never, "/tmp");
-  const facts = () => row.render(100).map(line => stripTerminalSequences(line).trim()).find(line => line.startsWith("luna-6/max"));
+  const facts = () => row.render(120).map(line => stripTerminalSequences(line).trim()).find(line => line.startsWith("luna-6/max"));
   try {
     const first = await Promise.race([recovery.entered.then(() => "entered backup"), output.then(() => "ended early")]);
     assert.equal(first, "entered backup");
@@ -3705,7 +3705,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
     t.mock.timers.tick(1000);
     row.updateResult({ ...updates.at(-1)!, isError: false }, true);
     assert.match(stripTerminalSequences(row.render(80).join("\n")), /Tool: read/u);
-    assert.equal(facts(), "luna-6/max, $0.0300, 31k context, started at: 09:20");
+    assert.equal(facts(), "luna-6/max, $0.0300, 31k context, started at: 09:20, time limit at: 09:21 (1 minute)");
     await commands.open("t1");
     await immediate();
     assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
@@ -3713,7 +3713,7 @@ test("split dispatch keeps the same start decision across recovery", { timeout: 
   } finally { recovery.release(); }
   const saved = JSON.parse(JSON.stringify(await output));
   row.updateResult({ ...saved, isError: saved.isError ?? false }, false);
-  assert.equal(facts(), "luna-6/max, $0.0600, 84k context, started at: 09:20, total time: 0:01");
+  assert.equal(facts(), "luna-6/max, $0.0600, 84k context, started at: 09:20, time limit at: 09:21 (1 minute), total time: 0:01");
   commands.dialog?.read();
   assert.equal(stripTerminalSequences(commands.dialog?.render(80)[0] ?? ""),
     "Slate thread t1 | Done | 0:01 | luna-6/max | $0.0600 | 84k context");
@@ -3908,7 +3908,7 @@ for (const [ending, status, cost, quote, failedCount] of [
     if (waiting) await f.internals.semaphore.acquire();
     const result = f.joinOnCleanup(Promise.resolve(tool.execute("row", args, stop.signal, update => updates.push(update), f.ctx as ExtensionToolContext)));
     const row = new ToolExecutionComponent("thread", "row", args, {}, tool, { requestRender() {} } as never, "/tmp");
-    const lines = () => row.render(80).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+    const lines = () => row.render(120).map(line => stripTerminalSequences(line).trim()).filter(Boolean);
     const finalTime = withCompressor ? "1:02" : "1:01";
     const expectedHeader = (state: string, time: string, amount?: string, size = context) =>
       ["Slate thread t1", state, time, "fixture/off", amount, size].filter(Boolean).join(" | ");
@@ -3938,7 +3938,7 @@ for (const [ending, status, cost, quote, failedCount] of [
         const liveCost = ending === "summary" ? "$0.1550" : ending === "fallback" ? "$0.0000" :
           billed || ending === "running cancellation" ? "$0.0100" : undefined;
         assert.deepEqual(lines().slice(0, 3), ["t1 Run the task.",
-          ["fixture/off", liveCost, liveContext, "started at: 09:20"].filter(Boolean).join(", "), "⏳ running"]);
+          ["fixture/off", liveCost, liveContext, "started at: 09:20", "time limit at: 09:50 (30 minutes)"].filter(Boolean).join(", "), "⏳ running"]);
         await commands.open("t1");
         await immediate();
         for (const second of [1, 2, 3]) {
@@ -3988,7 +3988,7 @@ for (const [ending, status, cost, quote, failedCount] of [
       }
     }
     const title = refused ? "thread Run the task." : "t1 Run the task.";
-    const times = elapsed === undefined ? [] : ["started at: 09:20", `total time: ${finalTime}`];
+    const times = elapsed === undefined ? [] : ["started at: 09:20", "time limit at: 09:50 (30 minutes)", `total time: ${finalTime}`];
     const resultStatus = status === "successful" ? "✓ successful" : `✗ ${status}`;
     const checkRow = (expanded: boolean) => {
       row.setExpanded(expanded);
@@ -4691,7 +4691,7 @@ test("live steps record acceptance time, including repeats, and ignore blank lab
     const start = expanded ? 2 : 1;
     if (expanded) assert.equal(lines[1], f.opts.longDescription);
     assert.equal(lines[start], `Step: ${first}`);
-    assert.equal(lines[start + 1], "fixture/off, started at: 09:20, last step at: 09:20");
+    assert.equal(lines[start + 1], "fixture/off, started at: 09:20, time limit at: 09:50 (30 minutes), last step at: 09:20");
     assert.equal(lines[start + 2], "⏳ running");
   }
   f.step("Read\nfiles", "First explanation");

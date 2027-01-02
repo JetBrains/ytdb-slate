@@ -234,12 +234,16 @@ For context size, Slate shows the number of tokens the provider reports for the 
 The count can include input, output and cached text.
 
 Slate records `started at:` when a thread gets a running place.
+The row adds the requested limit to that time and shows it as `time limit at:`, followed by the limit in minutes.
+The action clock starts when Slate sends the task, after it prepares the worker.
 The row shows `last step at:` beside the other facts only when it shows a `Step:` line.
 The last step time marks when Slate accepted that step.
 Slate uses local 24-hour time and adds the date if the time is not from today.
 After a thread ends, the row shows its duration as `total time:` if the thread held a running place.
 A waiting row shows no cost or times.
 The running panel keeps the elapsed time until the thread leaves the panel.
+The panel colors the whole thread entry with the theme's warning color at 80 percent of the action time limit.
+It uses the theme's error color from the limit until the entry leaves the panel.
 
 The `thread` tool requires two descriptions for the user: `description` and `longDescription`.
 Slate rejects blank descriptions.
@@ -250,7 +254,14 @@ The long form also shows the long description below the title.
 In fullscreen mode, click a row outside `[transcript]` to switch forms.
 In either display mode, use the tool output key to switch all rows.
 The default is Ctrl+O, which means Control and O together.
-The panel includes a hint when the separator has at least 67 columns.
+The line below the panel shows a hint on the left from 46 columns.
+From 80 columns it also explains how to show long descriptions.
+
+The transcript dialog shows the saved conversation and tool calls for one thread.
+When a `codemode` script moves to the background, its row stays pending and hides the interim reply.
+The dialog title counts these scripts while they run in the background.
+When a script ends, its row shows the output with a success or error color.
+Cancellation uses the error color.
 
 A worker calls `slate_step` with two required strings: `label` and `longDescription`.
 The label names the next group of actions.

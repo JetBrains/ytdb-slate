@@ -133,7 +133,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 		ui.click(ui.cell(empty, "No running threads"));
 		assert.equal(empty[1]!.trim(), "");
 		ui.click({ x: 0, y: 1 });
-		const separator = ui.cell(empty, "─".repeat(width < 67 ? width : width - 65));
+		const separator = ui.cell(empty, "────");
 		ui.click(separator);
 		assert.equal(ui.drag(separator, 3), "────");
 		assert.deepEqual(hits, []);
@@ -143,7 +143,7 @@ for (const [width, count] of [[40, 2], [60, 4], [90, 6], [100, 9]] as const) {
 		assert.equal(active[1]!.trim(), "");
 		ui.click({ x: 0, y: 1 });
 		assert.deepEqual(hits, [], "padding with a running thread");
-		ui.click(ui.cell(active, "─".repeat(width < 67 ? width : width - 65)));
+		ui.click(separator);
 		assert.deepEqual(hits, [], "separator with a running thread");
 		current = { running, waiting: 1 };
 		tick();
@@ -295,9 +295,9 @@ test("Slate entry point routes painted panel and tool row clicks to the thread c
 	ui.click(ui.cell(frame, "t17 "));
 	assert.deepEqual(notices.splice(0), ["Unknown thread t17."]);
 	const painted = ui.draw();
-	ui.click(ui.cell(painted, "Click a thread row outside [transcript]"));
+	ui.click(ui.cell(painted, "Click a thread or [transcript]"));
 	assert.deepEqual(notices, []);
-	ui.click(ui.cell(painted.map(line => line.includes("Click a thread row") ? "" : line), "[transcript]"));
+	ui.click(ui.cell(painted.map(line => line.includes("Click a thread or") ? "" : line), "[transcript]"));
 	assert.deepEqual(notices, ["Unknown thread t18."]);
 });
 

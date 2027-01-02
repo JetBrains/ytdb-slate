@@ -30,6 +30,7 @@
  * and are reopened via SessionManager.open.
  */
 
+import { statSync, truncateSync } from "node:fs";
 import { resolve } from "node:path";
 import {
 	CONFIG_DIR_NAME,
@@ -56,7 +57,7 @@ import { WORKER_WRITING_GUIDANCE, WRITING_REMINDER_HEADER } from "./writing-remi
 import { createWorkerNestedLifecycle } from "./worker-nested-lifecycle.ts";
 import { describeSpecDefect, splitModelSpec, type SlateConfig, type ThreadType } from "./state.ts";
 import { OWNED_SCRIPT_TOOLS, PI_BUILTIN_TOOL_NAMES, SLATE_TOOL_NAMES } from "./worker-extensions.ts";
-import { createWorkerScripts, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
+import { createWorkerScripts, SCRIPT_TRANSCRIPT_TYPE, type ScriptFact, type WorkerScripts } from "./worker-scripts.ts";
 import { bindWorkerScripts, type WorkerActionTiming } from "./worker-script-host.ts";
 import { isTranscriptPiTool } from "./transcript-rows.ts";
 
@@ -571,7 +572,23 @@ export async function openWorkerSession(opts: {
 	};
 	let scriptHost: ReturnType<typeof bindWorkerScripts> | undefined;
 	const scripts = createWorkerScripts(fact => opts.recordScript?.(fact), opts.testOnlyScriptSchedule,
-		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline);
+		owner => scriptHost?.releaseOwner(owner), warn, opts.recordScriptToolFailure, opts.testOnlyHeartbeatClock, opts.requestContract?.timing?.checkDeadline,
+		entry => {
+			const leaf = sessionManager.getLeafId();
+			if (leaf === null) throw new Error("A script record requires an active conversation.");
+			const file = sessionManager.getSessionFile();
+			const size = file === undefined ? undefined : statSync(file).size;
+			try { sessionManager.appendCustomEntry(SCRIPT_TRANSCRIPT_TYPE, entry); }
+			catch (error) {
+				if (file !== undefined && size !== undefined) {
+					try { truncateSync(file, size); }
+					catch { /* Report the original write error even if the file cannot be restored. */ }
+				}
+				throw error;
+			}
+			// Keep display records out of the active conversation and compaction input.
+			sessionManager.branch(leaf);
+		});
 	const nestedLifecycle = createWorkerNestedLifecycle(message => warn(message, true), opts.testOnlyNestedWarningMs,
 		scripts.owns, scripts.pendingNested);
 	let codemodePath: string | undefined;
@@ -697,6 +714,18 @@ export async function openWorkerSession(opts: {
 	const sessionManager = opts.sessionFile
 		? SessionManager.open(opts.sessionFile)
 		: SessionManager.create(ctx.cwd, ensureRuntimeDirectory(ctx.cwd, opts.runtimeFolder ?? defaultArtifactFolder(), "threads"));
+	if (opts.sessionFile) {
+		// Pi opens the file at its last record. Resume at the saved conversation leaf.
+		let leaf = sessionManager.getLeafEntry();
+		while (leaf?.type === "custom" && leaf.customType === SCRIPT_TRANSCRIPT_TYPE) {
+			if (leaf.parentId === null) {
+				sessionManager.resetLeaf();
+				break;
+			}
+			sessionManager.branch(leaf.parentId);
+			leaf = sessionManager.getLeafEntry();
+		}
+	}
 
 	// In pi 1.10.0, createAgentSession creates a ModelRuntime when none is passed.
 	// It uses auth.json, models.json and models-store.json under agentDir.

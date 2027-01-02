@@ -22,7 +22,7 @@ async function within<T>(promise: Promise<T>, message: string): Promise<T> {
 
 const opts = { timeLimitMinutes: 30, type: "general" as const, model: "luna-6", effort: "max", reason: "Check slot state", task: "Check state", description: "Check the worker" };
 
-function launch(t: TestContext, maxConcurrent = 1, recover = false) {
+function launch(t: TestContext, maxConcurrent = 1, recover = false, clock?: ConstructorParameters<typeof ThreadManager>[7]) {
 	const cwd = mkdtempSync(join(tmpdir(), "slate-panel-state."));
 	const store = new SlateStore({ appendEntry() {} } as unknown as ExtensionAPI);
 	const model = (provider: string, id: string) => ({ provider, id, reasoning: true, thinkingLevelMap: { max: "max" } });
@@ -42,7 +42,7 @@ function launch(t: TestContext, maxConcurrent = 1, recover = false) {
 	} as unknown as ExtensionContext;
 	const manager = new ThreadManager(store, {
 		maxConcurrent, workflow: { asyncThreadScheduling: true, followUpIssues: false, routingRecommendations: false },
-	}, undefined, runtime, { enabled: true, maxRetries: 0, baseDelayMs: 0 });
+	}, undefined, runtime, { enabled: true, maxRetries: 0, baseDelayMs: 0 }, {}, undefined, clock);
 	const internals = manager as unknown as {
 		live: Map<string, unknown>;
 		openWorkerFor(args: { thread: ThreadRecord; requestContract: WorkerRequestContract }): Promise<unknown>;
@@ -109,6 +109,34 @@ test("occupancy uses the generated thread name when there is no description", { 
 	assert.equal(f.manager.occupancy().running[0]?.label, record.name);
 	f.end(id!);
 	await work.terminal;
+});
+
+test("occupancy follows the action clock through the warning and spare time", { timeout: 3000 }, async t => {
+	let now = 0;
+	let deadline: { at: number; run: () => void } | undefined;
+	const f = launch(t, 1, false, {
+		now: () => now,
+		schedule(run, ms) {
+			const next = { at: now + ms, run };
+			deadline = next;
+			return () => { if (deadline === next) deadline = undefined; };
+		},
+	});
+	const at = (ms: number) => {
+		now = ms;
+		if (deadline && deadline.at <= ms) deadline.run();
+		return f.manager.occupancy().running[0]?.timeColor;
+	};
+	const work = f.start();
+	assert.equal(await work.start, "t1");
+	assert.equal(at(0), undefined);
+	assert.equal(at(30 * 48_000 - 1), undefined);
+	assert.equal(at(30 * 48_000), "warning");
+	assert.equal(at(30 * 60_000), "error");
+	assert.equal(at(30 * 60_000 + 299_999), "error");
+	f.end("t1");
+	await work.terminal;
+	assert.deepEqual(f.manager.occupancy(), { running: [], waiting: 0 });
 });
 
 const ids = (manager: ThreadManager) => manager.occupancy().running.map(t => t.id);

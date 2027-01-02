@@ -325,6 +325,7 @@ export interface RunningThread {
 	readonly label: string;
 	readonly started: number;
 	readonly finalTimeMs?: number;
+	readonly timeColor?: "warning" | "error";
 }
 
 export interface ThreadOccupancy {
@@ -374,7 +375,7 @@ class Semaphore {
 }
 
 export class ThreadManager {
-	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread; display: ActionDisplayProgress }>();
+	private readonly slotHolders = new Map<string, { thread: ThreadRecord; running: RunningThread; display: ActionDisplayProgress; timeWarning?: true }>();
 	private readonly slotWaiters = new Map<string, AbortSignal | undefined>();
 	private live = new Map<string, WorkerSession>();
 	/** Action-local request owners. Removed and invalidated before shutdown awaits. */
@@ -450,8 +451,10 @@ export class ThreadManager {
 		for (const signal of this.slotWaiters.values()) {
 			if (!signal?.aborted) waiting++;
 		}
-		const running = [...this.slotHolders.values()].map(slot => slot.running).sort((a, b) =>
-			a.id.length - b.id.length || (a.id < b.id ? -1 : 1));
+		const running = [...this.slotHolders.values()].map((slot): RunningThread => {
+			const timeColor = slot.thread.actionLimitReached ? "error" : slot.timeWarning ? "warning" : undefined;
+			return timeColor ? { ...slot.running, timeColor } : slot.running;
+		}).sort((a, b) => a.id.length - b.id.length || (a.id < b.id ? -1 : 1));
 		return { running, waiting };
 	}
 
@@ -1383,6 +1386,7 @@ export class ThreadManager {
 		let workerSettled = false;
 		const teardownCompression = new AbortController();
 		let clearDeadline: (() => void) | undefined;
+		const slot = this.slotHolders.get(thread.id);
 		const deadlineMs = opts.timeLimitMinutes * 60_000;
 		const warningMs = deadlineMs * 0.8;
 		const finalDeadlineMs = deadlineMs + 300_000;
@@ -1478,6 +1482,7 @@ export class ThreadManager {
 			if (!atLimit && (elapsed < warningMs || warned || reached())) return;
 			pendingTiming = atLimit ? "notice" : "warning";
 			warned = true;
+			if (slot) slot.timeWarning = true;
 			clearDeadline?.();
 			clearDeadline = undefined;
 			armDeadline(elapsed, atLimit ? finalDeadlineMs : deadlineMs);
