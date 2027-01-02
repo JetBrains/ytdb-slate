@@ -71,6 +71,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
       cwd, hasUI: true, mode: "rpc", isProjectTrusted: () => trusted,
       model: undefined, modelRegistry: {
         find: (provider: string, id: string) => ({ provider, id, reasoning: true, thinkingLevelMap: { max: "max" } }),
+        hasConfiguredAuth: () => true,
         getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fixture" }),
       },
       sessionManager: { getBranch: () => [], getEntries: () => [], getSessionId: () => "fixture" },
@@ -89,7 +90,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
   }
   async function manager(api: Api, ctx: ExtensionContext) {
     selected = undefined;
-    const result = await api.tools.get("thread").execute("fixture", { timeLimitMinutes: 30, model: "fixture", reason: "fixture", type: "general", task: "fixture", description: "Check manager.", longDescription: "Run the fixture to verify the result." }, undefined, undefined, ctx);
+    const result = await api.tools.get("thread").execute("fixture", { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "fixture", type: "general", task: "fixture", description: "Check manager.", longDescription: "Run the fixture to verify the result." }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
     assert.deepEqual(result.content, [{ type: "text", text: dispatched.message + " Time limit: 30 minutes. The action clock did not start." }]);
     assert.ok(selected);
@@ -140,7 +141,8 @@ test("startup commits the validated limit at manager publication", { timeout: 20
       await start(api, invalid.ctx);
       assert.equal(process.env.PI_CODEMODE_MAX_WORKERS, override ?? "32");
       assert.equal((await manager(api, invalid.ctx)).getConfig().maxConcurrent, 8);
-      assert.deepEqual(invalid.warnings, ["slate: maxConcurrent must be a positive safe integer. Using 8."]);
+      assert.deepEqual(invalid.warnings, ["slate: maxConcurrent must be a positive safe integer. Using 8.",
+        "The default pool omits sonnet-5-6, gemini-4-neon, gemini-helium for this configuration. Use router.models.include to list all models you want to enable."]);
     }
     delete process.env.PI_CODEMODE_MAX_WORKERS;
     await start(api, project.ctx);
@@ -185,7 +187,7 @@ test("startup commits the validated limit at manager publication", { timeout: 20
         fields.live.set(thread.id, session);
         return { session, baseline: {} };
       };
-      const result = await originalDispatch.call(published, { timeLimitMinutes: 30, model: "luna-6", reason: "fixture", type: "general", task: "prove published dispatch" }, empty.ctx, undefined);
+      const result = await originalDispatch.call(published, { timeLimitMinutes: 30, model: "luna-6", effort: "max", reason: "fixture", type: "general", task: "prove published dispatch" }, empty.ctx, undefined);
       assert.equal(result.thread.status, "successful");
       assert.match(result.episodeText, /done/);
       await capacity(published, 3);

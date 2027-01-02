@@ -1,4 +1,4 @@
-const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", reason: "test fixture" } as const;
+const TEST_ROUTE = { timeLimitMinutes: 30, model: "fixture", effort: "off", reason: "test fixture" } as const;
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,7 +16,7 @@ interface ManagerInternals {
 
 function fixtureRuntime() {
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: [], add: [{ model: "fixture", capabilityRating: 50, effort: "off", costRating: 50, preferredProvider: "test", providers: { test: "worker" }, guidelines: [], cautions: [] }] } } } });
-  return Object.freeze({ ...runtime, validateRoute: async () => ({ ok: true } as const) });
+  return Object.freeze({ ...runtime, validateVariant: async () => ({ ok: true } as const) });
 }
 
 function internals(manager: ThreadManager): ManagerInternals {
@@ -112,10 +112,10 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
   );
   const descriptionBytes = Buffer.byteLength(tool.description, "utf8");
   const parameterSchemaBytes = Buffer.byteLength(JSON.stringify(tool.parameters), "utf8");
-  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "timeLimitMinutes", "description", "longDescription", "model", "reason"]);
+  assert.deepEqual((tool.parameters as unknown as { required: string[] }).required, ["type", "task", "timeLimitMinutes", "description", "longDescription", "reason"]);
   const routeProperties = tool.parameters.properties as unknown as Record<string, { type?: string; maxLength?: number; description?: string }>;
   assert.equal(routeProperties.model?.type, "string");
-  assert.equal(routeProperties.effort, undefined);
+  for (const field of ["category", "effort", "provider"]) assert.equal(routeProperties[field]?.type, "string");
   assert.equal(routeProperties.timeLimitMinutes?.description,
     "Action time limit in whole minutes. Choose a limit that fits the work.");
   assert.equal(routeProperties.reason?.type, "string");
@@ -127,11 +127,11 @@ test("thread tool enforces the creation type and publishes the closed vocabulary
     "Performance reviewer", "Test-quality and structure reviewer", "Prose reviewer", "Licensing reviewer",
     "Non-local logic defect reviewer", "Consumer contract break reviewer", "Governing-rule defect reviewer", "Unreported failure reviewer",
   ].join(", ")}`);
-  assert.equal(descriptionBytes, 973, "thread description byte budget changed; update docs/context-budget.md in the same commit");
-  assert.equal(parameterSchemaBytes, 3_606, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
+  assert.equal(descriptionBytes, 1_417, "thread description byte budget changed; update docs/context-budget.md in the same commit");
+  assert.equal(parameterSchemaBytes, 4_012, "thread parameter schema byte budget changed. Update docs/context-budget.md in the same commit");
   assert.equal(
     descriptionBytes + parameterSchemaBytes,
-    4_579,
+    5_429,
     "thread combined byte budget changed. Update docs/context-budget.md in the same commit",
   );
 

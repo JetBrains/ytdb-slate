@@ -31,6 +31,7 @@ import { createChangeDirectory } from "./slate-files.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { SlateHandoffHooks } from "./handoff.ts";
 import type { LogicalRuntime } from "./logical-model-runtime.ts";
+import { stripHiddenCharacters } from "./notify.ts";
 import {
 	BLAST_RADIUS_DOC,
 	DESIGN_PRINCIPLES_DOC,
@@ -40,6 +41,7 @@ import {
 	WRITING_GUIDANCE_DOC,
 } from "./paths.ts";
 import { DEFAULT_WORKER_ASK_INTERVAL_MINUTES, permitsSlateConfig } from "./config.ts";
+import { registerCategoryChoices } from "./category-choices.ts";
 import { warnLowContextWindows } from "./context-window-check.ts";
 import { classifyRunOutcome } from "./run-outcome.ts";
 import { loadPromptDocs } from "./prompt-docs.ts";
@@ -131,16 +133,19 @@ const DOCTRINE_DESC_MAX = 140;
 // system prompt, so a raw value must not be able to: (WB20) inject a newline
 // that forges a new numbered directive; (WB21) run on for thousands of
 // characters; or (WB22) carry backticks/markdown that break the block's
-// structure or read as an instruction. Control characters and newlines collapse
-// to spaces, backticks and markdown structural markers are dropped, remaining
-// whitespace is collapsed, and the result is capped with an ellipsis.
+// structure or read as an instruction. Filter hidden characters and replace
+// Markdown markers with spaces, then collapse whitespace.
+// Cap the result with an ellipsis when it exceeds the limit.
 function sanitizeForDoctrine(value: string, max: number): string {
-	const cleaned = value
-		.replace(/[\u0000-\u001f\u007f\u009b]/g, " ") // control chars + newlines → space (WB20)
+	const cleaned = stripHiddenCharacters(value)
 		.replace(/[`*_~#>|]/g, " ") // code fences / markdown structure → space (WB22)
 		.replace(/\s+/g, " ")
 		.trim();
-	return cleaned.length > max ? `${cleaned.slice(0, max - 1)}\u2026` : cleaned;
+	return capDoctrineField(cleaned, max);
+}
+
+function capDoctrineField(value: string, max: number): string {
+	return value.length > max ? `${value.slice(0, max - 1).replace(/\p{Cs}$/u, "")}\u2026` : value;
 }
 
 /**
@@ -228,12 +233,11 @@ function buildWorkerExtensionsRule(extensions: WorkerExtensionSet, n: number): s
 // ----------------------------------------------- the logical-model rule --
 
 function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n: number): string {
-	const prompt = runtime?.promptText();
-	if (prompt === undefined) {
+	if (!runtime?.routingRule || runtime.criticalErrors.length > 0) {
 		const reason = runtime?.criticalErrors.join(" ") || "The logical model policy is unavailable.";
-		return `\n${n}. Logical model work is blocked: ${sanitizeForDoctrine(reason, 600)}`;
+		return `\n${n}. Logical model work is blocked: ${capDoctrineField(stripHiddenCharacters(reason), 600)}`;
 	}
-	return `\n${n}. Every \`thread\` call must name logical \`model\` and a short \`reason\`. Effort is fixed by policy. The orchestrator selects the model for a no-area track under the same ordinary guidance.\n${prompt}`;
+	return `\n${n}. ${runtime.routingRule}`;
 }
 
 /**
@@ -244,8 +248,8 @@ function buildLogicalModelRule(runtime: Readonly<LogicalRuntime> | undefined, n:
  * from project config, project files, the model registry or any extension reaches
  * this text. The rule therefore needs no sanitizer of its own. The moment a value
  * from outside this module is interpolated here, this becomes an injection surface
- * and needs the treatment rule 11 gives its fields (see sanitizeForDoctrine) or
- * the routing rule gives its cells (see `cell()`).
+ * and needs the same treatment as the routing rule fields. See
+ * `sanitizeForDoctrine`.
  *
  * The doc citation is an ABSOLUTE path resolved inside the installed package
  * (paths.ts), like rules 8-10 and the routing rule. It is therefore paid for at
@@ -348,10 +352,10 @@ Plan. Workers execute.
    ${rule8Tail}${routingRecommendationTail}
 9. Follow ${REVIEW_RULES_DOC} before review dispatch. Read unless in context.
    Implementation review: pass built-in perspectives and data.
-   No-area model choice follows Lifecycle.${rule9Tail}${followUpTail}
+   No-area category choice follows Lifecycle.${rule9Tail}${followUpTail}
 10. Design rationale: ${DESIGN_PRINCIPLES_DOC}. Read only to explain or change slate or for unusual routing or compaction. Never for routine dispatch. Skip if in context.${changePaths}${earlierLogs}${legacyPath}${numberedTail([
 		(n) => buildWorkerExtensionsRule(extensions, n),
-		(n) => (trusted ? buildLogicalModelRule(runtime, n) : ""),
+		(n) => buildLogicalModelRule(runtime, n),
 		// Append-only conditional tail. Writing guidance is active for every trusted
 		// project in orchestrator mode, independent of the ignored writing keys.
 		(n) => (trusted ? buildWritingRule(n) : ""),
@@ -480,8 +484,9 @@ export function registerSlateMode(
 	};
 	pi.on("model_select", (event, ctx) => checkContextWindows(ctx, event.model, false));
 
-	const writingIsActive = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
-	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && writingIsActive(ctx) && getConfig().writing?.showStatus === true;
+	const permitsOrchestratorContext = (ctx: ExtensionContext): boolean => store.orchestratorMode && permitsSlateConfig(getConfig(), ctx.isProjectTrusted());
+	registerCategoryChoices(pi, getRuntime, () => store.orchestratorMode);
+	const writingIsVisible = (ctx: ExtensionContext): boolean => ctx.hasUI && permitsOrchestratorContext(ctx) && getConfig().writing?.showStatus === true;
 
 	const updateStatus = () => {
 		if (!uiCtx?.hasUI) return;
@@ -708,7 +713,7 @@ export function registerSlateMode(
 	});
 
 	pi.registerCommand("slate", {
-		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume | effective (no arg toggles)",
+		description: "Slate orchestrator mode: on | off | summary [on | off] | model [save | clear] | handoff [--hard] [focus] | resume (no arg toggles)",
 		handler: async (args, ctx) => {
 			const trimmed = args?.trim() ?? "";
 			const [verb, ...rest] = trimmed.split(/\s+/);
@@ -799,8 +804,7 @@ export function registerSlateMode(
 				return;
 			}
 			if (arg === "effective") {
-				const runtime = getRuntime();
-				const text = runtime?.effectiveText(runtime.rememberedSelections()) ?? "Effective logical model policy\nStatus: blocked. No parent-session runtime is available.";
+				const text = "Slate removed /slate effective. No policy was printed. The mode did not change.";
 				if (ctx.hasUI) ctx.ui.notify(text, "info");
 				else console.log(text);
 				return;
@@ -891,7 +895,7 @@ export function registerSlateMode(
 		previousTurnHadTools = false;
 		latestTurnHasFinding = false;
 		uiCtx = ctx;
-		if (!writingIsActive(ctx)) return;
+		if (!permitsOrchestratorContext(ctx)) return;
 		const bytes = assistantTextBytes(event.message);
 		if (bytes !== undefined && bytes > WRITING_TURN_MAX_BYTES) {
 			writingCounters.latest = undefined;

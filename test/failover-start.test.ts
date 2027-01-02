@@ -18,13 +18,13 @@ for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-pa
   const fallback = { provider: "p2", id: "m2", reasoning: true, thinkingLevelMap: { max: "max" } };
   const ctx: any = { cwd: "/tmp", model: primary, hasUI: true, signal: controller.signal,
     ui: { notify: (text: string) => notices.push(text) },
-    modelRegistry: { find: () => fallback, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fixture" }) } };
+    modelRegistry: { find: () => fallback, hasConfiguredAuth: () => true, getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fixture" }) } };
   const pi = { on(name: string, fn: any) { handlers.set(name, fn); },
     getThinkingLevel: () => effort, setThinkingLevel(value: any) { effort = value; },
     setModel: async (model: any) => { ctx.model = model; return true; },
     sendMessage(message: any) { messages.push(message); } } as unknown as ExtensionAPI;
   const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{
-    model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" }
+    model: "luna-6", effort: "max", capabilityRating: 73, preferredProvider: "p1", providers: { p1: "m1", p2: "m2" }
   }] } } } });
   const base = createBaseModelTracker({ warn() {} });
   base.seed(primary, "max");
@@ -76,5 +76,5 @@ for (const boundary of ["aborted", "paused", "replaced", "matched", "pre-send-pa
   await handlers.get("message_start")({ message }, ctx);
   assert.equal(notices.length, boundary === "matched" ? 1 : 0);
   assert.equal(recovery.recovering(), true, "acknowledgement alone never publishes success");
-  assert.equal(Object.keys(runtime.rememberedSelections().providers ?? {}).length, 0);
+  assert.equal(Object.keys(runtime.admit()!.snapshot.providers ?? {}).length, 0);
 });

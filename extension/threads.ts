@@ -18,7 +18,8 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { buildSessionProjection, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { WorkerRetryEvidence, executeRecovery, type CompressorRetryPolicy } from "./logical-model-adapters.ts";
-import type { LogicalRuntime } from "./logical-model-runtime.ts";
+import { checkWorkerChoice, describeRoute, type LogicalRuntime, type WorkerChoice, type WorkerChoiceInput } from "./logical-model-runtime.ts";
+import type { ModelCategory } from "./logical-model-categories.ts";
 import type { RecoveryAdmission, RecoveryCandidate } from "./logical-model-recovery.ts";
 import {
 	compressEpisode,
@@ -32,6 +33,7 @@ import { LOGICAL_MODEL_EFFORTS, type LogicalModelEffort } from "./logical-model-
 import { captureObservation, durableObservation, shouldWarnFindingsGrammar, type ObservationCapture, type ObservationRecord } from "./observations.ts";
 import { slateEpisodeId } from "./slate-files.ts";
 import { sanitizeForNotify } from "./notify.ts";
+import { hasWorkerFailureReport, providerErrorLine } from "./worker-failure-report.ts";
 import { planSessionOpen, type SessionOpenDecision } from "./logical-model-runtime.ts";
 import {
 	displayLabel,
@@ -119,9 +121,10 @@ export interface DispatchOptions {
 	contextEpisodeIds?: unknown;
 	/** Removed public field. Kept only so direct callers receive the migration error. */
 	freshContext?: unknown;
-	model?: string; // required at the public runtime boundary
-	/** Removed public field. Kept only so direct callers receive the migration error. */
+	category?: unknown;
+	model?: string;
 	effort?: unknown;
+	provider?: unknown;
 	reason?: string; // sanitized dispatch rationale, required and at most 200 characters
 	tools?: string[];
 	/** Optional built-in implementation-review selection. Never persisted. */
@@ -156,7 +159,21 @@ export interface DispatchProgress extends DisplayDetails {
 	status?: "ok" | "failed";
 }
 
+function workerRefusal(runtime: LogicalRuntime, ctx: ExtensionContext, category: ModelCategory | undefined,
+	route: RecoveryCandidate, excluded: ReadonlySet<string>, error: string | undefined, credential = false): string {
+	const next = category === undefined ? undefined : runtime.selectCategory(ctx, category, new Set([...excluded, route.provider]));
+	return [
+		`Variant refused: ${describeRoute(route)}.`,
+		next === undefined ? "No usable variant remains in the same category at another provider. Ask the user how to continue."
+			: `Next usable variant: model=${JSON.stringify(next.logicalModel)}, effort=${JSON.stringify(next.effort)}, provider=${JSON.stringify(next.provider)}.`,
+		...(credential ? [`Reason: ${error}`, ...(next ? ["You may continue with that variant in a concrete call. Tell the user."] : [])]
+			: [...(next ? ["If the provider refused the credential, the payment or the access to the model, you may continue with that variant in a concrete call. Tell the user. If the provider refused the content of the task, or the reason is unclear, ask the user first."] : []), providerErrorLine(error)]),
+	].join("\n");
+}
+
 export interface DispatchResult {
+	workerSelection?: string;
+	routingFailure?: string;
 	display?: import("./render.ts").DisplayDetails;
 	episodeText: string;
 	episode: EpisodeRecord;
@@ -645,6 +662,11 @@ export class ThreadManager {
 		}
 	}
 
+	validateWorkerArguments(input: WorkerChoiceInput): void {
+		if (!this.logicalRuntime) throw new Error("Logical model policy is unavailable for this parent session.");
+		this.logicalRuntime.validateWorkerArguments(input);
+	}
+
 	private async dispatchAction(
 		opts: DispatchOptions,
 		ctx: ExtensionContext,
@@ -667,8 +689,7 @@ export class ThreadManager {
 		if (typeof opts.task !== "string" || opts.task.trim() === "") {
 			throw new Error("task must be a non-empty string.");
 		}
-		if (opts.effort !== undefined) throw new Error('The "effort" field was removed. Select a logical model. Its policy fixes the effort.');
-		if (typeof opts.model !== "string" || opts.model.trim() === "") throw new Error("model must name one logical model from the active policy.");
+		checkWorkerChoice(opts);
 		const reason = sanitizeDispatchReason(opts.reason);
 		if (reason === undefined) throw new Error("reason must be a non-empty string of at most 200 characters after invisible and control characters are removed.");
 		if (this.teardownStarted) {
@@ -676,15 +697,13 @@ export class ThreadManager {
 			throw new Error("Slate worker manager teardown has started. No new action was admitted.");
 		}
 		const runtime = this.logicalRuntime;
-		if (!runtime || !runtime.policy) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
-		const admission = runtime.admit();
-		if (!admission) throw new Error("Logical model policy could not admit this action.");
-		const initialRoute = runtime.startRoute(opts.model, admission.snapshot);
-		if (!initialRoute) throw new Error(`Logical model "${sanitizeForNotify(opts.model, 80)}" is not available for ordinary worker actions.`);
+		if (!runtime || !runtime.policy || runtime.criticalErrors.length > 0) throw new Error(runtime?.criticalErrors.join(" ") || "Logical model policy is unavailable for this parent session.");
+		const choice = runtime.workerChoice(ctx, opts);
+		const initialRoute = "route" in choice ? choice.route : runtime.selectWorker(ctx, choice);
 		const capturedChange = this.store.currentChange;
 		const capturedOwner = this.store.changeOwnerSessionId;
-		const validation = await runtime.validateRoute(ctx, initialRoute);
-		if (!validation.ok) throw new Error(`Logical model "${sanitizeForNotify(opts.model, 80)}" cannot start: ${validation.reason}`);
+		const validation = await runtime.validateVariant(ctx, initialRoute);
+		if (!validation.ok) throw new Error(workerRefusal(runtime, ctx, choice.category, initialRoute, new Set(), validation.reason, true));
 		if (this.teardownStarted) {
 			opts.onErrorDisplay?.({ displayStatus: "cancelled" });
 			throw new Error("Slate worker manager teardown started while the action route was being validated. No action was admitted.");
@@ -713,13 +732,15 @@ export class ThreadManager {
 		if (independent && this.teardownStarted) {
 			throw new Error("Slate worker manager teardown started while preparing the action. No action was admitted.");
 		}
+		const admission = runtime.admit();
+		if (!admission) throw new Error("Logical model policy could not admit this action.");
 		const temporary = capturedChange === undefined ? undefined : allocateActionTemporary(cwd!, capturedChange);
 		if (temporary) this.store.actionTemporaryOwners.add(temporary);
 		let thread: ThreadRecord;
 		let actionMessage: ReturnType<typeof actionTemporaryMessage> | undefined;
 		try {
 			if (temporary) actionMessage = actionTemporaryMessage(`slate-changes/${capturedChange}/tmp/${basename(temporary.path)}`);
-			thread = this.createThread(accepted, sessionId, fields);
+			thread = this.createThread(accepted, sessionId, "route" in choice ? undefined : choice.category, fields);
 		} catch (error) {
 			if (temporary) {
 				const message = retainedActionTemporary(temporary.path, error);
@@ -732,7 +753,7 @@ export class ThreadManager {
 			this.independentStops.set(thread.id, independent.stop);
 			independent.admit(thread.id);
 		}
-		return await this.runDispatch(thread, accepted, prompt, ctx, signal, onProgress, admission, initialRoute, reviewGuidance, temporary, folderGuidance, actionMessage, publishStart, independent !== undefined);
+		return await this.runDispatch(thread, accepted, prompt, ctx, signal, onProgress, admission, choice, reviewGuidance, temporary, folderGuidance, actionMessage, publishStart, independent !== undefined);
 	}
 
 	private threadFields(opts: DispatchOptions) {
@@ -742,7 +763,7 @@ export class ThreadManager {
 		return { type, tools };
 	}
 
-	private createThread(opts: DispatchOptions, sessionId: string, prepared?: ReturnType<ThreadManager["threadFields"]> & { name: string | undefined }): ThreadRecord {
+	private createThread(opts: DispatchOptions, sessionId: string, category: ThreadRecord["category"], prepared?: ReturnType<ThreadManager["threadFields"]> & { name: string | undefined }): ThreadRecord {
 		const id = this.store.claimNextThreadId();
 		const { type, tools } = prepared ?? this.threadFields(opts);
 		const now = Date.now();
@@ -752,10 +773,10 @@ export class ThreadManager {
 			name: (prepared ? prepared.name : opts.name?.trim()) || id,
 			...(opts.description === undefined ? {} : { description: opts.description }),
 			status: "queued",
+			...(category === undefined ? {} : { category }),
 			timeLimitMinutes: opts.timeLimitMinutes,
 			actionUsedMs: null,
 			task: opts.task,
-			selectedModel: opts.model,
 			type,
 			tools,
 			createdAt: now,
@@ -995,9 +1016,9 @@ export class ThreadManager {
 		prompt: string,
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
-		onProgress?: (p: DispatchProgress) => void,
-		admission?: RecoveryAdmission,
-		initialRoute?: RecoveryCandidate,
+		onProgress: ((p: DispatchProgress) => void) | undefined,
+		admission: RecoveryAdmission,
+		choice: WorkerChoice,
 		reviewGuidance?: string,
 		temporary?: ActionTemporary,
 		changeGuidance?: string,
@@ -1015,13 +1036,13 @@ export class ThreadManager {
 		let acquired = false;
 		let shutdown = async (): Promise<void> => {};
 		let captureErrorAnswer = () => {};
-		const display = new ActionDisplayProgress(opts.model, initialRoute?.effort);
+		const display = new ActionDisplayProgress("route" in choice ? choice.route.logicalModel : undefined,
+			"route" in choice ? choice.route.effort : undefined);
 		let result: DispatchResult | undefined;
 		let failure: { error: unknown; stopOnly?: boolean } | undefined;
 		const warnings: string[] = [];
 		const cleanupWarnings: string[] = [];
 		this.liveWarnings.set(thread, warnings);
-		thread.selectedEffort = initialRoute?.effort;
 		const lines: string[] = [];
 		const progressWarnings: string[] = [];
 		const progress = onProgress && new ThreadProgress(onProgress, (error, update) => {
@@ -1077,7 +1098,7 @@ export class ThreadManager {
 			const lease = this.logicalRuntime?.ownership.acquire(thread.id);
 			if (lease?.kind === "busy") throw new Error(`Thread ${thread.id} cannot start because its recovery owner is busy.`);
 			try {
-				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, lines, progressWarnings, progress, admission, initialRoute, reviewGuidance, (close, answer) => { shutdown = close; captureErrorAnswer = answer; }, changeGuidance, actionMessage, display, publishStart, independent);
+				result = await this.runDispatchInner(thread, opts, prompt, episodeId, ctx, signal, warnings, lines, progressWarnings, progress, admission, choice, reviewGuidance, (close, answer) => { shutdown = close; captureErrorAnswer = answer; }, changeGuidance, actionMessage, display, publishStart, independent);
 			} finally {
 				if (lease?.kind === "acquired") lease.lease.release();
 			}
@@ -1094,7 +1115,7 @@ export class ThreadManager {
 					if (!failure) failure = { error };
 					else if (failure.error !== error) {
 						const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
-						failure.error = new Error(`${reason} ${warning}`, { cause: failure.error });
+						failure.error = new Error(hasWorkerFailureReport(reason) ? `${warning}\n${reason}` : `${reason} ${warning}`, { cause: failure.error });
 					}
 					if (independent) this.warnIndependent(thread, ctx, "close worker", error);
 					cleanupWarnings.push(warning);
@@ -1111,7 +1132,10 @@ export class ThreadManager {
 						const reason = folderReason ?? retention.slice(retainedActionTemporary(temporary.path, "").length);
 						this.warnIndependent(thread, ctx, "clean up action folder", reason, "", temporary.path);
 					}
-					if (failure) failure.error = new Error(`${failure.error instanceof Error ? failure.error.message : String(failure.error)} ${retention}`, { cause: failure.error });
+					if (failure) {
+					const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
+					failure.error = new Error(hasWorkerFailureReport(reason) ? `${retention}\n${reason}` : `${reason} ${retention}`, { cause: failure.error });
+				}
 					else if (result) {
 						display.warn(retention);
 						result = { ...result, warnings: [...result.warnings, retention], display: display.details() };
@@ -1158,7 +1182,7 @@ export class ThreadManager {
 			const time = actionTimeText(thread);
 			const hasTime = thread.timeLimitMinutes !== undefined && reason.includes(`Time limit: ${actionLimitLabel(thread.timeLimitMinutes)}.`);
 			if (thread.episodeId && (hasTime || !time)) throw failure.error;
-			const message = hasTime || !time ? reason : `${reason} ${time}`;
+			const message = hasTime || !time ? reason : hasWorkerFailureReport(reason) ? `${time}\n${reason}` : `${reason} ${time}`;
 			throw failure.stopOnly ? new DispatchStop(message) : new Error(message, { cause: failure.error });
 		}
 		return result!;
@@ -1174,9 +1198,9 @@ export class ThreadManager {
 		warnings: string[],
 		lines: string[],
 		progressWarnings: string[],
-		progress?: ThreadProgress<DispatchProgress>,
-		admission?: RecoveryAdmission,
-		initialRoute?: RecoveryCandidate,
+		progress: ThreadProgress<DispatchProgress> | undefined,
+		admission: RecoveryAdmission,
+		choice: WorkerChoice,
 		reviewGuidance?: string,
 		registerShutdown?: (close: () => Promise<void>, answer: () => void) => void,
 		changeGuidance?: string,
@@ -1342,7 +1366,17 @@ export class ThreadManager {
 		let ordinarySucceededBeforeSettlement = false;
 		let settlementRefusal: string | undefined;
 		/** The selected logical route. It changes only after proved physical exhaustion. */
-		let logicalRoute = initialRoute;
+		let startedRoute: RecoveryCandidate | undefined;
+		let finalRoute: RecoveryCandidate | undefined;
+		let workerSelection: string | undefined;
+		let hasRoutingReport = false;
+		const reportFailure = (reason: string) => {
+			hasRoutingReport = true;
+			return reason;
+		};
+		const withRoutingFailure = (message: string) => hasRoutingReport && diagnostics
+			? `${message}\n${diagnostics}` : message;
+		const category = "route" in choice ? undefined : choice.category;
 		let lastExecution: { model: { provider: string; id: string }; effort: LogicalModelEffort } | undefined;
 		type End = "normal" | "limit" | "stop" | "failure" | "final-check";
 		let stopRecord: { kind: End; used: number | null; failure?: string } | undefined;
@@ -1750,24 +1784,36 @@ export class ThreadManager {
 		if (prompt !== opts.task) thread.taskPrefixLength = prompt.length - opts.task.length;
 		display.status = "running";
 		thread.updatedAt = Date.now();
+		let runningSaveFailed = false;
 		try {
-			this.saveAction(thread, ctx, independent, "save running state");
-		} catch (error) {
-			if (independent) throw error;
-			const reason = `Slate could not start thread ${thread.id}: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}. ` +
-				"Nothing ran and no episode was recorded.";
-			this.removeThread(thread, "failed", reason);
-			try { this.store.save(); } catch { /* the in-memory rollback remains authoritative */ }
-			throw new Error(reason);
-		}
-
-		try {
-			emit(false);
-			if (!logicalRoute || !admission || !this.logicalRuntime) throw new DispatchAbort("Logical route admission was lost before worker startup.");
-			const queuedValidation = await this.logicalRuntime.validateRoute(ctx, logicalRoute);
+			const runtime = this.logicalRuntime;
+			if (!runtime) throw new DispatchAbort("Logical route admission was lost before worker startup.");
+			let logicalRoute: RecoveryCandidate;
+			try { logicalRoute = runtime.selectWorker(ctx, choice); }
+			catch (error) { throw new DispatchAbort(`Logical worker startup stopped before billed work: ${error instanceof Error ? error.message : String(error)}`); }
+			const excluded = new Set<string>();
+			const refusal = (route: RecoveryCandidate, error?: string, credential = false) =>
+				reportFailure(workerRefusal(runtime, ctx, choice.category, route, excluded, error, credential));
+			const queuedValidation = await runtime.validateVariant(ctx, logicalRoute);
 			if (independent && signal?.aborted) throw new DispatchStop(cancellationReason());
 			if (this.teardownStarted) throw new DispatchStop("Logical worker startup was cancelled during session teardown.");
-			if (!queuedValidation.ok) throw new DispatchAbort(`Logical worker startup stopped before billed work: ${queuedValidation.reason}`);
+			if (!queuedValidation.ok) throw new DispatchAbort(refusal(logicalRoute, queuedValidation.reason, true));
+			startedRoute = finalRoute = logicalRoute;
+			workerSelection = `${category === undefined ? "Selected concrete variant" : `Selected for category ${category}`}: ${describeRoute(logicalRoute)}`;
+			thread.selectedModel = logicalRoute.logicalModel;
+			thread.selectedEffort = logicalRoute.effort;
+			try { this.saveAction(thread, ctx, independent, "save running state"); }
+			catch (error) {
+				runningSaveFailed = true;
+				if (independent) throw error;
+				const reason = `Slate could not start thread ${thread.id}: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}. ` +
+					"Nothing ran and no episode was recorded.";
+				this.removeThread(thread, "failed", reason);
+				try { this.store.save(); } catch { /* the in-memory rollback remains authoritative */ }
+				throw new Error(reason);
+			}
+			display.selectVariant(logicalRoute.logicalModel, logicalRoute.effort);
+			emit(false);
 			const open = planSessionOpen(logicalRoute);
 			requestContract.expect(logicalRoute);
 			onAbort = () => {
@@ -1855,7 +1901,7 @@ export class ThreadManager {
 			catch (error) {
 				throw new DispatchAbort(`Logical worker startup could not apply fixed effort: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.`);
 			}
-			const appliedValidation = await this.logicalRuntime.validateRoute(ctx, logicalRoute);
+			const appliedValidation = await runtime.validateVariant(ctx, logicalRoute);
 			if (!independent && signal?.aborted && appliedValidation.ok) throw new Error("aborted before worker start");
 			if (!independent && this.teardownStarted) {
 				observeCancellation("session teardown");
@@ -1869,7 +1915,7 @@ export class ThreadManager {
 				}
 			};
 			checkPromptOwner();
-			if (!appliedValidation.ok) throw new DispatchAbort(`Logical worker startup stopped before billed work: ${appliedValidation.reason}`);
+			if (!appliedValidation.ok) throw new DispatchAbort(refusal(logicalRoute, appliedValidation.reason, true));
 
 			messagesBefore = session.messages.length;
 			startupLeaf = session.sessionManager?.getLeafId();
@@ -1949,14 +1995,36 @@ export class ThreadManager {
 						aborted: isAborted(),
 						contextWindow: recoverySession.model?.contextWindow,
 					});
-			if (initialAttempt.kind === "retry-exhausted") {
+			if (initialAttempt.kind === "retry-exhausted" && category !== undefined) {
+				const failed = [describeRoute(logicalRoute)];
+				const skipped: string[] = [];
+				excluded.add(logicalRoute.provider);
+				const candidates = function* () {
+					while (true) {
+						const candidate = runtime.selectCategory(ctx, category, excluded);
+						if (!candidate) return;
+						excluded.add(candidate.provider);
+						yield candidate;
+					}
+				};
+				const stoppedRecovery = () => isAborted() || this.live.get(thread.id) !== recoverySession;
+				const warnUnusable = (route: RecoveryCandidate, reason: string) => {
+					skipped.push(describeRoute(route));
+					routeWarn(`Slate skipped ${describeRoute(route)} during recovery: ${reason}`);
+				};
 				const retainedToolResults = recoverySession.messages.slice(messagesBefore).filter(isWorkResult);
 				const recoveryAttempts = new Set<WorkerAssistantMsg>();
 				if (outcome.final !== undefined) recoveryAttempts.add(outcome.final);
 				const recovery = await executeRecovery({
-					candidates: this.logicalRuntime.planOrdinary(logicalRoute.logicalModel, admission.snapshot, logicalRoute),
+					candidates: candidates(),
 					retainedToolResults,
-					validateSwitch: (candidate) => this.logicalRuntime!.validateRoute(ctx, candidate),
+					validateSwitch: async (candidate) => {
+						if (stoppedRecovery()) return { ok: true };
+						const validation = await runtime.validateVariant(ctx, candidate);
+						if (stoppedRecovery()) return { ok: true };
+						if (!validation.ok) warnUnusable(candidate, validation.reason);
+						return validation;
+					},
 					attempt: async ({ candidate, retainedToolResults: retained }) => {
 						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
 						const beforeToolResults = recoverySession.messages.filter(isWorkResult);
@@ -1971,9 +2039,12 @@ export class ThreadManager {
 							return { kind: "terminal-fault" as const, reason: `The recovery route could not be applied: ${sanitizeForNotify(error instanceof Error ? error.message : String(error), 200)}.` };
 						}
 						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
-						const recoveryValidation = await this.logicalRuntime!.validateRoute(ctx, candidate);
-						if (!recoveryValidation.ok) return { kind: "terminal-fault" as const, reason: recoveryValidation.reason };
-						if (isAborted() || this.live.get(thread.id) !== recoverySession) return { kind: "cancelled" as const };
+						const recoveryValidation = await runtime.validateVariant(ctx, candidate);
+						if (stoppedRecovery()) return { kind: "cancelled" as const };
+						if (!recoveryValidation.ok) {
+							warnUnusable(candidate, recoveryValidation.reason);
+							return { kind: "unavailable" as const };
+						}
 						// No Slate-owned await may separate this final capture from prompt().
 						const recoveryApplied = this.captureAppliedRoute(recoverySession, candidate);
 						if (!recoveryApplied.ok) return { kind: "terminal-fault" as const, reason: recoveryApplied.reason };
@@ -2001,7 +2072,13 @@ export class ThreadManager {
 							aborted: isAborted(),
 							contextWindow: recoverySession.model?.contextWindow,
 						});
-						if (classified.kind === "retry-exhausted" && retryOutcome.final !== undefined) recoveryAttempts.add(retryOutcome.final);
+						if (classified.kind === "retry-exhausted") {
+							failed.push(describeRoute(candidate));
+							if (retryOutcome.final !== undefined) recoveryAttempts.add(retryOutcome.final);
+						}
+						if (classified.kind === "terminal-fault" && classified.permanentProviderRefusal) {
+							return { kind: "terminal-fault" as const, reason: refusal(candidate, retryOutcome.final?.errorMessage) };
+						}
 						return classified;
 					},
 				});
@@ -2012,15 +2089,28 @@ export class ThreadManager {
 						const replaced = terminalCandidates.indexOf(recoveredAttempt);
 						if (replaced !== -1) terminalCandidates.splice(replaced, 1);
 					}
-					logicalRoute = recovery.candidate;
+					finalRoute = recovery.candidate;
 					status = "ok";
 					diagnostics = undefined;
 				} else {
 					status = "failed";
 					diagnostics = recovery.kind === "unknown" || recovery.kind === "terminal-fault"
 						? recovery.reason
-						: recovery.kind === "cancelled" ? "logical recovery was cancelled" : "all permitted logical recovery routes were exhausted";
+						: recovery.kind === "cancelled" ? "logical recovery was cancelled"
+							: reportFailure([
+								`No usable variant remains in category ${category}.`,
+								`Failed after retries: ${failed.join(", ")}.`,
+								...(skipped.length ? [`Skipped without a request: ${skipped.join(", ")}.`] : []),
+								"Ask the user before using a higher category.",
+							].join("\n"));
 				}
+			} else if (initialAttempt.kind === "retry-exhausted") {
+				status = "failed";
+				diagnostics = reportFailure([`Variant failed: ${describeRoute(logicalRoute)}.`,
+					"Slate does not switch a concrete call.", providerErrorLine(outcome.final?.errorMessage)].join("\n"));
+			} else if (initialAttempt.kind === "terminal-fault" && initialAttempt.permanentProviderRefusal) {
+				status = "failed";
+				diagnostics = refusal(logicalRoute, outcome.final?.errorMessage);
 			} else if (initialAttempt.kind !== "success") {
 				status = "failed";
 				diagnostics = initialAttempt.kind === "unknown"
@@ -2034,9 +2124,11 @@ export class ThreadManager {
 			if (refusedDuringAction !== undefined) {
 				status = "failed";
 				diagnostics = refusedDuringAction;
+				hasRoutingReport = false;
 			}
 
 		} catch (error) {
+			if (runningSaveFailed) throw error;
 			// The ONE non-billed exit (module header). Everything else in this method —
 			// including a session that could not be opened — keeps its historical
 			// behaviour of becoming a FAILED episode, because by then the action was
@@ -2107,7 +2199,7 @@ export class ThreadManager {
 				status = "failed";
 				diagnostics = diagnostics === undefined || diagnostics.includes(settlementRefusal)
 					? diagnostics ?? settlementRefusal
-					: `${diagnostics}; ${settlementRefusal}`;
+					: hasRoutingReport ? `${settlementRefusal}\n${diagnostics}` : `${diagnostics}; ${settlementRefusal}`;
 			}
 			frozenCompletedFacts = completedFacts.freeze();
 			// Only the settled, frozen action gets a stored outcome. The early
@@ -2115,6 +2207,8 @@ export class ThreadManager {
 			const terminal = terminalCandidates[0];
 			const terminalFailure = terminal?.errorMessage ?? (terminal ? `worker stopReason: ${terminal.stopReason}` : undefined);
 			const includedFailure = ownedSession?.includedOperationFailure?.();
+			const repeatsProviderError = (cause: string | undefined) => hasRoutingReport && cause !== undefined &&
+				terminalCandidates.some((message) => (message.errorMessage ?? `worker stopReason: ${message.stopReason}`) === cause);
 			let settledOutcomeFailure: string | undefined;
 			if (workerCallStarted && status === "ok") {
 				const failure = includedFailure ?? terminalFailure;
@@ -2133,15 +2227,15 @@ export class ThreadManager {
 			if (settledScriptFailure !== undefined && !signal?.aborted && !this.teardownStarted) {
 				status = "failed";
 				for (const cause of [terminalFailure, includedFailure, settledScriptFailure]) {
-					if (cause !== undefined && !diagnostics?.includes(cause)) {
-						diagnostics = diagnostics ? `${diagnostics}. ${cause}` : cause;
+					if (cause !== undefined && !repeatsProviderError(cause) && !diagnostics?.includes(cause)) {
+						diagnostics = hasRoutingReport && diagnostics ? `${cause}\n${diagnostics}` : diagnostics ? `${diagnostics}. ${cause}` : cause;
 					}
 				}
 			}
 			stoppedAtSettlement = independent && signal?.aborted === true;
 			const stopped = signal?.aborted === true || this.teardownStarted;
 			if (stopped && terminalFailureBeforeStop !== undefined) {
-				display.statusReason = settlementFailureBeforeStop ?? terminalFailureBeforeStop;
+				display.statusReason = settlementFailureBeforeStop ?? (hasRoutingReport ? diagnostics : terminalFailureBeforeStop);
 				if (settlementFailureBeforeStop !== undefined) {
 					status = "failed";
 					diagnostics = settlementFailureBeforeStop;
@@ -2156,8 +2250,8 @@ export class ThreadManager {
 			}
 			if (reached()) {
 				status = "failed";
-				diagnostics = stopRecord?.failure ?? limitFailure;
-				if (stopRecord?.kind === "normal") {
+				diagnostics = hasRoutingReport && diagnostics ? `${limitFailure}\n${diagnostics}` : stopRecord?.failure ?? limitFailure;
+				if (!hasRoutingReport && stopRecord?.kind === "normal") {
 					const causes = stopped ? [settlementRefusal, includedFailure]
 						: [settlementRefusal, includedFailure, terminalFailure, settledOutcomeFailure, settledScriptFailure];
 					for (const cause of causes) {
@@ -2196,7 +2290,8 @@ export class ThreadManager {
 			}
 			// The finalizer reports a rejected close. Include lifecycle warnings here after close.
 			await closeOwnedWorker().catch(() => {});
-			const message = appendLifecycleWarnings(aborted.message);
+			const message = hasRoutingReport ? [appendLifecycleWarnings("").trim(), aborted.message].filter(Boolean).join("\n")
+				: appendLifecycleWarnings(aborted.message);
 			throw aborted instanceof DispatchStop ? new DispatchStop(message) : new Error(message);
 		}
 
@@ -2208,7 +2303,7 @@ export class ThreadManager {
 			status = "failed";
 			if (independent) {
 				const reason = cancellationReason();
-				if (!(diagnostics ?? "").includes(reason)) diagnostics = diagnostics ? `${reason}: ${diagnostics}` : reason;
+				if (!(diagnostics ?? "").includes(reason)) diagnostics = diagnostics ? `${reason}${hasRoutingReport ? "\n" : ": "}${diagnostics}` : reason;
 			} else if (cancelledDuringStartup) diagnostics = cancellationReason();
 			else if (ordinarySucceededBeforeSettlement && settlementRefusal === undefined) diagnostics = cancellationReason();
 			else diagnostics ??= cancellationReason();
@@ -2229,6 +2324,7 @@ export class ThreadManager {
 
 		if (sawScript && latestCompleteReport === undefined) routeWarn("slate: no complete worker report exists.");
 		if (status === "failed" && display.status !== "cancelled") display.status = "failed";
+		const routingFailure = status === "failed" && hasRoutingReport ? diagnostics : undefined;
 		const failedTools = [...toolErrors.keys()].sort();
 		// List at most five bounded names and report how many names are omitted.
 		const listedTools = failedTools.slice(0, 5).map((name) => `${headerField(name, 80) ?? "(unknown)"} (${toolErrors.get(name)})`);
@@ -2237,9 +2333,6 @@ export class ThreadManager {
 			? `slate: completed tool calls failed: ${listedTools.join(", ")}${omittedTools > 0 ? `, and ${omittedTools} more` : ""}.`
 			: undefined;
 		if (toolErrorWarning) routeWarn(toolErrorWarning);
-		if (status === "ok" && admission && logicalRoute) {
-			this.logicalRuntime!.publishProvider(admission, logicalRoute.logicalModel, logicalRoute.provider);
-		}
 		const actionMessages = session ? session.messages.slice(messagesBefore) : [];
 		if ((stopRecord?.kind === "normal" || stopRecord?.kind === "final-check") && workerReminderDeliveryMissing(
 			actionMessages,
@@ -2299,7 +2392,9 @@ export class ThreadManager {
 			try {
 				failed = writeFailedEpisode({
 					ctx, episodeId, threadId: thread.id, threadName: thread.name, task: opts.task,
-					diagnostics: [shellStopWarning, invalidToolCostWarning === undefined ? reason : `${reason}. ${invalidToolCostWarning}`].filter(Boolean).join(" "),
+					diagnostics: hasRoutingReport ? [shellStopWarning, invalidToolCostWarning, reason].filter(Boolean).join("\n")
+						: [shellStopWarning, invalidToolCostWarning === undefined ? reason : `${reason}. ${invalidToolCostWarning}`].filter(Boolean).join(" "),
+					failureReport: hasRoutingReport,
 					workerModel: ranModel, workerCostUsd: totalActionCost, runtimeFolder: this.runtimeFolder,
 					actionTime: actionTimeText(thread), noCompleteReport: selectFinalAnswer(actionMessages).heading === "Last worker text",
 				});
@@ -2309,23 +2404,25 @@ export class ThreadManager {
 				const storageDetail = sanitizeForNotify(storageCause instanceof Error ? storageCause.message : String(storageCause), 200);
 				const storageReason = `failure episode persistence failed: ${storageDetail}`;
 				thread.status = "failed";
-				thread.outcomeReason = `${reason}; ${storageReason}`;
+				thread.outcomeReason = hasRoutingReport ? `${storageReason}\n${reason}` : `${reason}; ${storageReason}`;
 				thread.updatedAt = Date.now();
 				this.store.workerCostUsd += totalActionCost;
 				const episodeError = error instanceof EpisodePersistenceError ? error : undefined;
 				const saveError = await saveAndClose("save terminal state", closeBeforeFinal, episodeError);
 				if (!independent && saveError !== undefined) {
-					thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
+					const detail = `thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
+					thread.outcomeReason = hasRoutingReport ? `${detail}\n${thread.outcomeReason}` : `${thread.outcomeReason}; ${detail}`;
 				}
 				emit(true, "failed");
 				const saveDetail = saveError === undefined ? "" : ` Slate could not save its terminal thread state: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
-				throw new Error(appendLifecycleWarnings(`Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`));
+				throw new Error(withRoutingFailure(appendLifecycleWarnings(`${hasRoutingReport ? "" : `Thread ${thread.id} failed: ${sanitizeForNotify(reason, 200)}. `}Slate could not store episode ${episodeId}: ${storageDetail}.${saveDetail}`)));
 			}
 			display.stopTime();
 			const episode: EpisodeRecord = {
 				id: episodeId, threadId: thread.id, task: opts.task, status: "failed", file: failed.file,
-				reason: opts.reason!, logicalModel: opts.model!,
-				...(initialRoute ? { requestedModel: `${initialRoute.provider}/${initialRoute.model}`, requestedEffort: initialRoute.effort } : {}),
+				reason: opts.reason!,
+				...(category === undefined ? {} : { category }),
+				...(startedRoute ? { logicalModel: startedRoute.logicalModel, requestedModel: `${startedRoute.provider}/${startedRoute.model}`, requestedEffort: startedRoute.effort } : {}),
 				...(actualModel ? { model: actualModel } : {}),
 				...(actualEffort ? { effort: actualEffort } : {}),
 				...workerAndCompactionAccounting,
@@ -2341,10 +2438,10 @@ export class ThreadManager {
 			const saveError = await saveAndClose("save terminal state", closeBeforeFinal);
 			if (saveError !== undefined) {
 				emit(true, "failed");
-				throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
+				throw new Error(withRoutingFailure(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`)));
 			}
 			emit(true, "failed");
-			return { episodeText: failed.text, episode, thread, usage, warnings, display: display.details() };
+			return { episodeText: failed.text, episode, thread, usage, warnings, display: display.details(), workerSelection, routingFailure };
 		}
 		// Capture before compression so an episode-write failure does not itself
 		// remove the exact output. The returned union is the single source for the
@@ -2479,7 +2576,9 @@ export class ThreadManager {
 				: sanitizeForNotify(storageCause instanceof Error ? storageCause.message : String(storageCause), 200);
 			const compressionDetail = sanitizeForNotify(error instanceof Error ? error.message : String(error), 200);
 			thread.status = "failed";
-			thread.outcomeReason = storageDetail === undefined
+			thread.outcomeReason = hasRoutingReport
+				? `${storageDetail === undefined ? compressionDetail : `failure episode persistence failed: ${storageDetail}`}\n${actionFailure}`
+				: storageDetail === undefined
 				? compressionDetail
 				: status === "failed"
 					? `${actionFailure}; failure episode persistence failed: ${storageDetail}`
@@ -2488,20 +2587,21 @@ export class ThreadManager {
 			const episodeError = error instanceof EpisodePersistenceError ? error : undefined;
 			const saveError = await saveAndClose("save terminal state", closeBeforeFinal, episodeError);
 			if (!independent && saveError !== undefined) {
-				thread.outcomeReason += `; thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
+				const detail = `thread state persistence failed: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}`;
+				thread.outcomeReason = hasRoutingReport ? `${detail}\n${thread.outcomeReason}` : `${thread.outcomeReason}; ${detail}`;
 			}
 			const safeEpisodeId = sanitizeForNotify(episodeId, 80);
 			lines.push(`✗ slate could not store episode ${safeEpisodeId}.`);
 			emit(true, "failed");
 			const persistenceMessage = storageDetail !== undefined
-				? status === "failed"
+				? status === "failed" && !hasRoutingReport
 					? `Thread ${thread.id} failed: ${sanitizeForNotify(actionFailure, 200)}. Slate could not store episode ${safeEpisodeId}: ${storageDetail}.`
 					: `Slate could not store episode ${safeEpisodeId}: ${storageDetail}.`
 				: `slate could not store episode ${safeEpisodeId}.`;
 			const saveDetail = saveError === undefined
 				? ""
 				: ` Slate could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`;
-			throw new Error(appendLifecycleWarnings(`${persistenceMessage}${saveDetail}`));
+			throw new Error(withRoutingFailure(appendLifecycleWarnings(`${persistenceMessage}${saveDetail}`)));
 		}
 
 		display.stopTime();
@@ -2514,8 +2614,8 @@ export class ThreadManager {
 			status,
 			file: compressed.file,
 			reason: opts.reason!,
-			logicalModel: opts.model!,
-			...(initialRoute ? { requestedModel: `${initialRoute.provider}/${initialRoute.model}`, requestedEffort: initialRoute.effort } : {}),
+			...(category === undefined ? {} : { category }),
+			...(startedRoute ? { logicalModel: startedRoute.logicalModel, requestedModel: `${startedRoute.provider}/${startedRoute.model}`, requestedEffort: startedRoute.effort } : {}),
 			...(actualModel ? { model: actualModel } : {}),
 			...(actualEffort ? { effort: actualEffort } : {}),
 			observations: durableObservations,
@@ -2538,12 +2638,15 @@ export class ThreadManager {
 		const saveError = await saveAndClose("save terminal state", closeBeforeFinal);
 		if (saveError !== undefined) {
 			emit(true, "failed");
-			throw new Error(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`));
+			throw new Error(withRoutingFailure(appendLifecycleWarnings(`Slate stored episode ${episodeId}, but could not save its thread record: ${sanitizeForNotify(saveError instanceof Error ? saveError.message : String(saveError), 200)}.`)));
 		}
 
+		if (status === "ok" && category !== undefined && finalRoute && !this.teardownStarted) {
+			this.logicalRuntime!.publishCategory(admission, category, finalRoute);
+		}
 		if (status === "failed") display.failed(diagnostics, compressed.text);
 		emit(true, status);
-		return { episodeText: compressed.text, episode, thread, usage, warnings, display: display.details() };
+		return { episodeText: compressed.text, episode, thread, usage, warnings, display: display.details(), workerSelection, routingFailure };
 	}
 
 	async disposeAll(reason?: string): Promise<void> {

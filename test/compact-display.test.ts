@@ -1169,7 +1169,7 @@ test("registered thread forwards failed terminal progress and final display meta
   const { registered } = registeredTools(manager);
   const tool = registered.get("thread")!;
   let updates = 0;
-  const result = await tool.execute("call", { timeLimitMinutes: 30, type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", reason: "test" }, undefined, (update) => {
+  const result = await tool.execute("call", { timeLimitMinutes: 30, type: "reviewer", task: "inspect", description: "Inspect work.", longDescription: "Check the work for defects.", model: "fixture", effort: "off", reason: "test" }, undefined, (update) => {
     updates++;
     assert.deepEqual(update.details, { ...display, threadId: "t1", threadName: "probe", type: "reviewer", lines: [], usage, done: true, status: "failed" });
     const text = output(tool.renderResult!(update, { expanded: false, isPartial: true }, theme as never, {} as never));

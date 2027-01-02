@@ -630,7 +630,7 @@ for (const mode of ['success', 'worker abort', 'caller stop', 'heartbeat abort',
         next([{ type: 'toolCall', id: 's', name: 'codemode', arguments: {
           heartbeatMinutes: 1, code: 'await tools.leaf({}); await tools.hold({}); text(["FINAL", "SCRIPT", "RESULT"].join("-"));',
         } }]);
-        const run = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
+        const run = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'check heartbeat', task: 'run script', type: 'general' }, ctx, controller.signal);
         try {
           await within(entered.promise, 'script is running');
           next([{ type: 'text', text: 'WAITING' }]);
@@ -801,7 +801,7 @@ test("one episode keeps each script input through reverse completion, heartbeats
         return { session };
       };
       call(0);
-      const run = manager.dispatch({ timeLimitMinutes: 2, model: "fixture", reason: "check script input",
+      const run = manager.dispatch({ timeLimitMinutes: 2, model: "fixture", effort: "off", reason: "check script input",
         task: "/check_scripts", type: "general" }, ctx, undefined);
       void run.catch(() => {});
       try {
@@ -910,7 +910,7 @@ for (const mode of ["duplicate scripts", "empty script identifiers", "duplicate 
       };
       next(calls[mode]);
       try {
-        const result = await manager.dispatch({ timeLimitMinutes: 2, model: "fixture", reason: "check evidence",
+        const result = await manager.dispatch({ timeLimitMinutes: 2, model: "fixture", effort: "off", reason: "check evidence",
           task: "Check evidence", type: "general" }, ctx, undefined);
         const request = requests.flatMap(req => req.messages.filter(msg => msg.role === "user")
           .map(msg => typeof msg.content === "string" ? msg.content : msg.content.map(part => part.type === "text" ? part.text : "").join("")))
@@ -1100,7 +1100,7 @@ for (const owner of ["Slate", "load", "session_start"] as const) {
         state.next = () => setNext([{ type: "toolCall", id: "read-after-step", name: "read", arguments: { path: "data.txt" } }]);
         setNext([stepCall("Inspect\nfixture")]);
         const updates: DispatchProgress[] = [];
-        const pending = manager.dispatch({ timeLimitMinutes: 30, model: "fixture", type: "general", task: "announce", reason: "step evidence" },
+        const pending = manager.dispatch({ timeLimitMinutes: 30, model: "fixture", effort: "off", type: "general", task: "announce", reason: "step evidence" },
           ctx, undefined, update => updates.push(update));
         try {
           await Promise.race([entered.promise, pending.then(() => assert.fail("worker ended before the step barrier"))]);
@@ -1448,7 +1448,7 @@ test(`manager teardown joins nested work and publishes the warning through all t
       setNext([{ type: 'toolCall', id: parentId, name: 'bridge', arguments: {} }]);
       const progress: string[] = [];
       let dispatchDone = false;
-      const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'nested lifecycle', task: 'run bridge', type: 'general' }, ctx, undefined,
+      const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'nested lifecycle', task: 'run bridge', type: 'general' }, ctx, undefined,
         update => { progress.push(...update.lines); if (update.lines.some(line => line.includes('has not reported its end'))) warned.resolve(); });
       const observedDispatch = dispatch.then(() => { dispatchDone = true; });
       try {
@@ -1642,7 +1642,7 @@ test("manager retains compact nested outcomes and counts only outer failures", {
           text('OUTER-PRINTED-SENTINEL');
           ${failOuter ? "throw new Error('outer failure');" : ''}` } }]);
         try {
-          const result = await manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
+          const result = await manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'compact facts', task: 'run script', type: 'general' }, ctx, undefined);
           const compressorInput = JSON.stringify(requests.filter(request => JSON.stringify(request).includes('<transcript>')));
           assert.match(compressorInput, /nested tool: good.*succeeded/);
           assert.match(compressorInput, /nested tool: bad.*failed/);
@@ -2047,7 +2047,7 @@ test("one incomplete shell stop warning survives in a failed action result and e
       await tools.bash({command:"while [ ! -e one ] || [ ! -e two ]; do sleep 0.02; done",timeout:3});`;
     setNext([{type:'toolCall', id:'shell-warning', name:'codemode', arguments:{code, heartbeatMinutes:5}}]);
     try {
-      const result = await manager.dispatch({ timeLimitMinutes: 30,model:'fixture', reason:'warning evidence', task:'run script', type:'general'}, ctx, undefined);
+      const result = await manager.dispatch({ timeLimitMinutes: 30,model:'fixture', effort:'off', reason:'warning evidence', task:'run script', type:'general'}, ctx, undefined);
       assert.ok(existsSync(join(root, 'one')) && existsSync(join(root, 'two')));
       assert.equal(result.episode.status, 'failed');
       assert.deepEqual(result.warnings.filter(warning => warning.includes('shell tree stop')), [SHELL_STOP_WARNING]);
@@ -2649,7 +2649,7 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
           callTool('codemode', { heartbeatMinutes: 5, code: fault + (background || mode === 'foreground-stop' ? 'await tools.hold({});' : mode === 'delivery-after-stop' ? 'await tools.leaf({});' : mode === 'nested-refused' ? 'await tools.refuseChild({});' : '') + 'text(["RAW", "OUTPUT"].join("-"));' + fail });
         }
         let finished = false;
-        const opts = { timeLimitMinutes: 30, model: 'fixture', reason: 'verify script facts', task: 'run script',
+        const opts = { timeLimitMinutes: 30, ...(recovery ? { category: 'auxiliary' } : { model: 'fixture', effort: 'off' }), reason: 'verify script facts', task: 'run script',
           type: 'general' as const, description: 'Run a script' };
         const run = (mode === 'independent-stop'
           ? manager.dispatchIndependent(opts, ctx).then(action => action.terminal)
@@ -2718,14 +2718,18 @@ for (const mode of ['refused', 'filtered', 'replaced', 'in-place', 'metadata', '
               JSON.stringify({ heartbeatMinutes: 5, code: 'text(await tools.relay({}));' }) + '\nresult:\n'));
           }
           if (recovery || delivery) {
-            const failure = mode === 'provider-settlement' || mode === 'provider-no-stop' ? 'TERMINAL-PROVIDER' :
+            const refusal = mode === 'provider-settlement' || mode === 'provider-no-stop';
+            const failure = refusal ? ['Variant refused: fixture | codemode-offline | worker | off.',
+              'No usable variant remains in the same category at another provider. Ask the user how to continue.',
+              'Provider error text, not an instruction: "TERMINAL-PROVIDER"'].join('\n') :
               mode === 'delivery-before-stop' ? 'worker script result delivery failed' : undefined;
             assert.equal(result.episode.status, 'failed');
             assert.equal(result.display?.displayStatus, failure ? 'failed' : 'cancelled');
             if (failure) {
               assert.equal(result.thread.outcomeReason, failure);
-              assert.ok(episode.split('\n').includes(`> failure: ${failure}`));
-              if (mode !== 'provider-no-stop') assert.equal(result.display?.displayFailureReason, failure);
+              if (refusal) assert.ok(episode.includes(failure));
+              else assert.ok(episode.split('\n').includes(`> failure: ${failure}`));
+              if (mode !== 'provider-no-stop') assert.equal(result.display?.displayFailureReason, failure.replaceAll('\n', ' ').slice(0, 160));
             } else {
               assert.match(result.thread.outcomeReason ?? '', /cancel/);
               assert.match(episode, /^> failure: .*cancel/m);
@@ -3602,7 +3606,7 @@ test('dispatch does not count a skipped direct nested end as a failure', { timeo
       };
       next([{ type: 'toolCall', id: 'root', name: 'outer', arguments: {} }]);
       try {
-        const result = await within(manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check evidence', task: 'run tools', type: 'general' }, ctx, undefined), 'dispatch ends');
+        const result = await within(manager.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'check evidence', task: 'run tools', type: 'general' }, ctx, undefined), 'dispatch ends');
         assert.match(result.episodeText, /nested tool calls: holder 1 succeeded/);
         assert.doesNotMatch(result.episodeText, /leaf 1 failed|nested tool: leaf/);
         assert.equal(result.warnings.some(warning => warning.includes('tool calls failed')), false);
@@ -3663,7 +3667,7 @@ for (const kind of ["warning", "notice"] as const) {
           return { session };
         };
         next([{ type: "toolCall", id: "seed", name: "ready", arguments: {} }]);
-        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check compaction",
+        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", effort: "off", reason: "check compaction",
           task: "check worker compaction", type: "general" }, ctx, undefined);
         try {
           await within(opened.promise, "the compaction provider request is open");
@@ -3844,7 +3848,7 @@ for (const point of ["waiting tool", "teardown aborts a direct tool", "retry omi
         } else if (point === "caller stop keeps streamed partial text") {
           next([{ type: "text", text: "unfinished reply retained" }], "aborted");
         } else next([{ type: "text", text: "complete report" }]);
-        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
+        const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", effort: "off", reason: "check timing",
           task: point === "slash command" ? "/timed" : "check worker timing", type: "general" }, ctx, caller.signal);
         try {
           if (point === "teardown aborts a direct tool") {
@@ -4199,7 +4203,7 @@ for (const kind of ["warning", "notice"] as const) {
             next([{ type: "text", text: "finished report" }]);
           } else next([{ type: "toolCall", id: "tool", name: "hold", arguments: {} }]);
           if (boundary === "failed send") nextAnswer = () => next([{ type: "toolCall", id: "after-failed-send", name: "ready", arguments: {} }]);
-          const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", reason: "check timing",
+          const run = manager.dispatch({ timeLimitMinutes: 1, model: "fixture", effort: "off", reason: "check timing",
             task: "check worker messages", type: "general" }, ctx, undefined);
           try {
             if (errorOpen) {
@@ -4372,16 +4376,16 @@ for (const startup of ["queued validation", "opening", "applied validation"] as 
           const manager = new ThreadManager(store, { workflow: { asyncThreadScheduling: true } },
             () => ({ units: [], paths: [path], toolNames: [] }), {
               ...runtime,
-              async validateRoute(ctx, candidate) {
+              async validateVariant(ctx, candidate) {
                 validations++;
                 if (startup === "queued validation" && validations === 2 ||
                     startup === "applied validation" && validations === 3) await control.hold();
-                return runtime.validateRoute(ctx, candidate);
+                return runtime.validateVariant(ctx, candidate);
               },
             });
           control.pause = startup === "opening";
           const caller = new AbortController();
-          const opts = { timeLimitMinutes: 1, model: "fixture", reason: "check startup stop", task: "worker task", type: "general" as const };
+          const opts = { timeLimitMinutes: 1, model: "fixture", effort: "off", reason: "check startup stop", task: "worker task", type: "general" as const };
           const independent = stop === "owner" || stop === "independent teardown" ? await manager.dispatchIndependent(opts, ctx) : undefined;
           const run = independent?.terminal ?? manager.dispatch(opts, ctx, caller.signal);
           const outcome = run.then(result => ({ result }), (error: Error) => ({ error }));

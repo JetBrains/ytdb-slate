@@ -37,6 +37,8 @@ import {
 import { stripVTControlCharacters } from "node:util";
 import type { TUI } from "@earendil-works/pi-tui";
 import { TranscriptRows } from "../extension/transcript-rows.ts";
+import { CATEGORY_CHOICES_TYPE, registerCategoryChoices } from "../extension/category-choices.ts";
+import { registerSlateMode } from "../extension/mode.ts";
 import { createLogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { hasZeroFindings } from "../extension/observations.ts";
 import { SlateStore, THREAD_TYPES, type ThreadType } from "../extension/state.ts";
@@ -241,7 +243,7 @@ export default (pi: any) => slate({ ...pi, registerTool(tool: any) {
 		} finally { await session.dispose(); }
 	}
 	// Pi sends the same thread declaration in all three modes.
-	const digest = "30e57476821fb98807d423dba63eeb40e751ea5e4d7dfad63edcfbecb88cf78e";
+	const digest = "7ff22257796e8d47f60191290b8f8595c1a3d523748450b98422bff5882c6037";
 	assert.deepEqual(declarations, values.map((value) => ({ value, digest })), `${scenario} thread declarations match the pinned bytes`);
 
 	if (scenario !== "codemode") {
@@ -429,6 +431,183 @@ export default (pi: any) => {
 	}
 });
 
+for (const scenario of ["retry", "follow-up", "failed follow-up", "error", "aborted", "final", "tool turns", "earlier turn entry", "request change", "Pi write failure", "compaction", "mode off", "blocked", "untrusted"] as const) {
+	test(`real Pi category choices: ${scenario}`, { timeout: 12_000 }, async (t) => {
+		const root = mkdtempSync(join(tmpdir(), "slate-context-storage-"));
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const model: Model<string> = {
+			provider: "context-fixture", id: "fixture", name: "fixture", api: "slate-context-fixture", baseUrl: "http://127.0.0.1:9",
+			reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 100,
+		};
+		const second = { ...model, id: "next" };
+		const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: join(root, "models.json") });
+		const trusted = scenario !== "untrusted";
+		const type = CATEGORY_CHOICES_TYPE;
+		const definition = (name: string, id: string) => ({
+			model: name, capabilityRating: 35, costRating: 2, effort: "off", preferredProvider: model.provider, providers: { [model.provider]: id }, cautions: [],
+		});
+		const makePolicy = (id: string) => createLogicalRuntime({ trusted, projectConfig: { router: { models: { include: [], add: [
+			definition("local", id), ...(scenario === "request change" ? [definition("remembered", id)] : []),
+		] } } } });
+		let policy = scenario === "blocked" ? createLogicalRuntime({ trusted, projectConfig: { router: { compressor: { models: [] } } } }) : makePolicy(model.id);
+		let store: SlateStore | undefined;
+		let queueFollowUp: (() => void) | undefined;
+		let toolsLeft = scenario === "tool turns" ? 3 : ["earlier turn entry", "request change", "Pi write failure", "compaction"].includes(scenario) ? 1 : 0;
+		let compactions = 0;
+		let toolCalls = 0;
+		let published = false;
+		let observedTrust: boolean | undefined;
+		const requests: { choices: string[]; text: string[]; saved: number }[] = [];
+		const projected: number[] = [];
+		const manager = SessionManager.inMemory(root);
+		const stored = () => manager.getBranch().filter((entry) => entry.type === "custom_message" && entry.customType === type);
+		const stream: ProviderStreams["stream"] = (selected, context) => {
+			const firstRequest = requests.length === 0;
+			const text = context.messages.flatMap((message) => message.role !== "user" ? [] : typeof message.content === "string" ? [message.content] : message.content.flatMap((part) => part.type === "text" ? [part.text] : []));
+			requests.push({ choices: text.filter((part) => part.startsWith("Current models for Slate categories:")), text, saved: stored().length });
+			const fail = firstRequest && (scenario === "retry" || scenario === "error" || scenario === "failed follow-up");
+			const abort = firstRequest && scenario === "aborted";
+			const call = toolsLeft > 0;
+			if (call) toolsLeft--;
+			const input = scenario === "compaction" && call ? 99_000 : 1;
+			const message: AssistantMessage = {
+				role: "assistant", provider: selected.provider, model: selected.id, api: selected.api, timestamp: Date.now(),
+				content: fail || abort ? [] : call ? [{ type: "toolCall", id: String(requests.length), name: "cut_context", arguments: {} }] : [{ type: "text", text: "done" }],
+				stopReason: abort ? "aborted" : fail ? "error" : call ? "toolUse" : "stop",
+				...(fail ? { errorMessage: scenario === "retry" ? "Connection error." : "Payment required." } : {}),
+				usage: { input, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: input + 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			};
+			const events = createAssistantMessageEventStream();
+			queueMicrotask(() => {
+				if (firstRequest && (scenario === "follow-up" || scenario === "failed follow-up")) queueFollowUp!();
+				if (fail && scenario === "retry") policy = makePolicy(second.id);
+				if (fail || abort) events.push({ type: "error", reason: abort ? "aborted" : "error", error: message });
+				else events.push({ type: "done", reason: call ? "toolUse" : "stop", message });
+				events.end();
+			});
+			return events;
+		};
+		runtime.registerNativeProvider(createProvider({ id: model.provider, models: [model, second], api: { stream, streamSimple: stream }, auth: { apiKey: {
+			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
+			async resolve() { return { auth: { apiKey: "fixture" }, source: "fixture" }; },
+		} } }));
+		const services = await createAgentSessionServices({ cwd: root, agentDir: root, modelRuntime: runtime,
+			settingsManager: SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 2_000, keepRecentTokens: 1 }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }, { projectTrusted: trusted }),
+			resourceLoaderOptions: { noExtensions: true, extensionFactories: [{ name: "context-storage-fixture", factory: (pi) => {
+				store = new SlateStore(pi);
+				pi.on("context", (event, ctx) => {
+					projected.push(event.messages.filter(message => message.role === "custom" && message.customType === type).length);
+					observedTrust = ctx.isProjectTrusted();
+				});
+				if (scenario === "earlier turn entry") {
+					pi.on("turn_end", (event) => {
+						if (event.outcome !== "completed" || event.toolResults.length === 0) return;
+						return { entries: [{ type: "custom_message", customType: "earlier-turn-entry", content: "Earlier extension message", display: false }] };
+					});
+				}
+				if (scenario === "mode off" || scenario === "blocked" || scenario === "untrusted") {
+					registerSlateMode(pi, store, { effectiveContextBudget: () => undefined }, () => ({}), () => ({ units: [], paths: [], toolNames: [] }), () => policy);
+				} else registerCategoryChoices(pi, () => policy, () => true);
+				queueFollowUp = () => pi.sendUserMessage("Queued user follow-up.", { deliverAs: "followUp" });
+				pi.registerTool({ name: "cut_context", label: "Cut context", description: "Return a result before the next request.", parameters: Type.Object({}), async execute() {
+					if (++toolCalls === 3) policy = makePolicy(second.id);
+					return { content: [{ type: "text", text: "tool result" }], details: undefined };
+				} });
+				pi.on("session_before_compact", (event) => {
+					if (event.reason === "threshold") compactions++;
+					const keep = manager.getBranch().findLast((entry) => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "toolUse");
+					assert.ok(keep);
+					return { compaction: { summary: "Fixture compaction", firstKeptEntryId: keep.id, tokensBefore: event.preparation.tokensBefore } };
+				});
+			} }] },
+		});
+		const first = choiceText(`local at off via context-fixture/${model.id}`);
+		const changed = choiceText("local at off via context-fixture/next");
+		if (scenario === "mode off" || scenario === "blocked" || scenario === "compaction") manager.appendCustomMessageEntry(type, first, false);
+		const { session } = await createAgentSessionFromServices({ services, model, sessionManager: manager });
+		const notices: string[] = [];
+		if (scenario === "Pi write failure") {
+			t.mock.method(manager, "appendCustomMessageEntry", () => { throw new Error("fixture Pi write denied"); });
+			t.mock.method(console, "warn", (message: string) => { notices.push(message); });
+		}
+		const unsubscribe = session.subscribe((event) => {
+			if (scenario === "request change" && event.type === "entry_appended" && event.entry.type === "custom_message" && event.entry.customType === type) {
+				published = policy.publishCategory(policy.admit()!, "auxiliary", { kind: "ordinary", logicalModel: "remembered", provider: model.provider, model: model.id, effort: "off" });
+			}
+		});
+		try {
+			await session.bindExtensions({ mode: "print" });
+			assert.ok(store);
+			store.orchestratorMode = scenario !== "mode off";
+			session.setActiveToolsByName(["cut_context"]);
+			await waitUntil(() => runtime.hasConfiguredAuth(model.provider), "registered category choices credentials");
+			await within(session.prompt("Request current choices."), "the prompt and its next requests");
+			await within(session.waitForIdle(), "the category choices run to settle");
+			const choices = requests.map(({ choices }) => choices);
+			if (scenario === "mode off" || scenario === "blocked") {
+				assert.deepEqual(choices, [[]]);
+				assert.equal(stored().length, 1, "filter the request, not history");
+			} else if (scenario === "untrusted") {
+				assert.equal(observedTrust, false);
+				assert.deepEqual(choices, [[choiceText()]]);
+				assert.equal(stored().length, 0);
+			} else if (scenario === "retry") {
+				assert.deepEqual(choices, [[first], [changed]], "retry carries only the current choice");
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 0], "a failed turn stores nothing");
+				assert.equal(stored().length, 0);
+			} else if (scenario === "follow-up" || scenario === "failed follow-up") {
+				assert.deepEqual(requests.map(({ text }) => text.includes("Queued user follow-up.")), [false, true], "no extra request before the follow-up");
+				assert.deepEqual(choices, [[first], [first]]);
+				assert.equal(stored().length, 0);
+			} else if (scenario === "tool turns") {
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 1, 1, 2], "only a changed choice after a completed tool turn is stored");
+				assert.deepEqual(choices, [[first], [first], [first], [first, changed]], "the next request uses the stored message without a duplicate");
+				assert.equal(toolCalls, 3);
+				assert.deepEqual(stored().flatMap((entry) => entry.type === "custom_message" ? [[entry.content, entry.display]] : []), [[first, false], [changed, false]]);
+			} else if (scenario === "earlier turn entry") {
+				assert.equal(toolCalls, 1);
+				assert.deepEqual(choices, [[first], [first]], "the next request contains one choices message");
+				assert.deepEqual(manager.getEntries().flatMap((entry) => entry.type === "custom_message" ? [entry.customType] : []),
+					["earlier-turn-entry", type], "Pi stores the earlier entry before the Slate entry");
+			} else if (scenario === "request change") {
+				assert.equal(published, true);
+				assert.deepEqual(choices, [[first], [first, choiceText("remembered at off via context-fixture/fixture")]]);
+				assert.deepEqual(requests.map(({ saved }) => saved), [0, 1]);
+				assert.equal(stored().length, 1, "a change at request time reaches Pi without another saved message");
+			} else if (scenario === "Pi write failure") {
+				assert.deepEqual(choices, [[first]]);
+				assert.equal(toolCalls, 1);
+				assert.equal(stored().length, 0);
+				const last = session.agent.state.messages.at(-1);
+				assert.equal(last?.role === "assistant" ? last.stopReason : undefined, "error");
+				assert.match(last?.role === "assistant" ? last.errorMessage ?? "" : "", /fixture Pi write denied/);
+				assert.deepEqual(notices, [], "Slate does not claim to know whether Pi saved the entry");
+			} else if (scenario === "compaction") {
+				assert.equal(compactions, 1);
+				assert.deepEqual(projected, [1, 0]);
+				assert.equal(toolCalls, 1);
+				assert.deepEqual(choices, [[first], [first]], "compaction removes the stored choice from context and the request gets one fresh copy");
+				assert.equal(stored().length, 1, "the request does not store another copy after compaction");
+			} else {
+				assert.equal(stored().length, 0, "an error, abort or final answer stores nothing");
+				assert.deepEqual(choices, [[first]]);
+				assert.deepEqual(manager.getEntries().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant" ? [entry.message.stopReason] : []), [scenario === "final" ? "stop" : scenario]);
+			}
+		} finally { unsubscribe(); await session.dispose(); }
+	});
+}
+
+function choiceText(auxiliary = "no usable variant"): string {
+	return [
+		"Current models for Slate categories:",
+		`auxiliary: ${auxiliary}`,
+		"routine: no usable variant",
+		"demanding: no usable variant",
+		"critical: no usable variant",
+		"This message replaces earlier choices. A choice can change before an action starts. The thread result names the variant that started.",
+	].join("\n");
+}
+
 test("real Slate factory keeps recovery ownership across Pi session replacement", { timeout: 12_000 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "slate-ownership-host-"));
 	const project = join(root, "project");
@@ -437,15 +616,20 @@ test("real Slate factory keeps recovery ownership across Pi session replacement"
 	mkdirSync(join(project, ".pi"), { recursive: true });
 	mkdirSync(agent, { recursive: true });
 	mkdirSync(home, { recursive: true });
-	writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 0, baseDelayMs: 0 } }));
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } }));
 	writeFileSync(join(project, ".pi", "settings.json"), "{}\n");
 	writeFileSync(join(project, ".pi", "slate.json"), JSON.stringify({
+		orchestratorModeDefault: true,
 		router: {
 			models: {
+				include: ["luna-6", "gemini-4-neon"],
 				replace: [{
-					model: "luna-6",
+					model: "luna-6", effort: "max", capabilityRating: 84,
 					preferredProvider: "ownership-primary",
-					providers: { "ownership-primary": "primary", "ownership-fallback": "fallback" },
+					providers: { "ownership-primary": "primary" },
+				}, {
+					model: "gemini-4-neon", preferredProvider: "ownership-fallback",
+					providers: { "ownership-fallback": "fallback" },
 				}],
 			},
 		},
@@ -460,6 +644,7 @@ test("real Slate factory keeps recovery ownership across Pi session replacement"
 		primaryStreams: 0,
 		fallbackStreams: 0,
 		continuationIds: [] as string[],
+		choiceCounts: [] as number[],
 		authEntered: authEntered.resolve,
 		authGate: authGate.promise,
 	};
@@ -476,7 +661,7 @@ function model(provider: string, id: string): Model<any> {
   return {
     provider, id, name: id, api: "slate-ownership-host-api", baseUrl: "http://127.0.0.1:9",
     reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 1000, maxTokens: 20, thinkingLevelMap: { max: "max" },
+    contextWindow: 100000, maxTokens: 20, thinkingLevelMap: { max: "max" },
   } as Model<any>;
 }
 function message(selected: Model<any>, stopReason: "error" | "stop"): AssistantMessage {
@@ -488,7 +673,8 @@ function message(selected: Model<any>, stopReason: "error" | "stop"): AssistantM
     stopReason, ...(stopReason === "error" ? { errorMessage: "Connection error." } : {}), timestamp: Date.now(),
   };
 }
-function stream(selected: Model<any>) {
+function stream(selected: Model<any>, context: any) {
+  state.choiceCounts.push(context.messages.filter((message: any) => message.role === "user" && (typeof message.content === "string" ? message.content : message.content[0]?.text)?.startsWith("Current models for Slate categories:")).length);
   if (selected.provider === "ownership-primary") state.primaryStreams += 1;
   else state.fallbackStreams += 1;
   const output = message(selected, selected.provider === "ownership-primary" ? "error" : "stop");
@@ -548,7 +734,7 @@ export default function (pi: ExtensionAPI) {
 				agentDir,
 				modelRuntime,
 				settingsManager: SettingsManager.inMemory(
-					{ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 0, baseDelayMs: 0 } },
+					{ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 1, baseDelayMs: 0 } },
 					{ projectTrusted: true },
 				),
 				resourceLoaderOptions: {
@@ -566,7 +752,7 @@ export default function (pi: ExtensionAPI) {
 				thinkingLevel: "max",
 				noTools: "all",
 			});
-			await created.session.bindExtensions({ mode: "print" });
+			await created.session.bindExtensions({ mode: "tui" });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 		runtime = await createAgentSessionRuntime(createRuntime, {
@@ -575,6 +761,7 @@ export default function (pi: ExtensionAPI) {
 			sessionManager: SessionManager.inMemory(project),
 		});
 
+		await waitUntil(() => ["ownership-primary", "ownership-fallback"].every(provider => modelRuntime.hasConfiguredAuth(provider)), "registered recovery credentials");
 		const oldPrompt = runtime.session.prompt("start old recovery");
 		await within(authEntered.promise, "the old factory to enter fallback credential resolution");
 		assert.equal(state.fallbackAuthEntries, 1);
@@ -583,7 +770,7 @@ export default function (pi: ExtensionAPI) {
 		await within(runtime.newSession(), "Pi to replace the session while old recovery is parked");
 		const successor = runtime.session;
 		await within(successor.prompt("prove replacement overlap is refused"), "the replacement busy refusal");
-		assert.equal(state.primaryStreams, 2);
+		assert.equal(state.primaryStreams, 4);
 		assert.equal(state.fallbackAuthEntries, 1, "the successor must not enter route validation while the old lease is active");
 		assert.equal(state.fallbackStreams, 0);
 		assert.ok(warnings.some((message) => message.includes("main recovery is busy on saved-default")), warnings.join("\n"));
@@ -596,9 +783,11 @@ export default function (pi: ExtensionAPI) {
 		assert.ok(warnings.some((message) => message.includes("session was replaced during route validation")), warnings.join("\n"));
 
 		await within(successor.prompt("recover after actual old-operation completion"), "the successor recovery after release");
-		await waitUntil(() => state.fallbackStreams === 1, "the recovery continuation on the fallback provider");
-		assert.equal(state.primaryStreams, 3);
+		await waitUntil(() => state.fallbackStreams === 1, "the recovery continuation on the fallback provider").catch((error) => { throw new Error(JSON.stringify({ warnings, state }), { cause: error }); });
+		assert.equal(state.primaryStreams, 6);
 		assert.equal(state.fallbackStreams, 1);
+		assert.deepEqual(state.choiceCounts, [1, 1, 1, 1, 1, 1, 1]);
+		assert.ok(warnings.every((message) => !message.includes("could not show the current model choices")), warnings.join("\n"));
 		assert.equal(successor.model?.provider, "ownership-fallback");
 		assert.equal(state.continuationIds.length, 1, "one correlated recovery continuation started");
 		assert.match(state.continuationIds[0]!, /^[0-9a-f-]{36}$/);
@@ -990,6 +1179,8 @@ export default function (pi: ExtensionAPI) {
 	try {
 		const modelRuntime = await ModelRuntime.create({ authPath: join(agent, "auth.json"), modelsPath: join(agent, "models.json") });
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-primary", "primary"));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => ["matrix-primary"].every((provider) => modelRuntime.hasConfiguredAuth(provider)), "registered worker credentials");
 		const ctx = {
 			sessionManager: { getSessionId: () => "recovery-ownership-host" },
 			cwd: project,
@@ -1018,7 +1209,7 @@ export default function (pi: ExtensionAPI) {
 			runtime,
 			{ enabled: true, maxRetries: 0, baseDelayMs: 0 },
 		);
-		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
+		const dispatch = manager.dispatch({ timeLimitMinutes: 30, model: "matrix", effort: "max", reason: "opening contract teardown", type: "general", task: "startup race" }, ctx, undefined);
 		const dispatchOutcome = dispatch.then(
 			() => undefined,
 			(error: unknown) => error,
@@ -1425,6 +1616,8 @@ export default function (pi: ExtensionAPI) {
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-primary", "primary"));
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-fallback", "fallback"));
 		modelRuntime.registerNativeProvider(matrixProvider(state, "matrix-other", "other"));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => ["matrix-primary","matrix-fallback","matrix-other"].every((provider) => modelRuntime.hasConfiguredAuth(provider)), "registered worker credentials");
 		const modelRegistry = new ModelRegistry(modelRuntime);
 		const ctx = {
 			sessionManager: { getSessionId: () => "recovery-ownership-host" },
@@ -1498,7 +1691,7 @@ export default function (pi: ExtensionAPI) {
 		const dispatch = manager.dispatch(
 			{
 				timeLimitMinutes: 30,
-				model: "matrix",
+				category: "auxiliary",
 				reason: `real Pi ${scenario}`,
 				type: role,
 				task: task ?? (scenario === "startup-assistant-then-command-error" || scenario === "startup-unawaited-then-command-error" || scenario === "ordinary-reply-then-command-error"
@@ -2036,6 +2229,8 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
 		} } }));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => modelRuntime.hasConfiguredAuth(model.provider), "registered worker credentials");
 		const ctx = {
 			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
 			sessionManager: { getSessionId: () => "stop-row" },
@@ -2069,7 +2264,7 @@ for (const phase of ["retry wait", "prompt preparation"] as const) {
 		registerSlateTools({ registerTool(item: ToolDefinition) { if (item.name === "thread") tool = item; } } as ExtensionAPI, store, () => manager);
 		const args = {
 			timeLimitMinutes: 30,
-			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", reason: "fixture",
+			task: "Perform the fixture task.", description: "Run a fixture.", longDescription: "Run the fixture to verify the result.", type: "general", model: "fixture", effort: "off", reason: "fixture",
 		};
 		const result = Promise.resolve(tool.execute("thread", args, stop.signal, undefined, ctx));
 		try { await within(entered.promise, phase); }
@@ -2151,6 +2346,8 @@ export default pi => {
 			name: "fixture", async check() { return { type: "api_key", source: "fixture" }; },
 			async resolve() { return { auth: { apiKey: "offline" }, source: "fixture" }; },
 		} } }));
+		await modelRuntime.refresh({ allowNetwork: false });
+		await waitUntil(() => modelRuntime.hasConfiguredAuth(model.provider), "registered worker credentials");
 		const ctx = {
 			cwd: project, hasUI: false, isProjectTrusted: () => true, modelRegistry: new ModelRegistry(modelRuntime),
 			sessionManager: { getSessionId: () => "worker-boundary" },
@@ -2211,7 +2408,7 @@ export default pi => {
 				}
 			} });
 		};
-		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", reason: "fixture" }, ctx, stop.signal);
+		const result = manager.dispatch({ timeLimitMinutes: 30, task: "Run the boundary fixture.", type: "general", model: "fixture", effort: "off", reason: "fixture" }, ctx, stop.signal);
 		if (scenario === "caller stop" || scenario === "session end") {
 			await within(entered.promise, "prompt preparation");
 			const teardown = scenario === "session end" ? manager.disposeAll() : undefined;
@@ -3099,7 +3296,7 @@ export default (pi: any) => {
         } else if (activeQuit) {
           output.stopReason = "toolUse";
           output.content = [{ type: "toolCall", id: "blocking-call", name: "thread",
-            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", reason: "Check quit", type: "general" } }];
+            arguments: { timeLimitMinutes: 30, task: "Wait for the slot", description: "Wait for the slot", longDescription: "Run the fixture to verify the result.", model: "fixture", effort: "off", reason: "Check quit", type: "general" } }];
           events.push({ type: "done", reason: "toolUse", message: output });
           events.end();
         } else {
@@ -3184,7 +3381,7 @@ export default (pi: any) => {
 };`);
         Object.assign(owner, { resolveExtensions: () => ({ units: [], paths: [ext], toolNames: [] }) });
       }
-      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", reason: "offline fixture", type: "general" as const };
+      const opts = { timeLimitMinutes: 30, task: "hold worker", model: "fixture", effort: "off", reason: "offline fixture", type: "general" as const };
       const ctx = { ...state.ctx, hasUI: true, ui: { ...state.ctx.ui, notify(text: string) { notices.push(text); } } };
       if (scenario === "double persistence failure") {
         mkdirSync(join(cwd, ".pi", "slate", records.store.runtimeFolder, "episodes", "t1.e1.md"), { recursive: true });
@@ -3351,6 +3548,7 @@ export default (pi: any) => {
         assert.equal(notices.length, 0);
         assert.match(warnings.join("\n"), /thread t1: save terminal state failed: quit terminal save fault.*Unsaved state: failed.*failure episode persistence failed/);
         assert.deepEqual(warnings, [
+          'Converted ratings for "fixture": capability 41, cost $32.16.\n',
           "slate: thread t1: save terminal state failed: quit terminal save fault. Unsaved state: failed. failure episode persistence failed: slate refused an artifact file because that path is not a regular file.\n",
         ]);
         return;
@@ -3369,7 +3567,7 @@ export default (pi: any) => {
         assert.deepEqual(result.warnings.filter((text) => text.includes("PROVIDER_MARK")), [
           `slate: completed tool calls failed: ${failedTool} (1).`,
         ]);
-        assert.deepEqual(warnings, []);
+        assert.deepEqual(warnings, transition === "quit" ? ['Converted ratings for "fixture": capability 41, cost $32.16.\n'] : ['Converted ratings for "fixture": capability 41, cost $32.16.\n', 'Converted ratings for "fixture": capability 41, cost $32.16.\n']);
         assert.deepEqual(notices, []);
         return;
       }
@@ -3389,6 +3587,7 @@ export default (pi: any) => {
         assert.equal(warnings.filter((text) => text === "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n").length, 1);
         assert.equal(warnings.filter((text) => text === "slate: thread t1: worker session disposal failed: worker disposal fault.\n").length, 1);
         assert.deepEqual(warnings, [
+          'Converted ratings for "fixture": capability 41, cost $32.16.\n',
           "slate: thread t1: save cancelled state failed: quit fixture save. Unsaved state: cancelled.\n",
           "slate: thread t1: worker extension shutdown failed: worker shutdown callback fault.\n",
           "slate: thread t1: worker session disposal failed: worker disposal fault.\n",
@@ -3397,7 +3596,7 @@ export default (pi: any) => {
       } else {
         if (handlerFailure) {
           assert.deepEqual(notices, ["slate: thread t1: worker extension shutdown failed: WORKER_DIAG_01" + "x".repeat(186) + "…."]);
-          assert.deepEqual(warnings, []);
+          assert.deepEqual(warnings, ['Converted ratings for "fixture": capability 41, cost $32.16.\n', 'Converted ratings for "fixture": capability 41, cost $32.16.\n']);
         }
         assert.notEqual(state.manager, owner);
         const successor = state.manager as unknown as typeof records;
@@ -3659,7 +3858,7 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 			contextBudget: { tokens: scenario === "budget again" ? 50_000 : 800_000 },
 			...(scenario === "reminder" ? { writing: { remindTurns: 1, remindOnFinding: false } } : {}),
 			...(scenario === "recovery" ? { router: { models: { include: [], add: [{
-				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				model: "reset", capabilityRating: 73, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "reset-test", providers: { "reset-test": "fixture", "reset-fallback": "alternate" },
 			}] } } } : {}),
 		}));
@@ -4039,7 +4238,11 @@ for (const scenario of ["user-request", "context-budget", "track-boundary", "pos
 				} finally { allow.resolve(); await within(reset, "reset completes"); }
 				await within(session.waitForIdle(), "overlap settles");
 				assert.match(requests[0]?.messages[0] ?? "", /The conversation history before this point was compacted.*A hard handoff reset/s);
-				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above."]);
+				assert.deepEqual(requests[0]!.messages.slice(1), ["Continue from the hard handoff message above.", [
+					"Current models for Slate categories:",
+					...(["auxiliary", "routine", "demanding", "critical"].map((category) => category + ": no usable variant")),
+					"This message replaces earlier choices. A choice can change before an action starts. The thread result names the variant that started.",
+				].join("\n")]);
 				assert.doesNotMatch(requests[0]!.messages[0]!, /EARLIER_|Ordinary overlap|Provider response/);
 				assert.equal(detailedState()?.paused, false);
 				assert.equal(kickoffRequests, 1);
@@ -4365,7 +4568,7 @@ export default (pi: any) => {
 			}] } } } : {}),
 			...(scenario === "foreign worker tool" ? { workerExtensions: ["foreign-handoff"] } : {}),
 			...(recovery || failedAttempt ? { router: { models: { include: [], add: [{
-				model: "reset", capabilityRating: 50, costRating: 50, effort: "high", guidelines: [], cautions: [],
+				model: "reset", capabilityRating: 73, costRating: 50, effort: "high", guidelines: [], cautions: [],
 				preferredProvider: "handoff-fixture", providers: { "handoff-fixture": "fixture", "handoff-alternate": "alternate" },
 			}] } } } : {}),
 		}));
@@ -4654,10 +4857,10 @@ export default (pi: any) => {
 			const { manager, ctx } = countedState;
 			assert.ok(manager && ctx);
 			for (let index = 0; index < (executing ? 1 : 2); index++) {
-				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx));
+				workerResults.push(await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Continue through the reset", model: "counted-worker", effort: "off", reason: "Check the live count", type: "general" }, ctx));
 				await within(workerEntered[index]!.promise, "independent worker starts");
 			}
-			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", reason: "Check the live count", type: "general" }, ctx);
+			const waiter = await manager.dispatchIndependent({ timeLimitMinutes: 30, task: "Wait for a slot", model: "counted-worker", effort: "off", reason: "Check the live count", type: "general" }, ctx);
 			assert.equal(manager.occupancy().waiting, 1);
 			if (executing) {
 				stoppedWaiter = waiter;

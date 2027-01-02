@@ -160,7 +160,7 @@ if (mode) {
     await fixture(async (ctx, path, declarations) => {
       const instance = manager(path, ['*']);
       try {
-        const dispatch = () => instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'missing codemode',
+        const dispatch = () => instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'missing codemode',
           task: 'must not run', type: 'general' }, ctx, undefined);
         const result = mode === 'import' ? (await Promise.all([dispatch(), dispatch(), dispatch()]))[0]! : await dispatch();
         if (mode === 'import') assert.equal((await dispatch()).episode.status, 'failed');
@@ -198,7 +198,7 @@ if (mode) {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path, selection === 'configured' ? ['read'] : undefined);
         try {
-          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'production tools', task: 'complete', type,
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'production tools', task: 'complete', type,
             tools: selection === 'explicit' ? ['read'] : undefined }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
           assert.deepEqual(declarations[0]!.sort(), [...(selection === 'default' ? DEFAULT_WORKER_TOOLS.filter(name => name !== 'bash') : ['read']), 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
@@ -229,7 +229,7 @@ if (mode) {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path, configured ? ['-bash'] : undefined);
         try {
-          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'modifier tools', task: 'complete', type: 'general',
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'modifier tools', task: 'complete', type: 'general',
             tools: configured ? undefined : ['-bash'] }, ctx, undefined);
           assert.equal(result.episode.status, 'ok');
           assert.deepEqual(declarations[0]!.sort(), ['read', 'edit', 'write', 'extra', 'codemode', 'codemode_cancel', 'slate_step'].sort());
@@ -243,7 +243,7 @@ if (mode) {
         const mixed = ['read', '-slate_step'];
         const instance = manager(path, configured ? mixed : undefined);
         try {
-          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'invalid tools', task: 'complete', type: 'general',
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'invalid tools', task: 'complete', type: 'general',
             tools: configured ? undefined : mixed }, ctx, undefined);
           assert.equal(result.episode.status, 'failed');
           assert.match(result.episodeText, /tool names cannot be mixed with \+name or -name entries/);
@@ -260,7 +260,7 @@ if (mode) {
       await fixture(async (ctx, path, declarations) => {
         const instance = manager(path);
         try {
-          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'inactive tool', task: 'must not run', type: 'general' }, ctx, undefined);
+          const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'inactive tool', task: 'must not run', type: 'general' }, ctx, undefined);
           assert.equal(result.episode.status, 'failed');
           assert.ok(result.episodeText.includes(prefix));
           assert.deepEqual(declarations, []);
@@ -275,7 +275,7 @@ if (mode) {
     await fixture(async (ctx, path, declarations) => {
       const instance = manager(path);
       try {
-        const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', reason: 'check task tools', task: 'must not run', type: 'general' }, ctx, undefined);
+        const result = await instance.dispatch({ timeLimitMinutes: 30, model: 'fixture', effort: 'off', reason: 'check task tools', task: 'must not run', type: 'general' }, ctx, undefined);
         assert.equal(declarations.length, 1, "only the startup request reaches the provider");
         assert.ok(declarations[0]!.includes('codemode'));
         assert.ok(declarations[0]!.includes('codemode_cancel'));

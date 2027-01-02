@@ -3,8 +3,9 @@ import { isContextOverflow, isRetryableAssistantError, type AssistantMessage } f
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { currentModelSpec, readLiveEffort, type BaseModelTracker } from "./base-model.ts";
 import { MainRetryEvidence, type CompressorRetryPolicy } from "./logical-model-adapters.ts";
-import type { LogicalRuntime } from "./logical-model-runtime.ts";
-import { RecoveryOperation, type RecoveryAdmission, type RecoveryCandidate, type RecoveryLease } from "./logical-model-recovery.ts";
+import { describeRoute, type LogicalRuntime } from "./logical-model-runtime.ts";
+import type { ModelCategory } from "./logical-model-categories.ts";
+import { type RecoveryAdmission, type RecoveryCandidate, type RecoveryLease } from "./logical-model-recovery.ts";
 import { withGlobalModelDefaultRestored } from "./model-default.ts";
 import { sanitizeForNotify } from "./notify.ts";
 import type { SlateConfig } from "./state.ts";
@@ -18,9 +19,10 @@ type MainOperation = {
 	sessionEpoch: number;
 	admission: RecoveryAdmission;
 	lease: RecoveryLease;
-	candidates: readonly RecoveryCandidate[];
-	visited: RecoveryOperation;
-	next: number;
+	category: ModelCategory;
+	excluded: Set<string>;
+	failed: string[];
+	skipped: string[];
 	transitioning: boolean;
 	active?: RecoveryCandidate;
 };
@@ -95,21 +97,28 @@ export function registerOrchestratorFailover(
 	const advance = async (ctx: ExtensionContext): Promise<void> => {
 		const current = operation;
 		if (!current) return;
-		while (current.next < current.candidates.length) {
-			const candidate = current.candidates[current.next++]!;
-			if (!current.visited.enter(candidate)) continue;
-			const validation = await current.runtime.validateRoute(ctx, candidate);
+		for (;;) {
+			const candidate = current.runtime.selectCategory(ctx, current.category, current.excluded);
+			if (!candidate) {
+				stop(current, ctx, `slate: main recovery stopped. No usable variant of category ${current.category} remains at another provider for this recovery. Failed after retries: ${current.failed.join(", ")}. Skipped by Slate: ${current.skipped.join(", ") || "none"}. Run /model to choose a model, then ask to continue.`);
+				return;
+			}
+			current.excluded.add(candidate.provider);
+			const validation = await current.runtime.validateVariant(ctx, candidate);
 			if (!isCurrent(current)) {
 				stop(current, ctx, "slate: main recovery stopped because its session was replaced during route validation. Retry in the current session.");
 				return;
 			}
-			if (!validation.ok && validation.kind === "unavailable") continue;
+			if (!validation.ok && validation.kind === "unavailable") { current.skipped.push(describeRoute(candidate)); continue; }
 			if (!validation.ok) {
 				stop(current, ctx, `slate: main recovery stopped — ${sanitizeForNotify(validation.reason)} Choose an allowed model.`);
 				return;
 			}
 			const model = ctx.modelRegistry.find(candidate.provider, candidate.model);
-			if (!model) continue;
+			if (!model || model.provider !== candidate.provider || model.id !== candidate.model) {
+				current.skipped.push(describeRoute(candidate));
+				continue;
+			}
 			const from = currentModelSpec(ctx);
 			const to = `${candidate.provider}/${candidate.model}`;
 			let calledSetter = false;
@@ -125,7 +134,7 @@ export function registerOrchestratorFailover(
 					},
 					(ok) => ok || calledSetter,
 				);
-				if (!switched) continue;
+				if (!switched) { current.skipped.push(describeRoute(candidate)); continue; }
 			} catch (error) {
 				stop(current, ctx, `slate: main recovery switch to ${sanitizeForNotify(to)} failed — ${sanitizeForNotify(error instanceof Error ? error.message : String(error))}.`);
 				return;
@@ -154,7 +163,6 @@ export function registerOrchestratorFailover(
 			}
 			return;
 		}
-		stop(current, ctx, "slate: main recovery exhausted every permitted route. Choose an allowed model to continue.");
 	};
 
 	const transition = async (current: MainOperation, ctx: ExtensionContext): Promise<void> => {
@@ -218,12 +226,16 @@ export function registerOrchestratorFailover(
 					stop(current, ctx, "slate: main recovery stopped because the settled route or effort changed before success publication. The external choice was preserved.");
 					return;
 				}
-				current.runtime.publishProvider(current.admission, active.logicalModel, active.provider);
+				current.runtime.publishCategory(current.admission, current.category, active);
 				getBaseModel().adoptLogicalIdentity(active.logicalModel);
 				finish(current);
 				return;
 			}
-			if (outcome.kind === "retry-exhausted") { await transition(current, ctx); return; }
+			if (outcome.kind === "retry-exhausted") {
+				if (current.active) current.failed.push(describeRoute(current.active));
+				await transition(current, ctx);
+				return;
+			}
 			const reason = outcome.kind === "cancelled" ? "cancelled" : outcome.kind === "terminal-fault" ? outcome.reason : outcome.reason;
 			stop(current, ctx, `slate: main recovery stopped — ${sanitizeForNotify(reason)} Choose an allowed model or retry later.`);
 			return;
@@ -239,10 +251,10 @@ export function registerOrchestratorFailover(
 		const runtime = getRuntime();
 		const admission = runtime?.admit();
 		if (!runtime || !admission) { report(ctx, "slate: main recovery is blocked by the logical model policy."); return; }
-		const mapping = runtime.reverseMap(route, getBaseModel().currentLogicalIdentity());
-		if (mapping.kind !== "one") {
-			const detail = mapping.kind === "none" ? "does not map to an allowed logical model" : "maps to several logical models without a trusted identity";
-			report(ctx, `slate: main recovery stopped because ${route.provider}/${route.model} ${detail}. Choose a logical model.`);
+		const mapping = runtime.recoveryCategory(route, effort, getBaseModel().currentLogicalIdentity());
+		const live = sanitizeForNotify(`${route.provider}/${route.model} at thinking level ${effort ?? "unknown"}`);
+		if (mapping.kind === "unmatched") {
+			report(ctx, `slate: main recovery stopped because ${live} ${mapping.reason}. Choose a model.`);
 			return;
 		}
 		const acquired = runtime.ownership.acquire(MAIN_RECOVERY_SESSION_KEY, SAVED_DEFAULT_RESOURCE_KEY);
@@ -252,8 +264,8 @@ export function registerOrchestratorFailover(
 		}
 		operation = {
 			runtime, sessionEpoch: getSessionEpoch(), admission, lease: acquired.lease,
-			candidates: runtime.planOrdinary(mapping.logicalModel, admission.snapshot, route),
-			visited: new RecoveryOperation(), next: 0, transitioning: false,
+			category: mapping.category, excluded: new Set([route.provider]),
+			failed: [live], skipped: [], transitioning: false,
 		};
 		await transition(operation, ctx);
 	});

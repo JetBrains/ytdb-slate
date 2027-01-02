@@ -6,17 +6,17 @@ import type { Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBaseModelTracker } from "../extension/base-model.ts";
 import { registerOrchestratorFailover, SAVED_DEFAULT_RESOURCE_KEY } from "../extension/failover.ts";
-import type { LogicalModelDefinition } from "../extension/logical-model-definitions.ts";
+import type { RatedModel } from "../extension/logical-model-definitions.ts";
 import { createLogicalRuntime, type LogicalRuntime } from "../extension/logical-model-runtime.ts";
 import { CompressorRetryEvidence, MainRetryEvidence, WorkerRetryEvidence, executeCompression, executeRecovery, executeWithRecoveryOwnership } from "../extension/logical-model-adapters.ts";
-import { RecoveryOperation, RecoveryOwnership, RecoveryPreferences, ordinaryModelRecoveryOrder, planCompressorRecovery, planOrdinaryRecovery, type RecoveryCandidate } from "../extension/logical-model-recovery.ts";
-import type { LogicalModelPolicy } from "../extension/logical-model-resolver.ts";
+import { RecoveryOperation, RecoveryOwnership, RecoveryPreferences, planCompressorRecovery, type RecoveryCandidate } from "../extension/logical-model-recovery.ts";
+import { DEFAULT_MINIMUM_RATINGS, type CategoryModelPolicy } from "../extension/logical-model-categories.ts";
 
-function model(name: string, capabilityRating: number, costRating: number, providers: Record<string, string>, preferredProvider = Object.keys(providers)[0]!): LogicalModelDefinition {
-	return { model: name, capabilityRating, costRating, effort: "high", preferredProvider, providers, guidelines: [], cautions: [] };
+function model(name: string, capabilityRating: number, costRating: number, providers: Record<string, string>, preferredProvider = Object.keys(providers)[0]!): RatedModel {
+	return { model: name, ratings: [{ effort: "high", capability: capabilityRating, costCents: costRating }], preferredProvider, providers, cautions: [] };
 }
 
-function policy(): LogicalModelPolicy {
+function policy(): CategoryModelPolicy {
 	const rows = [
 		model("active", 50, 50, { a: "shared", b: "active-b", c: "active-c" }, "b"),
 		model("same-expensive", 50, 80, { x: "same-expensive" }),
@@ -28,22 +28,10 @@ function policy(): LogicalModelPolicy {
 		model("lower-far", 20, 5, { z: "lower-far" }),
 	];
 	const definitions = Object.fromEntries(rows.map((row) => [row.model, row]));
-	return { definitions, ordinary: rows, compressor: [{ model: "active", effort: "medium" }, { model: "same-cheap", effort: "low" }, { model: "higher-cheap", effort: "max" }] };
+	return { minimumRatings: DEFAULT_MINIMUM_RATINGS, priceRange: 0.30, definitions, ordinary: rows, compressor: [{ model: "active", effort: "medium" }, { model: "same-cheap", effort: "low" }, { model: "higher-cheap", effort: "max" }] };
 }
 
 const noPreferences = { providers: Object.freeze(Object.create(null) as Record<string, string>), compressorIndex: 0, resetEpoch: 0 };
-
-test("explicit six-model recovery preserves capability order and the Luna-Sonnet tie", () => {
-  const defaults = createLogicalRuntime({ trusted: true }).policy!;
-  assert.deepEqual(ordinaryModelRecoveryOrder(defaults, "sol-6.2").map((row) => row.model), ["sol-6.2", "opus-5-6", "astra-6.3", "luna-6"]);
-  assert.deepEqual(ordinaryModelRecoveryOrder(defaults, "opus-5-6").map((row) => row.model), ["opus-5-6", "astra-6.3", "sol-6.2", "luna-6"]);
-  const value = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { include: ["luna-6", "claude-sonnet-5.5", "sol-6.2", "gemini-3.8-flash", "astra-6.2", "fable-5-2"] } } } }).policy!;
-  assert.deepEqual(value.ordinary.filter((row) => row.capabilityRating === 35).map((row) => row.model), ["luna-6", "claude-sonnet-5.5"]);
-  assert.deepEqual(ordinaryModelRecoveryOrder(value, "sol-6.2").map((row) => row.model),
-    ["sol-6.2", "astra-6.2", "gemini-3.8-flash", "fable-5-2", "luna-6", "claude-sonnet-5.5"]);
-  assert.deepEqual(planOrdinaryRecovery(value, "astra-6.2", noPreferences, { provider: "openai", model: "gpt-6.2-astra" }).map((row) => row.logicalModel),
-    ["fable-5-2", "sol-6.2", "gemini-3.8-flash", "luna-6", "claude-sonnet-5.5"]);
-});
 
 test("real Pi compressor retries produce conservative raw outcome evidence", { timeout: 2_000 }, async () => {
 	const response = (stopReason: "stop" | "error" | "aborted", errorMessage?: string) => ({
@@ -181,6 +169,7 @@ test("registered main hooks refuse busy overlap and recover only after proved ex
 		model: primary, cwd: "/tmp", hasUI: false,
 		modelRegistry: {
 			find(provider: string, id: string) { return provider === "p1" && id === "m1" ? primary : provider === "p2" && id === "m2" ? fallback : undefined; },
+			hasConfiguredAuth: () => true,
 			async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
 		},
 	} as unknown as ExtensionContext;
@@ -192,7 +181,7 @@ test("registered main hooks refuse busy overlap and recover only after proved ex
 	} as unknown as ExtensionAPI;
 	const runtime = createLogicalRuntime({
 		trusted: true,
-		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } },
+		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } , effort: "max", capabilityRating: 73 }] } } },
 	});
 	const base = createBaseModelTracker({ warn: (message) => warnings.push(message) });
 	base.seed(primary, "max"); base.adoptLogicalIdentity("luna-6");
@@ -224,7 +213,7 @@ test("registered main hooks refuse busy overlap and recover only after proved ex
 	await started({ message: { ...message, role: "custom" } }, ctx);
 	await started({ message: { ...message, role: "custom" } }, ctx);
 	assert.equal(notices.filter((text) => text.includes("continuation started")).length, 1);
-	assert.equal(Object.keys(runtime.rememberedSelections().providers ?? {}).length, 0, "delivery acknowledgement is not recovery success");
+	assert.equal(Object.keys(runtime.admit()!.snapshot.providers ?? {}).length, 0, "delivery acknowledgement is not recovery success");
 	assert.deepEqual(runtime.ownership.acquire("other", SAVED_DEFAULT_RESOURCE_KEY), { kind: "busy", resource: "saved-default", key: SAVED_DEFAULT_RESOURCE_KEY });
 	await turn({ message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "recovered" }] } }, ctx);
 	await settle({}, ctx);
@@ -232,6 +221,49 @@ test("registered main hooks refuse busy overlap and recover only after proved ex
 	assert.equal(base.currentLogicalIdentity(), "luna-6");
 	assert.equal(warnings.some((message) => message.includes("main recovery stopped")), false);
 });
+
+for (const workerStartsLast of [false, true]) test(
+	`main recovery and worker selection share admission order: worker starts ${workerStartsLast ? "last" : "first"}`, { timeout: 2_000 }, async () => {
+		const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: {
+			include: ["astra-6.3", "gemini-4-neon", "opus-5-6"],
+		} } } });
+		const models = [["openai", "gpt-6.3-astra"], ["google", "gemini-4-neon"], ["anthropic", "claude-opus-5-6"]].map(([provider, id]) => ({
+			provider, id, reasoning: true, api: "openai-responses", contextWindow: 100_000,
+		}));
+		const available = new Set(["openai", "google"]);
+		const seen: string[] = [];
+		const ctx = { model: models[0], cwd: "/tmp", hasUI: false, modelRegistry: {
+			find: (provider: string, id: string) => models.find((value) => value.provider === provider && value.id === id),
+			hasConfiguredAuth: ({ provider }: { provider: string }) => available.has(provider),
+			getApiKeyAndHeaders: async ({ provider }: { provider: string }) => { seen.push(provider); return { ok: available.has(provider) }; },
+		} } as unknown as ExtensionContext;
+		const handlers = new Map<string, (event: any, ctx: ExtensionContext) => Promise<unknown>>();
+		let effort = "high";
+		const pi = {
+			on: (name: string, fn: typeof handlers extends Map<string, infer F> ? F : never) => handlers.set(name, fn),
+			getThinkingLevel: () => effort, setThinkingLevel: (value: string) => { effort = value; },
+			setModel: async (model: Model<any>) => { Object.assign(ctx, { model }); return true; }, sendMessage() {},
+		} as unknown as ExtensionAPI;
+		const base = createBaseModelTracker({ warn() {} }); base.seed(ctx.model, "high");
+		registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime, () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }));
+		const finish = (stopReason: "error" | "stop") => handlers.get("turn_end")!({ message: { role: "assistant", stopReason, ...(stopReason === "error" ? { errorMessage: "temporary timeout" } : {}) } }, ctx);
+		const workerBefore = workerStartsLast ? undefined : runtime.admit();
+		await finish("error");
+		await handlers.get("agent_settled")!({}, ctx);
+		assert.equal(ctx.model?.id, "gemini-4-neon");
+		assert.deepEqual(seen, ["google"]);
+		const worker = workerBefore ?? runtime.admit()!;
+		available.add("anthropic");
+		const workerRoute = runtime.selectWorker(ctx, { category: "critical" });
+		assert.equal(workerRoute.provider, "anthropic");
+		if (workerStartsLast) assert.equal(runtime.publishCategory(worker, "critical", workerRoute), true);
+		await finish("stop");
+		await handlers.get("agent_settled")!({}, ctx);
+		if (!workerStartsLast) assert.equal(runtime.publishCategory(worker, "critical", workerRoute), false);
+		assert.equal(base.currentLogicalIdentity(), "gemini-4-neon");
+		assert.equal(runtime.selectCategory(ctx, "critical")?.provider, workerStartsLast ? "anthropic" : "google");
+	},
+);
 
 test("main success publication preserves an external route or effort choice", { timeout: 2_000 }, async () => {
 	for (const changed of ["route", "effort"] as const) {
@@ -249,6 +281,7 @@ test("main success publication preserves an external route or effort choice", { 
 			model: primary, cwd: "/tmp", hasUI: false,
 			modelRegistry: {
 				find(provider: string, id: string) { return [primary, fallback, external].find((item) => item.provider === provider && item.id === id); },
+				hasConfiguredAuth: () => true,
 				async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
 			},
 		} as unknown as ExtensionContext;
@@ -260,7 +293,7 @@ test("main success publication preserves an external route or effort choice", { 
 		} as unknown as ExtensionAPI;
 		const runtime = createLogicalRuntime({
 			trusted: true,
-			projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } },
+			projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } , effort: "max", capabilityRating: 73 }] } } },
 		});
 		const base = createBaseModelTracker({ warn: (message) => warnings.push(message) });
 		base.seed(primary, "max");
@@ -279,7 +312,7 @@ test("main success publication preserves an external route or effort choice", { 
 		const oldWarn = console.warn;
 		console.warn = (message?: unknown) => reports.push(String(message));
 		try { await settle({}, ctx); } finally { console.warn = oldWarn; }
-		assert.deepEqual({ ...runtime.rememberedSelections().providers }, {}, changed);
+		assert.deepEqual({ ...runtime.admit()!.snapshot.providers }, {}, changed);
 		assert.equal(base.currentLogicalIdentity(), undefined, changed);
 		assert.equal((ctx as any).model, changed === "route" ? external : fallback, changed);
 		assert.equal(thinking, changed === "effort" ? "low" : "max", changed);
@@ -311,6 +344,7 @@ test("main transition guard retains ownership across overlapped settles and stal
 		model: primary, cwd: "/tmp", hasUI: false,
 		modelRegistry: {
 			find(provider: string, id: string) { return provider === primary.provider && id === primary.id ? primary : provider === fallback.provider && id === fallback.id ? fallback : undefined; },
+			hasConfiguredAuth: () => true,
 			async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
 		},
 	} as unknown as ExtensionContext;
@@ -325,14 +359,14 @@ test("main transition guard retains ownership across overlapped settles and stal
 	const original = createLogicalRuntime({
 		trusted: true,
 		ownership: new RecoveryOwnership(ownershipScope),
-		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } },
+		projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } , effort: "max", capabilityRating: 73 }] } } },
 	});
 	const guarded = {
 		...original,
-		async validateRoute(hookCtx: Pick<ExtensionContext, "modelRegistry">, candidate: RecoveryCandidate) {
+		async validateVariant(hookCtx: Pick<ExtensionContext, "modelRegistry">, candidate: RecoveryCandidate) {
 			validationStarted.resolve();
 			await validation.promise;
-			return original.validateRoute(hookCtx, candidate);
+			return original.validateVariant(hookCtx, candidate);
 		},
 	} as Readonly<LogicalRuntime>;
 	let runtime: Readonly<LogicalRuntime> = guarded;
@@ -391,7 +425,7 @@ test("main recovery releases ownership after a thrown model switch", { timeout: 
 		on(event: string, handler: any) { handlers.set(event, handler); }, getThinkingLevel: () => "max",
 		setModel: async () => { throw new Error("setter fixture failure"); }, setThinkingLevel() {},
 	} as unknown as ExtensionAPI;
-	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } } });
+	const runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } , effort: "max", capabilityRating: 73 }] } } } });
 	const base = createBaseModelTracker({ warn() {} }); base.seed(primary, "max"); base.adoptLogicalIdentity("luna-6");
 	registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime, () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }));
 	await handlers.get("turn_end")!({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
@@ -408,12 +442,14 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 		input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10_000,
 		maxTokens: 100, thinkingLevelMap: { max: "max" },
 	} as Model<any>);
-	const models = [sdkModel("p1", "start"), sdkModel("p2", "duplicate"), sdkModel("p3", "final")];
+	const models = [sdkModel("p1", "start"), sdkModel("p2", "duplicate"), sdkModel("p3", "final"), sdkModel("p4", "missing")];
+	const notices: string[] = [];
 	const ctx = {
-		model: models[0], cwd: "/tmp", hasUI: false,
+		model: models[0], cwd: "/tmp", mode: "tui", hasUI: true, ui: { notify: (text: string) => notices.push(text) },
 		modelRegistry: {
 			find(provider: string, id: string) { return models.find((item) => item.provider === provider && item.id === id); },
-			async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
+			hasConfiguredAuth: () => true,
+			async getApiKeyAndHeaders({ provider }: { provider: string }) { return { ok: provider !== "p4", apiKey: "fixture" }; },
 		},
 	} as unknown as ExtensionContext;
 	let thinking: any = "max";
@@ -426,10 +462,11 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 	const runtime = createLogicalRuntime({
 		trusted: true,
 		projectConfig: { router: { models: {
-			replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "start", p2: "duplicate" } }],
-			add: [{ model: "duplicate-alias", capabilityRating: 45, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p2: "duplicate", p3: "final" }, guidelines: [], cautions: [] }],
+			replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "start", p2: "duplicate" } , effort: "max", capabilityRating: 73 }],
+			add: [{ model: "duplicate-alias", capabilityRating: 73, costRating: 99, effort: "max", preferredProvider: "p2", providers: { p1: "start", p2: "duplicate", p3: "final", p4: "missing" }, guidelines: [], cautions: [] }],
 		} } },
 	});
+	assert.equal(runtime.recoveryCategory({ provider: "p1", model: "start" }, "max").kind, "unmatched");
 	const base = createBaseModelTracker({ warn() {} }); base.seed(models[0], "max"); base.adoptLogicalIdentity("luna-6");
 	registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime, () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }));
 	const turn = handlers.get("turn_end")!;
@@ -439,6 +476,10 @@ test("registered main recovery enters a duplicated physical pair only once", { t
 	await turn({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
 	await settle({}, ctx);
 	assert.deepEqual(switched, ["p2/duplicate", "p3/final"]);
+	await turn({ message: { role: "assistant", stopReason: "error", errorMessage: "temporary timeout" } }, ctx);
+	await settle({}, ctx);
+	assert.deepEqual(switched, ["p2/duplicate", "p3/final"]);
+	assert.deepEqual(notices, ["slate: main recovery stopped. No usable variant of category routine remains at another provider for this recovery. Failed after retries: p1/start at thinking level max, luna-6 | p2 | duplicate | max, duplicate-alias | p3 | final | max. Skipped by Slate: duplicate-alias | p4 | missing | max. Run /model to choose a model, then ask to continue."]);
 });
 
 test("registered main hooks stop on unmapped and ambiguous physical identity", { timeout: 2_000 }, async () => {
@@ -470,7 +511,7 @@ test("registered main recovery reports each refusal and terminal operation outco
 		const warnings: string[] = [];
 		const originalWarn = console.warn;
 		console.warn = (message?: unknown) => warnings.push(String(message));
-		let thinking: any = mode === "clamp" ? "low" : "max";
+		let thinking: any = "max";
 		let epoch = 1;
 		let findCalls = 0;
 		const ctx = {
@@ -478,9 +519,10 @@ test("registered main recovery reports each refusal and terminal operation outco
 			modelRegistry: {
 				find(provider: string, id: string) {
 					findCalls++;
-					if (mode === "missing-after-validation" && provider === "p2" && findCalls > 1) return undefined;
+					if (mode === "missing-after-validation" && provider === "p2" && findCalls > 2) return undefined;
 					return provider === "p1" && id === "m1" ? primary : provider === "p2" && id === "m2" ? fallback : undefined;
 				},
+				hasConfiguredAuth: () => true,
 				async getApiKeyAndHeaders() { return { ok: true, apiKey: "fixture" }; },
 			},
 		} as unknown as ExtensionContext;
@@ -488,17 +530,17 @@ test("registered main recovery reports each refusal and terminal operation outco
 			on(event: string, handler: any) { handlers.set(event, handler); },
 			getThinkingLevel: () => thinking,
 			async setModel(next: Model<any>) { if (mode === "setter-false") return false; (ctx as any).model = next; return true; },
-			setThinkingLevel(level: string) { if (mode !== "clamp") thinking = level; },
+			setThinkingLevel(level: string) { thinking = mode === "clamp" ? "low" : level; },
 			sendMessage() { if (mode === "send-throw") throw new Error("send failed"); },
 		} as unknown as ExtensionAPI;
-		const original = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } }] } } } });
+		const original = createLogicalRuntime({ trusted: true, projectConfig: { router: { models: { replace: [{ model: "luna-6", preferredProvider: "p1", providers: { p1: "m1", p2: "m2" } , effort: "max", capabilityRating: 73 }] } } } });
 		let runtime: Readonly<LogicalRuntime> | undefined = original;
 		if (mode === "blocked") runtime = undefined;
 		if (mode === "critical") runtime = createLogicalRuntime({ trusted: true, projectConfig: { router: { compressor: { models: [] } } } });
-		if (mode === "unsupported") runtime = { ...original, validateRoute: async () => ({ ok: false, kind: "unsupported", reason: "fixed effort unavailable" }) } as Readonly<LogicalRuntime>;
-		if (mode === "unavailable") runtime = { ...original, validateRoute: async () => ({ ok: false, kind: "unavailable", reason: "credential unavailable" }) } as Readonly<LogicalRuntime>;
-		if (mode === "empty-plan") runtime = { ...original, planOrdinary: () => [] } as Readonly<LogicalRuntime>;
-		if (mode === "validation-throw") runtime = { ...original, validateRoute: async () => { throw new Error("validation failed"); } } as Readonly<LogicalRuntime>;
+		if (mode === "unsupported") runtime = { ...original, validateVariant: async () => ({ ok: false, kind: "unsupported", reason: "fixed effort unavailable" }) } as Readonly<LogicalRuntime>;
+		if (mode === "unavailable") runtime = { ...original, validateVariant: async () => ({ ok: false, kind: "unavailable", reason: "credential unavailable" }) } as Readonly<LogicalRuntime>;
+		if (mode === "empty-plan") runtime = { ...original, selectCategory: () => undefined } as Readonly<LogicalRuntime>;
+		if (mode === "validation-throw") runtime = { ...original, validateVariant: async () => { throw new Error("validation failed"); } } as Readonly<LogicalRuntime>;
 		const base = createBaseModelTracker({ warn() {} }); base.seed(primary, "max"); base.adoptLogicalIdentity("luna-6");
 		registerOrchestratorFailover(pi, () => ({ preserveGlobalModelDefault: false }), () => base, () => runtime, () => ({ enabled: true, maxRetries: 0, baseDelayMs: 0 }), () => epoch);
 		const turn = handlers.get("turn_end")!;
@@ -518,8 +560,8 @@ test("registered main recovery reports each refusal and terminal operation outco
 	};
 	for (const [mode, expected] of [
 		["blocked", /blocked by the logical model policy/], ["critical", /blocked by the logical model policy/],
-		["unsupported", /fixed effort unavailable/], ["unavailable", /exhausted every permitted route/], ["missing-after-validation", /exhausted every permitted route/],
-		["empty-plan", /exhausted every permitted route/], ["setter-false", /exhausted every permitted route/], ["clamp", /clamped effort/],
+		["unsupported", /fixed effort unavailable/], ["unavailable", /No usable variant of category routine remains at another provider for this recovery/], ["missing-after-validation", /No usable variant of category routine remains at another provider for this recovery/],
+		["empty-plan", /No usable variant of category routine remains at another provider for this recovery/], ["setter-false", /No usable variant of category routine remains at another provider for this recovery/], ["clamp", /clamped effort/],
 		["send-throw", /could not continue/], ["validation-throw", /main recovery failed/], ["cancelled", /main recovery stopped.*cancelled/s],
 		["terminal", /main recovery stopped.*not an eligible transient provider fault/s], ["unknown", /main recovery stopped.*complete final assistant response/s], ["stale", /session was replaced/],
 	] as const) assert.match(await run(mode), expected, mode);
@@ -577,32 +619,17 @@ test("registered main recovery reports cancellation through the available notice
 	}
 });
 
-test("ordinary recovery uses provider-first exact-rating cost order and sparse alternation", () => {
-	const value = policy();
-	assert.deepEqual(ordinaryModelRecoveryOrder(value, "active").map((row) => row.model), [
-		"active", "same-cheap", "same-expensive", "higher-cheap", "higher-expensive", "lower", "higher-far", "lower-far",
-	]);
-	const initial = planOrdinaryRecovery(value, "active", noPreferences);
-	assert.deepEqual(initial.slice(0, 3).map((route) => route.provider), ["b", "a", "c"]);
-	const rememberedUnavailable = planOrdinaryRecovery(value, "active", { ...noPreferences, providers: Object.freeze({ active: "missing" }) });
-	assert.deepEqual(rememberedUnavailable.slice(0, 3).map((route) => route.provider), ["b", "a", "c"]);
-	const plan = planOrdinaryRecovery(value, "active", { ...noPreferences, providers: Object.freeze({ active: "c" }) }, { provider: "a", model: "shared" });
-	assert.deepEqual(plan.slice(0, 2).map((route) => `${route.provider}/${route.model}@${route.effort}`), ["c/active-c@high", "b/active-b@high"]);
-	assert.equal(plan.some((route) => route.provider === "a" && route.model === "shared"), false);
-	assert.equal(plan.every((route) => value.definitions[route.logicalModel]?.providers[route.provider] === route.model), true);
-});
-
 test("provider ordering keeps first-seen semantics with a large declaration and uses Set membership", () => {
 	const providerCount = 12_000;
 	const providers = Object.fromEntries(Array.from({ length: providerCount }, (_, index) => [`p${index}`, `model-${index}`]));
 	const row = model("large", 50, 10, providers, "p1");
-	const value: LogicalModelPolicy = { definitions: { large: row }, ordinary: [row], compressor: [{ model: "large", effort: "medium" }] };
-	const plan = planOrdinaryRecovery(value, "large", { ...noPreferences, providers: Object.freeze({ large: "p11999" }) });
+	const value: CategoryModelPolicy = { minimumRatings: DEFAULT_MINIMUM_RATINGS, priceRange: 0.30, definitions: { large: row }, ordinary: [row], compressor: [{ model: "large", effort: "medium" }] };
+	const plan = planCompressorRecovery(value, { ...noPreferences, providers: Object.freeze({ large: "p11999" }) });
 	assert.equal(plan.length, providerCount);
 	assert.deepEqual(plan.slice(0, 4).map((candidate) => candidate.provider), ["p11999", "p1", "p0", "p2"]);
 	assert.equal(new Set(plan.map((candidate) => candidate.provider)).size, providerCount);
 
-	for (const path of ["extension/logical-model-runtime.ts", "extension/logical-model-recovery.ts"]) {
+	for (const path of ["extension/logical-model-recovery.ts"]) {
 		const source = readFileSync(path, "utf8");
 		const start = source.indexOf("function providerOrder(");
 		const end = source.indexOf("\n}\n", start);
@@ -614,22 +641,6 @@ test("provider ordering keeps first-seen semantics with a large declaration and 
 		assert.match(body, /seen\.add\(provider\)/, path);
 		assert.doesNotMatch(body, /order\.includes\(/, path);
 	}
-});
-
-test("post-exhaustion planning excludes the active physical pair across logical identities", () => {
-	const rows = [
-		model("active", 50, 10, { p: "shared", q: "next" }, "p"),
-		model("alias-identity", 50, 20, { p: "shared", r: "other" }, "p"),
-	];
-	const value: LogicalModelPolicy = { definitions: Object.fromEntries(rows.map((row) => [row.model, row])), ordinary: rows, compressor: [{ model: "active", effort: "medium" }] };
-	const plan = planOrdinaryRecovery(value, "active", noPreferences, { provider: "p", model: "shared" });
-	assert.deepEqual(plan.map((candidate) => `${candidate.logicalModel}:${candidate.provider}/${candidate.model}@${candidate.effort}`), ["active:q/next@high", "alias-identity:r/other@high"]);
-});
-
-test("one-sided ordinary recovery exhausts each entered rating by cost and configured ties", () => {
-	const rows = [model("start", 10, 10, { p: "start" }), model("far-b", 30, 20, { p: "far-b" }), model("far-a", 30, 20, { p: "far-a" }), model("near", 20, 90, { p: "near" })];
-	const value: LogicalModelPolicy = { definitions: Object.fromEntries(rows.map((row) => [row.model, row])), ordinary: rows, compressor: [{ model: "start", effort: "medium" }] };
-	assert.deepEqual(ordinaryModelRecoveryOrder(value, "start").map((row) => row.model), ["start", "near", "far-b", "far-a"]);
 });
 
 test("operation-local visitation prevents repeated physical pairs across logical and compressor entries", { timeout: 2_000 }, async () => {
@@ -660,15 +671,15 @@ test("preferences use admission freshness, reset invalidation, and no-backward c
 	const state = new RecoveryPreferences(policy());
 	const earlier = state.admit();
 	const later = state.admit();
-	assert.equal(state.publishProvider(later, "active", "c"), true);
-	assert.equal(state.publishProvider(earlier, "active", "a"), false);
+	assert.equal(state.publishCompressorProvider(later, "active", "c"), true);
+	assert.equal(state.publishCompressorProvider(earlier, "active", "a"), false);
 	assert.equal(state.publishCompressor(earlier, 2), true);
 	assert.equal(state.publishCompressor(later, 1), false);
 	const after = state.admit();
 	assert.equal(after.snapshot.providers.active, "c");
 	assert.equal(after.snapshot.compressorIndex, 2);
 	state.reset();
-	assert.equal(state.publishProvider(after, "active", "b"), false);
+	assert.equal(state.publishCompressorProvider(after, "active", "b"), false);
 	assert.equal(state.publishCompressor(after, 2), false);
 	const reset = state.admit();
 	assert.equal(reset.snapshot.providers.active, undefined);
@@ -681,7 +692,7 @@ test("compressor progression starts at remembered entry, moves only forward, and
 });
 
 test("execution advances only on known retry exhaustion and records actual effort", { timeout: 2_000 }, async () => {
-	const candidates = planOrdinaryRecovery(policy(), "active", noPreferences).slice(0, 3);
+	const candidates = planCompressorRecovery(policy(), noPreferences).slice(0, 3);
 	const seen: string[] = [];
 	const retained = Object.freeze([{ id: "tool-1", value: "done" }]);
 	const result = await executeRecovery({
@@ -700,7 +711,7 @@ test("execution advances only on known retry exhaustion and records actual effor
 });
 
 test("cancellation, unknown evidence, terminal faults, and validation refusal stop without fallback", { timeout: 2_000 }, async () => {
-	const candidates = planOrdinaryRecovery(policy(), "active", noPreferences).slice(0, 3);
+	const candidates = planCompressorRecovery(policy(), noPreferences).slice(0, 3);
 	for (const terminal of [{ kind: "cancelled" }, { kind: "unknown", reason: "no retry evidence" }, { kind: "terminal-fault", reason: "authentication" }] as const) {
 		let calls = 0;
 		const result = await executeRecovery({ candidates, retainedToolResults: [], validateSwitch: () => ({ ok: true }), attempt: () => { calls++; return terminal; } });
