@@ -10,7 +10,7 @@ Worker dispatch uses a category or a logical model and rated thinking level. One
 
 - Extension entry point: `extension/index.ts`
 - Shipped doctrine docs: `docs/` — `track-workflow.md`, `review-rules.md`, `design-principles.md`, `pr-publishing.md` and (since routing shipped) `model-routing.md` are cited by ABSOLUTE path resolved inside the installed package (`extension/paths.ts`)
-- Rating guideline: `research/model-rating-guideline.md`. Read it in full before you add a model, change a rating, change a category minimum or the price range, or do the monthly reassessment. It does not ship.
+- Rating guideline: `research/model-rating-guideline.md`. Read it in full before you add a model or thinking level, change a rating, category minimum, price, price range or caution, or do the monthly reassessment. It does not ship.
 - Default branch: `main`
 - Finding tags come from slate's own adversarial reviews. This file uses `AD6`, and code comments use `AD41`, `RG2` and other tags. Each review round numbers its findings from 1, so one tag can name two different findings. The `AD6` in § Packaging rules is not the `AD6` of the tier-1 CI review. Only the pull request or the track discussion that raised a finding explains the tag. Every citation in this file therefore states the finding in words, and the tag gives the origin only.
 

@@ -45,11 +45,13 @@ For example, suppose a task writes 1,000 input tokens and produces 500 output to
 
 If a count or billing split is missing, use a marked upper bound. Assign the unknown usage to the highest applicable charge that fits the known totals. For an added write surcharge with no write count, treat every eligible non-read input token as a write. When only an old bill is available, bound the new bill by multiplying it by the largest applicable new-to-old rate ratio. If the old basis does not support a finite bound, do not invent a repriced cost. Do not call an upper bound a measured bill.
 
-For a model-wide multiplier, take the largest ratio of the boards with token counts. Round it to the nearest 0.005. Apply the multiplier to the unrounded combined cost once. Do not include the same price change in the input costs and in the multiplier.
+For a model-wide multiplier, use the largest new-to-old ratio from rows with the counts needed to bound the affected charge. Record whether the ratio is an upper bound. Round it to the nearest 0.005. A multiplier rounded from an upper bound gives an estimate. It does not preserve the bound.
 
 ## 4. Calculate capability
 
-1. **Fix the scale.** Use only the 40 reference variants in the first dated record to set the CursorBench mean to 50 and population standard deviation to 15. Compute the population standard deviation as the square root of the mean squared distance from the mean. A new model does not change those targets. If CursorBench changes edition or loses reference rows, map its new scores to the mean and population standard deviation of the current Slate ratings on the shared reference variants instead.
+If a step lacks an input or gives two results, stop that step. Keep the current ratings and ask the maintainer.
+
+1. **Fix the scale.** Use only the 40 reference variants in the first dated record to set the CursorBench mean to 50 and population standard deviation to 15. Compute the population standard deviation as the square root of the mean squared distance from the mean. A new model does not change those targets. If CursorBench changes edition or loses reference rows, use the variants that have both a board score and a current Slate rating. Use those overlaps to map the edition to the mean and spread of the shared Slate ratings. If fewer than three shared rated variants remain, keep all current ratings and ask the maintainer.
 2. **Map the editions.** For each other edition, use the variants it shares with mapped CursorBench. In the formula below, `from` is the source score set and `to` is the target score set. For the other editions, calculate both sets of statistics on the same overlaps. A board with fewer than three shared variants gives order votes only. Two points always fit a line. If the source scores have zero spread, use the board for order votes only. Average the two mapped Ramp scores when both exist. Otherwise use the one available score.
 
    ```text
@@ -57,34 +59,35 @@ For a model-wide multiplier, take the largest ratio of the boards with token cou
    ```
 
 3. **Set the independent estimate.** For each variant take the weighted arithmetic mean, `sum(weight × mapped score) / sum(weight)`, over available independent families. Use weights C 2, R 2, L 2 and T 1. The **anchor level** is the rated level from which a provider adjustment starts. Use `high` if at least two independent families support it. Otherwise use the level with the most independent families. If several levels tie, use the highest tied level in the sweep.
-4. **Add the provider estimate.** Use only sweeps with exact scores for every rated level that the model supports from `low` through `max`. Use the same levels for both standard deviations. Do not include `off` or `minimal` in this calculation. Reverse the sign of scores where lower is better. For each non-anchor level in the sweep, calculate one difference per sweep. If the sweep scores are constant, the difference is zero. Find the median after scaling each difference. With an even count, average the middle two. Add the median to the independent anchor estimate from step 3. Count this result once with weight 1 as P. Recompute the weighted mean with P, even if CursorBench is the only independent family for that level. Do not add P at the anchor.
+4. **Add the provider estimate.** Use only sweeps with exact scores for every rated level that the model supports from `low` through `max`. Each sweep must use one edition and setup. For both standard deviations, use the same `low` through `max` levels with both a mapped CursorBench score and a sweep score. To infer a new level without a CursorBench score, use those shared levels to scale the difference. Use the rated comparison point from §6 as the anchor. Use this method for new `off` and `minimal` levels too. With fewer than three shared levels, leave the new level unrated and ask the maintainer. Reverse the sign of scores where lower is better. For each non-anchor level in the sweep, calculate one difference per sweep. If the sweep scores are constant, the difference is zero. Find the median after scaling each difference. With an even count, average the middle two. Add the median to the independent anchor estimate from step 3. Count this result once with weight 1 as P. Recompute the weighted mean with P, even if CursorBench is the only independent family for that level. Do not add P at the anchor.
 
    ```text
    difference = (level score - anchor score) × min(1, sd(mapped C levels) / sd(sweep levels))
    ```
 
-5. **Choose orders.** An **order vote** is a family's preference between two exact variants. Within one edition, use the sign of the score difference. A tie or absent pair gives zero. For Ramp, use the sign of the sum of the two edition votes. P does not vote. An equal split between families gives no direct order. An indirect order can still apply. Process orders by decreasing absolute sum of votes, number of nonzero family votes, and absolute CursorBench score gap. Use zero for the CursorBench gap when either score is absent. Break any remaining tie by pair order in the dated table. Skip an order if a path of already accepted orders leads from its loser back to its winner.
-6. **Fit and round.** Let `m` be the mean after step 4 and `x` the fitted capability. Minimize `sum((x - m)^2)` over all variants together. For each accepted order, require the winner's `x` minus the loser's `x` to be at least 2 if two or more families back the winner. Otherwise require at least 0. Round to the nearest multiple of 2 with midpoints up. Then limit values to 1 through 100.
+5. **Choose orders.** An **order vote** is a family's preference between two exact variants. Within one edition, use the sign of the score difference. A tie or absent pair gives zero. For Ramp, use the sign of the sum of the two edition votes. P does not vote. An equal split between families gives no direct order. An indirect order can still apply. Sort orders by decreasing absolute sum of votes, then by decreasing number of nonzero family votes. Next use the decreasing absolute gap in raw CursorBench scores, or zero if either score is absent. Break ties by the earlier row number for the pair, then by the later row number. Use the latest dated table and put new variants after its rows. Skip an order if a path of already accepted orders leads from its loser back to its winner.
+6. **Fit and round.** Let `m` be the mean after step 4 and `x` the fitted capability. Minimize `sum((x - m)^2)` over all variants together. For each accepted order, require the winner's `x` minus the loser's `x` to be at least 2 if two or more families back the winner. Otherwise require at least 0. Round to the nearest multiple of 2 with midpoints up. Then limit values to 1 through 100. Check every accepted order again. If any required gap is lost, stop under the rule at the start of this section.
 
 ## 5. Calculate cost
 
-1. Divide the cost by completed runs, not by passes. For LiveBench use cost per attempted task. For Terminal-Bench use total cost divided by all trials, not by distinct tasks. Use the exact counts in the dated record or the edition metadata.
-2. Use GPT-6.2 Sol `high` at $1.05 as the reference while its price and coverage hold. Reprice it if its price changes. If it leaves the sources, use another shared variant at its current Slate cost. For CursorBench and each Ramp edition, multiply a variant's cost by the reference Slate cost and divide by the same edition's reference cost. For LiveBench and Terminal-Bench use Sol `max` as the shared variant. Use the scaled CursorBench cost as its target. A copy of a reference adds no weight. In the first record, omit both Ramp copies at Sol `high` and both L and T copies at Sol `max` from the cost average. Keep their letters for capability support.
-3. Use the weighted geometric mean, `exp(sum(weight × ln(cost)) / sum(weight))`. First combine the Ramp estimates with equal weights. Then combine the available independent costs with the capability weights. For P, use only full sweeps with dollar figures. Divide each sweep's level cost by its anchor cost. Take the equal-weight geometric mean of the ratios. Multiply it by the independent anchor cost. Combine this one P estimate at weight 1 with the independent estimates for the level. A sweep with scores but no dollars enters capability only.
-4. Apply the price adjustment from step 3 of the procedure. Round the cost to cents with midpoints up. Record the price date. For support, list exact independent coverage in C, R, L, T order. Append P if used. Flag rows with C as their only independent family.
+1. If a source reports total cost, divide it by the number of completed runs, including failures. Use a reported cost per attempt as is. For Terminal-Bench, count trials, not distinct tasks.
+2. For each board, use Sol `high` as the cost reference if the board reports it. Otherwise use Sol `max` if the board reports its cost. If neither has a cost on the board, use the first variant in the dated table that has both a board cost and a current Slate cost. A board with no shared reference gives no cost estimate. Divide each board cost by its reference cost and multiply by the target. For CursorBench, use the current Slate reference cost as the target. For other boards, use the unrounded scaled CursorBench cost of their reference. If CursorBench has no cost for that variant, use its current Slate cost. Count each reference cost once.
+3. Use the weighted geometric mean, `exp(sum(weight × ln(cost)) / sum(weight))`. Combine the Ramp estimates with equal weights first. Then combine independent costs with the capability weights. Use the capability anchor for the provider calculation. In each full sweep with dollar figures, divide the level cost by the anchor cost. Take the geometric mean of those ratios and multiply by the independent anchor cost. Add this provider estimate at weight 1 for non-anchor levels only.
+4. Scale costs using board rows and reference costs on the same price basis. Then apply any §3 multiplier once to the unrounded combined costs of the affected models only. Change a reference cost only when the boards report the new prices. For example, if Sol prices fall 20 percent and the boards still use old prices, keep the old reference for scaling. Apply 0.8 to Sol alone. The Opus estimate stays the same.
+5. Round costs to cents with midpoints up. Record the price date. List exact independent capability sources in C, R, L, T order, even if a reference cost has no weight. Append P if a provider sweep contributes to capability or cost. Flag C-only when CursorBench is the only independent capability source.
 
 ## 6. Handle missing results
 
-A **comparison point** is a variant with current results that links two comparisons. If A is above B and B is above C, then A is above C. Two variants on the same side of B stay without an order. A prior or inferred rating gives way to a current exact result.
+A **comparison point** is a variant with current results that links two comparisons. If A is above B and B is above C, then A is above C. Two variants on the same side of B stay without an order. Equal ratings fit an order from missing results. A prior or inferred rating gives way to a current exact result.
 
-| Situation and example | Evidence to use | Rating | Mark |
-| --- | --- | --- | --- |
-| Current exact result. CursorBench measures a supported level. | Current eligible scores and cost evidence. | Calculate both values. | measured |
-| Older model no longer appears. Its last result placed it below a comparison point that still has results. | Last published results and the current comparison point. | Keep the prior rating while it fits the order. If it no longer fits, ask the maintainer before using a different value. | kept |
-| New model has no current board row. The provider places it just above the comparison point. | Same-provider evidence and a comparison point with current results. | Use the nearest two-point step beside the comparison point that fits the order. Use comparable cost evidence from the same provider. If no step fits, leave it unrated and ask the maintainer. | inferred |
-| New level has no current board row. A sweep puts it above a rated level of the same model. | Exact provider results and that rated level as the comparison point. | Use the provider difference from step 4 and the cost ratio from step 5. Keep the distance based on the results. | inferred |
-| A shipped estimate already comes from a conversion, such as Gemini 3.8 Flash `medium`. | The archived evidence. | Identify the existing estimate as a conversion, not a current calculation. | converted |
-| No supported result, or no cost evidence. A provider gives a score but no usable cost evidence exists. | Record the gap. | Leave the level unrated. | none |
+| Situation | Evidence and action | Mark |
+| --- | --- | --- |
+| A board reports the exact variant. | Use current eligible scores and costs. Calculate both values. | measured |
+| An older model or a single rated level loses its result. | Use the last results and a current comparison point. Keep the rating while it fits the order. Ask the maintainer before using a different value. | kept |
+| A new model has no board row. | Use a same-provider comparison. Start one two-point step from the comparison point in the direction of the order. Use the nearest such step that fits all supported orders. If no step fits, leave it unrated and ask the maintainer. Multiply the comparison point's Slate cost by the new model cost divided by the comparison point cost. Take both provider costs from the same sweep and setup. Without both, leave the model unrated. | inferred |
+| A new level, including `off` or `minimal`, has no board row. | Use a rated level of the same model as the comparison point. Use the scaled provider difference from §4 and the cost ratio from §5. | inferred |
+| A shipped estimate comes from an earlier rating method. | Mark it as converted, not measured. Keep its cost when prices change because its price basis is unknown. Record the change and tell the maintainer. | converted |
+| No supported result or usable cost evidence. | Record the gap and leave the new variant unrated. | none |
 
 ## 7. Check categories and selections
 
@@ -97,23 +100,33 @@ Assign each variant to the highest category whose minimum it meets. A variant be
 | Demanding | 58 | One risk signal needs more capability than routine. Sol `max` meets this minimum at the lowest default cost. |
 | Critical | 64 | Two risk signals or irreversible harm need a separate minimum. Opus and Astra `high` qualify. Opus `low` and Sonnet `max` do not. |
 
-A variant is **usable** when it belongs to the active pool, the set of models allowed for selection. The Pi registry must list a provider model with the exact provider and model identifier. Pi must support the rated thinking level for that model and have credentials for it. Follow the runtime checks in [Model routing and recovery](../docs/model-routing.md). Test first choices with no remembered choice.
+A variant is **usable** when it belongs to the active pool, the set of models allowed for selection. The Pi registry must list a provider model with the exact provider and model identifier. Pi must support the rated thinking level for that model and have credentials for it. Follow the runtime checks in [Model routing and recovery](../docs/model-routing.md). In the dated tests, assume the listed routes and levels are available. Treat only the providers in the test set as having credentials. Start each first-choice test with no remembered choice or preferred provider.
 
 ```text
-keep usable variants in the requested category
+keep only usable variants whose assigned category equals the requested category
 if none remain, report an empty category
 if the remembered variant remains, choose it
 otherwise find the cheapest cost
 keep variants at most the configured range above that cost
 choose highest capability, then lowest cost
-break ties by preferred provider, provider order, then configured model order
+break ties by preferred provider, then provider order
+keep model order, then rated level order, if all keys tie
 ```
 
-The default range is $0.30, including the upper end. For each nonempty set of default providers, record first choices, switch order and empty categories. For a switch, remove the chosen provider and choose again in the same category without its remembered choice. Test each minimum separately at offsets −3 through +3, each cent from $0.20 through $0.50, removal of each variant in turn and each provider's prices at ×0.8 and ×1.25. Repeat on both sides of each announced price date. Only the maintainer can decide to change a minimum or the range.
+The default range is $0.30, including the upper end. For each nonempty set of default providers, record first choices, switch order and empty categories. For a switch, remove the chosen provider and choose again in the same category without its remembered choice. On both sides of each announced price date, vary one input at a time. Compare with the baseline for the same provider set and price date.
+
+- Test each minimum at offsets −3 through +3. Skip values outside 1 to 100 or sets of minimums that do not rise strictly. Assign every variant again after each change.
+- Test each cent from $0.20 through $0.50 for the price range.
+- Remove each default variant in turn.
+- Multiply each provider's Slate costs for that date by 0.8 and 1.25 in separate tests. Keep fractional cents until selection ends.
+
+Only the maintainer can decide to change a minimum or the range.
 
 ## 8. Review cautions
 
-A caution describes repeated model behavior and what to check. Describe behavior only. Do not restrict a role or assign a category by model name. Use a family caution when the behavior applies to that family. A new model may start without cautions. Check the whole routing rule after filtering. Its limit is 19,400 portable characters and 105 lines. A portable count uses only the filename of the installed procedure path. See [prompt limits](../docs/model-routing.md#prompt-limits-and-current-choices) and `CHARACTER_LIMIT` and `LINE_LIMIT` in `extension/routing-rule.ts`.
+A caution describes repeated model behavior and what to check. Describe behavior only. Do not restrict a role or assign a category by model name. Use a family caution when the behavior applies to that family. A new model may start without cautions.
+
+Measure the whole routing rule with the cautions for models in the active pool. For a portable character count, replace the installed procedure path with its filename before counting. The limit is 19,400 portable characters and 105 lines. See [prompt limits](../docs/model-routing.md#prompt-limits-and-current-choices) and `CHARACTER_LIMIT` and `LINE_LIMIT` in `extension/routing-rule.ts`.
 
 ## 9. Ask for approval and apply the change
 
@@ -124,17 +137,33 @@ Present this table before any project file changes. Also present the selection a
 
 Ask the maintainer whether the model belongs in the default pool, the list used when settings do not name a pool. A new default provider can receive user content. Check which older configurations keep their default pool and which would gain the model or provider. Record the maintainer's choice.
 
-After approval, update the affected owners:
+After approval, apply the pool decision in `extension/logical-model-definitions.ts`:
 
-- `extension/logical-model-definitions.ts`: `SHIPPED_VARIANT_RATINGS`, the dated source comment and credits, and the provider maps and cautions in `SHIPPED_RATED_MODELS` or `NEW_RATED_MODELS`. Check `DEFAULT_REPLACEMENT_EFFORT` for a replacement without an explicit level.
-- Default names and older settings: check `DEFAULT_LOGICAL_MODEL_NAMES` and `NEW_RATED_MODELS` in the definitions. Check how `extension/logical-model-resolver.ts` uses both to resolve membership. An explicit inclusion list replaces the defaults. Without one, an addition, exclusion or provider-map replacement keeps the older default pool unless an exclusion, replacement or compressor entry refers to a new shipped model. The compressor makes a short record of worker results. A custom addition with the same name does not count as a shipped model reference. Apply additions in order and exclusions last.
-- `extension/logical-model-categories.ts`: `DEFAULT_MINIMUM_RATINGS`. `extension/logical-model-resolver.ts`: default `priceRange`. When changing the scale or price basis, check the conversion anchors for older settings in the resolver.
-- `docs/model-routing.md`: shipped definitions, rating and category tables, cautions, defaults, selection and credits. Check `docs/configuration.md` and `docs/safety-and-trust.md` when a provider or default changes. Remeasure the affected figures in `docs/context-budget.md` and their expectations in `verification/resolver-checks.mjs`.
-- Check value fixtures in `test/logical-model-categories.test.ts`, `test/logical-model-recovery.test.ts`, `test/logical-model-runtime.test.ts`, `test/config-loading.test.ts`, `test/worker-category-dispatch.test.ts`, `test/doctrine-contract.test.ts` and `verification/resolver-checks.mjs`. Update expectations only for approved effects.
-- Follow the Markdown history checks in [AGENTS.md](../AGENTS.md). Update document hashes with `node verification/update-markdown-hashes.ts <path>` for the named paths. Stage new documents before running it.
+- For explicit use only, add the model directly to `SHIPPED_RATED_MODELS`. Leave it out of both default lists.
+- For the newer defaults, add it to `NEW_RATED_MODELS`. This list is already part of `SHIPPED_RATED_MODELS`.
+- For both pools, add the definition directly to `SHIPPED_RATED_MODELS` and the name to `DEFAULT_LOGICAL_MODEL_NAMES`. Do not also put it in `NEW_RATED_MODELS`.
 
-Run `npm run typecheck` and `npm test`. Run `bash verification/run-resolver-checks.sh --repo . --strict` and `bash verification/run-load-check.sh --repo .`. Run `bash verification/run-packaging-checks.sh --repo .` and `node verification/package-content-check.mjs --repo .`, each with and without `--self-test`. Run the writing checker on the changed prose. Compare the dated record against the source and the documentation tables.
+Check the pool in `extension/logical-model-resolver.ts` with ordinary defaults, older settings and explicit inclusion. An explicit inclusion list replaces the defaults. Without one, an addition, exclusion or provider-map replacement keeps the older pool unless an exclusion, replacement or compressor entry refers to a new shipped model. The compressor makes a short record of worker results. A custom addition with the same name does not count as a shipped reference. Apply additions in order and exclusions last.
 
-## 10. Keep the dated record
+Update the affected owners:
 
-Record scope, decisions, editions, links, dates, terms, credits, calculation parameters, rating marks, source letters, control counts, selections, sensitivity and limits. Record announced prices and dates. Save the reference set in the first record. Keep raw data and working tables outside the repository. If any value changes, write a new dated record and link it from the [research index](README.md). Keep earlier records. If no value changes, add a dated line to the current record.
+- Definitions: `SHIPPED_VARIANT_RATINGS`, source date, credits, provider maps and cautions. Check `DEFAULT_REPLACEMENT_EFFORT` for replacements with no explicit level.
+- `extension/logical-model-categories.ts`: `DEFAULT_MINIMUM_RATINGS`. The resolver owns the default `priceRange`. Check its conversion anchors for older settings if the scale or price basis changes.
+- `docs/model-routing.md`: shipped definitions, ratings, categories, cautions, defaults, selection and credits. Check `docs/configuration.md` and `docs/safety-and-trust.md` when a provider or default changes.
+- Measure affected prompt sizes for `docs/context-budget.md`, `verification/README.md` and `verification/resolver-checks.mjs`.
+- Check the expected values in `test/logical-model-categories.test.ts`, `test/logical-model-recovery.test.ts`, `test/logical-model-runtime.test.ts`, `test/config-loading.test.ts`, `test/worker-category-dispatch.test.ts` and `test/doctrine-contract.test.ts`. Also check `test/logical-model-policy.test.ts`, `test/concurrency-entry.test.ts`, `test/workflow-context-budget.test.ts` and the resolver checks. Update expectations only for approved effects. The full test and strict resolver runs may name other affected files.
+
+## 10. Complete the record and run checks
+
+If an approved value changes, write a new dated record and link it from the [research index](README.md). Keep earlier records. Record scope, decisions, source editions, links, terms, credits, calculation parameters, ratings, marks, source letters, counts, selections, sensitivity results and limits. Record announced prices and effective dates. Keep the reference set in the first record.
+
+If no value changes, add a dated line to the current record. Name the models, source editions and price dates checked. Record the selection results and any evidence gaps.
+
+Finish the record and index before updating document hashes. Follow the Markdown history checks in [AGENTS.md](../AGENTS.md#markdown-document-hashes). Stage new documents and run `node verification/update-markdown-hashes.ts <path>` for the named paths.
+
+Follow [Build & verification](../AGENTS.md#build--verification) for setup and the test coverage range. Install the pinned tools with `npm ci --ignore-scripts`.
+
+- Run `npm run typecheck` and `npm test`. Use the intended coverage base and review any warning.
+- Run `bash verification/run-resolver-checks.sh --repo . --strict` and `bash verification/run-load-check.sh --repo .`.
+- Run `bash verification/run-packaging-checks.sh --repo .` and `node verification/package-content-check.mjs --repo .`. Run each with and without `--self-test`.
+- Run the writing checker on the changed prose. Compare the dated record against the source and documentation tables.
