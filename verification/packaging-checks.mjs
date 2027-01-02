@@ -106,6 +106,7 @@ const ALLOWED = [
 	// verification/package-content-check.mjs is what asserts that it really does
 	// ship; this guard only says the kind is allowed to.
 	{ label: "extension/**/*.mjs", test: (p) => /^extension\/(?:[^/]+\/)*[^/]+\.mjs$/.test(p) },
+	{ label: "extension/default-model-list.json", test: (p) => p === "extension/default-model-list.json" },
 ];
 
 // Junk/secret shapes that must never ship. A pattern containing "/" is matched
@@ -327,13 +328,15 @@ if (!SELF_TEST) {
 		const r = assertion(clone);
 		check(`self-${id}`, changed && !r.ok, `mutated the real manifest: ${what} → ${rejected(changed, r.ok, "manifest")}`);
 	}
-	for (const [id, assertion] of PACK) {
+	function checkPackMutation(id, assertion, mutate) {
 		const clone = structuredClone(packCtx);
-		const what = MUTATE_PACK.get(id)(clone);
+		const what = mutate(clone);
 		const changed = JSON.stringify(clone) !== JSON.stringify(packCtx);
 		const r = assertion(clone);
 		check(`self-${id}`, changed && !r.ok, `not manifest-shaped, so mutated the REAL pack context: ${what} → ${rejected(changed, r.ok, "pack context")}`);
 	}
+	for (const [id, assertion] of PACK) checkPackMutation(id, assertion, MUTATE_PACK.get(id));
+	checkPackMutation("pack-allowed-json", PACK.get("pack-allowed"), (c) => (c.files.push("extension/extra.json"), 'added shipped path "extension/extra.json"'));
 }
 
 console.log(`== summary: ${pass} pass, ${fail} fail ==`);

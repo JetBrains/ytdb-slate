@@ -623,7 +623,7 @@ Before you edit `README.md`, read `README-GUIDELINES.md`.
 
 `verification/run-packaging-checks.sh` enforces every rule above. It asserts the manifest, and it also asserts the *real* file list from `npm pack --dry-run`, because the manifest alone proves too little. npm expands a whitelisted directory **recursively**, and a `files` whitelist makes `.npmignore` and `.gitignore` inert. A stray file under `extension/` or `docs/` therefore ships behind a correct manifest.
 
-The pack policy answers that risk. It permits `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts` and `extension/**/*.mjs`, and it rejects junk and secrets. It also requires every doctrine doc that the extension references. `verification/README.md` gives the details.
+The pack policy answers that risk. It permits `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts`, `extension/**/*.mjs` and `extension/default-model-list.json`. The pack policy rejects junk and secrets. It permits no other JSON file under `extension/`. The pack policy also requires every doctrine doc that the extension references. `verification/README.md` gives the details.
 
 **The permitted kinds include `extension/**/*.mjs`, and that is deliberate.** The shipped writing checker is dependency-free plain JavaScript. It runs as a command and inside a hot turn hook without a transpiler. The pack policy must permit this runtime command. `verification/package-content-check.mjs` enumerates runtime commands independently. It proves that each has one exported path and packed file.
 

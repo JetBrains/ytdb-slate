@@ -2035,7 +2035,7 @@ the pack context, including the changelog text.
 | `peer-pi-tui` / `nodep-pi-tui` | the same for `@earendil-works/pi-tui` |
 | `peer-typebox` / `nodep-typebox` | the same for `typebox` |
 | `no-install-scripts` | `scripts` declares none of `prepare`, `postinstall`, `install` and `preinstall`. npm runs each of them on **every consumer install** |
-| `pack-allowed` | every shipped path is one of `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts` and `extension/**/*.mjs`. This is the guard against the recursive expansion, and the only guard that covers a doc which prose alone references. The `.mjs` kind is a **runtime** kind, not a harness one: the shipped writing checker (`extension/writing-check.mjs`) is dependency-free plain JavaScript, because it runs both as a command and inside a synchronous turn hook with no transpiler in either path |
+| `pack-allowed` | every shipped path is one of `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `docs/**/*.md`, `extension/**/*.ts`, `extension/**/*.mjs` and `extension/default-model-list.json`. The default model list is the only permitted `.json` file under `extension/`. `pack-allowed` guards against recursive expansion and also covers docs that only prose references. The `.mjs` kind is a **runtime** kind, not a harness one: the shipped writing checker (`extension/writing-check.mjs`) is dependency-free plain JavaScript, because it runs both as a command and inside a synchronous turn hook with no transpiler in either path |
 | `pack-no-junk` | no shipped path matches `.env* *.log *.pem *.key *.p12 *secret* *credential* node_modules/** *.tgz .git* *.local.*`. The match ignores case, and a pattern without `/` matches the basename at any depth |
 | `pack-doctrine-docs` | the package ships every doctrine doc that the extension resolves at a package-resolved path. The driver **derives** the expected set at run time from the `DOCS_DIR` joins in `extension/*.ts`. See the limits below |
 | `pack-no-tarball` | the `--dry-run` pack left no `*.tgz` in the checkout. The search skips `node_modules/` and `.git/`, because a cached tarball there belongs to another package |
@@ -2084,11 +2084,10 @@ logs in nowhere, and it contacts no registry.
 | `run-packaging-checks.sh` | the entry point: it parses the arguments, checks the tools, validates `--repo`, and returns the exit code |
 | `packaging-checks.mjs` | the driver: the manifest assertions, the pack assertions, their mutations, and the derived set of doctrine docs |
 
-Like the ladder, `verification/` is not shipped (`package.json`'s `files`
-whitelist is `extension`, `docs`, `README.md`, `CHANGELOG.md`, `LICENSE`). For that reason the
-self-test of `pack-allowed` adds `verification/ci-canary.ts` to the pack list: a
-shipped file from this directory is exactly the regression that the guard must
-catch.
+Two self-tests check `pack-allowed` with separate mutations. One adds
+`verification/ci-canary.ts` to the pack list because `verification/` does not
+ship. One adds `extension/extra.json` to check that the default model list
+exception does not allow other `.json` files under `extension/`.
 
 # Extension-load check — `run-load-check.sh`
 

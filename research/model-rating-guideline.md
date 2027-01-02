@@ -148,17 +148,15 @@ Present this table before any project file changes. Also present the selection a
 
 Ask the maintainer whether the model belongs in the default pool, the list used when settings do not name a pool. A new default provider can receive user content. Check which older configurations keep their default pool and which would gain the model or provider. Record the maintainer's choice.
 
-After approval, apply the pool decision in `extension/logical-model-definitions.ts`:
+After approval, apply the pool decision in [the default model list](../extension/default-model-list.json). The file owns the shipped entries, including the ratings, provider routes, cautions and default membership. For explicit use only, set `enabled` to `false`. For a model in the default pool, set `enabled` to `true` and put it in the approved default order.
 
-- For explicit use only, add the model directly to `SHIPPED_RATED_MODELS`. Leave it out of both default lists.
-- For the newer defaults, add it to `NEW_RATED_MODELS`. This list is already part of `SHIPPED_RATED_MODELS`.
-- For both pools, add the definition directly to `SHIPPED_RATED_MODELS` and the name to `DEFAULT_LOGICAL_MODEL_NAMES`. Do not also put it in `NEW_RATED_MODELS`.
+`extension/logical-model-definitions.ts` owns the four older default names, the three newer default names and the default levels for replacements in `router.models`. For explicit use only, leave the name out of both lists in code. For the newer defaults, add the name to `NEW_MODEL_NAMES`. For both pools, add the name to `DEFAULT_LOGICAL_MODEL_NAMES` only. The default list file must contain every model named by these facts and the default compressor model.
 
 Check the pool in `extension/logical-model-resolver.ts` with ordinary defaults, older settings and explicit inclusion. An explicit inclusion list replaces the defaults. Without one, an addition, exclusion or provider-map replacement keeps the older pool unless an exclusion, replacement or compressor entry refers to a new shipped model. The compressor makes a short record of worker results. A custom addition with the same name does not count as a shipped reference. Apply additions in order and exclusions last.
 
 Update the affected owners:
 
-- Definitions: `SHIPPED_VARIANT_RATINGS`, source date, credits, provider maps and cautions. Check `DEFAULT_REPLACEMENT_EFFORT` for replacements with no explicit level.
+- Default list file: check the ratings, provider maps and cautions. Keep the source date and credits in `docs/model-routing.md`. Check `DEFAULT_REPLACEMENT_EFFORT` for replacements with no explicit level.
 - `extension/logical-model-categories.ts`: `DEFAULT_MINIMUM_RATINGS`. The resolver owns the default `priceRange`. Check its conversion anchors for older settings if the scale or price basis changes.
 - `docs/model-routing.md`: shipped definitions, ratings, categories, cautions, defaults, selection and credits. Check `docs/configuration.md` and `docs/safety-and-trust.md` when a provider or default changes.
 - Measure affected prompt sizes for `docs/context-budget.md`, `verification/README.md` and `verification/resolver-checks.mjs`.

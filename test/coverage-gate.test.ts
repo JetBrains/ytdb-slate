@@ -803,7 +803,10 @@ test("run-tests isolates Jiti coverage from a cache warmed by an earlier process
   }
   mkdirSync(join(repo, "test"));
   writeFileSync(join(repo, "test/recovery-ownership-host.test.ts"), "import test from 'node:test'; test('host partition fixture', () => {});\n");
-  for (const name of ["doctrine-contract.test.ts", "logical-model-policy.test.ts", "logical-model-recovery.test.ts", "logical-model-categories.test.ts"]) {
+  for (const name of [
+    "default-model-list.test.ts", "doctrine-contract.test.ts", "logical-model-policy.test.ts",
+    "logical-model-recovery.test.ts", "logical-model-categories.test.ts",
+  ]) {
     cpSync(join(CHECKOUT, "test", name), join(repo, "test", name));
   }
   const policyPath = join(repo, "test/logical-model-policy.test.ts");

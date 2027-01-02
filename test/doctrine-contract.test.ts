@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -296,6 +296,29 @@ test("routing limits accept equality and block the first excess in dispatch and 
       assert.ok(prompt.includes(runtime.criticalErrors[0]!));
       assert.doesNotMatch(prompt, /Choose a category for each action/);
     }
+  }
+});
+
+test("a missing default model list blocks the runtime and reports the file in the prompt", { timeout: 10_000 }, async () => {
+  const root = join(scratch, "missing-default-list");
+  const extension = join(root, "extension");
+  const repo = process.cwd();
+  cpSync(join(repo, "extension"), extension, {
+    recursive: true,
+    filter: (path) => !path.endsWith("default-model-list.json"),
+  });
+  symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
+  const loaded: typeof import("../extension/logical-model-runtime.ts") = await import(pathToFileURL(join(extension, "logical-model-runtime.ts")).href);
+  for (const trusted of [true, false]) {
+    const runtime = loaded.createLogicalRuntime({ trusted });
+    assert.equal(runtime.policy, undefined);
+    assert.equal(runtime.admit(), undefined);
+    assert.equal(runtime.routingRule, undefined);
+    assert.deepEqual(runtime.criticalErrors, [pathToFileURL(join(extension, "default-model-list.json")).href + ": could not read the default model list."]);
+    assert.throws(() => runtime.validateWorkerArguments({ category: "routine" }), /default-model-list\.json/);
+    const prompt = await renderDoctrine(runtime, {}, trusted);
+    assert.match(prompt, /11\. Logical model work is blocked:.*default-model-list\.json/);
+    assert.doesNotMatch(prompt, /Choose a category for each action/);
   }
 });
 
