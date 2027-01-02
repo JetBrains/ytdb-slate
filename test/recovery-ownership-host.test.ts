@@ -5223,7 +5223,7 @@ export default (pi: any) => {
 			const early = scenario === "short history early prompt";
 			const refusal = /Pi refused the handoff reset because the history is short/;
 			const notice = (text: string) => paused ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/.test(text)
-				: text === "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.";
+				: text === "slate: Pi refused the handoff reset because the history is short. The conversation stays unchanged. The orchestrator should tell the user and continue with the next step without another handoff.";
 			const expectedRuns = paused ? 1 : repeatRefusal ? 3 : 2;
 			await waitUntil(() => notices.some(notice), "short history refusal notice");
 			await waitUntil(() => settlementAborts.length >= expectedRuns, "short history runs settle");
@@ -5249,13 +5249,20 @@ export default (pi: any) => {
 				assert.match(nextInput, /accepting user prompt/);
 				if (early) {
 					assert.match(nextInput, /prompt after compaction ends/);
-					assert.doesNotMatch(nextInput, refusal);
 				} else assert.match(nextInput, refusal);
 				if (repeatRefusal) {
 					assert.match(nextInput, /prompt behind reset/);
 					assert.match(requests[2]!.join("\n"), /second reset brief/);
 					assert.equal(requests[2]!.filter(text => refusal.test(text)).length, 3);
 				}
+			}
+			if (early) {
+				await within(session.prompt("prompt after short history refusal"), "prompt after short history refusal settles");
+				await within(session.waitForIdle(), "short history is idle after the later prompt");
+				assert.equal(requests.length, expectedRuns + 1);
+				const laterInput = requests[expectedRuns]!.join("\n");
+				assert.match(laterInput, refusal);
+				assert.match(laterInput, /accepting user prompt/);
 			}
 			return;
 		}

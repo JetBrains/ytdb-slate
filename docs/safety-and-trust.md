@@ -57,7 +57,7 @@ The reset stays in effect.
 | --- | --- |
 | Slate sent the request, but no reset follows. | Run `/slate handoff [focus]` again. If no reset follows, run `/slate handoff --hard [focus]`. |
 | A reset is in progress. | Wait for its result notice. |
-| Pi refuses a normal reset because the history is short. No pause is active. | Slate continues in the same session with the full history. You do not need to act. Work can proceed at a mandatory boundary. |
+| Pi refuses a normal reset because the history is short. No pause is active. | Slate normally continues in the same session with the unchanged conversation. If Slate then reports a problem with the next run, send a message to continue. Work can proceed at a mandatory boundary. |
 | Pi refuses a normal reset because the history is short. A pause is active. | Slate starts no run. Run `/slate handoff` to try again. To continue without a handoff, run `/slate resume`, then send a message. |
 | Pi refuses a hard reset because the history is short. | Slate starts no run. If a pause remains, run `/slate resume` first. Send a message to continue. |
 | Slate reports `handoff reset complete`, but work does not continue. | Send a message to continue, or retry the handoff if a later notice says the reset is no longer in effect. |

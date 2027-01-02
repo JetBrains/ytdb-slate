@@ -362,7 +362,7 @@ for (const scenario of ["automatic", "paused", "other error", "early run", "wait
 		if (scenario === "early run") f.countRun();
 		f.pending()!.onError!(new Error(scenario === "other error" ? "Nothing to compact (different reason)" : "Nothing to compact (session too small)"));
 		await started;
-		const refusal = "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.";
+		const refusal = "slate: Pi refused the handoff reset because the history is short. The conversation stays unchanged. The orchestrator should tell the user and continue with the next step without another handoff.";
 		const notice = scenario === "paused" ? /Nothing to compact.*Run \/slate handoff .* or \/slate resume/
 			: scenario === "other error" ? /Nothing to compact \(different reason\)/ : refusal;
 		if (typeof notice === "string") assert.equal(f.notices[0], notice);
@@ -395,7 +395,7 @@ for (const scenario of ["automatic", "paused", "other error", "early run", "wait
 		const next = f.messages.filter(message => message.customType === "slate-normal-handoff");
 		assert.equal(next.length, scenario === "automatic" || scenario === "send failure" ? 1 : 0);
 		if (scenario === "automatic") assert.deepEqual(next[0], { customType: "slate-normal-handoff", display: false, triggerTurn: true,
-			content: "Pi refused the handoff reset because the history is short. Tell the user and continue with the full history without another handoff." });
+			content: "Pi refused the handoff reset because the history is short. The conversation stays unchanged. Tell the user and continue with the next step without another handoff." });
 		assert.equal(f.ownsNormalReset(), false);
 		if (scenario === "automatic" || scenario === "waiting prompt") f.accept("new brief");
 	});

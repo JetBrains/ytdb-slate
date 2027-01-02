@@ -668,7 +668,7 @@ export function registerSlateHandoff(
 					return;
 				}
 				owner.refused = true;
-				reportNormal(ctx, "slate: Pi refused the handoff reset because the history is short. This session keeps its full history. The orchestrator should tell the user and continue with the next step without another handoff.");
+				reportNormal(ctx, "slate: Pi refused the handoff reset because the history is short. The conversation stays unchanged. The orchestrator should tell the user and continue with the next step without another handoff.");
 				if (owner.overlapped || !checkNormalContext(ctx, owner)) return;
 			} else if (!request.result) {
 				reportNormal(ctx, withResetChoices("slate: Pi completed compaction, but Slate could not verify a stored reset."));
@@ -712,7 +712,7 @@ export function registerSlateHandoff(
 					watchMarker(ctx, owner);
 					try {
 						const content = owner.refused
-							? "Pi refused the handoff reset because the history is short. Tell the user and continue with the full history without another handoff."
+							? "Pi refused the handoff reset because the history is short. The conversation stays unchanged. Tell the user and continue with the next step without another handoff."
 							: "Continue from the normal handoff message above.";
 						pi.sendMessage({ customType: "slate-normal-handoff", content, display: false }, { triggerTurn: true });
 					} catch (error) {
